@@ -9,22 +9,18 @@ from ...core.database import get_db
 from ...core.deps import get_current_user, require_admin
 from ...models.models import Bill, Lease, RepairOrder, Room, SysUser
 from ...schemas.schemas import RepairCreateIn, RepairUpdateIn
-from ...services.bill_service import create_bill, q2
+from ...domain import enums
+from ...domain.charges import Charges, q2
+from ...services.bill_service import create_bill
 from ...services.common import OCCUPYING_LEASE_STATUSES, client_ip, log_op, ok, paginate
 from ...utils.seq import next_no
 from ...utils.timez import now, today
 
 router = APIRouter(prefix="/repairs", tags=["报修工单"])
 
-CATEGORY_LABELS = {
-    "water_electric": "水电",
-    "door_window": "门窗",
-    "appliance": "家电",
-    "furniture": "家具",
-    "other": "其他",
-}
-STATUS_LABELS = {"pending": "待受理", "processing": "处理中", "done": "已完成", "cancelled": "已取消"}
-BEARER_LABELS = {"landlord": "房东承担", "tenant": "租客承担"}
+CATEGORY_LABELS = enums.REPAIR_CATEGORY
+STATUS_LABELS = enums.REPAIR_STATUS
+BEARER_LABELS = enums.REPAIR_BEARER
 OPEN_STATUSES = ["pending", "processing"]
 
 
@@ -243,10 +239,9 @@ def update_repair(order_id: int, body: RepairUpdateIn, request: Request, db: Ses
             lease,
             "compensation",
             today().strftime("%Y-%m"),
-            order.cost,
+            Charges.single("compensation", order.cost),
             today(),
             remark=f"维修费用（工单 {order.order_no}：{order.title}）",
-            detail={"compensation": float(order.cost)},
         )
         order.bill_id = bill.id
 

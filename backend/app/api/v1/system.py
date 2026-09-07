@@ -179,23 +179,19 @@ def log_modules(db: Session = Depends(get_db), user=Depends(require_admin)):
 
 
 # ---------------- 系统参数 ----------------
-# 只有这些键允许通过接口写入，避免把内部状态键（如 last_lease_sync）改坏
-EDITABLE_CONFIG_KEYS = {"company_name", "reminder_days", "overdue_grace_days"}
+# sys_config 现在只装业务参数（系统内部状态在 sys_state），所以这里不再需要
+# 「挡住自己内部键」的白名单和读取时的二次过滤。这份清单只用于拒绝拼错的键名。
+KNOWN_CONFIG_KEYS = {"company_name", "reminder_days", "overdue_grace_days"}
 
 
 @config_router.get("")
 def get_config(db: Session = Depends(get_db), user=Depends(get_current_user)):
-    items = {
-        c.key: {"value": c.value, "remark": c.remark}
-        for c in db.query(SysConfig).all()
-        if c.key in EDITABLE_CONFIG_KEYS
-    }
-    return ok(items)
+    return ok({c.key: {"value": c.value, "remark": c.remark} for c in db.query(SysConfig).all()})
 
 
 @config_router.put("")
 def update_config(body: ConfigUpdateIn, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    unknown = set(body.items) - EDITABLE_CONFIG_KEYS
+    unknown = set(body.items) - KNOWN_CONFIG_KEYS
     if unknown:
         raise HTTPException(status_code=400, detail=f"不支持的参数：{', '.join(sorted(unknown))}")
     for key, value in body.items.items():

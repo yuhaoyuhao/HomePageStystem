@@ -130,10 +130,12 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getMeterSheet, batchMeter, listCourtyards } from '../api'
+import { getMeterSheet, batchMeter } from '../api'
 import { money, periodStr } from '../utils/format'
+import { useMetaStore } from '../stores/meta'
 
-const courtyards = ref([])
+const meta = useMetaStore()
+const courtyards = computed(() => meta.courtyards)
 const courtyardId = ref(null)
 const period = ref(periodStr())
 const rows = ref([])
@@ -206,7 +208,7 @@ const save = async () => {
 }
 
 onMounted(async () => {
-  courtyards.value = await listCourtyards()
+  await meta.ensure()
   load()
 })
 </script>

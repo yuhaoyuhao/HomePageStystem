@@ -155,6 +155,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { listCourtyards, createCourtyard, updateCourtyard, deleteCourtyard, listRooms, createRoom, updateRoom, deleteRoom, setRoomStatus } from '../api'
 import { money, ROOM_STATUS } from '../utils/format'
 import { useUserStore } from '../stores/user'
+import { useMetaStore } from '../stores/meta'
 
 const userStore = useUserStore()
 const isAdmin = computed(() => userStore.isAdmin)

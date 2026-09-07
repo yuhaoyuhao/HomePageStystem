@@ -2,6 +2,8 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
+from ..domain import clock as clock_module
+from ..domain.clock import Clock
 from .database import get_db
 from .security import decode_token
 
@@ -40,8 +42,13 @@ def require_admin(user=Depends(get_current_user)):
     return user
 
 
-def sync_state(db: Session = Depends(get_db)):
+def get_clock() -> Clock:
+    """时钟 interface。生产走系统时钟；测试用 dependency_overrides 或 clock.use() 换掉。"""
+    return clock_module.current()
+
+
+def sync_state(db: Session = Depends(get_db), clock: Clock = Depends(get_clock)):
     """路由级依赖：进入业务接口前推进一次合同状态（内部按天收敛，不会每次都写库）。"""
     from ..services.common import sync_lease_status
 
-    sync_lease_status(db)
+    sync_lease_status(db, clock=clock)

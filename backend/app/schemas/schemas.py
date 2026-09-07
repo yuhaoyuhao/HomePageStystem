@@ -5,6 +5,8 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
+from ..domain import bill_kind
+
 
 # ---------- 认证 ----------
 class LoginIn(BaseModel):
@@ -139,9 +141,9 @@ class BillGenerateIn(BaseModel):
 
 class BillCreateIn(BaseModel):
     lease_id: int
-    # 手工只能开杂费类账单：rent/utility 由出账流程生成（手工插一张会挡住自动出账并算错租金基数），
-    # deposit/deposit_refund 由签约与退租结算流程生成
-    type: str = Field(pattern="^(water|electric|gas|network|other|compensation)$")
+    # 允许手工开哪些类型，由 bill_kind 一处定义（rent/utility 由出账流程生成，
+    # 手工插一张会挡住自动出账并算错租金基数；deposit 由签约与退租结算流程生成）
+    type: str = Field(pattern=bill_kind.MANUAL_PATTERN)
     period: Optional[str] = Field(default=None, pattern=PERIOD_PATTERN)
     amount_due: Decimal
     due_date: date

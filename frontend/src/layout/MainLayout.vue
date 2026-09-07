@@ -147,7 +147,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '../stores/user'
 import { useAppStore } from '../stores/app'
-import { changePassword, getConfig, listRepairs } from '../api'
+import { changePassword, listRepairs } from '../api'
+import { useMetaStore } from '../stores/meta'
 
 const route = useRoute()
 const router = useRouter()
@@ -166,18 +167,13 @@ const toggleTheme = () => {
   window.dispatchEvent(new CustomEvent('app:theme'))
 }
 
-const companyName = ref(localStorage.getItem('companyName') || '平房租房管理系统')
+const meta = useMetaStore()
+// 公司名来自 meta store：系统设置里改完立刻生效，不用再刷新页面
+const companyName = computed(() => meta.companyName)
 const todayText = new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })
 
 const activeMenu = computed(() => '/' + route.path.split('/')[1])
 const avatarText = computed(() => (userStore.user?.real_name || '用').slice(0, 1))
-
-if (!userStore.mustChangePassword) getConfig().then((cfg) => {
-  if (cfg?.company_name?.value) {
-    companyName.value = cfg.company_name.value
-    localStorage.setItem('companyName', cfg.company_name.value)
-  }
-}).catch(() => {})
 
 const pwdVisible = ref(false)
 const pwdLoading = ref(false)
@@ -198,11 +194,20 @@ const openForcePassword = () => {
   pwdVisible.value = true
 }
 onMounted(() => {
-  if (userStore.mustChangePassword) openForcePassword()
-  else loadRepairBadge()
+  if (userStore.mustChangePassword) {
+    openForcePassword()
+  } else {
+    meta.ensure()
+    loadRepairBadge()
+  }
   window.addEventListener('app:force-password', openForcePassword)
+  // 工单处理完后角标要跟着变，两者之间过去没有任何联系
+  window.addEventListener('app:repairs-changed', loadRepairBadge)
 })
-onBeforeUnmount(() => window.removeEventListener('app:force-password', openForcePassword))
+onBeforeUnmount(() => {
+  window.removeEventListener('app:force-password', openForcePassword)
+  window.removeEventListener('app:repairs-changed', loadRepairBadge)
+})
 
 const onCommand = (cmd) => {
   if (cmd === 'password') {

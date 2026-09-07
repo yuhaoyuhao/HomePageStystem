@@ -6,9 +6,10 @@ from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
 from ...core.deps import get_current_user
+from ...domain import bill_kind, overdue
 from ...models.models import Bill, Lease, PaymentRecord, RepairOrder, Room
-from ...services.bill_service import NON_INCOME_TYPES, overdue_aging, split_payment
-from ...services.common import ok, overdue_before, reminder_days
+from ...services.bill_service import overdue_aging, overdue_cutoff, split_payment
+from ...services.common import ok, reminder_days
 from ...utils.timez import today
 
 router = APIRouter(prefix="/dashboard", tags=["工作台"])
@@ -31,11 +32,11 @@ def _last_months(n: int, anchor: date | None = None) -> list[str]:
 def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
     today_ = today()
     period = today_.strftime("%Y-%m")
-    overdue_limit = overdue_before(db, today_)
+    overdue_limit = overdue_cutoff(db, today_)
     remind_days = reminder_days(db)
 
     # ---------- KPI（应收/实收/回收率采用同一账单口径：本账期账单；押金是负债不算收入） ----------
-    income_filter = (Bill.period == period, Bill.type.notin_(NON_INCOME_TYPES), Bill.status != "voided")
+    income_filter = (Bill.period == period, Bill.type.notin_(bill_kind.NON_INCOME_CODES), Bill.status != "voided")
     month_row = (
         db.query(func.coalesce(func.sum(Bill.amount_due), 0), func.coalesce(func.sum(Bill.amount_received), 0))
         .filter(*income_filter)
@@ -46,11 +47,7 @@ def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
 
     overdue_row = (
         db.query(func.count(Bill.id), func.coalesce(func.sum(Bill.amount_due - Bill.amount_received), 0))
-        .filter(
-            Bill.status.in_(["unpaid", "partial"]),
-            Bill.due_date < overdue_limit,
-            Bill.type != "deposit_refund",
-        )
+        .filter(*overdue.sql_clause(overdue_limit))
         .first()
     )
     overdue_count, overdue_amount = int(overdue_row[0]), float(overdue_row[1])
@@ -87,7 +84,7 @@ def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
     # 待退押金：退租已结算但房东还没把钱退给租客
     refund_row = (
         db.query(func.coalesce(func.sum(Bill.amount_due - Bill.amount_received), 0))
-        .filter(Bill.type == "deposit_refund", Bill.status.in_(["unpaid", "partial"]))
+        .filter(Bill.type.in_(bill_kind.REFUND_CODES), Bill.status.in_(["unpaid", "partial"]))
         .scalar()
     )
 
@@ -101,7 +98,7 @@ def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
         .filter(
             PaymentRecord.paid_at >= trend_start,
             PaymentRecord.direction == "in",
-            Bill.type.notin_(NON_INCOME_TYPES),
+            Bill.type.notin_(bill_kind.NON_INCOME_CODES),
         )
         .all()
     )
@@ -121,7 +118,7 @@ def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
         db.query(Bill.period, func.sum(Bill.amount_due), func.sum(Bill.amount_received))
         .filter(
             Bill.status != "voided",
-            Bill.type.notin_(NON_INCOME_TYPES),
+            Bill.type.notin_(bill_kind.NON_INCOME_CODES),
             Bill.period.in_(recent_months),
         )
         .group_by(Bill.period)
@@ -153,11 +150,7 @@ def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
             joinedload(Bill.room).joinedload(Room.courtyard),
             joinedload(Bill.lease).joinedload(Lease.tenant),
         )
-        .filter(
-            Bill.status.in_(["unpaid", "partial"]),
-            Bill.due_date < overdue_limit,
-            Bill.type != "deposit_refund",
-        )
+        .filter(*overdue.sql_clause(overdue_limit))
         .order_by(Bill.due_date)
         .limit(10)
         .all()

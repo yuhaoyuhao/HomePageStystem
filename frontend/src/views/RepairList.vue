@@ -9,13 +9,13 @@
         </div>
       </div>
       <div class="flex gap-12 filter-bar">
-        <el-select v-model="query.courtyard_id" placeholder="全部院落" clearable style="width:140px" @change="load">
+        <el-select v-model="query.courtyard_id" placeholder="全部院落" clearable style="width:140px" @change="reload">
           <el-option v-for="c in courtyards" :key="c.id" :label="c.name" :value="c.id" />
         </el-select>
-        <el-select v-model="query.category" placeholder="全部分类" clearable style="width:120px" @change="load">
+        <el-select v-model="query.category" placeholder="全部分类" clearable style="width:120px" @change="reload">
           <el-option v-for="(label, key) in REPAIR_CATEGORY" :key="key" :label="label" :value="key" />
         </el-select>
-        <el-input v-model="query.keyword" placeholder="工单号 / 问题 / 报修人" clearable style="width:200px" @keyup.enter="load" @clear="load">
+        <el-input v-model="query.keyword" placeholder="工单号 / 问题 / 报修人" clearable style="width:200px" @keyup.enter="reload" @clear="reload">
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
         <el-button type="primary" @click="openCreate"><el-icon><Plus /></el-icon>&nbsp;登记报修</el-button>
@@ -30,7 +30,7 @@
       <el-tab-pane name="cancelled"><template #label>已取消 {{ tabCount('cancelled') }}</template></el-tab-pane>
     </el-tabs>
 
-    <el-empty v-if="loadFailed" description="工单加载失败，请检查网络后重试">
+    <el-empty v-if="error" description="工单加载失败，请检查网络后重试">
       <el-button type="primary" @click="load">重新加载</el-button>
     </el-empty>
 
@@ -206,23 +206,25 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { listRepairs, createRepair, updateRepair, deleteRepair, listCourtyards, listRooms } from '../api'
+import { listRepairs, createRepair, updateRepair, deleteRepair, listRooms } from '../api'
 import { money, REPAIR_CATEGORY, REPAIR_STATUS } from '../utils/format'
+import { useListPage } from '../composables/useListPage'
 import { useUserStore } from '../stores/user'
+import { useMetaStore } from '../stores/meta'
 
 const userStore = useUserStore()
 const isAdmin = computed(() => userStore.isAdmin)
 
-const items = ref([])
-const total = ref(0)
-const loading = ref(false)
-const loaded = ref(false)
-const loadFailed = ref(false)
-const summary = ref({ status_counts: {}, open_count: 0, landlord_cost_total: 0 })
-const courtyards = ref([])
+const meta = useMetaStore()
+const courtyards = computed(() => meta.courtyards)
 const rooms = ref([])
 
-const query = reactive({ page: 1, page_size: 20, status: '', category: null, courtyard_id: null, keyword: '' })
+const { items, total, summary, loading, loaded, error, query, load, reload } = useListPage(listRepairs, {
+  status: '',
+  category: null,
+  courtyard_id: null,
+  keyword: '',
+})
 
 const tabCount = (key) => {
   const counts = summary.value.status_counts || {}
@@ -233,30 +235,6 @@ const tabCount = (key) => {
   return counts[key] || ''
 }
 
-const load = async () => {
-  loading.value = true
-  try {
-    const data = await listRepairs({
-      ...query,
-      category: query.category || undefined,
-      courtyard_id: query.courtyard_id || undefined,
-      status: query.status || undefined,
-    })
-    items.value = data.items
-    total.value = data.total
-    summary.value = data.summary
-    loaded.value = true
-    loadFailed.value = false
-  } catch {
-    loadFailed.value = true
-  } finally {
-    loading.value = false
-  }
-}
-const reload = () => {
-  query.page = 1
-  load()
-}
 
 // ---- 登记 ----
 const createVisible = ref(false)
@@ -281,6 +259,7 @@ const submitCreate = async () => {
     ElMessage.success('已登记')
     createVisible.value = false
     reload()
+    window.dispatchEvent(new CustomEvent('app:repairs-changed'))
   } finally {
     creating.value = false
   }
@@ -318,6 +297,7 @@ const submitHandle = async () => {
     ElMessage.success('已保存')
     handleVisible.value = false
     load()
+    window.dispatchEvent(new CustomEvent('app:repairs-changed'))
   } finally {
     saving.value = false
   }
@@ -333,10 +313,7 @@ const remove = (row) => {
     .catch(() => {})
 }
 
-onMounted(async () => {
-  courtyards.value = await listCourtyards().catch(() => [])
-  load()
-})
+onMounted(() => meta.ensure())
 </script>
 
 <style scoped>

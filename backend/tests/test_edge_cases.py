@@ -3,6 +3,8 @@ from datetime import timedelta
 
 from conftest import CUR_MONTH_STR, DAYS_IN_CUR_MONTH, NEXT_MONTH_STR, PREV_MONTH, TODAY, bills_of
 
+from app.services.bill_service import prorate
+
 
 def _lease_payload(room_id, tenant_id, **over):
     payload = {
@@ -52,11 +54,12 @@ def test_checkout_voids_future_bills(client, admin, base_data):
     assert client.post("/api/v1/bills/generate", headers=admin, json={"period": CUR_MONTH_STR}).status_code == 200
     assert client.post("/api/v1/bills/generate", headers=admin, json={"period": NEXT_MONTH_STR}).status_code == 200
 
+    # 折算金额用生产同一个函数算，不再在测试里抄一遍公式
     occupied = (TODAY - max(TODAY.replace(day=1), TODAY - timedelta(days=100))).days + 1
-    prorated = round(1000 * occupied / DAYS_IN_CUR_MONTH, 2)
+    prorated = float(prorate(1000, occupied, DAYS_IN_CUR_MONTH))
 
     settlement = client.post(f"/api/v1/leases/{lease['id']}/checkout", headers=admin, json={}).json()["data"]
-    assert abs(settlement["unpaid_total"] - prorated) < 0.01, f"欠款不应包含未来账单: {settlement['unpaid_total']}"
+    assert settlement["unpaid_total"] == prorated, f"欠款不应包含未来账单: {settlement['unpaid_total']}"
     # 押金没实收过，退租时不该凭空退钱
     assert settlement["deposit"] == 0.0 and settlement["refund"] <= 0
 

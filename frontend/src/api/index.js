@@ -2,9 +2,12 @@ import request, { fileUrl } from './request'
 
 export { fileUrl }
 
+// ---------- 元数据 ----------
+// 枚举的中文标签以后端为准，前端只负责颜色与样式（见 utils/format.js 的 applyEnums）
+export const listEnums = () => request.get('/meta/enums')
+
 // ---------- 认证 ----------
 export const login = (data) => request.post('/auth/login', data)
-export const getMe = () => request.get('/auth/me')
 export const changePassword = (data) => request.put('/auth/password', data)
 
 // ---------- 院落 ----------
@@ -40,8 +43,6 @@ export const checkoutLease = (id, data) => request.post(`/leases/${id}/checkout`
 // ---------- 抄表 ----------
 export const getMeterSheet = (params) => request.get('/meter-readings/sheet', { params })
 export const batchMeter = (data) => request.post('/meter-readings/batch', data)
-export const listMeterReadings = (params) => request.get('/meter-readings', { params })
-export const updateMeterReading = (id, data) => request.put(`/meter-readings/${id}`, data)
 
 // ---------- 账单 / 收款 ----------
 export const generateBills = (period) => request.post('/bills/generate', { period })
@@ -59,7 +60,6 @@ export const exportBills = (params) => request.get('/bills/export', { params: { 
 
 // ---------- 报修工单 ----------
 export const listRepairs = (params) => request.get('/repairs', { params })
-export const getRepair = (id) => request.get(`/repairs/${id}`)
 export const createRepair = (data) => request.post('/repairs', data)
 export const updateRepair = (id, data) => request.put(`/repairs/${id}`, data)
 export const deleteRepair = (id) => request.delete(`/repairs/${id}`)

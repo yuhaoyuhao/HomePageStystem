@@ -12,19 +12,15 @@ from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
 from ...core.deps import get_current_user
+from ...domain import bill_kind
 from ...models.models import Bill, Lease, Receipt, Room, SysConfig
 from ...services.common import ok
 from ...utils.timez import now, today
 
 router = APIRouter(tags=["收据"])
 
-BILL_STATUS_LABELS = {
-    "unpaid": "待收",
-    "partial": "部分已收",
-    "paid": "已收",
-    "overdue": "逾期",
-    "voided": "已作废",
-}
+# 状态标签与账单接口共用一份，避免又长出一个会漂移的副本
+from .bills import BILL_STATUS_LABELS  # noqa: E402
 
 
 class ReceiptCreateIn(BaseModel):
@@ -37,17 +33,6 @@ def _new_code(db: Session) -> str:
         if not db.query(Receipt.id).filter(Receipt.code == code).first():
             return code
     raise HTTPException(status_code=500, detail="收据码生成失败,请重试")
-
-
-def _type_label(bill: Bill) -> str:
-    detail = bill.detail if isinstance(bill.detail, dict) else None
-    has_utility = bool(detail) and any(float(detail.get(k) or 0) > 0 for k in ("water", "electric", "gas"))
-    labels = {"rent": "租金", "utility": "水电杂费", "water": "水费", "electric": "电费", "gas": "燃气费",
-              "network": "网费", "other": "其他", "deposit": "押金", "deposit_refund": "押金退还",
-              "compensation": "赔偿"}
-    if bill.type == "rent" and has_utility:
-        return "租金+水电"
-    return labels.get(bill.type, bill.type)
 
 
 def _get_receipt(db: Session, code: str) -> Receipt:
@@ -129,7 +114,7 @@ def public_receipt(code: str, db: Session = Depends(get_db)):
         "generated_at": now().strftime("%Y-%m-%d %H:%M"),
         "bill": {
             "bill_no": bill.bill_no,
-            "type_label": _type_label(bill),
+            "type_label": bill_kind.label_of(bill),
             "period": bill.period,
             "courtyard_name": room.courtyard.name if room and room.courtyard else None,
             "room_no": room.room_no if room else None,

@@ -8,12 +8,8 @@ from ...core.database import get_db
 from ...core.deps import get_current_user
 from ...models.models import Bill, Lease, MeterReading, Room
 from ...schemas.schemas import PERIOD_PATTERN, MeterBatchIn, MeterReadingIn, MeterUpdateIn
-from ...services.bill_service import (
-    UTILITY_CARRIER_TYPES,
-    period_range,
-    sync_combined_bill_after_reading,
-    unit_price,
-)
+from ...domain import bill_kind
+from ...services.bill_service import period_range, sync_combined_bill_after_reading, unit_price
 from ...services.common import OCCUPYING_LEASE_STATUSES, client_ip, log_op, ok, paginate
 from ...utils.timez import today
 
@@ -68,7 +64,7 @@ def _bill_locked(db: Session, room_id: int, mtype: str, period: str) -> bool:
         .filter(
             Bill.room_id == room_id,
             Bill.period == period,
-            Bill.type.in_(UTILITY_CARRIER_TYPES),
+            Bill.type.in_(bill_kind.UTILITY_CARRIER_CODES),
             Bill.status == "paid",
         )
         .first()
@@ -173,7 +169,7 @@ def meter_sheet(
         .filter(
             Bill.room_id.in_(room_ids),
             Bill.period == period,
-            Bill.type.in_(UTILITY_CARRIER_TYPES),
+            Bill.type.in_(bill_kind.UTILITY_CARRIER_CODES),
             Bill.status == "paid",
         )
         .all()

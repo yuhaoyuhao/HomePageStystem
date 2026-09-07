@@ -6,10 +6,10 @@
         <div class="sub">共 {{ total }} 位租客</div>
       </div>
       <div class="flex gap-12">
-        <el-input v-model="query.keyword" placeholder="姓名 / 电话" clearable style="width: 220px" @keyup.enter="load" @clear="load">
+        <el-input v-model="query.keyword" placeholder="姓名 / 电话" clearable style="width: 220px" @keyup.enter="reload" @clear="reload">
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
-        <el-select v-model="query.in_rent" style="width: 130px" @change="load">
+        <el-select v-model="query.in_rent" style="width: 130px" @change="reload">
           <el-option label="全部租客" value="" />
           <el-option label="在住租客" :value="1" />
         </el-select>
@@ -107,32 +107,22 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { listTenants, getTenant, createTenant, updateTenant, deleteTenant, setBlacklist } from '../api'
+import { useListPage } from '../composables/useListPage'
 import { useUserStore } from '../stores/user'
 
 const userStore = useUserStore()
 const isAdmin = computed(() => userStore.isAdmin)
 
-const items = ref([])
-const total = ref(0)
-const loading = ref(false)
 const saving = ref(false)
-const query = reactive({ page: 1, page_size: 20, keyword: '', in_rent: '' })
-
-const load = async () => {
-  loading.value = true
-  try {
-    const data = await listTenants({ ...query, in_rent: query.in_rent === '' ? undefined : query.in_rent })
-    items.value = data.items
-    total.value = data.total
-    Object.keys(revealed).forEach((k) => delete revealed[k])
-  } finally { loading.value = false }
-}
+const { items, total, loading, error, query, load, reload } = useListPage(listTenants, { keyword: '', in_rent: '' })
 
 // 证件号默认脱敏，管理员点开才拉原文（后端会记一条操作日志）
 const revealed = reactive({})
+// 换页/换筛选后清掉已展开的原文，避免跨页残留
+watch(items, () => Object.keys(revealed).forEach((k) => delete revealed[k]))
 const reveal = async (row) => {
   const data = await getTenant(row.id, true)
   if (data.id_card_no) revealed[row.id] = data.id_card_no
@@ -183,5 +173,4 @@ const remove = (row) => {
   }).catch(() => {})
 }
 
-onMounted(load)
 </script>

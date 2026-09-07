@@ -5,7 +5,9 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
-from ...core.deps import get_current_user
+from ...core.deps import get_clock, get_current_user
+from ...domain import bill_kind
+from ...domain.clock import Clock
 from ...models.models import Bill, Lease, Room, Tenant
 from ...schemas.schemas import CheckoutIn, LeaseCreateIn, RenewIn
 from ...services.bill_service import (
@@ -77,7 +79,7 @@ def _unpaid_map(db: Session, lease_ids: list[int]) -> dict[int, float]:
         .filter(
             Bill.lease_id.in_(lease_ids),
             Bill.status.in_(["unpaid", "partial"]),
-            Bill.type != "deposit_refund",
+            Bill.type.notin_(bill_kind.REFUND_CODES),
         )
         .group_by(Bill.lease_id)
         .all()
@@ -319,8 +321,15 @@ def renew_lease(lease_id: int, body: RenewIn, request: Request, db: Session = De
 
 
 @router.post("/{lease_id}/checkout")
-def checkout(lease_id: int, body: CheckoutIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
-    sync_lease_status(db, force=True)
+def checkout(
+    lease_id: int,
+    body: CheckoutIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    clock: Clock = Depends(get_clock),
+    user=Depends(get_current_user),
+):
+    sync_lease_status(db, clock=clock, force=True)
     lease = db.get(Lease, lease_id)
     if lease is None:
         raise HTTPException(status_code=404, detail="合同不存在")
@@ -333,6 +342,7 @@ def checkout(lease_id: int, body: CheckoutIn, request: Request, db: Session = De
         body.electric_reading,
         user.id,
         body.remark,
+        clock=clock,
     )
     log_op(db, user.id, "合同", "退租结算", {"lease_no": lease.lease_no, **settlement}, ip=client_ip(request))
     db.commit()

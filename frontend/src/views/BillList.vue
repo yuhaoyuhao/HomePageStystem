@@ -3,14 +3,14 @@
     <div class="page-header">
       <div>
         <div class="title">账单管理</div>
-        <div class="sub">当前筛选：应收 {{ money(summary.total_due) }} · 已收 {{ money(summary.total_received) }} · 共 {{ summary.count ?? 0 }} 条</div>
+        <div class="sub">当前筛选：应收 {{ money(summary.total_due || 0) }} · 已收 {{ money(summary.total_received || 0) }} · 共 {{ summary.count ?? 0 }} 条</div>
       </div>
       <div class="flex gap-12 filter-bar">
-        <el-select v-model="query.courtyard_id" placeholder="全部院落" clearable style="width:140px" @change="load">
+        <el-select v-model="query.courtyard_id" placeholder="全部院落" clearable style="width:140px" @change="reload">
           <el-option v-for="c in courtyards" :key="c.id" :label="c.name" :value="c.id" />
         </el-select>
-        <el-date-picker v-model="query.period" type="month" value-format="YYYY-MM" placeholder="账期" :clearable="false" style="width:130px" @change="load" />
-        <el-input v-model="query.keyword" placeholder="租客 / 房间 / 账单号" clearable style="width:200px" @keyup.enter="load" @clear="load">
+        <el-date-picker v-model="query.period" type="month" value-format="YYYY-MM" placeholder="账期" :clearable="false" style="width:130px" @change="reload" />
+        <el-input v-model="query.keyword" placeholder="租客 / 房间 / 账单号" clearable style="width:200px" @keyup.enter="reload" @clear="reload">
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
         <el-button v-if="isAdmin" type="primary" plain @click="genVisible = true"><el-icon><MagicStick /></el-icon>&nbsp;生成账单</el-button>
@@ -18,7 +18,7 @@
       </div>
     </div>
 
-    <el-tabs v-model="query.status" @tab-change="load">
+    <el-tabs v-model="query.status" @tab-change="reload">
       <el-tab-pane name="">
         <template #label>全部 {{ tabCount('') }}</template>
       </el-tab-pane>
@@ -42,8 +42,12 @@
       </el-tab-pane>
     </el-tabs>
 
+    <el-empty v-if="error" description="账单加载失败，请检查网络后重试">
+      <el-button type="primary" @click="load">重新加载</el-button>
+    </el-empty>
+
     <!-- 桌面表格 -->
-    <div class="bill-table-wrap">
+    <div v-else class="bill-table-wrap">
       <el-table v-if="loaded" :data="items" v-loading="loading" stripe>
         <el-table-column label="房间 / 租客" min-width="160">
           <template #default="{ row }">
@@ -110,7 +114,7 @@
     </div>
 
     <!-- 移动端卡片列表（<768px） -->
-    <div class="bill-cards">
+    <div v-if="!error" class="bill-cards">
       <el-skeleton v-if="!loaded" animated :rows="4" />
       <div v-for="row in items" v-else :key="row.id" class="bill-card">
         <div class="flex-between">
@@ -137,7 +141,7 @@
       <el-empty v-if="loaded && !items.length" description="暂无账单" :image-size="80" />
     </div>
 
-    <div class="flex-between mt-16">
+    <div v-if="!error" class="flex-between mt-16">
       <span class="text-12 text-muted">共 {{ total }} 条</span>
       <el-pagination v-model:current-page="query.page" :page-size="query.page_size" :total="total" layout="prev, pager, next" @current-change="load" />
     </div>
@@ -205,9 +209,11 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { listBills, listCourtyards, generateBills, updateBill, voidBill, exportBills, refundBill } from '../api'
+import { listBills, generateBills, updateBill, voidBill, exportBills, refundBill } from '../api'
 import { money, periodStr, BILL_STATUS, PAY_METHOD } from '../utils/format'
+import { useListPage } from '../composables/useListPage'
 import { useUserStore } from '../stores/user'
+import { useMetaStore } from '../stores/meta'
 import PaymentDrawer from '../components/PaymentDrawer.vue'
 import ReceiptShareDialog from '../components/ReceiptShareDialog.vue'
 import { createReceipt } from '../api'
@@ -216,17 +222,13 @@ const route = useRoute()
 const userStore = useUserStore()
 const isAdmin = computed(() => userStore.isAdmin)
 
-const items = ref([])
-const total = ref(0)
-const loading = ref(false)
-const loaded = ref(false)
-const courtyards = ref([])
-const summary = ref({ total_due: 0, total_received: 0, count: 0 })
+const meta = useMetaStore()
+const courtyards = computed(() => meta.courtyards)
 
-const query = reactive({
-  page: 1, page_size: 20,
+const { items, total, summary, loading, loaded, error, query, load, reload } = useListPage(listBills, {
   status: route.query.status || '',
-  period: '', courtyard_id: null,
+  period: '',
+  courtyard_id: null,
   keyword: route.query.keyword || '',
 })
 
@@ -242,17 +244,6 @@ const rentOf = (row) => {
   if (d && Number(d.rent) > 0) return Number(d.rent)
   if (row.type === 'rent' && !d) return Number(row.amount_due)
   return null
-}
-
-const load = async () => {
-  loading.value = true
-  try {
-    const data = await listBills({ ...query, courtyard_id: query.courtyard_id || undefined })
-    items.value = data.items
-    total.value = data.total
-    summary.value = data.summary
-    loaded.value = true
-  } finally { loading.value = false }
 }
 
 const payVisible = ref(false)
@@ -349,10 +340,7 @@ const exportExcel = async () => {
   }
 }
 
-onMounted(async () => {
-  courtyards.value = await listCourtyards()
-  load()
-})
+onMounted(() => meta.ensure())
 </script>
 
 <style scoped>

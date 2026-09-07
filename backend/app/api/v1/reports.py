@@ -11,20 +11,16 @@ from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
 from ...core.deps import get_current_user, require_admin
+from ...domain import bill_kind, enums
 from ...models.models import Bill, Lease, PaymentRecord, RepairOrder, Room
-from ...services.bill_service import NON_INCOME_TYPES, split_payment
+from ...services.bill_service import split_payment
 from ...services.common import ok
 from ...utils.timez import today
 
 router = APIRouter(prefix="/reports", tags=["统计报表"])
 
-REPAIR_CATEGORY_LABELS = {
-    "water_electric": "水电",
-    "door_window": "门窗",
-    "appliance": "家电",
-    "furniture": "家具",
-    "other": "其他",
-}
+# 与报修接口共用同一份，改造前这里是个独立副本
+REPAIR_CATEGORY_LABELS = enums.REPAIR_CATEGORY
 
 
 def _month_window(n: int) -> tuple[list[str], date, date]:
@@ -65,7 +61,7 @@ def income(months: int = 12, db: Session = Depends(get_db), user=Depends(get_cur
     months_list, start, end = _month_window(min(max(months, 1), 36))
     due_rows = dict(
         db.query(Bill.period, func.sum(Bill.amount_due))
-        .filter(Bill.period.in_(months_list), Bill.status != "voided", Bill.type.notin_(NON_INCOME_TYPES))
+        .filter(Bill.period.in_(months_list), Bill.status != "voided", Bill.type.notin_(bill_kind.NON_INCOME_CODES))
         .group_by(Bill.period)
         .all()
     )
@@ -77,7 +73,7 @@ def income(months: int = 12, db: Session = Depends(get_db), user=Depends(get_cur
             PaymentRecord.paid_at >= start,
             PaymentRecord.paid_at < end + timedelta(days=1),
             PaymentRecord.direction == "in",
-            Bill.type.notin_(NON_INCOME_TYPES),
+            Bill.type.notin_(bill_kind.NON_INCOME_CODES),
         )
         .all()
     )
@@ -143,12 +139,12 @@ def deposit_report(db: Session = Depends(get_db), user=Depends(get_current_user)
     )
     refunded = (
         db.query(func.coalesce(func.sum(Bill.amount_received), 0))
-        .filter(Bill.type == "deposit_refund", Bill.status != "voided")
+        .filter(Bill.type.in_(bill_kind.REFUND_CODES), Bill.status != "voided")
         .scalar()
     )
     pending_refund = (
         db.query(func.coalesce(func.sum(Bill.amount_due - Bill.amount_received), 0))
-        .filter(Bill.type == "deposit_refund", Bill.status.in_(["unpaid", "partial"]))
+        .filter(Bill.type.in_(bill_kind.REFUND_CODES), Bill.status.in_(["unpaid", "partial"]))
         .scalar()
     )
     unpaid_deposit = (
@@ -177,7 +173,7 @@ def deposit_report(db: Session = Depends(get_db), user=Depends(get_current_user)
                 {
                     "id": b.id,
                     "bill_no": b.bill_no,
-                    "kind": "退还" if b.type == "deposit_refund" else "收取",
+                    "kind": "退还" if bill_kind.is_refund(b.type) else "收取",
                     "room_no": b.room.room_no if b.room else None,
                     "courtyard_name": b.room.courtyard.name if b.room and b.room.courtyard else None,
                     "tenant_name": b.lease.tenant.name if b.lease and b.lease.tenant else None,

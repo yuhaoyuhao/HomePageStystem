@@ -1,0 +1,68 @@
+"""时钟：让「现在几点」成为可注入的 interface。
+
+改造前合同状态机把当前日期写死在 implementation 里，HTTP interface 上没有把时间往前推的
+入口，于是 5 个生命周期测试只能从 ORM 后门改数据库——连测试想绕，都只能绕过 interface。
+
+两个 adapter：生产用 SystemClock，测试用 FrozenClock。
+"""
+from datetime import date, datetime, timedelta
+from typing import Protocol
+
+from ..utils import timez
+
+
+class Clock(Protocol):
+    def today(self) -> date: ...
+
+    def now(self) -> datetime: ...
+
+
+class SystemClock:
+    """业务时区的真实时间（见 utils/timez）。"""
+
+    def today(self) -> date:
+        return timez.system_now().date()
+
+    def now(self) -> datetime:
+        return timez.system_now()
+
+
+class FrozenClock:
+    """测试用：停在某一刻，可以往前拨。"""
+
+    def __init__(self, at: date | datetime | None = None):
+        base = at or timez.system_now()
+        self._now = base if isinstance(base, datetime) else datetime.combine(base, datetime.min.time())
+
+    def today(self) -> date:
+        return self._now.date()
+
+    def now(self) -> datetime:
+        return self._now
+
+    def advance(self, days: int = 0, seconds: int = 0) -> "FrozenClock":
+        self._now += timedelta(days=days, seconds=seconds)
+        return self
+
+
+SYSTEM = SystemClock()
+
+# 进程级默认时钟。生产永远是 SystemClock；集成测试用 use() 临时换成 FrozenClock，
+# 这样不必给每个路由都加一个 clock 形参。单元测试直接把 clock 传进函数即可。
+_current: Clock = SYSTEM
+
+
+def current() -> Clock:
+    return _current
+
+
+def use(clock: Clock) -> Clock:
+    """换掉默认时钟，返回原来的，便于测试还原。"""
+    global _current
+    previous, _current = _current, clock
+    return previous
+
+
+def reset() -> None:
+    global _current
+    _current = SYSTEM

@@ -12,6 +12,8 @@ from conftest import (
     pay_off,
 )
 
+from app.services.bill_service import prorate
+
 
 def test_auth_and_permission(client, admin):
     assert client.get("/api/v1/auth/me", headers=admin).json()["data"]["username"] == "admin"
@@ -188,13 +190,15 @@ def test_full_billing_flow(client, admin, base_data):
     ).json()["data"]
     pay_off(client, admin, deposit_bill_of(client, admin, lease2["id"])["id"], "1000")
 
+    # 期望值走生产同一个折算函数，断言精确到分
     occupied_days = (TODAY - max(TODAY.replace(day=1), second_start)).days + 1
-    prorated = round(1000 * occupied_days / DAYS_IN_CUR_MONTH, 2)
+    prorated = float(prorate(1000, occupied_days, DAYS_IN_CUR_MONTH))
+    expected_refund = round(1000 - prorated, 2)
 
     settlement = client.post(f"/api/v1/leases/{lease2['id']}/checkout", headers=admin, json={"compensation": "0"}).json()["data"]
     assert settlement["occupied_days"] == occupied_days
-    assert abs(settlement["prorated_rent"] - prorated) < 0.01
-    assert abs(settlement["refund"] - round(1000 - prorated, 2)) < 0.01
+    assert settlement["prorated_rent"] == prorated
+    assert settlement["refund"] == expected_refund
     assert settlement["refund_bill_pending"] is True
 
     room = next(rm for rm in client.get("/api/v1/rooms", headers=admin, params={"keyword": "102"}).json()["data"]["items"] if rm["room_no"] == "102")
@@ -202,9 +206,9 @@ def test_full_billing_flow(client, admin, base_data):
 
     lease2_bills = bills_of(client, admin, lease2["id"])
     rent_bills = [b for b in lease2_bills if b["type"] == "rent" and b["status"] != "voided"]
-    assert len(rent_bills) == 1 and abs(rent_bills[0]["amount_due"] - prorated) < 0.01
+    assert len(rent_bills) == 1 and rent_bills[0]["amount_due"] == prorated
     refunds = [b for b in lease2_bills if b["type"] == "deposit_refund"]
-    assert len(refunds) == 1 and abs(refunds[0]["amount_due"] - round(1000 - prorated, 2)) < 0.01
+    assert len(refunds) == 1 and refunds[0]["amount_due"] == expected_refund
 
     # 押金退还走 refund 接口，不走收款
     assert client.post(f"/api/v1/bills/{refunds[0]['id']}/pay", headers=admin, json={"amount": "1", "pay_method": "cash"}).status_code == 400
@@ -213,7 +217,7 @@ def test_full_billing_flow(client, admin, base_data):
 
     ledger = client.get("/api/v1/reports/deposit", headers=admin).json()["data"]["summary"]
     assert ledger["collected"] == 2200.0
-    assert abs(ledger["refunded"] - round(1000 - prorated, 2)) < 0.01
+    assert ledger["refunded"] == expected_refund
     assert ledger["pending_refund"] == 0.0
 
     # ---------- 逾期与账龄 ----------

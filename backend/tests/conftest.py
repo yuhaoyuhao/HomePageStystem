@@ -23,17 +23,21 @@ os.environ.setdefault("JWT_SECRET", "test-secret-only-for-pytest-0123456789")
 os.environ.setdefault("AES_KEY", "test-aes-key-only-for-pytest-0123456789")
 os.environ.setdefault("TIMEZONE", "Asia/Shanghai")
 
+from contextlib import contextmanager  # noqa: E402
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, engine  # noqa: E402
+from app.domain import clock as clock_module  # noqa: E402
+from app.domain.clock import FrozenClock  # noqa: E402
 from app.main import app  # noqa: E402
-from app.utils.timez import today as today_fn  # noqa: E402
+from app.utils.timez import system_now  # noqa: E402
 
 ADMIN_INIT_PASSWORD = "admin123"
 ADMIN_PASSWORD = "Admin#Test2026"
 STAFF_PASSWORD = "Staff#Test2026"
 
-TODAY = today_fn()
+TODAY = system_now().date()
 PREV_MONTH = TODAY.replace(day=1) - timedelta(days=1)
 PREV_MONTH_STR = PREV_MONTH.strftime("%Y-%m")
 CUR_MONTH_STR = TODAY.strftime("%Y-%m")
@@ -48,11 +52,27 @@ def month_str(offset: int) -> str:
     return f"{total // 12:04d}-{total % 12 + 1:02d}"
 
 
+@contextmanager
+def travel_to(when):
+    """把系统时间挪到某一天，退出时还原。
+
+    以前测试想模拟「第二天再打开系统」只能直接改数据库里的合同日期并清掉同步标记——
+    连测试都得绕过 interface。现在换掉时钟即可，被测代码走的还是生产那条路径。
+    """
+    previous = clock_module.use(FrozenClock(when))
+    try:
+        yield
+    finally:
+        clock_module.use(previous)
+
+
 @pytest.fixture()
 def client():
+    clock_module.reset()
     Base.metadata.drop_all(bind=engine)
     with TestClient(app) as c:  # lifespan 里会 create_all + 建初始管理员
         yield c
+    clock_module.reset()
     Base.metadata.drop_all(bind=engine)
 
 

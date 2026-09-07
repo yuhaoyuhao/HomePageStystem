@@ -11,47 +11,26 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
-from ...core.deps import get_current_user, require_admin
+from ...core.deps import get_clock, get_current_user, require_admin
+from ...domain import bill_kind, enums, overdue
+from ...domain.charges import Charges, q2
+from ...domain.clock import Clock
 from ...models.models import Bill, Lease, PaymentRecord, Room, Tenant
 from ...schemas.schemas import BillCreateIn, BillGenerateIn, BillUpdateIn, PayIn, RefundIn
-from ...services.bill_service import create_bill, generate_bills, q2
-from ...services.common import client_ip, log_op, ok, overdue_before, paginate, sync_lease_status
+from ...services.bill_service import create_bill, generate_bills, overdue_cutoff
+from ...services.common import client_ip, log_op, ok, paginate, sync_lease_status
 from ...utils.seq import next_no
 from ...utils.timez import now, today
 
 router = APIRouter(prefix="/bills", tags=["账单"])
 
-BILL_TYPE_LABELS = {
-    "rent": "租金",
-    "utility": "水电杂费",
-    "water": "水费",
-    "electric": "电费",
-    "gas": "燃气费",
-    "network": "网费",
-    "other": "其他",
-    "deposit": "押金",
-    "deposit_refund": "押金退还",
-    "compensation": "赔偿",
-}
-PAY_METHOD_LABELS = {"cash": "现金", "wechat": "微信", "alipay": "支付宝", "bank": "银行转账"}
-BILL_STATUS_LABELS = {"unpaid": "待收", "partial": "部分已收", "paid": "已收", "overdue": "逾期", "voided": "已作废"}
-
-
-def _type_label(bill: Bill) -> str:
-    detail = bill.detail if isinstance(bill.detail, dict) else None
-    has_utility = bool(detail) and any(float(detail.get(k) or 0) > 0 for k in ("water", "electric", "gas"))
-    if bill.type == "rent" and has_utility:
-        return "租金+水电"
-    if bill.type == "rent" and detail and detail.get("cycle_months"):
-        return "周期租金"
-    return BILL_TYPE_LABELS.get(bill.type, bill.type)
+PAY_METHOD_LABELS = enums.PAY_METHOD
+BILL_STATUS_LABELS = enums.BILL_STATUS
 
 
 def _effective_status(bill: Bill, limit: date) -> str:
     """limit 为逾期分界日（今天减去宽限天数）。"""
-    if bill.status in ("unpaid", "partial") and bill.type != "deposit_refund" and bill.due_date < limit:
-        return "overdue"
-    return bill.status
+    return "overdue" if overdue.is_overdue(bill, limit) else bill.status
 
 
 def _serialize(bill: Bill, limit: date | None = None) -> dict:
@@ -67,7 +46,7 @@ def _serialize(bill: Bill, limit: date | None = None) -> dict:
         "lease_id": bill.lease_id,
         "room_id": bill.room_id,
         "type": bill.type,
-        "type_label": _type_label(bill),
+        "type_label": bill_kind.label_of(bill),
         "detail": detail,
         "period": bill.period,
         "amount_due": float(bill.amount_due),
@@ -76,7 +55,7 @@ def _serialize(bill: Bill, limit: date | None = None) -> dict:
         "paid_at": str(bill.paid_at) if bill.paid_at else None,
         "status": bill.status,
         "effective_status": _effective_status(bill, limit),
-        "is_refund": bill.type == "deposit_refund",
+        "is_refund": bill_kind.is_refund(bill.type),
         "remark": bill.remark,
         "created_at": str(bill.created_at or ""),
         "room_no": room.room_no if room else None,
@@ -119,9 +98,7 @@ def _filtered_query(
     if courtyard_id:
         query = query.filter(Bill.room.has(Room.courtyard_id == courtyard_id))
     if status == "overdue":
-        query = query.filter(
-            Bill.status.in_(["unpaid", "partial"]), Bill.due_date < limit, Bill.type != "deposit_refund"
-        )
+        query = query.filter(*overdue.sql_clause(limit))
     elif status == "unpaid":
         query = query.filter(Bill.status.in_(["unpaid", "partial"]))
     elif status == "partial":
@@ -131,7 +108,7 @@ def _filtered_query(
     elif status == "voided":
         query = query.filter(Bill.status == "voided")
     elif status == "refund":
-        query = query.filter(Bill.type == "deposit_refund")
+        query = query.filter(Bill.type.in_(bill_kind.REFUND_CODES))
     if keyword:
         like = f"%{keyword.strip()}%"
         query = (
@@ -164,7 +141,7 @@ def list_bills(
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    limit = overdue_before(db)
+    limit = overdue_cutoff(db)
     args = (period, status, type, courtyard_id, room_id, lease_id, keyword)
     query = _filtered_query(db, *args, limit=limit)
 
@@ -230,8 +207,14 @@ def list_bills(
 
 
 @router.post("/generate")
-def generate(body: BillGenerateIn, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    sync_lease_status(db, force=True)
+def generate(
+    body: BillGenerateIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    clock: Clock = Depends(get_clock),
+    user=Depends(require_admin),
+):
+    sync_lease_status(db, clock=clock, force=True)
     try:
         summary = generate_bills(db, body.period)
     except IntegrityError:
@@ -255,10 +238,9 @@ def create_bill_manual(body: BillCreateIn, request: Request, db: Session = Depen
         lease,
         body.type,
         body.period or body.due_date.strftime("%Y-%m"),
-        body.amount_due,
+        Charges.single(body.type if body.type in ("water", "electric", "gas", "compensation") else "other", body.amount_due),
         body.due_date,
         remark=body.remark,
-        detail={body.type: float(q2(body.amount_due))},
     )
     db.commit()
     db.refresh(bill)
@@ -278,18 +260,8 @@ def update_bill(bill_id: int, body: BillUpdateIn, request: Request, db: Session 
     if body.amount_due is not None:
         if body.amount_due <= 0:
             raise HTTPException(status_code=400, detail="金额必须大于 0")
-        bill.amount_due = body.amount_due
-        # 综合账单：把调整差额写回明细的租金项，避免后续抄表同步用旧租金把调整冲回
-        if bill.type == "rent":
-            detail = dict(bill.detail or {})
-            utility = sum(Decimal(str(detail.get(k) or 0)) for k in ("water", "electric", "gas", "fixed"))
-            new_rent = q2(Decimal(str(bill.amount_due)) - utility)
-            if new_rent >= 0:
-                detail["rent"] = float(new_rent)
-            else:
-                detail["rent"] = 0.0
-                detail["other"] = float(Decimal(str(detail.get("other") or 0)) + new_rent)
-            bill.detail = detail
+        # 差额记成一条 discount 行项目：后续抄表只重算水电行，减免不会被冲掉
+        Charges.of(bill).adjust_total_to(body.amount_due).apply_to(bill)
     if body.due_date is not None:
         bill.due_date = body.due_date
     if body.remark is not None:
@@ -337,7 +309,7 @@ def export_bills(
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    limit = overdue_before(db)
+    limit = overdue_cutoff(db)
     query = _filtered_query(db, period, status, type, courtyard_id, room_id, lease_id, keyword, limit=limit)
     bills = query.order_by(Bill.due_date.desc(), Bill.id.desc()).limit(5000).all()
 
@@ -356,7 +328,7 @@ def export_bills(
                 room.courtyard.name if room and room.courtyard else "",
                 room.room_no if room else "",
                 tenant.name if tenant else "",
-                _type_label(b),
+                bill_kind.label_of(b),
                 b.period or "",
                 float(b.amount_due),
                 float(b.amount_received),
@@ -391,7 +363,7 @@ def bill_detail(bill_id: int, db: Session = Depends(get_db), user=Depends(get_cu
     )
     if bill is None:
         raise HTTPException(status_code=404, detail="账单不存在")
-    data = _serialize(bill, overdue_before(db))
+    data = _serialize(bill, overdue_cutoff(db))
     data["payments"] = [
         {
             "id": p.id,
@@ -426,7 +398,7 @@ def pay(bill_id: int, body: PayIn, request: Request, db: Session = Depends(get_d
             fresh = db.get(Bill, existing.bill_id)
             return ok(
                 {
-                    "bill": _serialize(fresh, overdue_before(db)),
+                    "bill": _serialize(fresh, overdue_cutoff(db)),
                     "payment": {"id": existing.id, "amount": float(existing.amount), "voucher_no": existing.voucher_no},
                     "duplicated": True,
                 }
@@ -435,7 +407,7 @@ def pay(bill_id: int, body: PayIn, request: Request, db: Session = Depends(get_d
     bill = _lock_bill(db, bill_id)
     if bill.status == "voided":
         raise HTTPException(status_code=400, detail="已作废账单不能收款")
-    if bill.type == "deposit_refund":
+    if bill_kind.is_refund(bill.type):
         raise HTTPException(status_code=400, detail="押金退还请使用「登记退款」")
     remaining = Decimal(bill.amount_due) - Decimal(bill.amount_received)
     if remaining <= 0:
@@ -476,7 +448,7 @@ def pay(bill_id: int, body: PayIn, request: Request, db: Session = Depends(get_d
         fresh = db.get(Bill, bill_id)
         return ok(
             {
-                "bill": _serialize(fresh, overdue_before(db)),
+                "bill": _serialize(fresh, overdue_cutoff(db)),
                 "payment": {"id": existing.id, "amount": float(existing.amount), "voucher_no": existing.voucher_no},
                 "duplicated": True,
             }
@@ -493,7 +465,7 @@ def pay(bill_id: int, body: PayIn, request: Request, db: Session = Depends(get_d
     db.commit()
     return ok(
         {
-            "bill": _serialize(bill, overdue_before(db)),
+            "bill": _serialize(bill, overdue_cutoff(db)),
             "payment": {"id": record.id, "amount": float(amount), "voucher_no": record.voucher_no},
         }
     )
@@ -508,14 +480,14 @@ def refund(bill_id: int, body: RefundIn, request: Request, db: Session = Depends
             fresh = db.get(Bill, existing.bill_id)
             return ok(
                 {
-                    "bill": _serialize(fresh, overdue_before(db)),
+                    "bill": _serialize(fresh, overdue_cutoff(db)),
                     "payment": {"id": existing.id, "amount": float(existing.amount)},
                     "duplicated": True,
                 }
             )
 
     bill = _lock_bill(db, bill_id)
-    if bill.type != "deposit_refund":
+    if not bill_kind.is_refund(bill.type):
         raise HTTPException(status_code=400, detail="只有押金退还单可以登记退款")
     if bill.status == "voided":
         raise HTTPException(status_code=400, detail="该退款单已作废")
@@ -560,7 +532,7 @@ def refund(bill_id: int, body: RefundIn, request: Request, db: Session = Depends
     db.commit()
     return ok(
         {
-            "bill": _serialize(bill, overdue_before(db)),
+            "bill": _serialize(bill, overdue_cutoff(db)),
             "payment": {"id": record.id, "amount": float(amount), "voucher_no": record.voucher_no},
         }
     )

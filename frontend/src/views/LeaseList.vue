@@ -6,10 +6,10 @@
         <div class="sub">共 {{ total }} 份合同</div>
       </div>
       <div class="flex gap-12">
-        <el-select v-model="query.courtyard_id" placeholder="全部院落" clearable style="width:150px" @change="load">
+        <el-select v-model="query.courtyard_id" placeholder="全部院落" clearable style="width:150px" @change="reload">
           <el-option v-for="c in courtyards" :key="c.id" :label="c.name" :value="c.id" />
         </el-select>
-        <el-input v-model="query.keyword" placeholder="租客 / 电话 / 房间 / 合同号" clearable style="width:230px" @keyup.enter="load" @clear="load">
+        <el-input v-model="query.keyword" placeholder="租客 / 电话 / 房间 / 合同号" clearable style="width:230px" @keyup.enter="reload" @clear="reload">
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
         <el-button type="primary" @click="$router.push('/leases/create')"><el-icon><Plus /></el-icon>&nbsp;新签合同</el-button>
@@ -17,7 +17,7 @@
     </div>
 
     <!-- 状态 Tab -->
-    <el-tabs v-model="query.status" @tab-change="load">
+    <el-tabs v-model="query.status" @tab-change="reload">
       <el-tab-pane v-for="t in statusTabs" :key="t.value" :name="t.value">
         <template #label>
           <span class="tab-label">{{ t.label }}<el-badge v-if="t.badge" :value="t.badge" class="tab-badge" /></span>
@@ -78,18 +78,18 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { listLeases, listCourtyards } from '../api'
+import { listLeases } from '../api'
 import { money, LEASE_STATUS } from '../utils/format'
+import { useListPage } from '../composables/useListPage'
+import { useMetaStore } from '../stores/meta'
 import CheckoutDialog from '../components/CheckoutDialog.vue'
 import RenewDialog from '../components/RenewDialog.vue'
 
 const route = useRoute()
-const items = ref([])
-const total = ref(0)
-const loading = ref(false)
-const courtyards = ref([])
+const meta = useMetaStore()
+const courtyards = computed(() => meta.courtyards)
 
 const statusTabs = [
   { label: '全部', value: '' },
@@ -100,18 +100,11 @@ const statusTabs = [
   { label: '已退租', value: 'terminated' },
 ]
 
-const query = reactive({
-  page: 1, page_size: 20, status: route.query.expiring ? 'expiring' : '', keyword: '', courtyard_id: null,
+const { items, total, loading, error, query, load, reload } = useListPage(listLeases, {
+  status: route.query.expiring ? 'expiring' : '',
+  keyword: '',
+  courtyard_id: null,
 })
-
-const load = async () => {
-  loading.value = true
-  try {
-    const data = await listLeases({ ...query, courtyard_id: query.courtyard_id || undefined })
-    items.value = data.items
-    total.value = data.total
-  } finally { loading.value = false }
-}
 
 const checkoutVisible = ref(false)
 const checkoutTarget = ref(null)
@@ -121,10 +114,7 @@ const renewVisible = ref(false)
 const renewTarget = ref(null)
 const openRenew = (row) => { renewTarget.value = row; renewVisible.value = true }
 
-onMounted(async () => {
-  courtyards.value = await listCourtyards()
-  load()
-})
+onMounted(() => meta.ensure())
 </script>
 
 <style scoped>

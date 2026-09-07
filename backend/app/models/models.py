@@ -294,11 +294,27 @@ class OperationLog(Base):
 
 
 class SysConfig(Base):
+    """业务参数：房东在系统设置页里改的东西。系统内部状态不放这里，见 SysState。"""
+
     __tablename__ = "sys_config"
 
     key = Column(String(50), primary_key=True)
     value = Column(Text)
     remark = Column(String(200))
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class SysState(Base):
+    """系统内部状态（合同状态机的推进日期等），不对外暴露也不允许人工编辑。
+
+    以前它和业务参数挤在 sys_config 里，于是系统设置接口必须维护一条白名单挡住自己的
+    内部键，读取时还要再过滤一次。分开之后那两处补丁都不需要了。
+    """
+
+    __tablename__ = "sys_state"
+
+    key = Column(String(50), primary_key=True)
+    value = Column(String(100))
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
 

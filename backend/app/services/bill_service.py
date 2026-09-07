@@ -1,39 +1,44 @@
 """核心账务逻辑：账单生成、押金收退、退租结算、逾期账龄。
 
-账单形态说明
-------------
-* 月付合同：一张 type=rent 的综合账单 = 租金 + 当月水电 + 固定费用（历史行为，保持不变）。
-* 季付/半年付/年付：租金按周期出一张 type=rent（覆盖多个月），
-  水电与固定费用仍按月结算，单独出一张 type=utility。
+账单形态
+--------
+* 月付合同：一张 rent 账单 = 租金 + 当月水电 + 固定费用。
+* 季付/半年付/年付：租金按周期出一张 rent 账单（覆盖多个月），
+  水电与固定费用仍按月结算，单独出一张 utility 账单。
   ——水电只有月末抄表后才知道金额，不可能随季度租金提前收取。
-* 押金：签约时出 type=deposit 账单走正常收款；退租应退部分出 type=deposit_refund，
-  房东实际退款后核销。押金是负债不是收入，所有收入口径都排除这两类。
+* 押金：签约出 deposit 账单走正常收款；退租应退部分出 deposit_refund，
+  房东实际退款后核销。押金是负债不是收入，收入口径由 bill_kind 判定，不在这里写死。
+
+金额一律经 domain/charges.py 的行项目求和得出，这里不直接写 amount_due。
 """
 import calendar
 from datetime import date, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 
 from fastapi import HTTPException
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
+from ..domain import bill_kind, enums, overdue
+from ..domain.charges import Charges, q2
+from ..domain.clock import Clock
+from ..domain import clock as clock_module
 from ..models.models import Bill, Lease, MeterReading, Room
 from ..utils.seq import next_no
-from ..utils.timez import today
-from .common import LIVE_LEASE_STATUSES, OCCUPYING_LEASE_STATUSES, grace_days, overdue_before
+from .common import LIVE_LEASE_STATUSES, OCCUPYING_LEASE_STATUSES, grace_days
 
 # 可办理退租结算的合同状态：到期未续约的也必须能走结算，否则押金退不了、超期租金收不到
 CHECKOUTABLE_STATUSES = OCCUPYING_LEASE_STATUSES
 
 CYCLE_MONTHS = {"monthly": 1, "quarterly": 3, "semiyearly": 6, "yearly": 12}
-CYCLE_LABELS = {"monthly": "月付", "quarterly": "季付", "semiyearly": "半年付", "yearly": "年付"}
+CYCLE_LABELS = enums.PAY_CYCLE
 
-# 押金类账单不计入经营收入（它是押在手里的负债）
-NON_INCOME_TYPES = ["deposit", "deposit_refund"]
-# 承载「当月水电 + 固定费用」的账单类型
-UTILITY_CARRIER_TYPES = ["rent", "utility"]
+# 类型语义统一从 bill_kind 取，这里只做转发，避免又长出一份副本
+NON_INCOME_TYPES = bill_kind.NON_INCOME_CODES
+UTILITY_CARRIER_TYPES = bill_kind.UTILITY_CARRIER_CODES
 
 
+# ---------------- 账期与折算（纯函数，可直接单测） ----------------
 def period_range(period: str) -> tuple[date, date]:
     y, m = map(int, period.split("-"))
     start = date(y, m, 1)
@@ -54,8 +59,24 @@ def month_diff(a: str, b: str) -> int:
     return (by * 12 + bm) - (ay * 12 + am)
 
 
-def q2(value) -> Decimal:
-    return Decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+def prorate(monthly_amount, occupied_days: int, days_in_month: int) -> Decimal:
+    """按天折算：租金与固定费用共用同一个口径。
+
+    以前这条公式在出账、退租、固定费用三处各写一遍，测试里还抄了两遍，共 5 份。
+    """
+    if occupied_days >= days_in_month:
+        return q2(monthly_amount)
+    if occupied_days <= 0:
+        return Decimal("0")
+    return q2(Decimal(monthly_amount) * occupied_days / days_in_month)
+
+
+def occupied_days_in(period: str, start: date, end: date) -> tuple[int, int]:
+    """某账期内 [start, end] 覆盖的天数，以及该月总天数。"""
+    m_start, m_end = period_range(period)
+    days_in_month = (m_end - m_start).days + 1
+    s, e = max(m_start, start), min(m_end, end)
+    return (((e - s).days + 1) if e >= s else 0), days_in_month
 
 
 def unit_price(room: Room, meter_type: str) -> Decimal:
@@ -79,31 +100,11 @@ def fixed_fee_total(lease: Lease) -> Decimal:
     return q2(total) if total > 0 else Decimal("0")
 
 
-def fixed_fee_text(lease: Lease) -> str:
-    items = lease.fixed_fees if isinstance(lease.fixed_fees, list) else []
-    parts = []
-    for item in items:
-        if isinstance(item, dict) and Decimal(str(item.get("amount") or 0)) > 0:
-            parts.append(f"{item.get('name') or '固定费用'}{q2(item.get('amount'))}")
-    return "、".join(parts)
-
-
 def month_rent(lease: Lease, period: str) -> tuple[Decimal, int, int]:
-    """某账期内该合同应收的租金（按与租期重叠的天数折算）。
-
-    返回 (金额, 已住天数, 当月天数)；整月在租时金额即为月租。
-    """
-    start, end = period_range(period)
-    days_in_month = (end - start).days + 1
+    """某账期内该合同应收的租金（按与租期重叠的天数折算）。"""
     lease_end = lease.checkout_date or lease.end_date
-    s = max(start, lease.start_date)
-    e = min(end, lease_end)
-    if e < s:
-        return Decimal("0"), 0, days_in_month
-    occupied = (e - s).days + 1
-    if occupied >= days_in_month:
-        return q2(lease.rent_price), days_in_month, days_in_month
-    return q2(Decimal(lease.rent_price) * occupied / days_in_month), occupied, days_in_month
+    occupied, days_in_month = occupied_days_in(period, lease.start_date, lease_end)
+    return prorate(lease.rent_price, occupied, days_in_month), occupied, days_in_month
 
 
 def cycle_start_period(lease: Lease, period: str) -> bool:
@@ -111,8 +112,7 @@ def cycle_start_period(lease: Lease, period: str) -> bool:
     months = CYCLE_MONTHS.get(lease.payment_cycle, 1)
     if months == 1:
         return True
-    anchor = lease.start_date.strftime("%Y-%m")
-    delta = month_diff(anchor, period)
+    delta = month_diff(lease.start_date.strftime("%Y-%m"), period)
     return delta >= 0 and delta % months == 0
 
 
@@ -129,29 +129,34 @@ def cycle_periods(lease: Lease, period: str) -> list[str]:
     return result
 
 
+def rent_carries_utility(lease: Lease) -> bool:
+    """月付合同的租金账单顺带承载当月水电；非月付合同的水电单独出账。"""
+    return CYCLE_MONTHS.get(lease.payment_cycle, 1) == 1
+
+
+# ---------------- 建单 ----------------
 def create_bill(
     db: Session,
     lease: Lease,
     btype: str,
     period: str | None,
-    amount,
+    charges: Charges,
     due_date: date,
     remark: str | None = None,
-    detail: dict | None = None,
 ) -> Bill:
+    """所有账单都从这里出生，金额由 charges 求和得出。"""
     bill = Bill(
         bill_no=next_no(db, "ZD"),
         lease_id=lease.id,
         room_id=lease.room_id,
         type=btype,
         period=period,
-        detail=detail,
-        amount_due=q2(amount),
         amount_received=Decimal("0"),
         due_date=due_date,
         status="unpaid",
         remark=remark,
     )
+    charges.apply_to(bill)
     db.add(bill)
     db.flush()
     return bill
@@ -170,14 +175,8 @@ def create_deposit_bill(db: Session, lease: Lease) -> Bill | None:
     if exists:
         return exists
     return create_bill(
-        db,
-        lease,
-        "deposit",
-        lease.start_date.strftime("%Y-%m"),
-        deposit,
-        lease.start_date,
-        remark="签约押金",
-        detail={"deposit": float(deposit)},
+        db, lease, "deposit", lease.start_date.strftime("%Y-%m"),
+        Charges.single("deposit", deposit), lease.start_date, remark="签约押金",
     )
 
 
@@ -199,7 +198,7 @@ def lease_unpaid_total(db: Session, lease_id: int, exclude_types: list[str] | No
         Bill.lease_id == lease_id, Bill.status.in_(["unpaid", "partial"])
     )
     # 押金退还是房东欠租客的，永远不算租客欠款
-    query = query.filter(Bill.type != "deposit_refund")
+    query = query.filter(Bill.type.notin_(bill_kind.REFUND_CODES))
     if exclude_types:
         query = query.filter(Bill.type.notin_(exclude_types))
     return query.scalar()
@@ -221,7 +220,7 @@ def generate_bills(db: Session, period: str) -> dict:
     """为某账期生成账单（幂等：同合同同账期同类型已存在则跳过）。
 
     - 租金按合同付款周期出账：月付每月一张；季付/半年付/年付在周期起始月出一张，
-      金额为周期内各月租金之和（首月/末月按实际天数折算）。
+      金额为周期内各月租金之和（首末月按实际天数折算）。
     - 水电与固定费用始终按月结算：月付并入租金账单，非月付单独出 utility 账单。
     - 已自然到期的合同只出完全落在租期内的账期，避免末月漏收；已退租的走结算流程。
     """
@@ -245,11 +244,26 @@ def generate_bills(db: Session, period: str) -> dict:
 
     lease_ids = [lease.id for lease in leases]
     room_ids = [lease.room_id for lease in leases]
-    exist_map = set(
+    existing = (
         db.query(Bill.lease_id, Bill.type)
         .filter(Bill.lease_id.in_(lease_ids), Bill.period == period, Bill.status != "voided")
         .all()
     )
+    exist_map = set(existing)
+    # 水电可能已经被抄表并进了某张承载账单（月付的租金单或已存在的水电单），
+    # 此时不能再开一张——这正是季付合同水费被收两次的根因。
+    utility_settled = {
+        lease_id
+        for lease_id, detail in db.query(Bill.lease_id, Bill.detail)
+        .filter(
+            Bill.lease_id.in_(lease_ids),
+            Bill.period == period,
+            Bill.type.in_(UTILITY_CARRIER_TYPES),
+            Bill.status != "voided",
+        )
+        .all()
+        if isinstance(detail, dict) and any(float(detail.get(k) or 0) > 0 for k in ("water", "electric", "gas"))
+    }
     reading_totals = _utility_amounts(db, room_ids, period)
 
     # 月中退租的房间：整月水电已并入退租结算单，同账期新租约不再重复收取
@@ -278,18 +292,11 @@ def generate_bills(db: Session, period: str) -> dict:
             due = max(due, lease.start_date)
 
         # ---- 当月水电 + 固定费用 ----
-        utility_detail: dict[str, float] = {}
-        utility_total = Decimal("0")
-        if lease.room_id not in settled_room_ids:
-            for mtype, label in (("water", "水费"), ("electric", "电费")):
-                amount = q2(reading_totals.get((lease.room_id, mtype), Decimal("0")))
-                if amount > 0:
-                    utility_detail[mtype] = float(amount)
-                    utility_total += amount
-        fixed = fixed_fee_total(lease)
-        if fixed > 0:
-            utility_detail["fixed"] = float(fixed)
-            utility_total += fixed
+        utility = Charges()
+        if lease.room_id not in settled_room_ids and lease.id not in utility_settled:
+            for mtype in ("water", "electric"):
+                utility.set(mtype, reading_totals.get((lease.room_id, mtype), Decimal("0")))
+            utility.set("fixed", fixed_fee_total(lease))
 
         # ---- 租金（按付款周期） ----
         if (lease.id, "rent") not in exist_map and cycle_start_period(lease, period):
@@ -304,53 +311,33 @@ def generate_bills(db: Session, period: str) -> dict:
                 rent_parts.append(f"{p} {amount}" + (f"（{occupied}/{total_days}天）" if occupied < total_days else ""))
 
             if rent_total > 0:
-                detail = {"rent": float(q2(rent_total))}
-                parts = []
+                charges = Charges.single("rent", rent_total)
                 if cycle > 1:
-                    detail["cycle_months"] = cycle
-                    detail["cycle_end"] = periods[-1] if periods else period
-                    parts.append(f"{CYCLE_LABELS.get(lease.payment_cycle, '')}租金{q2(rent_total)}（{'、'.join(rent_parts)}）")
+                    charges.set_meta(cycle_months=cycle, cycle_end=periods[-1] if periods else period)
+                    head = f"周期账单：{CYCLE_LABELS.get(lease.payment_cycle, '')}租金{q2(rent_total)}（{'、'.join(rent_parts)}）"
                 else:
-                    parts.append(rent_parts[0].replace(f"{period} ", "租金") if rent_parts else f"租金{q2(rent_total)}")
-
-                total = q2(rent_total)
-                # 月付：水电与固定费用并入同一张综合账单
-                if cycle == 1 and utility_total > 0:
-                    detail.update(utility_detail)
-                    total = q2(total + utility_total)
-                    for key, label in (("water", "水费"), ("electric", "电费"), ("fixed", "固定费用")):
-                        if utility_detail.get(key):
-                            parts.append(f"{label}{q2(utility_detail[key])}")
-
-                remark = ("月度账单：" if cycle == 1 else "周期账单：") + " + ".join(parts)
-                b = create_bill(db, lease, "rent", period, total, due, remark=remark, detail=detail)
-                created.append({"bill_no": b.bill_no, "room_id": lease.room_id, "type": "rent", "amount": float(total)})
+                    # 月付：水电与固定费用并入同一张综合账单
+                    for key in ("water", "electric", "fixed"):
+                        charges.set(key, utility.get(key))
+                    head = "月度账单：" + charges.describe()
+                b = create_bill(db, lease, "rent", period, charges, due, remark=head)
+                created.append({"bill_no": b.bill_no, "room_id": lease.room_id, "type": "rent", "amount": float(b.amount_due)})
                 if cycle == 1:
-                    utility_total = Decimal("0")  # 已并入租金账单
+                    utility = Charges()  # 已并入租金账单
 
         # ---- 非月付合同的当月水电 + 固定费用：独立账单 ----
-        if cycle > 1 and utility_total > 0 and (lease.id, "utility") not in exist_map:
-            parts = [
-                f"{label}{q2(utility_detail[key])}"
-                for key, label in (("water", "水费"), ("electric", "电费"), ("fixed", "固定费用"))
-                if utility_detail.get(key)
-            ]
+        if cycle > 1 and utility.total() > 0 and (lease.id, "utility") not in exist_map:
             b = create_bill(
-                db,
-                lease,
-                "utility",
-                period,
-                utility_total,
-                due,
-                remark="水电及固定费用：" + " + ".join(parts),
-                detail=utility_detail,
+                db, lease, "utility", period, utility, due,
+                remark=utility.describe("水电及固定费用："),
             )
-            created.append({"bill_no": b.bill_no, "room_id": lease.room_id, "type": "utility", "amount": float(utility_total)})
+            created.append({"bill_no": b.bill_no, "room_id": lease.room_id, "type": "utility", "amount": float(b.amount_due)})
 
     db.commit()
     return {"period": period, "created_count": len(created), "created": created}
 
 
+# ---------------- 退租结算 ----------------
 def _record_final_reading(db: Session, lease: Lease, checkout: date, mtype: str, value: Decimal, operator_id: int) -> Decimal:
     """退租抄表快照：写/更新当月抄表记录，返回重算金额。"""
     room = lease.room
@@ -436,8 +423,9 @@ def checkout_settlement(
     electric_reading: Decimal | None,
     operator_id: int,
     remark: str | None = None,
+    clock: Clock | None = None,
 ) -> dict:
-    today_ = today()
+    today_ = (clock or clock_module.current()).today()
     checkout = checkout or today_
     if checkout < lease.start_date:
         raise HTTPException(status_code=400, detail="退租日期不能早于合同开始日期")
@@ -447,33 +435,21 @@ def checkout_settlement(
         raise HTTPException(status_code=400, detail="该合同已退租或状态异常，无法办理退租")
 
     period = checkout.strftime("%Y-%m")
-    start, _end = period_range(period)
-    days_in_month = calendar.monthrange(checkout.year, checkout.month)[1]
     created_bills = []
 
     # 1. 退租抄表快照
-    final_utility_detail: dict[str, float] = {}
-    final_utility_total = Decimal("0")
+    final = Charges()
     for mtype, value in (("water", water_reading), ("electric", electric_reading)):
         if value is None:
             continue
-        amount = _record_final_reading(db, lease, checkout, mtype, value, operator_id)
-        if amount and amount > 0:
-            final_utility_detail[mtype] = float(amount)
-            final_utility_total += amount
+        final.set(mtype, _record_final_reading(db, lease, checkout, mtype, value, operator_id))
 
-    # 固定费用按住满天数折算，和租金同口径
-    occupied_days = (checkout - max(start, lease.start_date)).days + 1
-    fixed = fixed_fee_total(lease)
-    if fixed > 0:
-        fixed = q2(Decimal(fixed) * occupied_days / days_in_month)
-        if fixed > 0:
-            final_utility_detail["fixed"] = float(fixed)
-            final_utility_total += fixed
+    # 2. 当期租金与固定费用按住满天数折算（与出账同一个 prorate 口径）
+    occupied_days, days_in_month = occupied_days_in(period, lease.start_date, checkout)
+    prorated = prorate(lease.rent_price, occupied_days, days_in_month)
+    final.set("fixed", prorate(fixed_fee_total(lease), occupied_days, days_in_month))
 
-    prorated = q2(Decimal(lease.rent_price) * occupied_days / days_in_month)
-
-    # 兼容历史数据 + 非月付合同：作废当期未付的独立水电/utility 账单，统一并入退租结算单
+    # 兼容历史数据 + 非月付合同：作废当期未付的独立水电账单，统一并入退租结算单
     _void_bills(
         db,
         db.query(Bill).filter(
@@ -485,12 +461,13 @@ def checkout_settlement(
         "退租抄表重算作废",
     )
 
-    detail = {"rent": float(prorated), **final_utility_detail}
-    total_amount = q2(prorated + final_utility_total)
-    part_labels = {"water": "水费", "electric": "电费", "fixed": "固定费用"}
-    part_texts = [f"租金{prorated}（{occupied_days}/{days_in_month}天）"]
-    part_texts += [f"{part_labels.get(k, k)}{q2(v)}" for k, v in final_utility_detail.items()]
-    checkout_remark = "退租结算：" + " + ".join(part_texts)
+    settle = Charges.single("rent", prorated)
+    for key in ("water", "electric", "fixed"):
+        settle.set(key, final.get(key))
+    checkout_remark = (
+        f"退租结算：租金{prorated}（{occupied_days}/{days_in_month}天）"
+        + ("" if final.total() == 0 else " + " + final.describe())
+    )
 
     rent_bill = (
         db.query(Bill)
@@ -498,32 +475,25 @@ def checkout_settlement(
         .first()
     )
     if rent_bill is None:
-        b = create_bill(db, lease, "rent", period, total_amount, checkout, remark=checkout_remark, detail=detail)
+        b = create_bill(db, lease, "rent", period, settle, checkout, remark=checkout_remark)
         created_bills.append(b.bill_no)
     elif rent_bill.status == "unpaid" and rent_bill.amount_received == 0:
         rent_bill.status = "voided"
         rent_bill.remark = (rent_bill.remark or "") + "；退租折算作废"
-        b = create_bill(db, lease, "rent", period, total_amount, checkout, remark=checkout_remark, detail=detail)
+        b = create_bill(db, lease, "rent", period, settle, checkout, remark=checkout_remark)
         created_bills.append(b.bill_no)
     else:
         # 已收/部分收：终读重算的水电高于账单已含部分时，补一张差额结算单，避免漏收
-        rd = rent_bill.detail if isinstance(rent_bill.detail, dict) else {}
-        paid_utility = sum(Decimal(str(rd.get(k) or 0)) for k in ("water", "electric", "gas", "fixed"))
-        diff = q2(final_utility_total - paid_utility)
+        paid = Charges.of(rent_bill)
+        diff = q2(final.total() - (paid.utility_total() + paid.get("fixed")))
         if diff > 0:
             b = create_bill(
-                db,
-                lease,
-                "other",
-                period,
-                diff,
-                checkout,
+                db, lease, "other", period, Charges.single("other", diff), checkout,
                 remark="退租终读补差：终读水电高于当月账单已含部分",
-                detail={"other": float(diff)},
             )
             created_bills.append(b.bill_no)
 
-    # 2. 作废退租日之后账期的未收账单（人已离开，不再追缴未来月份）
+    # 3. 作废退租日之后账期的未收账单（人已离开，不再追缴未来月份）
     _void_bills(
         db,
         db.query(Bill).filter(
@@ -547,7 +517,7 @@ def checkout_settlement(
     )
     db.flush()
 
-    # 3. 结算：应退 = 实收押金 - 欠缴 - 赔偿扣款（负数表示租客还需补缴）
+    # 4. 结算：应退 = 实收押金 - 欠缴 - 赔偿扣款（负数表示租客还需补缴）
     unpaid_total = q2(lease_unpaid_total(db, lease.id, exclude_types=["deposit"]))
     deposit = deposit_held(db, lease)
     compensation = q2(compensation or 0)
@@ -555,14 +525,8 @@ def checkout_settlement(
 
     if refund > 0:
         b = create_bill(
-            db,
-            lease,
-            "deposit_refund",
-            period,
-            refund,
-            checkout,
+            db, lease, "deposit_refund", period, Charges.single("deposit_refund", refund), checkout,
             remark=f"押金退还：押金{deposit} - 欠缴{unpaid_total} - 赔偿{compensation}",
-            detail={"deposit_refund": float(refund)},
         )
         created_bills.append(b.bill_no)
 
@@ -598,20 +562,16 @@ def checkout_settlement(
     }
 
 
+# ---------------- 逾期 ----------------
+def overdue_cutoff(db: Session, today_: date | None = None) -> date:
+    return overdue.cutoff(today_ or clock_module.current().today(), grace_days(db))
+
+
 def overdue_aging(db: Session) -> list[dict]:
-    """逾期账单账龄分桶：30/60/90 天（已扣除系统参数里的宽限天数）。"""
-    today_ = today()
-    limit = overdue_before(db, today_)
+    """逾期账单账龄分桶：30/60/90 天（宽限天数在 overdue module 里参与一次计算）。"""
+    today_ = clock_module.current().today()
     grace = grace_days(db)
-    bills = (
-        db.query(Bill)
-        .filter(
-            Bill.status.in_(["unpaid", "partial"]),
-            Bill.due_date < limit,
-            Bill.type != "deposit_refund",
-        )
-        .all()
-    )
+    bills = db.query(Bill).filter(*overdue.sql_clause(overdue.cutoff(today_, grace))).all()
     buckets = [
         {"label": "1-30天", "min": 1, "max": 30, "count": 0, "amount": 0.0},
         {"label": "31-60天", "min": 31, "max": 60, "count": 0, "amount": 0.0},
@@ -619,7 +579,7 @@ def overdue_aging(db: Session) -> list[dict]:
         {"label": "90天以上", "min": 91, "max": 10**9, "count": 0, "amount": 0.0},
     ]
     for b in bills:
-        days = (today_ - b.due_date).days - grace
+        days = overdue.days_overdue(b, today_, grace)
         if days <= 0:
             continue
         remaining = float(b.amount_due - b.amount_received)
@@ -631,10 +591,16 @@ def overdue_aging(db: Session) -> list[dict]:
     return buckets
 
 
+# ---------------- 抄表联动 ----------------
 def utility_carrier_bill(db: Session, room_id: int, period: str) -> Bill | None:
-    """当月承载水电的未结清账单：优先独立的 utility 账单，其次月付的综合租金账单。"""
-    bills = (
-        db.query(Bill)
+    """当月承载水电的未结清账单。
+
+    月付合同是综合租金账单，非月付合同是独立的水电杂费账单。以前这里只按类型匹配，
+    会把水电并进季付合同的季度租金单，随后出账又开一张水电单——同一笔水费收两次。
+    """
+    rows = (
+        db.query(Bill, Lease)
+        .join(Lease, Lease.id == Bill.lease_id)
         .filter(
             Bill.room_id == room_id,
             Bill.period == period,
@@ -643,63 +609,54 @@ def utility_carrier_bill(db: Session, room_id: int, period: str) -> Bill | None:
         )
         .all()
     )
-    for bill in bills:
+    for bill, _lease in rows:
         if bill.type == "utility":
             return bill
-    return bills[0] if bills else None
+    for bill, lease in rows:
+        if bill.type == "rent" and rent_carries_utility(lease):
+            return bill
+    return None
 
 
 def sync_combined_bill_after_reading(db: Session, room_id: int, period: str) -> None:
-    """读数录入/修改后，同步该房间当月未结清账单的水电部分与总额。"""
+    """读数录入/修改后，同步该房间当月承载账单的水电部分。
+
+    只改水电行；租金、固定费用、手工减免（discount）等其它行原样保留。
+    """
     bill = utility_carrier_bill(db, room_id, period)
     if bill is None:
         return
-    detail = dict(bill.detail or {})
+    charges = Charges.of(bill)
     lease = db.get(Lease, bill.lease_id)
-    if bill.type == "rent" and "rent" not in detail:
-        detail["rent"] = float(lease.rent_price) if lease else 0.0
-    if lease is not None and "fixed" not in detail:
-        fixed = fixed_fee_total(lease)
-        if fixed > 0:
-            detail["fixed"] = float(fixed)
+    if bill.type == "rent" and charges.get("rent") == 0 and lease is not None:
+        charges.set("rent", lease.rent_price)
+    if lease is not None and charges.get("fixed") == 0:
+        charges.set("fixed", fixed_fee_total(lease))
 
     readings = (
         db.query(MeterReading)
         .filter(MeterReading.room_id == room_id, MeterReading.billing_month == period)
         .all()
     )
-    total_utility = Decimal("0")
+    for key in ("water", "electric", "gas"):
+        charges.set(key, 0)
     for r in readings:
-        amount = q2(r.amount or 0)
-        detail[r.meter_type] = float(amount)
-        total_utility += amount
+        charges.set(r.meter_type, r.amount or 0)
 
-    base = Decimal(str(detail.get("rent") or 0)) if bill.type == "rent" else Decimal("0")
-    new_due = q2(
-        base
-        + total_utility
-        + Decimal(str(detail.get("fixed") or 0))
-        + Decimal(str(detail.get("other") or 0))
-    )
     # 已部分收款时不把应收降到已收金额以下
-    bill.amount_due = max(new_due, q2(bill.amount_received))
-    bill.detail = detail
+    charges.apply_to(bill, floor=bill.amount_received)
 
 
 def split_payment(bill_type: str, detail, due, amount) -> tuple[float, float, float]:
     """把一笔收款按账单费用明细拆分为 (租金, 水电, 其他)，用于收入统计分类。"""
     amount = Decimal(amount)
-    detail = detail if isinstance(detail, dict) else None
-    if detail and due:
+    if isinstance(detail, dict) and due:
         due = Decimal(due)
         if due > 0:
+            charges = Charges(detail)
             ratio = amount / due
-            rent = Decimal(str(detail.get("rent") or 0)) * ratio
-            utility = (
-                Decimal(str(detail.get("water") or 0))
-                + Decimal(str(detail.get("electric") or 0))
-                + Decimal(str(detail.get("gas") or 0))
-            ) * ratio
+            rent = charges.get("rent") * ratio
+            utility = charges.utility_total() * ratio
             other = amount - rent - utility
             return (float(rent), float(utility), float(max(other, Decimal("0"))))
     if bill_type == "rent":

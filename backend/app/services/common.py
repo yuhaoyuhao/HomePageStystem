@@ -1,14 +1,16 @@
-"""通用业务辅助：系统参数、合同状态机同步、操作日志、分页。"""
+"""通用业务辅助：系统参数、合同状态机、操作日志、分页。"""
 from datetime import date, timedelta
 
-from sqlalchemy import func, or_
+from sqlalchemy import or_
 from sqlalchemy.orm import Query, Session
 
 from ..core.response import ok  # noqa: F401  再导出，路由层统一从此导入
-from ..models.models import Lease, OperationLog, Room, SysConfig
-from ..utils.timez import today
+from ..domain import clock as clock_module
+from ..domain.clock import Clock
+from ..models.models import Lease, OperationLog, Room, SysConfig, SysState
 
-# 合同状态最近一次推进的日期，用于把「读时推进」收敛成每天一次
+# 合同状态最近一次推进的日期。存在 sys_state 而不是 sys_config：
+# 它是系统内部状态，不是房东能改的业务参数。
 SYNC_KEY = "last_lease_sync"
 
 DEFAULT_REMINDER_DAYS = 30
@@ -41,11 +43,6 @@ def reminder_days(db: Session) -> int:
 def grace_days(db: Session) -> int:
     """账单逾期宽限天数：应缴日过后 N 天才算逾期。"""
     return get_config_int(db, "overdue_grace_days", DEFAULT_GRACE_DAYS, low=0, high=90)
-
-
-def overdue_before(db: Session, ref: date | None = None) -> date:
-    """逾期判定的分界日：due_date < 该值即为逾期（已扣除宽限期）。"""
-    return (ref or today()) - timedelta(days=grace_days(db))
 
 
 # ---------------- 合同状态机 ----------------
@@ -84,42 +81,46 @@ def _advance(db: Session, today_: date, expiring_days: int) -> None:
     ).update({"status": "active"}, synchronize_session=False)
 
 
-def sync_lease_status(db: Session, force: bool = False) -> None:
-    """按当前日期推进合同状态。
+def advance_lease_status(db: Session, today_: date, expiring_days: int | None = None) -> None:
+    """无条件推进一次合同状态。给定日期即可，不读取任何全局时间——可以直接单测。"""
+    _advance(db, today_, expiring_days if expiring_days is not None else reminder_days(db))
+    db.commit()
+
+
+def sync_lease_status(db: Session, clock: Clock | None = None, force: bool = False) -> None:
+    """按 clock 给出的日期推进合同状态。
 
     读接口都会调用它（见 api/router.py 的路由级依赖），因此这里做了每日一次的收敛：
     抢到当天标记的那个请求才真正执行 UPDATE，其余直接返回，避免每次翻页都在读路径上写库。
     出账、签约、退租等写操作用 force=True 强制先推进一次。
     """
-    today_ = today()
+    clock = clock or clock_module.current()
+    today_ = clock.today()
     stamp = today_.isoformat()
 
     if not force:
-        row = db.get(SysConfig, SYNC_KEY)
+        row = db.get(SysState, SYNC_KEY)
         if row is None:
-            db.add(SysConfig(key=SYNC_KEY, value=stamp, remark="合同状态最近同步日期(系统自动维护)"))
+            db.add(SysState(key=SYNC_KEY, value=stamp))
             db.commit()
         elif row.value == stamp:
             return
         else:
             claimed = (
-                db.query(SysConfig)
-                .filter(SysConfig.key == SYNC_KEY, or_(SysConfig.value.is_(None), SysConfig.value != stamp))
-                .update({SysConfig.value: stamp}, synchronize_session=False)
+                db.query(SysState)
+                .filter(SysState.key == SYNC_KEY, or_(SysState.value.is_(None), SysState.value != stamp))
+                .update({SysState.value: stamp}, synchronize_session=False)
             )
             db.commit()
             if not claimed:
                 return
 
     try:
-        _advance(db, today_, reminder_days(db))
-        db.commit()
+        advance_lease_status(db, today_)
     except Exception:
         db.rollback()
         # 标记回退，避免这一天因一次失败就再也不推进
-        db.query(SysConfig).filter(SysConfig.key == SYNC_KEY).update(
-            {SysConfig.value: ""}, synchronize_session=False
-        )
+        db.query(SysState).filter(SysState.key == SYNC_KEY).update({SysState.value: ""}, synchronize_session=False)
         db.commit()
         raise
 
@@ -147,19 +148,3 @@ def paginate(query: Query, page: int, page_size: int) -> dict:
     total = query.count()
     items = query.offset((page - 1) * page_size).limit(page_size).all()
     return {"items": items, "total": total, "page": page, "page_size": page_size}
-
-
-__all__ = [
-    "ok",
-    "log_op",
-    "paginate",
-    "sync_lease_status",
-    "client_ip",
-    "reminder_days",
-    "grace_days",
-    "overdue_before",
-    "get_config_int",
-    "LIVE_LEASE_STATUSES",
-    "OCCUPYING_LEASE_STATUSES",
-    "func",
-]

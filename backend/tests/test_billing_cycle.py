@@ -3,6 +3,8 @@ from datetime import timedelta
 
 from conftest import CUR_MONTH_STR, TODAY, bills_of, month_str
 
+from app.services.bill_service import prorate
+
 
 def _sign(client, admin, room_id, tenant_id, **over):
     payload = {
@@ -104,10 +106,10 @@ def test_fixed_fees_prorated_on_checkout(client, admin, base_data):
     )
     settlement = client.post(f"/api/v1/leases/{lease['id']}/checkout", headers=admin, json={}).json()["data"]
     days = (TODAY - start).days + 1
-    total_days = (TODAY.replace(day=28) + timedelta(days=4)).replace(day=1) - start
-    expected_fixed = round(30 * days / total_days.days, 2)
+    days_in_month = ((TODAY.replace(day=28) + timedelta(days=4)).replace(day=1) - start).days
+    # 期望值走生产同一个折算函数，精度断言到分（以前只能用 abs(...) < 0.02 的容差）
     bill = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "rent" and b["status"] != "voided")
-    assert abs(bill["detail"].get("fixed", 0) - expected_fixed) < 0.02
+    assert bill["detail"].get("fixed", 0) == float(prorate(30, days, days_in_month))
     assert settlement["occupied_days"] == days
 
 

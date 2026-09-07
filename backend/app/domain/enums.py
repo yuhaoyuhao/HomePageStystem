@@ -1,0 +1,54 @@
+"""其余枚举的中文标签，一处定义。
+
+改造前这些表散在 bills.py、repairs.py、reports.py、bill_service.py 和前端 format.js 里，
+其中「报修分类」在 repairs.py 与 reports.py 各有一份、「账单状态」在 bills.py 与 receipts.py
+各有一份。副本一旦漂移就没人发现——季付账单在收据页显示错标签正是这么来的。
+
+带行为的账单类型见 bill_kind.py；这里只放纯标签映射。
+"""
+
+ROOM_STATUS = {
+    "vacant": "空置",
+    "booked": "已预订",
+    "rented": "在租",
+    "repairing": "维修中",
+    "disabled": "停用",
+}
+
+LEASE_STATUS = {
+    "pending": "待生效",
+    "active": "履行中",
+    "expiring": "即将到期",
+    # 到期不等于人搬走：房间仍占用，需要办理退租结算才释放
+    "expired": "到期待退租",
+    "terminated": "已退租",
+}
+
+BILL_STATUS = {
+    "unpaid": "待收",
+    "partial": "部分已收",
+    "paid": "已收",
+    # 不是存储值：逾期是读接口按应缴日与宽限天数算出来的
+    "overdue": "逾期",
+    "voided": "已作废",
+}
+
+PAY_METHOD = {"cash": "现金", "wechat": "微信", "alipay": "支付宝", "bank": "银行转账"}
+
+PAY_CYCLE = {"monthly": "月付", "quarterly": "季付", "semiyearly": "半年付", "yearly": "年付"}
+
+REPAIR_CATEGORY = {
+    "water_electric": "水电",
+    "door_window": "门窗",
+    "appliance": "家电",
+    "furniture": "家具",
+    "other": "其他",
+}
+
+REPAIR_STATUS = {"pending": "待受理", "processing": "处理中", "done": "已完成", "cancelled": "已取消"}
+
+REPAIR_BEARER = {"landlord": "房东承担", "tenant": "租客承担"}
+
+
+def label(mapping: dict, code: str) -> str:
+    return mapping.get(code, code)

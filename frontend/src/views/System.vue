@@ -115,7 +115,9 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { listUsers, createUser, updateUser, resetUserPassword, unlockUser, deleteUser, listLogs, listLogModules, getConfig, updateConfig } from '../api'
+import { useMetaStore } from '../stores/meta'
 
+const meta = useMetaStore()
 const tab = ref('users')
 const users = ref([])
 const userVisible = ref(false)
@@ -198,7 +200,9 @@ const saveConfig = async () => {
         overdue_grace_days: String(configForm.overdue_grace_days),
       },
     })
-    ElMessage.success('已保存，刷新页面生效')
+    // 同步到 meta store，侧栏标题等处立刻更新，不必刷新页面
+    meta.setConfig(await getConfig())
+    ElMessage.success('已保存')
   } finally { configSaving.value = false }
 }
 

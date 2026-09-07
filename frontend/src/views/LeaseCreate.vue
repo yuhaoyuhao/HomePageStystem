@@ -149,14 +149,17 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { listCourtyards, listRooms, listTenants, createLease, uploadFile } from '../api'
+import { listRooms, listTenants, createLease, uploadFile } from '../api'
+import { useMetaStore } from '../stores/meta'
 import { addDays, addMonths, money, todayStr, PAY_CYCLE } from '../utils/format'
 
 const route = useRoute()
 const router = useRouter()
 
+const meta = useMetaStore()
+const courtyards = computed(() => meta.courtyards)
+
 const step = ref(0)
-const courtyards = ref([])
 const selectedCourtyard = ref(null)
 const vacantRooms = ref([])
 const roomLoading = ref(false)
@@ -262,7 +265,7 @@ const submit = async () => {
 }
 
 onMounted(async () => {
-  courtyards.value = await listCourtyards()
+  await meta.ensure()
   if (courtyards.value.length) {
     selectedCourtyard.value = courtyards.value[0].id
     await loadVacantRooms()
