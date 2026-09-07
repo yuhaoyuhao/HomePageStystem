@@ -98,6 +98,19 @@
       </el-table>
     </div>
 
+    <!-- 合同扫描件 -->
+    <div v-if="lease.contract_files?.length" class="page-card mt-16">
+      <div class="fw-600 mb-16" style="font-size:var(--fs-md)">合同扫描件</div>
+      <div class="file-list">
+        <a v-for="(url, i) in lease.contract_files" :key="url" class="file-item" :href="fileUrl(url)" target="_blank" rel="noopener">
+          <el-icon :size="16"><Document /></el-icon>
+          <span>附件 {{ i + 1 }}</span>
+          <span class="text-12 text-muted">{{ url.split('.').pop().toUpperCase() }}</span>
+        </a>
+      </div>
+      <div class="text-12 text-muted mt-8">扫描件含身份证信息，链接需要登录态才能打开，请勿转发。</div>
+    </div>
+
     <!-- 租客信息 -->
     <div class="page-card mt-16" v-if="lease.tenant">
       <div class="fw-600 mb-16" style="font-size:var(--fs-md)">租客信息</div>
@@ -148,7 +161,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { getLease, createBill } from '../api'
+import { getLease, createBill, fileUrl } from '../api'
 import { money, MANUAL_BILL_TYPE, BILL_STATUS, LEASE_STATUS, PAY_CYCLE, todayStr, billTypeLabelOf } from '../utils/format'
 import CheckoutDialog from '../components/CheckoutDialog.vue'
 import RenewDialog from '../components/RenewDialog.vue'
@@ -179,3 +192,19 @@ const saveManual = async () => {
 
 onMounted(load)
 </script>
+
+<style scoped>
+.file-list { display: flex; flex-wrap: wrap; gap: 10px; }
+.file-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text-body);
+  text-decoration: none;
+  transition: all 0.15s ease;
+}
+.file-item:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-light); }
+</style>

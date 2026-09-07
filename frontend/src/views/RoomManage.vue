@@ -57,7 +57,10 @@
           <template #default="{ row }">
             <template v-if="row.current_lease">
               {{ row.current_lease.tenant_name }}
-              <span class="text-12 text-muted num">（{{ row.current_lease.end_date }} 到期）</span>
+              <el-tag v-if="row.current_lease.expired" type="danger" size="small" effect="light" style="margin-left:6px">
+                {{ row.current_lease.end_date }} 已到期
+              </el-tag>
+              <span v-else class="text-12 text-muted num">（{{ row.current_lease.end_date }} 到期）</span>
             </template>
             <span v-else class="text-muted">—</span>
           </template>
