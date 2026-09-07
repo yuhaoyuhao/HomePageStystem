@@ -1,0 +1,87 @@
+import request, { fileUrl } from './request'
+
+export { fileUrl }
+
+// ---------- 认证 ----------
+export const login = (data) => request.post('/auth/login', data)
+export const getMe = () => request.get('/auth/me')
+export const changePassword = (data) => request.put('/auth/password', data)
+
+// ---------- 院落 ----------
+export const listCourtyards = () => request.get('/courtyards')
+export const createCourtyard = (data) => request.post('/courtyards', data)
+export const updateCourtyard = (id, data) => request.put(`/courtyards/${id}`, data)
+export const deleteCourtyard = (id) => request.delete(`/courtyards/${id}`)
+
+// ---------- 房间 ----------
+export const listRooms = (params) => request.get('/rooms', { params })
+export const getRoomBoard = () => request.get('/rooms/board')
+export const createRoom = (data) => request.post('/rooms', data)
+export const updateRoom = (id, data) => request.put(`/rooms/${id}`, data)
+export const deleteRoom = (id) => request.delete(`/rooms/${id}`)
+export const setRoomStatus = (id, status) => request.put(`/rooms/${id}/status`, { status })
+export const getRoomDetail = (id) => request.get(`/rooms/${id}/detail`)
+
+// ---------- 租客 ----------
+export const listTenants = (params) => request.get('/tenants', { params })
+export const getTenant = (id, reveal) => request.get(`/tenants/${id}`, { params: reveal ? { reveal: 1 } : undefined })
+export const createTenant = (data) => request.post('/tenants', data)
+export const updateTenant = (id, data) => request.put(`/tenants/${id}`, data)
+export const deleteTenant = (id) => request.delete(`/tenants/${id}`)
+export const setBlacklist = (id, data) => request.put(`/tenants/${id}/blacklist`, data)
+
+// ---------- 合同 ----------
+export const listLeases = (params) => request.get('/leases', { params })
+export const getLease = (id) => request.get(`/leases/${id}`)
+export const createLease = (data) => request.post('/leases', data)
+export const renewLease = (id, data) => request.post(`/leases/${id}/renew`, data)
+export const checkoutLease = (id, data) => request.post(`/leases/${id}/checkout`, data)
+
+// ---------- 抄表 ----------
+export const getMeterSheet = (params) => request.get('/meter-readings/sheet', { params })
+export const batchMeter = (data) => request.post('/meter-readings/batch', data)
+export const listMeterReadings = (params) => request.get('/meter-readings', { params })
+export const updateMeterReading = (id, data) => request.put(`/meter-readings/${id}`, data)
+
+// ---------- 账单 / 收款 ----------
+export const generateBills = (period) => request.post('/bills/generate', { period })
+export const listBills = (params) => request.get('/bills', { params })
+export const getBill = (id) => request.get(`/bills/${id}`)
+export const createBill = (data) => request.post('/bills', data)
+export const updateBill = (id, data) => request.put(`/bills/${id}`, data)
+export const voidBill = (id) => request.post(`/bills/${id}/void`)
+export const payBill = (id, data) => request.post(`/bills/${id}/pay`, data)
+export const refundBill = (id, data) => request.post(`/bills/${id}/refund`, data)
+export const createReceipt = (id, paymentId) => request.post(`/bills/${id}/receipt`, paymentId ? { payment_id: paymentId } : {})
+export const getPublicReceipt = (code) => request.get(`/public/receipts/${code}`)
+// 导出走 axios blob（带 Authorization 头）；window.open 裸 URL 会 401
+export const exportBills = (params) => request.get('/bills/export', { params: { ...(params || {}), _t: Date.now() }, responseType: 'blob' })
+
+// ---------- 报修工单 ----------
+export const listRepairs = (params) => request.get('/repairs', { params })
+export const getRepair = (id) => request.get(`/repairs/${id}`)
+export const createRepair = (data) => request.post('/repairs', data)
+export const updateRepair = (id, data) => request.put(`/repairs/${id}`, data)
+export const deleteRepair = (id) => request.delete(`/repairs/${id}`)
+
+// ---------- 工作台 / 报表 ----------
+export const getDashboardStats = () => request.get('/dashboard/stats')
+export const exportIncomeReport = (months) => request.get('/reports/income/export', { params: { months, _t: Date.now() }, responseType: 'blob' })
+export const getIncomeReport = (params) => request.get('/reports/income', { params })
+export const getOccupancyReport = (params) => request.get('/reports/occupancy', { params })
+export const getVacancyReport = (params) => request.get('/reports/vacancy', { params })
+export const getCostReport = (params) => request.get('/reports/cost', { params })
+export const getDepositReport = () => request.get('/reports/deposit')
+
+// ---------- 系统 ----------
+export const listUsers = () => request.get('/users')
+export const createUser = (data) => request.post('/users', data)
+export const updateUser = (id, data) => request.put(`/users/${id}`, data)
+export const resetUserPassword = (id, data) => request.put(`/users/${id}/reset-password`, data)
+export const unlockUser = (id) => request.put(`/users/${id}/unlock`)
+export const deleteUser = (id) => request.delete(`/users/${id}`)
+export const listLogs = (params) => request.get('/logs', { params })
+export const listLogModules = () => request.get('/logs/modules')
+export const getConfig = () => request.get('/config')
+export const updateConfig = (data) => request.put('/config', data)
+export const uploadFile = (formData) => request.post('/uploads', formData)

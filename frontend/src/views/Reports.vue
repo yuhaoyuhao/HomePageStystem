@@ -1,0 +1,253 @@
+<template>
+  <div class="page-card">
+    <div class="flex-between mb-16">
+      <el-tabs v-model="tab" style="flex:1">
+        <el-tab-pane label="收入统计" name="income" />
+        <el-tab-pane label="入住率" name="occupancy" />
+        <el-tab-pane label="空置分析" name="vacancy" />
+      </el-tabs>
+      <div class="flex gap-12">
+        <el-select v-model="months" style="width:110px" @change="loadAll">
+          <el-option label="近 6 个月" :value="6" />
+          <el-option label="近 12 个月" :value="12" />
+          <el-option label="近 24 个月" :value="24" />
+        </el-select>
+        <el-button v-if="tab === 'income'" @click="exportIncome"><el-icon><Download /></el-icon>&nbsp;导出</el-button>
+      </div>
+    </div>
+
+    <!-- 收入统计 -->
+    <div v-show="tab === 'income'">
+      <el-row :gutter="16" class="mb-16">
+        <el-col v-for="card in incomeCards" :key="card.label" :span="6">
+          <div class="income-card" :style="{ '--accent': card.color }">
+            <div class="text-13" style="color:var(--text-secondary)">{{ card.label }}</div>
+            <div class="num" style="font-size:var(--fs-kpi);font-weight:700;color:var(--text-title)">{{ money(card.value) }}</div>
+          </div>
+        </el-col>
+      </el-row>
+      <div ref="incomeChartRef" style="height: 300px"></div>
+      <el-table :data="income.rows" size="small" stripe class="mt-16" show-summary :summary-method="incomeSummary">
+        <el-table-column prop="month" label="月份" width="100" />
+        <el-table-column label="应收" align="right"><template #default="{ row }"><span class="num">{{ money(row.due) }}</span></template></el-table-column>
+        <el-table-column label="实收" align="right"><template #default="{ row }"><span class="num fw-600">{{ money(row.received) }}</span></template></el-table-column>
+        <el-table-column label="租金" align="right"><template #default="{ row }"><span class="num">{{ money(row.rent_received) }}</span></template></el-table-column>
+        <el-table-column label="水电" align="right"><template #default="{ row }"><span class="num">{{ money(row.utility_received) }}</span></template></el-table-column>
+        <el-table-column label="其他" align="right"><template #default="{ row }"><span class="num">{{ money(row.other_received) }}</span></template></el-table-column>
+      </el-table>
+    </div>
+
+    <!-- 入住率 -->
+    <div v-show="tab === 'occupancy'">
+      <div ref="occupancyChartRef" style="height: 320px"></div>
+      <el-table :data="occupancy.rows" size="small" stripe class="mt-16">
+        <el-table-column prop="month" label="月份" width="100" />
+        <el-table-column label="入住率" align="right">
+          <template #default="{ row }">
+            <el-progress :percentage="row.rate || 0" :stroke-width="10" :color="row.rate >= 80 ? '#10b981' : row.rate >= 60 ? '#3b82f6' : '#f59e0b'" style="width:220px" />
+          </template>
+        </el-table-column>
+        <el-table-column label="在租房间·天" align="right"><template #default="{ row }"><span class="num">{{ row.occupied_room_days }}</span></template></el-table-column>
+        <el-table-column label="总房间·天" align="right"><template #default="{ row }"><span class="num">{{ row.total_room_days }}</span></template></el-table-column>
+      </el-table>
+    </div>
+
+    <!-- 空置分析 -->
+    <div v-show="tab === 'vacancy'">
+      <el-alert type="info" :closable="false" class="mb-16"
+        :title="`统计窗口：最近 ${months} 个月（共 ${vacancy.window_days} 天），空置损失 = 空置天数 × 月租 ÷ 30`" />
+      <el-table :data="vacancy.rows" size="small" stripe v-loading="loading">
+        <el-table-column label="房间" min-width="130">
+          <template #default="{ row }">
+            <span class="fw-600">{{ row.room_no }}</span>
+            <span class="text-12 text-muted" style="margin-left:6px">{{ row.courtyard_name }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <el-tag :type="ROOM_STATUS[row.status]?.type" effect="light" size="small">{{ ROOM_STATUS[row.status]?.label }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="月租" min-width="90" align="right">
+          <template #default="{ row }"><span class="num">{{ money(row.rent_price, 0) }}</span></template>
+        </el-table-column>
+        <el-table-column label="在租天数" min-width="100" align="right">
+          <template #default="{ row }"><span class="num">{{ row.occupied_days }}</span></template>
+        </el-table-column>
+        <el-table-column label="空置天数" min-width="100" align="right">
+          <template #default="{ row }"><span class="num">{{ row.vacant_days }}</span></template>
+        </el-table-column>
+        <el-table-column label="空置率" min-width="150">
+          <template #default="{ row }">
+            <el-progress :percentage="row.vacancy_rate" :stroke-width="10" :color="row.vacancy_rate <= 20 ? '#10b981' : row.vacancy_rate <= 50 ? '#f59e0b' : '#ef4444'" />
+          </template>
+        </el-table-column>
+        <el-table-column label="空置损失估算" min-width="130" align="right" sortable :sort-by="'estimated_loss'">
+          <template #default="{ row }">
+            <span class="num" :style="{ color: row.estimated_loss > 0 ? 'var(--danger)' : 'var(--success)', fontWeight: 600 }">{{ money(row.estimated_loss) }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { getIncomeReport, getOccupancyReport, getVacancyReport, exportIncomeReport } from '../api'
+import { money, ROOM_STATUS } from '../utils/format'
+import echarts from '../utils/echarts'
+import { chartTokens, baseTooltip, axisX, axisY, legend, emptyChartOption, bindThemeChange, withAlpha } from '../utils/echarts'
+
+const tab = ref('income')
+const months = ref(12)
+const loading = ref(false)
+const income = ref({ rows: [], total: {} })
+const occupancy = ref({ rows: [] })
+const vacancy = ref({ rows: [], window_days: 0 })
+
+watch(tab, (name) => onTabChange(name))
+
+const incomeCards = computed(() => {
+  const t = income.value.total || {}
+  return [
+    { label: '累计应收', value: t.due || 0, color: '#4f46e5' },
+    { label: '累计实收', value: t.received || 0, color: '#10b981' },
+    { label: '租金收入', value: t.rent || 0, color: '#3b82f6' },
+    { label: '水电收入', value: t.utility || 0, color: '#f59e0b' },
+  ]
+})
+
+let chart1 = null
+let chart2 = null
+const incomeChartRef = ref()
+const occupancyChartRef = ref()
+
+const incomeSummary = ({ columns, data }) =>
+  columns.map((col, i) => {
+    if (i === 0) return '合计'
+    const key = ['month', 'due', 'received', 'rent_received', 'utility_received', 'other_received'][i]
+    return i === 1 ? '—' : money(data.reduce((s, row) => s + (row[key] || 0), 0))
+  })
+
+const renderIncome = () => {
+  if (chart1) chart1.dispose()
+  chart1 = echarts.init(incomeChartRef.value)
+  const t = chartTokens()
+  const rows = income.value.rows
+  if (!rows.length) {
+    chart1.setOption(emptyChartOption(t, '所选时间范围内暂无数据'))
+    return
+  }
+  chart1.setOption({
+    tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: (v) => '¥' + Number(v).toLocaleString() },
+    legend: legend(t),
+    grid: { left: 60, right: 16, top: 24, bottom: 46 },
+    xAxis: axisX(t, rows.map((r) => r.month)),
+    yAxis: axisY(t, { formatter: (v) => (v >= 10000 ? v / 10000 + 'w' : v) }),
+    series: [
+      { name: '应收', type: 'bar', barWidth: 14, data: rows.map((r) => r.due), itemStyle: { color: t.primarySoft, borderRadius: [5, 5, 0, 0] } },
+      { name: '租金实收', type: 'bar', barWidth: 14, data: rows.map((r) => r.rent_received), itemStyle: { color: t.primary, borderRadius: [5, 5, 0, 0] } },
+      { name: '水电实收', type: 'bar', barWidth: 14, data: rows.map((r) => r.utility_received), itemStyle: { color: t.success, borderRadius: [5, 5, 0, 0] } },
+      { name: '实收合计', type: 'line', smooth: true, symbolSize: 6, data: rows.map((r) => r.received), itemStyle: { color: t.warning } },
+    ],
+  })
+}
+
+const renderOccupancy = () => {
+  if (chart2) chart2.dispose()
+  chart2 = echarts.init(occupancyChartRef.value)
+  const t = chartTokens()
+  const rows = occupancy.value.rows
+  if (!rows.length) {
+    chart2.setOption(emptyChartOption(t, '所选时间范围内暂无数据'))
+    return
+  }
+  chart2.setOption({
+    tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: (v) => v + '%' },
+    grid: { left: 60, right: 24, top: 24, bottom: 40 },
+    xAxis: axisX(t, rows.map((r) => r.month)),
+    yAxis: { ...axisY(t), max: 100, axisLabel: { color: t.muted, fontSize: t.font, formatter: '{value}%' } },
+    series: [{
+      type: 'line', smooth: true, symbol: 'circle', symbolSize: 8,
+      data: rows.map((r) => r.rate),
+      itemStyle: { color: t.primary },
+      lineStyle: { width: 3, color: t.primary },
+      areaStyle: { color: withAlpha(t.primary, 0.12) },
+      markLine: { data: [{ yAxis: 80, name: '健康线' }], lineStyle: { color: t.success, type: 'dashed' }, label: { formatter: '健康线 80%', color: t.success }, symbol: 'none' },
+    }],
+  })
+}
+
+const loadedTabs = new Set()
+const loadTab = async (name) => {
+  loading.value = true
+  try {
+    if (name === 'income') {
+      income.value = await getIncomeReport({ months: months.value })
+      await nextTick()
+      renderIncome()
+    } else if (name === 'occupancy') {
+      occupancy.value = await getOccupancyReport({ months: months.value })
+      await nextTick()
+      renderOccupancy()
+    } else {
+      vacancy.value = await getVacancyReport({ months: months.value })
+    }
+    loadedTabs.add(name)
+    // 容器在 v-show 隐藏期间初始化会得到 0 尺寸，展示后补一次 resize
+    await nextTick()
+    if (name === 'income') chart1?.resize()
+    if (name === 'occupancy') chart2?.resize()
+  } finally { loading.value = false }
+}
+
+const loadAll = async () => {
+  loadedTabs.clear()
+  await loadTab(tab.value)
+}
+
+const onTabChange = async (name) => {
+  if (!loadedTabs.has(name)) await loadTab(name)
+  await nextTick()
+  if (name === 'income') chart1?.resize()
+  if (name === 'occupancy') chart2?.resize()
+}
+
+const onResize = () => { chart1?.resize(); chart2?.resize() }
+
+const exportIncome = async () => {
+  const blob = await exportIncomeReport(months.value)
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `收入报表_近${months.value}个月.xlsx`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+let unbindTheme = null
+onMounted(() => {
+  loadTab(tab.value)
+  window.addEventListener('resize', onResize)
+  unbindTheme = bindThemeChange(() => {
+    if (chart1) renderIncome()
+    if (chart2) renderOccupancy()
+  })
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onResize)
+  unbindTheme?.()
+  chart1?.dispose()
+  chart2?.dispose()
+})
+</script>
+
+<style scoped>
+.income-card {
+  background: var(--bg);
+  border-radius: 10px;
+  padding: 14px 18px;
+  border-left: 4px solid var(--accent);
+}
+</style>

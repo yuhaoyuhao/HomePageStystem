@@ -1,0 +1,74 @@
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from ...core.database import get_db
+from ...core.deps import get_current_user, require_admin
+from ...models.models import Courtyard, Room
+from ...schemas.schemas import CourtyardIn
+from ...services.common import client_ip, log_op, ok
+
+router = APIRouter(prefix="/courtyards", tags=["院落"])
+
+
+def _serialize(c: Courtyard, room_count: int = 0) -> dict:
+    return {
+        "id": c.id,
+        "name": c.name,
+        "address": c.address,
+        "images": c.images or [],
+        "water_price": float(c.water_price),
+        "electric_price": float(c.electric_price),
+        "remark": c.remark,
+        "room_count": room_count,
+        "created_at": str(c.created_at or ""),
+    }
+
+
+@router.get("")
+def list_courtyards(db: Session = Depends(get_db), user=Depends(get_current_user)):
+    rows = (
+        db.query(Courtyard, func.count(Room.id))
+        .outerjoin(Room, Room.courtyard_id == Courtyard.id)
+        .group_by(Courtyard.id)
+        .order_by(Courtyard.id)
+        .all()
+    )
+    return ok([_serialize(c, count) for c, count in rows])
+
+
+@router.post("")
+def create_courtyard(body: CourtyardIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    c = Courtyard(**body.model_dump())
+    db.add(c)
+    db.commit()
+    db.refresh(c)
+    log_op(db, user.id, "院落", "新建", {"id": c.id, "name": c.name}, ip=client_ip(request))
+    db.commit()
+    return ok(_serialize(c))
+
+
+@router.put("/{courtyard_id}")
+def update_courtyard(courtyard_id: int, body: CourtyardIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    c = db.get(Courtyard, courtyard_id)
+    if c is None:
+        raise HTTPException(status_code=404, detail="院落不存在")
+    for k, v in body.model_dump().items():
+        setattr(c, k, v)
+    log_op(db, user.id, "院落", "编辑", {"id": c.id, "name": c.name}, ip=client_ip(request))
+    db.commit()
+    db.refresh(c)
+    return ok(_serialize(c))
+
+
+@router.delete("/{courtyard_id}")
+def delete_courtyard(courtyard_id: int, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
+    c = db.get(Courtyard, courtyard_id)
+    if c is None:
+        raise HTTPException(status_code=404, detail="院落不存在")
+    if db.query(func.count(Room.id)).filter(Room.courtyard_id == c.id).scalar() > 0:
+        raise HTTPException(status_code=400, detail="该院落下还有房间，无法删除")
+    log_op(db, user.id, "院落", "删除", {"id": c.id, "name": c.name}, ip=client_ip(request))
+    db.delete(c)
+    db.commit()
+    return ok()

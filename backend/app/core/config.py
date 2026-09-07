@@ -1,0 +1,65 @@
+import secrets
+import sys
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# 模板/占位密钥：出现在生产环境即视为未配置
+INSECURE_SECRETS = {
+    "rental-system-jwt-secret-please-change-in-production",
+    "rental-aes-key-please-change-in-production",
+    "please-change-to-a-long-random-string",
+    "change-me-to-a-long-random-string",
+    "change-me-to-another-random-string",
+}
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    APP_NAME: str = "平房租房管理系统"
+    # 业务时区：账期/应缴日/逾期/单据编号全部按此时区计算
+    TIMEZONE: str = "Asia/Shanghai"
+    # 默认连接本项目专用开发实例(MySQL 8 @3307)；生产环境用 .env 覆盖
+    DATABASE_URL: str = "mysql+pymysql://rental:rental123@127.0.0.1:3307/rental_system?charset=utf8mb4"
+    JWT_SECRET: str = "rental-system-jwt-secret-please-change-in-production"
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 720
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    # 用于身份证号等敏感字段加密(Fernet，密钥由该字符串派生)
+    AES_KEY: str = "rental-aes-key-please-change-in-production"
+    UPLOAD_DIR: str = "uploads"
+    UPLOAD_MAX_MB: int = 10
+    # 登录失败锁定：连续 N 次失败锁定 M 分钟
+    LOGIN_MAX_ATTEMPTS: int = 5
+    LOGIN_LOCK_MINUTES: int = 15
+    # 生产模式：拒绝以默认密钥启动，并关闭接口文档
+    ENV: str = "dev"
+
+    @property
+    def is_prod(self) -> bool:
+        return self.ENV.lower() in ("prod", "production")
+
+
+settings = Settings()
+
+
+def check_secrets() -> None:
+    """生产环境不允许沿用模板密钥；开发环境只告警。"""
+    weak = [
+        name
+        for name in ("JWT_SECRET", "AES_KEY")
+        if getattr(settings, name) in INSECURE_SECRETS or len(getattr(settings, name)) < 16
+    ]
+    if not weak:
+        return
+    message = (
+        f"[安全] {', '.join(weak)} 仍是默认/过短的值。"
+        " 请设置环境变量后再启动（生成方式：python3 -c \"import secrets;print(secrets.token_hex(32))\"）。"
+    )
+    if settings.is_prod:
+        raise RuntimeError(message)
+    print(message + " 当前为开发模式，继续启动。", file=sys.stderr)
+
+
+def random_secret() -> str:
+    return secrets.token_hex(32)

@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.db
+.pytest_cache/
+
+# Node
+node_modules/
+dist/
+
+# 运行数据与敏感配置
+.env
+backend/.env
+backend/uploads/
+uploads/
+.db/
+*.log
+
+# 备份与证书（含私钥，绝对不能进版本库）
+backups/
+certs/
+certs-le/
+certs-www/
+
+# 系统文件
+.DS_Store

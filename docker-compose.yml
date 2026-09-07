@@ -1,0 +1,72 @@
+# 平房租房管理系统 - 生产部署
+# 用法: ./scripts/deploy.sh  （会先生成含随机密钥的 .env，再构建启动）
+# 直接 docker compose up 需要自己先准备 .env：缺 JWT_SECRET / AES_KEY / MYSQL_PASSWORD 会拒绝启动，
+# 这是刻意的——用默认密钥上线等于任何人都能伪造管理员令牌。
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: rental-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env 设置 MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: rental_system
+      MYSQL_USER: rental
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请在 .env 设置 MYSQL_PASSWORD}
+      TZ: ${TZ:-Asia/Shanghai}
+    # 时区必须和应用一致，否则 now()/日期字段会按 UTC 存，账期和逾期判定整体差一天
+    command: >
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --default-time-zone=${MYSQL_TIME_ZONE:-+08:00}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: ./backend
+    container_name: rental-api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: mysql+pymysql://rental:${MYSQL_PASSWORD}@mysql:3306/rental_system?charset=utf8mb4
+      JWT_SECRET: ${JWT_SECRET:?请在 .env 设置 JWT_SECRET（32+ 位随机串）}
+      AES_KEY: ${AES_KEY:?请在 .env 设置 AES_KEY（32+ 位随机串）}
+      UPLOAD_DIR: /app/uploads
+      ENV: ${APP_ENV:-prod}
+      TZ: ${TZ:-Asia/Shanghai}
+      TIMEZONE: ${TZ:-Asia/Shanghai}
+      ADMIN_INIT_PASSWORD: ${ADMIN_INIT_PASSWORD:-admin123}
+    volumes:
+      - uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status == 200 else 1)"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  web:
+    build: ./frontend
+    container_name: rental-web
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "${WEB_PORT:-8080}:80"
+      - "${WEB_TLS_PORT:-8443}:443"
+    volumes:
+      # 上传文件由 api 通过鉴权接口下发，这里不再挂 uploads
+      - ./certs:/etc/nginx/certs:ro
+    depends_on:
+      - api
+
+volumes:
+  mysql-data:
+  uploads:

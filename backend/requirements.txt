@@ -1,0 +1,12 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.34
+sqlalchemy>=2.0.36
+alembic>=1.14
+pymysql>=1.1
+cryptography>=43
+pydantic>=2.9
+pydantic-settings>=2.6
+python-jose[cryptography]>=3.3
+bcrypt>=4.0.1,<5
+openpyxl>=3.1
+python-multipart>=0.0.20

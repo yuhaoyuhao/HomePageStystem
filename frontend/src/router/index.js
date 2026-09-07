@@ -1,0 +1,43 @@
+import { createRouter, createWebHistory } from 'vue-router'
+
+const routes = [
+  { path: '/login', name: 'login', component: () => import('../views/Login.vue'), meta: { title: '登录' } },
+  {
+    path: '/',
+    component: () => import('../layout/MainLayout.vue'),
+    redirect: '/dashboard',
+    children: [
+      { path: 'dashboard', name: 'dashboard', component: () => import('../views/Dashboard.vue'), meta: { title: '工作台', icon: 'Odometer' } },
+      { path: 'board', name: 'board', component: () => import('../views/RoomBoard.vue'), meta: { title: '房态看板', icon: 'Grid' } },
+      { path: 'rooms', name: 'rooms', component: () => import('../views/RoomManage.vue'), meta: { title: '院落与房间', icon: 'OfficeBuilding' } },
+      { path: 'rooms/:id', name: 'roomDetail', component: () => import('../views/RoomDetail.vue'), meta: { title: '房间详情' } },
+      { path: 'tenants', name: 'tenants', component: () => import('../views/TenantList.vue'), meta: { title: '租客管理', icon: 'User' } },
+      { path: 'leases', name: 'leases', component: () => import('../views/LeaseList.vue'), meta: { title: '合同管理', icon: 'Tickets' } },
+      { path: 'leases/create', name: 'leaseCreate', component: () => import('../views/LeaseCreate.vue'), meta: { title: '新签合同' } },
+      { path: 'leases/:id', name: 'leaseDetail', component: () => import('../views/LeaseDetail.vue'), meta: { title: '合同详情' } },
+      { path: 'repairs', name: 'repairs', component: () => import('../views/RepairList.vue'), meta: { title: '报修工单', icon: 'Tools' } },
+      { path: 'meters', name: 'meters', component: () => import('../views/MeterSheet.vue'), meta: { title: '抄表录入', icon: 'Stopwatch' } },
+      { path: 'bills', name: 'bills', component: () => import('../views/BillList.vue'), meta: { title: '账单管理', icon: 'Wallet' } },
+      { path: 'reports', name: 'reports', component: () => import('../views/Reports.vue'), meta: { title: '统计报表', icon: 'TrendCharts' } },
+      { path: 'system', name: 'system', component: () => import('../views/System.vue'), meta: { title: '系统设置', icon: 'Setting', adminOnly: true } },
+    ],
+  },
+  { path: '/receipt/:code', name: 'receipt', component: () => import('../views/Receipt.vue'), meta: { title: '电子收据' } },
+  { path: '/:pathMatch(.*)*', redirect: '/dashboard' },
+]
+
+const router = createRouter({ history: createWebHistory(), routes })
+
+router.beforeEach((to) => {
+  if (to.path.startsWith('/receipt/')) return true // 收据页免登录(租客打开分享链接)
+  const token = localStorage.getItem('token')
+  if (to.name !== 'login' && !token) return { name: 'login' }
+  if (to.name === 'login' && token) return { name: 'dashboard' }
+  if (to.meta.adminOnly) {
+    const user = JSON.parse(localStorage.getItem('user') || 'null')
+    if (user?.role !== 'admin') return { name: 'dashboard' }
+  }
+  document.title = to.meta.title ? `${to.meta.title} · 平房租房管理系统` : '平房租房管理系统'
+})
+
+export default router
