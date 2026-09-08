@@ -1,5 +1,9 @@
 <template>
-  <div v-if="lease.id">
+  <el-empty v-if="error" description="合同详情加载失败，请检查网络后重试">
+    <el-button type="primary" @click="load">重新加载</el-button>
+  </el-empty>
+  <div v-else-if="loading" class="page-card"><el-skeleton animated :rows="10" /></div>
+  <div v-else-if="lease.id">
     <!-- 头部 -->
     <div class="page-card mb-16">
       <div class="flex-between" style="flex-wrap:wrap;gap:12px">
@@ -169,6 +173,8 @@ import PaymentDrawer from '../components/PaymentDrawer.vue'
 
 const route = useRoute()
 const lease = ref({})
+const loading = ref(true)
+const error = ref(null)
 const depositDone = computed(() => Number(lease.value.deposit_paid || 0) >= Number(lease.value.deposit || 0))
 const fixedFeeText = computed(() =>
   (lease.value.fixed_fees || []).map((f) => `${f.name} ${f.amount}`).join('、')
@@ -180,7 +186,17 @@ const renewVisible = ref(false)
 const manualVisible = ref(false)
 const manualForm = reactive({ type: 'other', amount_due: null, due_date: todayStr(), remark: '' })
 
-const load = async () => { lease.value = await getLease(route.params.id) }
+const load = async () => {
+  loading.value = true
+  error.value = null
+  try {
+    lease.value = await getLease(route.params.id)
+  } catch (e) {
+    error.value = e
+  } finally {
+    loading.value = false
+  }
+}
 
 const saveManual = async () => {
   if (!manualForm.amount_due) return ElMessage.warning('请填写金额')

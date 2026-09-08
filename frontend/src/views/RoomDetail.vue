@@ -1,5 +1,9 @@
 <template>
-  <div v-if="detail.room">
+  <el-empty v-if="error" description="房间详情加载失败，请检查网络后重试">
+    <el-button type="primary" @click="load">重新加载</el-button>
+  </el-empty>
+  <div v-else-if="loading" class="page-card"><el-skeleton animated :rows="10" /></div>
+  <div v-else-if="detail.room">
     <!-- 头部信息卡 -->
     <div class="page-card mb-16">
       <div class="flex gap-16">
@@ -130,10 +134,21 @@ import { money, ROOM_STATUS, LEASE_STATUS, BILL_STATUS, billTypeLabelOf } from '
 const route = useRoute()
 const detail = ref({})
 const tab = ref('leases')
+const loading = ref(true)
+const error = ref(null)
 
-onMounted(async () => {
-  detail.value = await getRoomDetail(route.params.id)
-})
+const load = async () => {
+  loading.value = true
+  error.value = null
+  try {
+    detail.value = await getRoomDetail(route.params.id)
+  } catch (e) {
+    error.value = e
+  } finally {
+    loading.value = false
+  }
+}
+onMounted(load)
 </script>
 
 <style scoped>

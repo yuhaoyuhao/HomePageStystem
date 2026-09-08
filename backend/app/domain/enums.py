@@ -15,6 +15,11 @@ ROOM_STATUS = {
     "disabled": "停用",
 }
 
+# 合同「还在生效链路上」与「仍占着房间」两组状态。
+# 到期未退租的合同不在 LIVE 里（不能再出账），但在 OCCUPYING 里（房间没释放）。
+LIVE_LEASE_STATUSES = ["pending", "active", "expiring"]
+OCCUPYING_LEASE_STATUSES = ["pending", "active", "expiring", "expired"]
+
 LEASE_STATUS = {
     "pending": "待生效",
     "active": "履行中",

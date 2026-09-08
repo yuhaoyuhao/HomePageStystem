@@ -28,7 +28,7 @@ from app.models.models import (
     Tenant,
 )
 from app.services.bill_service import create_deposit_bill, generate_bills, unit_price, q2
-from app.services.common import sync_lease_status
+from app.services.lease_lifecycle import sync_lease_status
 from app.utils.crypto import digest, encrypt_text
 from app.utils.timez import today as today_fn
 
@@ -383,10 +383,10 @@ def main():
         print("演示数据生成完成：")
         print(f"  院落 2 个，房间 {len(rooms)} 间，租客 {len(tenants)} 人")
         print(f"  合同：在租/即将到期 {len(live_leases)} 份，待生效 1 份，历史退租 1 份")
-        print(f"  抄表 3 个月，账单近 5 个月，本月故意留 2 笔待收 + 1 笔逾期")
+        print("  抄表 3 个月，账单近 5 个月，本月故意留 2 笔待收 + 1 笔逾期")
         print(f"  押金账单 {len(deposit_bills)} 笔已收讫，报修工单 {len(repair_defs)} 条（含 1 条转租客收费）")
-        print(f"  A106 为季付合同 + 每月网费 50 元，用于演示付款周期与固定费用")
-        print(f"  登录账号：admin/admin123（管理员）、xiaowang/staff123（房管员）")
+        print("  A106 为季付合同 + 每月网费 50 元，用于演示付款周期与固定费用")
+        print("  登录账号：admin/admin123（管理员）、xiaowang/staff123（房管员）")
     finally:
         db.close()
 

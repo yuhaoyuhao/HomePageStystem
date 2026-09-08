@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends
 
 from ...core.deps import get_current_user
 from ...domain import bill_kind, enums
-from ...services.common import ok
+from ...core.response import ok
 
 router = APIRouter(prefix="/meta", tags=["元数据"])
 

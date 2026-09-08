@@ -5,7 +5,9 @@ from ...core.database import get_db
 from ...core.deps import get_current_user, require_admin
 from ...models.models import Lease, Room, Tenant
 from ...schemas.schemas import BlacklistIn, TenantIn
-from ...services.common import OCCUPYING_LEASE_STATUSES, client_ip, log_op, ok, paginate
+from ...core.response import ok, paginate
+from ...domain.enums import OCCUPYING_LEASE_STATUSES
+from ...services.audit import client_ip, log_op
 from ...utils.crypto import decrypt_text, digest, encrypt_text, mask_id_card
 
 router = APIRouter(prefix="/tenants", tags=["租客"])

@@ -9,11 +9,12 @@ from sqlalchemy.orm import Session
 
 from ...core.config import settings
 from ...core.database import get_db
-from ...core.deps import bearer, get_current_user, require_admin
-from ...core.security import decode_token, hash_password
+from ...core.deps import bearer, get_current_user, require_admin, resolve_user
+from ...core.security import hash_password
 from ...models.models import OperationLog, SysConfig, SysUser
 from ...schemas.schemas import ConfigUpdateIn, ResetPasswordIn, UserCreateIn, UserUpdateIn
-from ...services.common import client_ip, log_op, ok, paginate
+from ...core.response import ok, paginate
+from ...services.audit import client_ip, log_op
 
 router = APIRouter(tags=["系统管理"])
 
@@ -250,18 +251,8 @@ def download_file(
 
     浏览器直接渲染 <img src> 时带不了请求头，因此额外接受 ?token=<access_token>。
     """
-    raw = credentials.credentials if credentials else token
-    if not raw:
-        raise HTTPException(status_code=401, detail="未登录")
-    try:
-        payload = decode_token(raw)
-    except Exception:
-        raise HTTPException(status_code=401, detail="登录已过期，请重新登录")
-    if payload.get("type") != "access":
-        raise HTTPException(status_code=401, detail="无效令牌")
-    account = db.get(SysUser, int(payload["sub"]))
-    if account is None or account.status != 1:
-        raise HTTPException(status_code=401, detail="账号不可用")
+    # 走与 get_current_user 同一处解析：以前这里抄了一份，抄漏了强制改密闸门
+    resolve_user(credentials.credentials if credentials else token, db)
 
     # 目录与文件名都按生成规则校验，杜绝 ../ 穿越
     if not SUB_PATTERN.match(sub) or not NAME_PATTERN.match(name):

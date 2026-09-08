@@ -5,7 +5,9 @@ from ...core.database import get_db
 from ...core.deps import get_current_user, require_admin
 from ...models.models import Bill, Courtyard, Lease, MeterReading, Room, Tenant
 from ...schemas.schemas import RoomIn, RoomStatusIn
-from ...services.common import OCCUPYING_LEASE_STATUSES, client_ip, log_op, ok, paginate
+from ...core.response import ok, paginate
+from ...domain.enums import OCCUPYING_LEASE_STATUSES
+from ...services.audit import client_ip, log_op
 
 router = APIRouter(prefix="/rooms", tags=["房间"])
 

@@ -15,7 +15,8 @@ from ...core.security import (
 )
 from ...models.models import SysUser
 from ...schemas.schemas import ChangePasswordIn, LoginIn, RefreshIn
-from ...services.common import client_ip, log_op, ok
+from ...core.response import ok
+from ...services.audit import client_ip, log_op
 from ...utils.timez import now
 
 router = APIRouter(prefix="/auth", tags=["认证"])

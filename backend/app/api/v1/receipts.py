@@ -14,7 +14,7 @@ from ...core.database import get_db
 from ...core.deps import get_current_user
 from ...domain import bill_kind
 from ...models.models import Bill, Lease, Receipt, Room, SysConfig
-from ...services.common import ok
+from ...core.response import ok
 from ...utils.timez import now, today
 
 router = APIRouter(tags=["收据"])
@@ -89,7 +89,6 @@ def public_receipt(code: str, db: Session = Depends(get_db)):
     lease = bill.lease
     tenant = lease.tenant if lease else None
     room = bill.room
-    detail = bill.detail if isinstance(bill.detail, dict) else {}
     remaining = max(float(bill.amount_due - bill.amount_received), 0.0)
 
     payments = []

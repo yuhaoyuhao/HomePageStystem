@@ -12,7 +12,7 @@
 金额一律经 domain/charges.py 的行项目求和得出，这里不直接写 amount_due。
 """
 import calendar
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 from fastapi import HTTPException
@@ -25,7 +25,8 @@ from ..domain.clock import Clock
 from ..domain import clock as clock_module
 from ..models.models import Bill, Lease, MeterReading, Room
 from ..utils.seq import next_no
-from .common import LIVE_LEASE_STATUSES, OCCUPYING_LEASE_STATUSES, grace_days
+from ..domain.enums import LIVE_LEASE_STATUSES, OCCUPYING_LEASE_STATUSES
+from .settings import grace_days
 
 # 可办理退租结算的合同状态：到期未续约的也必须能走结算，否则押金退不了、超期租金收不到
 CHECKOUTABLE_STATUSES = OCCUPYING_LEASE_STATUSES

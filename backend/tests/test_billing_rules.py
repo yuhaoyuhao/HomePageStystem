@@ -320,7 +320,7 @@ class TestLeaseAdvance:
     """advance_lease_status 接受显式日期，可以直接喂任意一天。"""
 
     def test_signature_takes_explicit_date(self):
-        from app.services.common import advance_lease_status
+        from app.services.lease_lifecycle import advance_lease_status
         import inspect
 
         params = list(inspect.signature(advance_lease_status).parameters)

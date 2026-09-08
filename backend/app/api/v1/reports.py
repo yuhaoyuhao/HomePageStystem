@@ -14,7 +14,7 @@ from ...core.deps import get_current_user, require_admin
 from ...domain import bill_kind, enums
 from ...models.models import Bill, Lease, PaymentRecord, RepairOrder, Room
 from ...services.bill_service import split_payment
-from ...services.common import ok
+from ...core.response import ok
 from ...utils.timez import today
 
 router = APIRouter(prefix="/reports", tags=["统计报表"])

@@ -9,7 +9,8 @@ from ...core.deps import get_current_user
 from ...domain import bill_kind, overdue
 from ...models.models import Bill, Lease, PaymentRecord, RepairOrder, Room
 from ...services.bill_service import overdue_aging, overdue_cutoff, split_payment
-from ...services.common import ok, reminder_days
+from ...core.response import ok
+from ...services.settings import reminder_days
 from ...utils.timez import today
 
 router = APIRouter(prefix="/dashboard", tags=["工作台"])

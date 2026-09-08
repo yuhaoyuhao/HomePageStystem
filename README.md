@@ -32,14 +32,17 @@ HomePageStystem/
 ├── DESIGN.md             # 界面设计规范
 ├── docker-compose.yml    # 生产部署编排
 ├── backend/              # FastAPI 后端
-│   ├── app/api/v1/       # 路由（auth/courtyards/rooms/tenants/leases/meters/bills/repairs/dashboard/reports/system）
-│   ├── app/models/       # ORM 模型（13 张表）
-│   ├── app/services/     # 账单生成 / 押金结算 / 状态机 / 系统参数
-│   ├── app/utils/timez.py# 全局时间入口（业务时区）
+│   ├── app/domain/       # 领域层：账单类型 / 费用行项目 / 逾期谓词 / 时钟 / 枚举标签
+│   ├── app/api/v1/       # 路由（auth/meta/courtyards/rooms/tenants/leases/meters/bills/repairs/dashboard/reports/system）
+│   ├── app/models/       # ORM 模型（14 张表）
+│   ├── app/services/     # 账单生成 / 押金结算 / 合同状态机 / 业务参数 / 操作日志
+│   ├── app/utils/timez.py# 全局时间入口（业务时区，可被时钟替换）
 │   ├── alembic/          # 数据库迁移
-│   ├── tests/            # 分模块测试（全链路 / 边界 / 状态机 / 账期 / 安全 / 报修）
+│   ├── tests/            # 规则单测 + 分模块 HTTP 测试
 │   └── scripts/seed_demo.py  # 演示数据
 └── frontend/             # Vue3 前端
+    ├── src/composables/  # useListPage：分页列表的统一形态
+    ├── src/stores/       # user / app / meta（枚举·院落·业务参数）
     └── src/views/        # 工作台/看板/房源/租客/合同/报修/抄表/账单/报表/系统
 ```
 
@@ -70,6 +73,20 @@ HomePageStystem/
 
 > ⚠️ 不要绕过 `deploy.sh` 直接 `docker compose up`：`JWT_SECRET`、`AES_KEY`、`MYSQL_PASSWORD` 没有默认值，缺失会直接拒绝启动。这是刻意的——用默认密钥上线等于任何人都能伪造管理员令牌。
 > `AES_KEY` 一旦有数据就不能再改，改了已存的身份证号将无法解密。
+
+## 领域层
+
+`backend/app/domain/` 不碰 HTTP、也不碰事务边界，只回答业务问题；路由与服务层从这里取答案，不再各自重写一遍。
+
+| module | 负责 |
+|---|---|
+| `bill_kind.py` | 账单类型的**全部行为**：中文标签、是否计入收入、是否承载水电、能否手工开单、收付方向。加一个类型只改这里 |
+| `charges.py` | 账单的费用行项目。`amount_due` 由行项目求和得出，`apply_to` 是唯一写入口；手工减免记成独立的 `discount` 行，抄表重算水电时不会被冲掉 |
+| `overdue.py` | 逾期谓词，一条规则两种求值：单张账单在 Python 里判，列表与统计下推到 SQL |
+| `clock.py` | 时钟 interface。生产 `SystemClock`，测试 `FrozenClock`——模拟「第二天再打开系统」不必去数据库改数据 |
+| `enums.py` | 其余枚举的中文标签与合同状态常量。前端通过 `/api/v1/meta/enums` 取，不再维护第二份 |
+
+**改枚举/类型时只动 `domain/`**：中文标签、收入口径、手工白名单、入参校验的正则全部由它派生。
 
 ## 数据库迁移
 
@@ -120,6 +137,8 @@ cd backend
 - 连续 5 次登录失败锁定账号 15 分钟；nginx 对登录接口另有 10 次/分钟/IP 的限速；管理员可手动解除锁定。
 - 身份证号 AES(Fernet) 加密存储，列表页与详情页一律脱敏；管理员显式点击"查看"才返回原文，并记录操作日志。同证件号不允许重复建档（HMAC 摘要比对，不可反推）。
 - 合同扫描件等上传文件**不再作为静态目录暴露**，改走 `/api/v1/uploads/...` 鉴权下载（`<img>` 场景支持 `?token=`），文件名与目录按生成规则校验，杜绝路径穿越。
+- 令牌解析只有 `core/deps.py:resolve_user` 一处实现，登录态与强制改密闸门对**所有**接口一致（含合同扫描件下载）。
+- nginx 对登录接口限速 10 次/分钟/IP，对免登录的收据接口限速 60 次/分钟/IP。
 - 操作日志记录真实来源 IP（读 `X-Forwarded-For`），关键金额操作留痕。
 - 生产模式（`APP_ENV=prod`）关闭 `/docs` 与 OpenAPI，拒绝弱密钥启动。
 
@@ -130,13 +149,15 @@ cd backend
 ## 测试
 
 ```bash
-cd backend && ../.venv/bin/python -m pytest tests/ -v
+cd backend && ../.venv/bin/python -m pytest tests/ -v          # 全部 96 个
+cd backend && ../.venv/bin/python -m pytest tests/test_billing_rules.py -q   # 规则单测，约 0.05 秒
 ```
 
-分模块覆盖：
+测试分两层：**规则层**直接调纯函数（不起服务、不连库、不建夹具，毫秒级，金额断言精确到分）；**HTTP 层**只测串接、权限与状态流转。
 
 | 文件 | 覆盖内容 |
 |---|---|
+| `test_billing_rules.py` | 57 个规则单测：金额舍入（ROUND_HALF_UP vs 银行家舍入）、按天折算、账期与付款周期、费用行项目与减免留存、收款拆分、账单类型语义、逾期谓词、时钟 |
 | `test_full_flow.py` | 登录鉴权与权限 → 房源/租客 → 签约（押金单）→ 抄表 → 出账（幂等）→ 收款（部分/超额/幂等）→ 工作台 KPI → 退租结算与押金退还 → 押金台账 → 逾期账龄 → 黑名单 → 续约 → 日志/参数/报表/导出 |
 | `test_edge_cases.py` | 入参校验、读数倒退、退租作废未来账单与未收押金、有续约时房间转"已预订"、收款精度、手工账单类型限制 |
 | `test_lifecycle.py` | 待生效→在租的房态联动、到期不误放房、到期后可退租/可续约、提醒天数参数、状态同步每日一次 |

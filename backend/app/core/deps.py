@@ -13,27 +13,42 @@ bearer = HTTPBearer(auto_error=False)
 PASSWORD_GATE_ALLOW = ("/api/v1/auth/me", "/api/v1/auth/password", "/api/v1/auth/refresh")
 
 
-def get_current_user(
-    request: Request,
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
-    db: Session = Depends(get_db),
-):
-    if credentials is None:
+def resolve_user(raw_token: str | None, db: Session, enforce_password_gate: bool = True):
+    """把访问令牌解成用户。
+
+    只有这一处实现，get_current_user 与文件下载都走它——文件下载曾经自己抄了一份
+    解析逻辑，抄漏了强制改密闸门，于是初始密码没改掉时别的接口全 403、唯独合同扫描件
+    （含身份证）能下载。
+    """
+    if not raw_token:
         raise HTTPException(status_code=401, detail="未登录")
     try:
-        payload = decode_token(credentials.credentials)
+        payload = decode_token(raw_token)
     except Exception:
         raise HTTPException(status_code=401, detail="登录已过期，请重新登录")
     if payload.get("type") != "access":
         raise HTTPException(status_code=401, detail="无效令牌")
+
     from ..models.models import SysUser
 
     user = db.get(SysUser, int(payload["sub"]))
     if user is None or user.status != 1:
         raise HTTPException(status_code=401, detail="账号不可用")
-    if user.must_change_password and request.url.path not in PASSWORD_GATE_ALLOW:
+    if enforce_password_gate and user.must_change_password:
         raise HTTPException(status_code=403, detail="首次登录请先修改初始密码")
     return user
+
+
+def get_current_user(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    db: Session = Depends(get_db),
+):
+    return resolve_user(
+        credentials.credentials if credentials else None,
+        db,
+        enforce_password_gate=request.url.path not in PASSWORD_GATE_ALLOW,
+    )
 
 
 def require_admin(user=Depends(get_current_user)):
@@ -49,6 +64,6 @@ def get_clock() -> Clock:
 
 def sync_state(db: Session = Depends(get_db), clock: Clock = Depends(get_clock)):
     """路由级依赖：进入业务接口前推进一次合同状态（内部按天收敛，不会每次都写库）。"""
-    from ..services.common import sync_lease_status
+    from ..services.lease_lifecycle import sync_lease_status
 
     sync_lease_status(db, clock=clock)

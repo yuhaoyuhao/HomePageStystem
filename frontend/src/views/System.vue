@@ -59,12 +59,15 @@
       <!-- 操作日志 -->
       <el-tab-pane label="操作日志" name="logs">
         <div class="flex gap-12 mb-16">
-          <el-select v-model="logQuery.module" placeholder="全部模块" clearable style="width:140px" @change="loadLogs">
+          <el-select v-model="logQuery.module" placeholder="全部模块" clearable style="width:140px" @change="reloadLogs">
             <el-option v-for="m in logModules" :key="m" :label="m" :value="m" />
           </el-select>
-          <el-date-picker v-model="logDate" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始" end-placeholder="结束" style="width:250px" @change="loadLogs" />
+          <el-date-picker v-model="logDate" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始" end-placeholder="结束" style="width:250px" @change="onLogDateChange" />
         </div>
-        <el-table :data="logs" stripe size="small" v-loading="logLoading">
+        <el-empty v-if="logError" description="日志加载失败，请检查网络后重试">
+          <el-button type="primary" @click="loadLogs">重新加载</el-button>
+        </el-empty>
+        <el-table v-else :data="logs" stripe size="small" v-loading="logLoading">
           <el-table-column label="时间" min-width="180">
             <template #default="{ row }"><span class="num">{{ row.created_at.replace('T', ' ').slice(0, 19) }}</span></template>
           </el-table-column>
@@ -82,7 +85,7 @@
         </el-table>
         <div class="flex-between mt-16">
           <span class="text-12 text-muted">共 {{ logTotal }} 条</span>
-          <el-pagination v-model:current-page="logQuery.page" :page-size="20" :total="logTotal" layout="prev, pager, next" @current-change="loadLogs" />
+          <el-pagination v-model:current-page="logQuery.page" :page-size="logQuery.page_size" :total="logTotal" layout="prev, pager, next" @current-change="loadLogs" />
         </div>
       </el-tab-pane>
     </el-tabs>
@@ -115,6 +118,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { listUsers, createUser, updateUser, resetUserPassword, unlockUser, deleteUser, listLogs, listLogModules, getConfig, updateConfig } from '../api'
+import { useListPage } from '../composables/useListPage'
 import { useMetaStore } from '../stores/meta'
 
 const meta = useMetaStore()
@@ -127,11 +131,17 @@ const configForm = reactive({ company_name: '', reminder_days: 30, overdue_grace
 const configLoading = ref(false)
 const configSaving = ref(false)
 
-const logs = ref([])
-const logTotal = ref(0)
+// 日志页与其它列表页共用同一套形态，不再自己维护一份 logs/logTotal/logLoading/logQuery
+const {
+  items: logs,
+  total: logTotal,
+  loading: logLoading,
+  error: logError,
+  query: logQuery,
+  load: loadLogs,
+  reload: reloadLogs,
+} = useListPage(listLogs, { immediate: false, module: '', start_date: '', end_date: '' })
 const logModules = ref([])
-const logLoading = ref(false)
-const logQuery = reactive({ page: 1, module: '' })
 const logDate = ref(null)
 
 const loadUsers = async () => { users.value = await listUsers() }
@@ -206,16 +216,11 @@ const saveConfig = async () => {
   } finally { configSaving.value = false }
 }
 
-const loadLogs = async () => {
-  logLoading.value = true
-  try {
-    const params = { page: logQuery.page, page_size: 20, module: logQuery.module || undefined }
-    if (logDate.value?.[0]) params.start_date = logDate.value[0]
-    if (logDate.value?.[1]) params.end_date = logDate.value[1]
-    const data = await listLogs(params)
-    logs.value = data.items
-    logTotal.value = data.total
-  } finally { logLoading.value = false }
+// 日期区间是个数组控件，拆进查询条件后再查
+const onLogDateChange = () => {
+  logQuery.start_date = logDate.value?.[0] || ''
+  logQuery.end_date = logDate.value?.[1] || ''
+  reloadLogs()
 }
 
 onMounted(async () => {

@@ -87,6 +87,39 @@ def test_upload_requires_auth_and_blocks_traversal(client, admin):
     assert r.status_code == 400
 
 
+def test_password_gate_also_covers_file_download(client, admin):
+    """强制改密期间不能下载合同扫描件。
+
+    下载接口曾经自己抄了一份令牌解析，抄漏了这道闸门——初始密码没改掉时别的接口
+    全 403，唯独含身份证的扫描件能下载。
+    """
+    r = client.post(
+        "/api/v1/uploads",
+        headers=admin,
+        files={"file": ("contract.png", io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"0" * 64), "image/png")},
+    )
+    url = r.json()["data"]["url"]
+
+    # 造一个还没改初始密码的账号
+    client.post(
+        "/api/v1/users",
+        headers=admin,
+        json={"username": "staff9", "real_name": "小九", "password": STAFF_PASSWORD, "role": "staff"},
+    )
+    r = client.post("/api/v1/auth/login", json={"username": "staff9", "password": STAFF_PASSWORD})
+    token = r.json()["data"]["access_token"]
+    gated = {"Authorization": f"Bearer {token}"}
+
+    assert client.get("/api/v1/rooms", headers=gated).status_code == 403
+    assert client.get(url, headers=gated).status_code == 403, "改密闸门必须覆盖文件下载"
+    assert client.get(f"{url}?token={token}").status_code == 403, "走 token 参数也要挡"
+
+    # 改完密码就能下载了
+    client.put("/api/v1/auth/password", headers=gated, json={"old_password": STAFF_PASSWORD, "new_password": "Staff#Nine2026"})
+    r = client.post("/api/v1/auth/login", json={"username": "staff9", "password": "Staff#Nine2026"})
+    assert client.get(url, headers={"Authorization": f"Bearer {r.json()['data']['access_token']}"}).status_code == 200
+
+
 def test_id_card_is_masked_and_deduplicated(client, admin):
     payload = {"name": "王五", "phone": "13900000001", "id_card_no": "110101199203044321"}
     t1 = client.post("/api/v1/tenants", headers=admin, json=payload).json()["data"]

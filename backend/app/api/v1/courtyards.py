@@ -6,7 +6,8 @@ from ...core.database import get_db
 from ...core.deps import get_current_user, require_admin
 from ...models.models import Courtyard, Room
 from ...schemas.schemas import CourtyardIn
-from ...services.common import client_ip, log_op, ok
+from ...core.response import ok
+from ...services.audit import client_ip, log_op
 
 router = APIRouter(prefix="/courtyards", tags=["院落"])
 

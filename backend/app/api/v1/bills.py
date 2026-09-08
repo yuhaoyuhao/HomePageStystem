@@ -18,7 +18,9 @@ from ...domain.clock import Clock
 from ...models.models import Bill, Lease, PaymentRecord, Room, Tenant
 from ...schemas.schemas import BillCreateIn, BillGenerateIn, BillUpdateIn, PayIn, RefundIn
 from ...services.bill_service import create_bill, generate_bills, overdue_cutoff
-from ...services.common import client_ip, log_op, ok, paginate, sync_lease_status
+from ...core.response import ok, paginate
+from ...services.audit import client_ip, log_op
+from ...services.lease_lifecycle import sync_lease_status
 from ...utils.seq import next_no
 from ...utils.timez import now, today
 

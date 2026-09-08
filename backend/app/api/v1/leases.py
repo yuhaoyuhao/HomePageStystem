@@ -18,14 +18,10 @@ from ...services.bill_service import (
     fixed_fee_total,
     lease_unpaid_total,
 )
-from ...services.common import (
-    LIVE_LEASE_STATUSES,
-    client_ip,
-    log_op,
-    ok,
-    paginate,
-    sync_lease_status,
-)
+from ...core.response import ok, paginate
+from ...domain.enums import LIVE_LEASE_STATUSES
+from ...services.audit import client_ip, log_op
+from ...services.lease_lifecycle import sync_lease_status
 from ...utils.crypto import decrypt_text, digest, encrypt_text, mask_id_card
 from ...utils.seq import next_no
 from ...utils.timez import today

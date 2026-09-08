@@ -152,7 +152,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { listCourtyards, createCourtyard, updateCourtyard, deleteCourtyard, listRooms, createRoom, updateRoom, deleteRoom, setRoomStatus } from '../api'
+import { createCourtyard, updateCourtyard, deleteCourtyard, listRooms, createRoom, updateRoom, deleteRoom, setRoomStatus } from '../api'
 import { money, ROOM_STATUS } from '../utils/format'
 import { useUserStore } from '../stores/user'
 import { useMetaStore } from '../stores/meta'
@@ -160,7 +160,9 @@ import { useMetaStore } from '../stores/meta'
 const userStore = useUserStore()
 const isAdmin = computed(() => userStore.isAdmin)
 
-const courtyards = ref([])
+const meta = useMetaStore()
+// 院落是全站共享的静态数据，从 store 取；本页的增删改再回写 store
+const courtyards = computed(() => meta.courtyards)
 const rooms = ref([])
 const currentCourtyard = ref(null)
 const loading = ref(false)
@@ -170,8 +172,10 @@ const current = computed(() => courtyards.value.find((c) => c.id === currentCour
 const facilityOptions = ['独立卫浴', '空调', '洗衣机', '床', '衣柜', '暖气', '宽带', '电磁炉', '冰箱', '阳台']
 
 const loadCourtyards = async () => {
-  courtyards.value = await listCourtyards()
-  if (!currentCourtyard.value && courtyards.value.length) currentCourtyard.value = courtyards.value[0].id
+  await meta.refreshCourtyards()
+  if (courtyards.value.length && !courtyards.value.some((c) => c.id === currentCourtyard.value)) {
+    currentCourtyard.value = courtyards.value[0].id
+  }
   loadRooms()
 }
 const loadRooms = async () => {
@@ -248,7 +252,11 @@ const onRoomMore = async (cmd, room) => {
   loadRooms()
 }
 
-onMounted(loadCourtyards)
+onMounted(async () => {
+  await meta.ensure()
+  if (!currentCourtyard.value && courtyards.value.length) currentCourtyard.value = courtyards.value[0].id
+  loadRooms()
+})
 </script>
 
 <style scoped>

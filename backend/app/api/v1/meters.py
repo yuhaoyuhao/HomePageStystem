@@ -10,7 +10,9 @@ from ...models.models import Bill, Lease, MeterReading, Room
 from ...schemas.schemas import PERIOD_PATTERN, MeterBatchIn, MeterReadingIn, MeterUpdateIn
 from ...domain import bill_kind
 from ...services.bill_service import period_range, sync_combined_bill_after_reading, unit_price
-from ...services.common import OCCUPYING_LEASE_STATUSES, client_ip, log_op, ok, paginate
+from ...core.response import ok, paginate
+from ...domain.enums import OCCUPYING_LEASE_STATUSES
+from ...services.audit import client_ip, log_op
 from ...utils.timez import today
 
 router = APIRouter(prefix="/meter-readings", tags=["抄表"])

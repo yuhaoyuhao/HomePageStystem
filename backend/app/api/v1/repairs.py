@@ -12,7 +12,9 @@ from ...schemas.schemas import RepairCreateIn, RepairUpdateIn
 from ...domain import enums
 from ...domain.charges import Charges, q2
 from ...services.bill_service import create_bill
-from ...services.common import OCCUPYING_LEASE_STATUSES, client_ip, log_op, ok, paginate
+from ...core.response import ok, paginate
+from ...domain.enums import OCCUPYING_LEASE_STATUSES
+from ...services.audit import client_ip, log_op
 from ...utils.seq import next_no
 from ...utils.timez import now, today
 
