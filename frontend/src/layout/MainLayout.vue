@@ -269,7 +269,7 @@ const submitPassword = async () => {
   border-radius: 10px;
   display: flex; align-items: center; justify-content: center;
   color: #fff;
-  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  background: var(--brand-gradient);
   box-shadow: 0 4px 10px rgba(99, 102, 241, 0.35);
 }
 .logo-text {
@@ -395,7 +395,7 @@ const submitPassword = async () => {
   background: var(--fill); padding: 5px 12px; border-radius: 999px;
 }
 .user-chip { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; outline: none; }
-.user-avatar { background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #fff; font-weight: 600; }
+.user-avatar { background: var(--brand-gradient); color: #fff; font-weight: 600; }
 .user-name { font-size:var(--fs-sm); color: var(--text-title); font-weight: 600; }
 
 .main { padding: 18px 20px; overflow-y: auto; background: var(--bg); }

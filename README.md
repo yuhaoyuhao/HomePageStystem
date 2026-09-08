@@ -2,7 +2,8 @@
 
 为个体房东 / 小型二房东团队打造的轻量级平房出租管理系统，围绕 **房 — 客 — 合同 — 账单** 四条主线，覆盖：房源、租客、合同、抄表、账单、收款、押金、报修、报表、系统管理。
 
-> 产品需求与技术方案详见 [PLAN.md](./PLAN.md)，界面规范见 [DESIGN.md](./DESIGN.md)（新增页面请先读它）。
+> 产品需求与技术方案详见 [PLAN.md](./PLAN.md)，界面规范见 [DESIGN.md](./DESIGN.md)（新增页面请先读它），
+> 领域词汇见 [CONTEXT.md](./CONTEXT.md)，做过权衡的决定记在 [docs/adr/](./docs/adr/)。
 
 ## 功能总览
 
@@ -30,6 +31,9 @@
 HomePageStystem/
 ├── PLAN.md               # 产品需求与技术方案
 ├── DESIGN.md             # 界面设计规范
+├── CONTEXT.md            # 领域词汇表（改名前先改这里）
+├── docs/adr/             # 架构决策记录
+├── .github/workflows/    # CI：后端(MySQL)+前端+迁移+镜像构建
 ├── docker-compose.yml    # 生产部署编排
 ├── backend/              # FastAPI 后端
 │   ├── app/domain/       # 领域层：账单类型 / 费用行项目 / 逾期谓词 / 时钟 / 枚举标签
@@ -117,7 +121,17 @@ cd backend
 
 `deploy.sh` 会装一条 cron：每天 03:15 执行 `./scripts/start.sh backup`，备份到 `backups/`（gzip 压缩、`--single-transaction` 不锁表），保留 30 天，日志在 `backups/cron.log`。备份产出为空时会自动删除并报错，不会让空文件顶掉好备份。
 
-**备份文件在服务器本机，磁盘坏了就一起没了**——请另外配置一份异地同步（rsync / 对象存储 / 网盘均可）。
+**备份文件在服务器本机，磁盘坏了就一起没了。** 配一份异地同步：在 `.env` 里设 `BACKUP_REMOTE`，
+每次备份完会自动推一份过去（留空则跳过，只在本机保留）。
+
+```bash
+# rsync 到另一台机器
+BACKUP_REMOTE=user@backup-host:/data/rental-backups
+# 或对象存储（需要机器上装好 rclone 并配好 remote）
+BACKUP_REMOTE=rclone:my-oss:rental-backups
+```
+
+同步失败只告警不中断——本机备份已经落地，异地失败不该让备份任务算作失败。
 
 ## 核心业务规则
 
@@ -144,6 +158,20 @@ cd backend
 - nginx 对登录接口限速 10 次/分钟/IP，对免登录的收据接口限速 60 次/分钟/IP。
 - 操作日志记录真实来源 IP（读 `X-Forwarded-For`），关键金额操作留痕。
 - 生产模式（`APP_ENV=prod`）关闭 `/docs` 与 OpenAPI，拒绝弱密钥启动。
+
+## 日志
+
+- 开发（`ENV=dev`）输出人类可读的一行，生产（`ENV=prod`）输出单行 JSON 便于采集。
+- **每个请求分配一个 id**，贯穿这次请求产生的所有日志，并回写到 `X-Request-Id` 响应头；
+  500 响应体里也带 `request_id`。线上有人报错，拿这个 id 就能把整条链路捞出来。
+- 未捕获异常的栈进日志，响应只回 id——不把内部细节暴露给调用方。
+- `LOG_LEVEL` 可在 `.env` 调整，默认 `INFO`。
+
+## 并发
+
+`api` 容器默认起 2 个 uvicorn worker（`WEB_CONCURRENCY`）。**连接池是每个 worker 一份**，
+所以 `DB_POOL_SIZE`（默认 5）是单 worker 的值——调 worker 数时记得一起看，别把 MySQL 的
+`max_connections` 顶满。
 
 ## 时区
 

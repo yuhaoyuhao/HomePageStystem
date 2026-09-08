@@ -2,6 +2,8 @@
 :root {
   /* 品牌色 */
   --primary: #4f46e5;
+  /* 品牌渐变：logo、头像等标识性元素用它，深浅色下保持一致 */
+  --brand-gradient: linear-gradient(135deg, #6366f1, #8b5cf6);
   --primary-hover: #6366f1;
   --primary-light: #eef2ff;
   --primary-soft: #c7d2fe;

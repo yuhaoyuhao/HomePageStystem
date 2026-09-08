@@ -65,7 +65,29 @@ case "$CMD" in
       exit 1
     fi
     find backups -name 'rental_*.sql.gz' -type f -mtime "+${BACKUP_KEEP_DAYS}" -delete 2>/dev/null || true
-    echo "[完成] 已备份到 $FILE ($(du -h "$FILE" | cut -f1))，保留最近 ${BACKUP_KEEP_DAYS} 天" ;;
+    echo "[完成] 已备份到 $FILE ($(du -h "$FILE" | cut -f1))，保留最近 ${BACKUP_KEEP_DAYS} 天"
+    # 异地同步：本机磁盘坏了备份也就一起没了。失败只告警——本机那份已经落地，
+    # 不该因为网络问题让整个备份任务算失败。
+    REMOTE=$(grep -E '^BACKUP_REMOTE=' .env 2>/dev/null | cut -d= -f2-)
+    if [ -n "$REMOTE" ]; then
+      case "$REMOTE" in
+        rclone:*)
+          TARGET="${REMOTE#rclone:}"
+          if command -v rclone >/dev/null 2>&1; then
+            rclone copy "$FILE" "$TARGET" && echo "[完成] 已同步到 $TARGET" \
+              || echo "[警告] 异地同步失败（本机备份仍在）: $TARGET"
+          else
+            echo "[警告] 配了 BACKUP_REMOTE 但没装 rclone，跳过异地同步"
+          fi ;;
+        *)
+          if command -v rsync >/dev/null 2>&1; then
+            rsync -az "$FILE" "$REMOTE/" && echo "[完成] 已同步到 $REMOTE" \
+              || echo "[警告] 异地同步失败（本机备份仍在）: $REMOTE"
+          else
+            echo "[警告] 配了 BACKUP_REMOTE 但没装 rsync，跳过异地同步"
+          fi ;;
+      esac
+    fi ;;
   restore)
     FILE="${2:-}"
     [ -f "$FILE" ] || { echo "[错误] 请指定备份文件: ./scripts/start.sh restore backups/rental_xxx.sql.gz"; exit 1; }

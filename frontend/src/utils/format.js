@@ -41,6 +41,22 @@ export const addMonths = (dateStr, n) => {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 }
 
+// ---------- 语义色 ----------
+/**
+ * 传给 Element Plus 组件属性（:color）与内联 style 的语义色。
+ * 值是 CSS 变量引用，因此跟随明暗主题；DESIGN.md 禁止在页面里硬编码十六进制。
+ * 注意：ECharts 画在 canvas 上，认不了 var()，图表颜色请走 utils/echarts.js 的 chartTokens()。
+ */
+export const SEMANTIC = {
+  primary: 'var(--primary)',
+  success: 'var(--success)',
+  warning: 'var(--warning)',
+  danger: 'var(--danger)',
+  info: 'var(--info)',
+  muted: 'var(--text-muted)',
+  title: 'var(--text-title)',
+}
+
 // ---------- 状态映射 ----------
 // 中文标签以后端 /meta/enums 为准（applyEnums 覆盖），这里的值是首屏兜底；
 // 颜色与 Element Plus 的 type 属于前端表现，后端不管。

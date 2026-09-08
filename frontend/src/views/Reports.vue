@@ -56,7 +56,7 @@
         <el-table-column prop="month" label="月份" width="100" />
         <el-table-column label="入住率" align="right">
           <template #default="{ row }">
-            <el-progress :percentage="row.rate || 0" :stroke-width="10" :color="row.rate >= 80 ? '#10b981' : row.rate >= 60 ? '#3b82f6' : '#f59e0b'" style="width:220px" />
+            <el-progress :percentage="row.rate || 0" :stroke-width="10" :color="row.rate >= 80 ? SEMANTIC.success : row.rate >= 60 ? SEMANTIC.info : SEMANTIC.warning" style="width:220px" />
           </template>
         </el-table-column>
         <el-table-column label="在租房间·天" align="right"><template #default="{ row }"><span class="num">{{ row.occupied_room_days }}</span></template></el-table-column>
@@ -91,7 +91,7 @@
         </el-table-column>
         <el-table-column label="空置率" min-width="150">
           <template #default="{ row }">
-            <el-progress :percentage="row.vacancy_rate" :stroke-width="10" :color="row.vacancy_rate <= 20 ? '#10b981' : row.vacancy_rate <= 50 ? '#f59e0b' : '#ef4444'" />
+            <el-progress :percentage="row.vacancy_rate" :stroke-width="10" :color="row.vacancy_rate <= 20 ? SEMANTIC.success : row.vacancy_rate <= 50 ? SEMANTIC.warning : SEMANTIC.danger" />
           </template>
         </el-table-column>
         <el-table-column label="空置损失估算" min-width="130" align="right" sortable :sort-by="'estimated_loss'">
@@ -105,19 +105,19 @@
     <div v-show="tab === 'cost'">
       <el-row :gutter="16" class="mb-16">
         <el-col :xs="24" :sm="8">
-          <div class="income-card" style="--accent:#ef4444">
+          <div class="income-card" :style="{ '--accent': SEMANTIC.danger }">
             <div class="text-13" style="color:var(--text-secondary)">房东承担合计</div>
             <div class="num kpi-num">{{ money(cost.total) }}</div>
           </div>
         </el-col>
         <el-col :xs="24" :sm="8">
-          <div class="income-card" style="--accent:#f59e0b">
+          <div class="income-card" :style="{ '--accent': SEMANTIC.warning }">
             <div class="text-13" style="color:var(--text-secondary)">已转租客承担</div>
             <div class="num kpi-num">{{ money(cost.tenant_billed) }}</div>
           </div>
         </el-col>
         <el-col :xs="24" :sm="8">
-          <div class="income-card" style="--accent:#4f46e5">
+          <div class="income-card" :style="{ '--accent': SEMANTIC.primary }">
             <div class="text-13" style="color:var(--text-secondary)">已完成工单</div>
             <div class="num kpi-num">{{ cost.order_count || 0 }}</div>
           </div>
@@ -150,25 +150,25 @@
       />
       <el-row :gutter="16" class="mb-16">
         <el-col :xs="12" :sm="6">
-          <div class="income-card" style="--accent:#10b981">
+          <div class="income-card" :style="{ '--accent': SEMANTIC.success }">
             <div class="text-13" style="color:var(--text-secondary)">累计收取</div>
             <div class="num kpi-num">{{ money(deposit.summary?.collected) }}</div>
           </div>
         </el-col>
         <el-col :xs="12" :sm="6">
-          <div class="income-card" style="--accent:#3b82f6">
+          <div class="income-card" :style="{ '--accent': SEMANTIC.info }">
             <div class="text-13" style="color:var(--text-secondary)">累计退还</div>
             <div class="num kpi-num">{{ money(deposit.summary?.refunded) }}</div>
           </div>
         </el-col>
         <el-col :xs="12" :sm="6">
-          <div class="income-card" style="--accent:#4f46e5">
+          <div class="income-card" :style="{ '--accent': SEMANTIC.primary }">
             <div class="text-13" style="color:var(--text-secondary)">在手押金</div>
             <div class="num kpi-num">{{ money(deposit.summary?.holding) }}</div>
           </div>
         </el-col>
         <el-col :xs="12" :sm="6">
-          <div class="income-card" :style="{ '--accent': deposit.summary?.pending_refund > 0 ? '#ef4444' : '#94a3b8' }">
+          <div class="income-card" :style="{ '--accent': deposit.summary?.pending_refund > 0 ? SEMANTIC.danger : SEMANTIC.muted }">
             <div class="text-13" style="color:var(--text-secondary)">待退给租客</div>
             <div class="num kpi-num">{{ money(deposit.summary?.pending_refund) }}</div>
           </div>
@@ -211,7 +211,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getIncomeReport, getOccupancyReport, getVacancyReport, getCostReport, getDepositReport, exportIncomeReport } from '../api'
-import { money, BILL_STATUS, ROOM_STATUS } from '../utils/format'
+import { money, BILL_STATUS, ROOM_STATUS, SEMANTIC } from '../utils/format'
 import echarts from '../utils/echarts'
 import { chartTokens, baseTooltip, axisX, axisY, legend, emptyChartOption, bindThemeChange, withAlpha } from '../utils/echarts'
 
@@ -229,12 +229,12 @@ watch(tab, (name) => onTabChange(name))
 const incomeCards = computed(() => {
   const t = income.value.total || {}
   return [
-    { label: '累计应收', value: t.due || 0, color: '#4f46e5' },
-    { label: '累计实收', value: t.received || 0, color: '#10b981' },
-    { label: '租金收入', value: t.rent || 0, color: '#3b82f6' },
-    { label: '水电收入', value: t.utility || 0, color: '#f59e0b' },
-    { label: '维修成本', value: t.cost || 0, color: '#ef4444' },
-    { label: '净收入', value: t.net || 0, color: '#0d253d' },
+    { label: '累计应收', value: t.due || 0, color: SEMANTIC.primary },
+    { label: '累计实收', value: t.received || 0, color: SEMANTIC.success },
+    { label: '租金收入', value: t.rent || 0, color: SEMANTIC.info },
+    { label: '水电收入', value: t.utility || 0, color: SEMANTIC.warning },
+    { label: '维修成本', value: t.cost || 0, color: SEMANTIC.danger },
+    { label: '净收入', value: t.net || 0, color: SEMANTIC.title },
   ]
 })
 

@@ -40,7 +40,7 @@
             <div class="settle-divider"></div>
             <div class="settle-row total">
               <span>{{ result.refund >= 0 ? '应退租客' : '租客需补缴' }}</span>
-              <b class="num" :style="{ color: result.refund >= 0 ? '#10b981' : '#ef4444' }">{{ money(Math.abs(result.refund)) }}</b>
+              <b class="num" :style="{ color: result.refund >= 0 ? SEMANTIC.success : SEMANTIC.danger }">{{ money(Math.abs(result.refund)) }}</b>
             </div>
             <div class="text-12 text-muted mt-8">
               当期租金按日折算：{{ result.occupied_days }} 天 = {{ money(result.prorated_rent) }}
@@ -65,7 +65,7 @@
 import { reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { checkoutLease } from '../api'
-import { money, todayStr } from '../utils/format'
+import { money, todayStr, SEMANTIC } from '../utils/format'
 
 const props = defineProps({ lease: { type: Object, default: null } })
 const emit = defineEmits(['success'])

@@ -1,5 +1,7 @@
+import logging
 import os
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .database import Base, engine, SessionLocal
@@ -18,6 +20,8 @@ def init_db():
 
     表结构变更由 Alembic 管理（见 backend/alembic）；这里的 create_all 只负责
     全新空库与测试环境的首次建表，不会修改已存在的表。
+
+    多 worker 下每个进程都会执行一次，所以插入要能容忍「别人抢先建好了」。
     """
     Base.metadata.create_all(bind=engine)
     db: Session = SessionLocal()
@@ -35,10 +39,16 @@ def init_db():
                     must_change_password=1,
                 )
             )
-            print(f"[init] 已创建默认管理员 admin / {password}，首次登录会强制要求修改密码")
+            logging.getLogger("app.init").info(
+                "已创建默认管理员 admin / %s，首次登录会强制要求修改密码", password
+            )
         for key, item in DEFAULT_CONFIGS.items():
             if db.get(SysConfig, key) is None:
                 db.add(SysConfig(key=key, value=item["value"], remark=item["remark"]))
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            # 另一个 worker 抢先初始化完了，这不是错误
+            db.rollback()
     finally:
         db.close()

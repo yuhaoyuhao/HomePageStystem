@@ -1,4 +1,4 @@
-import traceback
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
@@ -10,12 +10,23 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .api.router import api_router
 from .core.config import check_secrets, settings
 from .core.init_db import init_db
+from .core.logging import (
+    configure as configure_logging,
+    get_logger,
+    get_request_id,
+    new_request_id,
+    set_request_id,
+)
+
+logger = get_logger("app.http")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    configure_logging()
     check_secrets()
     init_db()
+    logger.info("服务启动", extra={"fields": {"env": settings.ENV, "tz": settings.TIMEZONE}})
     yield
 
 
@@ -49,9 +60,40 @@ if not settings.is_prod:
 app.include_router(api_router, prefix="/api/v1")
 
 
+# 不记访问日志的噪声路径
+_QUIET_PATHS = {"/api/health"}
+
+
 @app.middleware("http")
-async def security_headers(request: Request, call_next):
+async def request_context(request: Request, call_next):
+    """给每个请求分配 id，记一条访问日志，并补上安全响应头。
+
+    id 会出现在这次请求产生的所有日志与 5xx 响应里——线上有人报错时，
+    拿着响应里的 request_id 就能把整条链路捞出来。
+    """
+    request_id = request.headers.get("x-request-id") or new_request_id()
+    set_request_id(request_id)
+    started = time.perf_counter()
+
     response = await call_next(request)
+
+    cost_ms = round((time.perf_counter() - started) * 1000, 1)
+    if request.url.path not in _QUIET_PATHS:
+        logger.info(
+            "%s %s %s",
+            request.method,
+            request.url.path,
+            response.status_code,
+            extra={
+                "fields": {
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status": response.status_code,
+                    "cost_ms": cost_ms,
+                }
+            },
+        )
+    response.headers["X-Request-Id"] = request_id
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     response.headers.setdefault("Referrer-Policy", "same-origin")
@@ -70,6 +112,7 @@ def health():
         db.execute(text("SELECT 1"))
         return {"code": 0, "message": "ok", "data": {"status": "up", "db": "up"}}
     except Exception:
+        logger.exception("健康检查失败：数据库不可用")
         return JSONResponse(
             status_code=503,
             content={"code": 503, "message": "database unavailable", "data": {"status": "degraded", "db": "down"}},
@@ -115,5 +158,15 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 @app.exception_handler(Exception)
 async def generic_exception_handler(request: Request, exc: Exception):
-    traceback.print_exc()
-    return JSONResponse(status_code=500, content={"code": 500, "message": "服务器内部错误", "data": None})
+    # 栈进日志（带 request_id），响应里只回 id——不把内部细节暴露给调用方
+    request_id = get_request_id()
+    logger.exception(
+        "未捕获异常 %s %s",
+        request.method,
+        request.url.path,
+        extra={"fields": {"method": request.method, "path": request.url.path}},
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"code": 500, "message": "服务器内部错误", "request_id": request_id, "data": None},
+    )

@@ -21,7 +21,7 @@
     <!-- 院落分组卡片墙 -->
     <div v-for="cy in courtyards" :key="cy.id" class="mb-16">
       <div class="courtyard-head">
-        <el-icon color="#4f46e5" :size="18"><OfficeBuilding /></el-icon>
+        <el-icon :color="SEMANTIC.primary" :size="18"><OfficeBuilding /></el-icon>
         <span class="cy-name">{{ cy.name }}</span>
         <span class="text-12 text-muted">{{ cy.address }}</span>
         <span class="text-12 text-muted" style="margin-left:auto">
@@ -88,7 +88,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getRoomBoard } from '../api'
-import { money, daysBetween, todayStr, ROOM_STATUS } from '../utils/format'
+import { money, daysBetween, todayStr, ROOM_STATUS, SEMANTIC } from '../utils/format'
 
 const router = useRouter()
 const courtyards = ref([])

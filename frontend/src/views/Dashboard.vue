@@ -178,7 +178,7 @@
           <template v-if="ready">
             <div v-if="!stats.recent_payments?.length" class="text-muted text-13">暂无收款记录</div>
             <div v-for="p in stats.recent_payments" :key="p.id" class="pay-row">
-              <el-icon :color="p.direction === 'out' ? '#f59e0b' : '#10b981'" :size="18">
+              <el-icon :color="p.direction === 'out' ? SEMANTIC.warning : SEMANTIC.success" :size="18">
                 <Bottom v-if="p.direction === 'out'" /><CircleCheckFilled v-else />
               </el-icon>
               <div class="pay-info">
@@ -203,7 +203,7 @@
 import { computed, markRaw, onBeforeUnmount, onMounted, reactive, ref, watch, nextTick } from 'vue'
 import { Top, Bottom, Wallet, Money, DataLine, HomeFilled, AlarmClock, WarningFilled, CircleCheckFilled, Tools } from '@element-plus/icons-vue'
 import { getDashboardStats } from '../api'
-import { money, moneyShort, BILL_TYPE, PAY_METHOD, REPAIR_STATUS, ROOM_STATUS } from '../utils/format'
+import { money, moneyShort, BILL_TYPE, PAY_METHOD, REPAIR_STATUS, ROOM_STATUS, SEMANTIC } from '../utils/format'
 import echarts from '../utils/echarts'
 import { chartTokens, baseTooltip, axisX, axisY, legend, emptyChartOption, bindThemeChange, withAlpha } from '../utils/echarts'
 
@@ -232,25 +232,25 @@ const kpiCards = computed(() => {
   return [
     {
       label: '本月应收', value: moneyShort(k.month_due), sub: '本账期账单合计',
-      icon: markRaw(Wallet), accent: '#4f46e5', to: '/bills',
+      icon: markRaw(Wallet), accent: SEMANTIC.primary, to: '/bills',
       delta: dueDelta,
     },
     {
       label: '本月已收', value: moneyShort(k.month_received), sub: '本账期已收金额',
-      icon: markRaw(Money), accent: '#10b981', to: '/bills?status=paid',
+      icon: markRaw(Money), accent: SEMANTIC.success, to: '/bills?status=paid',
       delta: receivedDelta,
     },
     {
       label: '回收率', value: k.recovery_rate == null ? '—' : k.recovery_rate + '%',
       sub: k.recovery_rate == null ? '暂无应收' : k.recovery_rate >= 95 ? '健康 ≥95%' : '低于 95%，注意催缴',
       icon: markRaw(DataLine),
-      accent: k.recovery_rate == null ? '#94a3b8' : k.recovery_rate >= 95 ? '#10b981' : '#f59e0b',
+      accent: k.recovery_rate == null ? SEMANTIC.muted : k.recovery_rate >= 95 ? SEMANTIC.success : SEMANTIC.warning,
       meter: k.recovery_rate,
     },
     {
       label: '入住率', value: k.occupancy_rate == null ? '—' : k.occupancy_rate + '%',
       sub: `在租 ${rented} / ${k.total_rooms || '-'} 间（空置 ${k.vacant_rooms ?? '-'}）`,
-      icon: markRaw(HomeFilled), accent: '#3b82f6', to: '/board',
+      icon: markRaw(HomeFilled), accent: SEMANTIC.info, to: '/board',
       meter: k.occupancy_rate,
     },
     {
@@ -258,16 +258,16 @@ const kpiCards = computed(() => {
       value: k.expiring_30 ?? '—',
       sub: k.expired_pending ? `另有 ${k.expired_pending} 份已到期未退租` : '需跟进续约/退租',
       icon: markRaw(AlarmClock),
-      accent: k.expired_pending ? '#ef4444' : '#f59e0b',
+      accent: k.expired_pending ? SEMANTIC.danger : SEMANTIC.warning,
       to: '/leases?expiring=30',
     },
-    { label: '逾期欠款', value: moneyShort(k.overdue_amount), sub: `${k.overdue_count ?? 0} 笔待催缴`, icon: markRaw(WarningFilled), accent: '#ef4444', to: '/bills?status=overdue' },
+    { label: '逾期欠款', value: moneyShort(k.overdue_amount), sub: `${k.overdue_count ?? 0} 笔待催缴`, icon: markRaw(WarningFilled), accent: SEMANTIC.danger, to: '/bills?status=overdue' },
     {
       label: '未处理报修',
       value: k.repair_open ?? '—',
       sub: `今年维修支出 ${moneyShort(k.repair_year_cost)}`,
       icon: markRaw(Tools),
-      accent: k.repair_open ? '#f59e0b' : '#94a3b8',
+      accent: k.repair_open ? SEMANTIC.warning : SEMANTIC.muted,
       to: '/repairs?status=open',
     },
     {
@@ -275,7 +275,7 @@ const kpiCards = computed(() => {
       value: moneyShort(k.deposit_refund_pending),
       sub: k.deposit_refund_pending > 0 ? '退租已结算，钱还没退给租客' : '没有待退押金',
       icon: markRaw(Wallet),
-      accent: k.deposit_refund_pending > 0 ? '#ef4444' : '#94a3b8',
+      accent: k.deposit_refund_pending > 0 ? SEMANTIC.danger : SEMANTIC.muted,
       to: '/bills?status=refund',
     },
   ]

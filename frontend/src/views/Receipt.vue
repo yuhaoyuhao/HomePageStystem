@@ -79,6 +79,8 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+/* 收据页刻意不跟随暗色模式：它是发给租客的凭据（在微信里打开、可能会打印），
+   应该像纸一样恒为浅色。因此这里用固定色值而不是主题令牌，配色自洽、对比度达标。 */
 .receipt-page { min-height: 100dvh; background: #F6F9FC; padding-bottom: 32px; }
 .state { text-align: center; padding: 120px 24px; color: #64748B; font-size: 16px; }
 .state-ico { font-size: 40px; margin-bottom: 10px; }

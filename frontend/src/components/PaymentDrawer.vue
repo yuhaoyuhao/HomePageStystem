@@ -75,7 +75,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getBill, payBill, createReceipt } from '../api'
 import ReceiptShareDialog from './ReceiptShareDialog.vue'
-import { money, PAY_METHOD } from '../utils/format'
+import { money, PAY_METHOD, SEMANTIC } from '../utils/format'
 
 const props = defineProps({ billId: { type: Number, default: null } })
 const emit = defineEmits(['success'])
@@ -95,11 +95,11 @@ const detailRows = computed(() => {
   const d = bill.value?.detail
   if (!d || typeof d !== 'object') return []
   const rows = []
-  if (Number(d.rent) > 0) rows.push({ label: '租金', value: Number(d.rent), color: '#6366f1' })
-  if (Number(d.water) > 0) rows.push({ label: '水费', value: Number(d.water), color: '#3b82f6' })
-  if (Number(d.electric) > 0) rows.push({ label: '电费', value: Number(d.electric), color: '#f59e0b' })
-  if (Number(d.gas) > 0) rows.push({ label: '燃气费', value: Number(d.gas), color: '#ef4444' })
-  if (Number(d.other) > 0) rows.push({ label: '其他', value: Number(d.other), color: '#94a3b8' })
+  if (Number(d.rent) > 0) rows.push({ label: '租金', value: Number(d.rent), color: SEMANTIC.primary })
+  if (Number(d.water) > 0) rows.push({ label: '水费', value: Number(d.water), color: SEMANTIC.info })
+  if (Number(d.electric) > 0) rows.push({ label: '电费', value: Number(d.electric), color: SEMANTIC.warning })
+  if (Number(d.gas) > 0) rows.push({ label: '燃气费', value: Number(d.gas), color: SEMANTIC.danger })
+  if (Number(d.other) > 0) rows.push({ label: '其他', value: Number(d.other), color: SEMANTIC.muted })
   return rows
 })
 
@@ -142,8 +142,8 @@ const submit = async () => {
 
 <style scoped>
 .bill-summary {
-  background: linear-gradient(180deg, #f8f9ff 0%, #f6f7fb 100%);
-  border: 1px solid #eef0f7;
+  background: var(--fill);
+  border: 1px solid var(--border);
   border-radius: 12px;
   padding: 16px;
 }
@@ -155,8 +155,8 @@ const submit = async () => {
 .due-hero {
   margin-top: 14px;
   text-align: center;
-  background: #fff;
-  border: 1px dashed #dfe3ee;
+  background: var(--card);
+  border: 1px dashed var(--border);
   border-radius: 10px;
   padding: 12px 0 10px;
 }
@@ -167,13 +167,13 @@ const submit = async () => {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
   margin-top: 10px;
-  background: #fff;
-  border: 1px solid #eef0f7;
+  background: var(--card);
+  border: 1px solid var(--border);
   border-radius: 10px;
   overflow: hidden;
 }
 .cell { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 9px 0; }
-.cell + .cell { border-left: 1px solid #eef0f7; }
+.cell + .cell { border-left: 1px solid var(--border); }
 .cell .k { font-size:var(--fs-xs); color: var(--text-muted); }
 .cell .v { font-size:var(--fs-md); font-weight: 600; color: var(--text-title); }
 .cell .v.ok { color: var(--success); }
@@ -181,8 +181,8 @@ const submit = async () => {
 
 .detail-box {
   margin-top: 10px;
-  background: #fff;
-  border: 1px solid #eef0f7;
+  background: var(--card);
+  border: 1px solid var(--border);
   border-radius: 10px;
   padding: 6px 14px 8px;
 }
@@ -192,7 +192,7 @@ const submit = async () => {
   align-items: center;
   gap: 8px;
   padding: 7px 0;
-  border-bottom: 1px dashed #f0f2f8;
+  border-bottom: 1px dashed var(--line-soft);
 }
 .detail-row:last-child { border-bottom: none; }
 .detail-row .k { flex: 1; font-size:var(--fs-sm); color: var(--text-body); }

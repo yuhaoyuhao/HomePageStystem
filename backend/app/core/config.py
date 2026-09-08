@@ -1,5 +1,5 @@
+import logging
 import secrets
-import sys
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     LOGIN_LOCK_MINUTES: int = 15
     # 生产模式：拒绝以默认密钥启动，并关闭接口文档
     ENV: str = "dev"
+    LOG_LEVEL: str = "INFO"
+    # 每个 worker 各自持有一份连接池，池子大小要按 worker 数分摊，
+    # 否则 N 个 worker × 30 条连接很容易顶到 MySQL 的 max_connections
+    DB_POOL_SIZE: int = 5
+    DB_MAX_OVERFLOW: int = 10
 
     @property
     def is_prod(self) -> bool:
@@ -58,7 +63,7 @@ def check_secrets() -> None:
     )
     if settings.is_prod:
         raise RuntimeError(message)
-    print(message + " 当前为开发模式，继续启动。", file=sys.stderr)
+    logging.getLogger("app.config").warning("%s 当前为开发模式，继续启动。", message)
 
 
 def random_secret() -> str:

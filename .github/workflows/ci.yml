@@ -1,0 +1,112 @@
+name: CI
+
+# 现在这四件事（后端测试、前端测试、迁移一致性、演示数据）全靠手工跑，
+# 漏跑一项就可能把问题带进主干。
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # 测试与迁移共用的连接串；跟 backend/tests/conftest.py 的默认值同形状
+  TEST_DATABASE_URL: mysql+pymysql://root:ci-root-pass@127.0.0.1:3306/rental_test?charset=utf8mb4
+  JWT_SECRET: ci-jwt-secret-0123456789abcdefghijklmn
+  AES_KEY: ci-aes-key-0123456789abcdefghijklmnop
+  TZ: Asia/Shanghai
+
+jobs:
+  backend:
+    name: 后端（MySQL 8）
+    runs-on: ubuntu-latest
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-pass
+          # 和生产同款时区，否则账期与逾期判定会差一天
+          TZ: Asia/Shanghai
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -uroot -pci-root-pass"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+
+      - name: 安装依赖
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt pyflakes
+
+      - name: 静态检查
+        working-directory: backend
+        run: python -m pyflakes app tests scripts
+
+      - name: 规则单测（不碰数据库，先跑一遍拿快速反馈）
+        working-directory: backend
+        run: python -m pytest tests/test_billing_rules.py -q
+
+      - name: 全量测试
+        working-directory: backend
+        run: python -m pytest tests/ -q
+
+      - name: 迁移能从零建库
+        working-directory: backend
+        env:
+          DATABASE_URL: mysql+pymysql://root:ci-root-pass@127.0.0.1:3306/rental_fresh?charset=utf8mb4
+        run: |
+          mysql -h127.0.0.1 -uroot -pci-root-pass -e "CREATE DATABASE rental_fresh DEFAULT CHARSET utf8mb4"
+          python -m alembic upgrade head
+          # 模型与迁移不能有差异，否则线上迁完还是旧结构
+          python -m alembic check
+          # 回滚路径也要能走，别等到出事才发现 downgrade 是坏的
+          python -m alembic downgrade 0001
+          python -m alembic upgrade head
+
+      - name: 演示数据能灌进去
+        working-directory: backend
+        env:
+          DATABASE_URL: mysql+pymysql://root:ci-root-pass@127.0.0.1:3306/rental_fresh?charset=utf8mb4
+        run: python scripts/seed_demo.py
+
+  frontend:
+    name: 前端
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 安装依赖
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
+      # build 里已经串了 check-imports → lint → vitest → vite build
+      - name: 检查、测试与构建
+        working-directory: frontend
+        run: npm run build
+
+  docker:
+    name: 镜像能构建
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 构建后端镜像
+        run: docker build -t rental-api:ci ./backend
+      - name: 构建前端镜像
+        run: docker build -t rental-web:ci ./frontend

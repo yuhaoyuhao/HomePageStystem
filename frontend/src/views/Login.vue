@@ -58,6 +58,8 @@ const submit = async () => {
 </script>
 
 <style scoped>
+/* 登录页刻意不走主题令牌：它是品牌页，深色渐变底 + 白卡片自成一套，
+   在明暗两种系统主题下都长这样。DESIGN.md 禁止的是业务页面里的大面积渐变。 */
 .login-page {
   height: 100vh;
   display: flex;

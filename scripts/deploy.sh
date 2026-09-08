@@ -101,13 +101,20 @@ JWT_SECRET=$(gen)
 AES_KEY=$(gen)
 # 管理员初始密码(首次登录会强制要求修改)
 ADMIN_INIT_PASSWORD=admin123
+# 日志级别与并发
+LOG_LEVEL=INFO
+WEB_CONCURRENCY=2
+DB_POOL_SIZE=5
+# 备份异地同步(留空=只留本机)。rsync 目标写 user@host:/path，对象存储写 rclone:remote:bucket
+BACKUP_REMOTE=
 EOF
   chmod 600 .env
   ok ".env 已生成(权限 600)"
 else
   say ".env 已存在,跳过生成。"
   # 老版本 .env 可能缺 MYSQL_ROOT_PASSWORD 等新变量，补齐后 compose 才能起来
-  for kv in "MYSQL_ROOT_PASSWORD=$(gen)" "TZ=Asia/Shanghai" "APP_ENV=prod" "WEB_TLS_PORT=8443" "ADMIN_INIT_PASSWORD=admin123"; do
+  for kv in "MYSQL_ROOT_PASSWORD=$(gen)" "TZ=Asia/Shanghai" "APP_ENV=prod" "WEB_TLS_PORT=8443" \
+            "ADMIN_INIT_PASSWORD=admin123" "LOG_LEVEL=INFO" "WEB_CONCURRENCY=2" "DB_POOL_SIZE=5" "BACKUP_REMOTE="; do
     key="${kv%%=*}"
     grep -qE "^${key}=" .env || { echo "$kv" >> .env; say "补充 .env 缺失项: $key"; }
   done
