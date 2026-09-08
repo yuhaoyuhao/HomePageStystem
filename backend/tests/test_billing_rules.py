@@ -13,7 +13,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.domain import bill_kind, overdue
+from app.domain import bill_kind, occupancy, overdue
 from app.domain.charges import Charges, q2
 from app.domain.clock import FrozenClock
 from app.models.models import Bill, Lease
@@ -313,6 +313,39 @@ class TestClock:
     def test_advance(self):
         c = FrozenClock(date(2026, 3, 15))
         assert c.advance(days=20).today() == date(2026, 4, 4)
+
+
+# ---------------- 房间占用 ----------------
+class TestOccupancy:
+    """房态由合同派生。改造前 5 个写入点各自推导，漏改一处就长期错。"""
+
+    def test_no_lease_is_vacant(self):
+        assert occupancy.derive([]) == "vacant"
+        assert occupancy.derive(["terminated", "terminated"]) == "vacant"
+
+    def test_pending_only_is_booked(self):
+        assert occupancy.derive(["pending"]) == "booked"
+        assert occupancy.derive(["terminated", "pending"]) == "booked"
+
+    def test_active_is_rented(self):
+        assert occupancy.derive(["active"]) == "rented"
+        assert occupancy.derive(["expiring"]) == "rented"
+
+    def test_expired_still_occupies(self):
+        """合同到期 ≠ 人搬走：没办退租之前房间仍算占用。"""
+        assert occupancy.derive(["expired"]) == "rented"
+        assert occupancy.derive(["terminated", "expired"]) == "rented"
+
+    def test_live_lease_wins_over_pending(self):
+        """在租 + 已签的下一份合同：仍然是在租，不是已预订。"""
+        assert occupancy.derive(["active", "pending"]) == "rented"
+        assert occupancy.derive(["expired", "pending"]) == "rented"
+
+    def test_manual_statuses_are_not_derived(self):
+        """维修中 / 停用是人工意图，不在派生结果里——合同覆盖不了它们。"""
+        assert set(occupancy.DERIVED_STATUSES).isdisjoint(occupancy.MANUAL_STATUSES)
+        for statuses in ([], ["pending"], ["active"], ["expired"]):
+            assert occupancy.derive(statuses) in occupancy.DERIVED_STATUSES
 
 
 # ---------------- 状态机（只需要一个日期，不需要全局时间） ----------------

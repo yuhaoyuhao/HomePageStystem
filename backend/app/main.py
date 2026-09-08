@@ -80,9 +80,15 @@ def health():
 
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
+    # error 是给前端分支用的机器码（见 core/errors.py）；message 只给人看
     return JSONResponse(
         status_code=exc.status_code,
-        content={"code": exc.status_code, "message": str(exc.detail), "data": None},
+        content={
+            "code": exc.status_code,
+            "message": str(exc.detail),
+            "error": getattr(exc, "error", None),
+            "data": None,
+        },
     )
 
 

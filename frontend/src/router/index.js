@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { useUserStore } from '../stores/user'
 
 const routes = [
   { path: '/login', name: 'login', component: () => import('../views/Login.vue'), meta: { title: '登录' } },
@@ -30,13 +31,11 @@ const router = createRouter({ history: createWebHistory(), routes })
 
 router.beforeEach((to) => {
   if (to.path.startsWith('/receipt/')) return true // 收据页免登录(租客打开分享链接)
-  const token = localStorage.getItem('token')
-  if (to.name !== 'login' && !token) return { name: 'login' }
-  if (to.name === 'login' && token) return { name: 'dashboard' }
-  if (to.meta.adminOnly) {
-    const user = JSON.parse(localStorage.getItem('user') || 'null')
-    if (user?.role !== 'admin') return { name: 'dashboard' }
-  }
+  // 登录态只从 store 读，不再自己解 localStorage（那份状态归 stores/user.js 持有）
+  const user = useUserStore()
+  if (to.name !== 'login' && !user.isLoggedIn) return { name: 'login' }
+  if (to.name === 'login' && user.isLoggedIn) return { name: 'dashboard' }
+  if (to.meta.adminOnly && !user.isAdmin) return { name: 'dashboard' }
   document.title = to.meta.title ? `${to.meta.title} · 平房租房管理系统` : '平房租房管理系统'
 })
 

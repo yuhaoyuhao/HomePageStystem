@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from ...core.config import settings
 from ...core.database import get_db
+from ...core.errors import AppError
 from ...core.deps import get_current_user
 from ...core.security import (
     create_access_token,
@@ -42,7 +43,7 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     # 账号锁定优先于密码校验，避免锁定期间还能靠密码正确性做探测
     if user is not None and user.locked_until and user.locked_until > current:
         left = int((user.locked_until - current).total_seconds() // 60) + 1
-        raise HTTPException(status_code=429, detail=f"登录失败次数过多，请 {left} 分钟后再试")
+        raise AppError(429, f"登录失败次数过多，请 {left} 分钟后再试", "account_locked")
 
     if user is None or not verify_password(body.password, user.password_hash):
         if user is not None:

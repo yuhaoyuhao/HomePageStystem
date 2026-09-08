@@ -26,6 +26,7 @@ from ..domain import clock as clock_module
 from ..models.models import Bill, Lease, MeterReading, Room
 from ..utils.seq import next_no
 from ..domain.enums import LIVE_LEASE_STATUSES, OCCUPYING_LEASE_STATUSES
+from .occupancy import sync_rooms
 from .settings import grace_days
 
 # 可办理退租结算的合同状态：到期未续约的也必须能走结算，否则押金退不了、超期租金收不到
@@ -538,14 +539,8 @@ def checkout_settlement(
         suffix += f"，{remark}"
     lease.remark = ((lease.remark or "") + "；" + suffix).lstrip("；")
 
-    # 房间释放：若已有未生效的续约/新合同，应转为「已预订」而非空置
-    pending_exists = (
-        db.query(Lease)
-        .filter(Lease.room_id == lease.room_id, Lease.id != lease.id, Lease.status == "pending")
-        .count()
-        > 0
-    )
-    lease.room.status = "booked" if pending_exists else "vacant"
+    # 房间释放交给占用 module：有未生效的续约就转「已预订」，否则空置
+    sync_rooms(db, [lease.room_id])
     db.commit()
 
     return {

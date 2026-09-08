@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session
 
 from ..domain import clock as clock_module
 from ..domain.clock import Clock
-from ..models.models import Lease, Room, SysState
+from ..models.models import Lease, SysState
+from .occupancy import sync_rooms
 from .settings import reminder_days
 
 # 状态最近一次推进的日期。存在 sys_state 而不是 sys_config：
@@ -22,19 +23,20 @@ SYNC_KEY = "last_lease_sync"
 def _advance(db: Session, today_: date, expiring_days: int) -> None:
     expiring_limit = today_ + timedelta(days=expiring_days)
 
-    # 1. 待生效 → 履行中；房间同步置为「在租」
-    #    （原先只改合同不改房间，导致未来起租的合同生效后房间永远停在「已预订」）
+    touched: set[int] = set()
+
+    # 1. 待生效 → 履行中
     starting = db.query(Lease).filter(Lease.status == "pending", Lease.start_date <= today_).all()
-    if starting:
-        rooms = {r.id: r for r in db.query(Room).filter(Room.id.in_({l.room_id for l in starting})).all()}
-        for lease in starting:
-            lease.status = "active"
-            room = rooms.get(lease.room_id)
-            if room is not None and room.status in ("vacant", "booked"):
-                room.status = "rented"
+    for lease in starting:
+        lease.status = "active"
+        touched.add(lease.room_id)
 
     # 2. 自然到期 → 已到期。房间不自动释放：合同到期不等于人已搬走，
     #    必须走退租结算（抄表、押金、按日折算）才释放，否则会出现「房间空置但仍有人住」的错账。
+    expiring_now = db.query(Lease.room_id).filter(
+        Lease.status.in_(["active", "expiring"]), Lease.end_date < today_
+    ).all()
+    touched.update(r[0] for r in expiring_now)
     db.query(Lease).filter(
         Lease.status.in_(["active", "expiring"]), Lease.end_date < today_
     ).update({"status": "expired"}, synchronize_session=False)
@@ -48,6 +50,9 @@ def _advance(db: Session, today_: date, expiring_days: int) -> None:
     db.query(Lease).filter(
         Lease.status == "expiring", Lease.end_date > expiring_limit
     ).update({"status": "active"}, synchronize_session=False)
+
+    # 房态由合同派生，统一在这里对齐一次（此前是就地改 Room.status，漏了分支就长期错）
+    sync_rooms(db, touched)
 
 
 def advance_lease_status(db: Session, today_: date, expiring_days: int | None = None) -> None:

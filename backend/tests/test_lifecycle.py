@@ -7,7 +7,8 @@ from datetime import timedelta
 from conftest import TODAY, travel_to
 
 from app.core.database import SessionLocal
-from app.models.models import Room, SysState
+from app.domain.occupancy import MANUAL_STATUSES, derive
+from app.models.models import Lease, Room, SysState
 
 
 def _room_status(room_id: int) -> str:
@@ -132,6 +133,60 @@ def test_sync_runs_once_per_day(client, admin, base_data):
         assert stamp is not None and stamp.value == TODAY.isoformat()
     finally:
         db.close()
+
+
+def _assert_rooms_match_leases():
+    """房态必须等于「按该房间全部合同派生出来的状态」——人工状态除外。"""
+    db = SessionLocal()
+    try:
+        by_room: dict[int, list[str]] = {}
+        for room_id, status in db.query(Lease.room_id, Lease.status).all():
+            by_room.setdefault(room_id, []).append(status)
+        for room in db.query(Room).all():
+            if room.status in MANUAL_STATUSES:
+                continue
+            assert room.status == derive(by_room.get(room.id, [])), (
+                f"房间 {room.room_no} 状态 {room.status} 与合同不符"
+            )
+    finally:
+        db.close()
+
+
+def test_room_status_always_matches_leases(client, admin, base_data):
+    """走一遍会改房态的全部流程，每步都校验房态与合同一致。
+
+    改造前这条不变量没有任何一处负责，5 个写入点各自推导。
+    """
+    room = base_data["room1"]
+    _assert_rooms_match_leases()
+
+    # 签约（未来起租）→ 已预订
+    lease = _create_lease(client, admin, room, base_data["tenant_id"], TODAY + timedelta(days=3), TODAY + timedelta(days=200))
+    _assert_rooms_match_leases()
+
+    # 生效 → 在租
+    with travel_to(TODAY + timedelta(days=4)):
+        client.get("/api/v1/rooms/board", headers=admin)
+        _assert_rooms_match_leases()
+
+        # 续约（未生效）→ 仍在租，不因为多了一份 pending 就变已预订
+        client.post(f"/api/v1/leases/{lease['id']}/renew", headers=admin, json={"end_date": (TODAY + timedelta(days=500)).isoformat()})
+        _assert_rooms_match_leases()
+
+        # 退租 → 有未生效续约，转已预订
+        client.post(f"/api/v1/leases/{lease['id']}/checkout", headers=admin, json={})
+        _assert_rooms_match_leases()
+        assert _room_status(room) == "booked"
+
+
+def test_manual_room_status_survives_lease_changes(client, admin, base_data):
+    """房东手工标记的维修中，不该因为状态机跑了一遍就被合同覆盖掉。"""
+    room = base_data["room2"]
+    assert client.put(f"/api/v1/rooms/{room}/status", headers=admin, json={"status": "repairing"}).status_code == 200
+
+    with travel_to(TODAY + timedelta(days=1)):
+        client.get("/api/v1/rooms/board", headers=admin)
+    assert _room_status(room) == "repairing", "人工状态被合同派生覆盖了"
 
 
 def test_sync_marker_is_not_a_business_setting(client, admin):

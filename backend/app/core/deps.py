@@ -5,6 +5,14 @@ from sqlalchemy.orm import Session
 from ..domain import clock as clock_module
 from ..domain.clock import Clock
 from .database import get_db
+from .errors import (
+    ACCOUNT_UNAVAILABLE,
+    NOT_AUTHENTICATED,
+    PASSWORD_CHANGE_REQUIRED,
+    TOKEN_EXPIRED,
+    TOKEN_INVALID,
+    AppError,
+)
 from .security import decode_token
 
 bearer = HTTPBearer(auto_error=False)
@@ -21,21 +29,23 @@ def resolve_user(raw_token: str | None, db: Session, enforce_password_gate: bool
     （含身份证）能下载。
     """
     if not raw_token:
-        raise HTTPException(status_code=401, detail="未登录")
+        raise AppError(401, "未登录", NOT_AUTHENTICATED)
     try:
         payload = decode_token(raw_token)
     except Exception:
-        raise HTTPException(status_code=401, detail="登录已过期，请重新登录")
+        # 过期与伪造分开：过期值得用 refresh token 静默续期，伪造不值得
+        raise AppError(401, "登录已过期，请重新登录", TOKEN_EXPIRED)
     if payload.get("type") != "access":
-        raise HTTPException(status_code=401, detail="无效令牌")
+        raise AppError(401, "无效令牌", TOKEN_INVALID)
 
     from ..models.models import SysUser
 
     user = db.get(SysUser, int(payload["sub"]))
     if user is None or user.status != 1:
-        raise HTTPException(status_code=401, detail="账号不可用")
+        # 账号停用时续期也没用，前端据此直接回登录页
+        raise AppError(401, "账号不可用", ACCOUNT_UNAVAILABLE)
     if enforce_password_gate and user.must_change_password:
-        raise HTTPException(status_code=403, detail="首次登录请先修改初始密码")
+        raise AppError(403, "首次登录请先修改初始密码", PASSWORD_CHANGE_REQUIRED)
     return user
 
 

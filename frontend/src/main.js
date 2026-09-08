@@ -12,10 +12,20 @@ import { registerSW } from 'virtual:pwa-register'
 import './styles/index.css'
 import App from './App.vue'
 import router from './router'
+import { handleAuthLost, handlePasswordGate, useTokenStore } from './api/request'
+import { useUserStore } from './stores/user'
 
 const app = createApp(App)
 app.use(createPinia())
 app.use(router)
+
+// 把 request 的三处副作用接到真正该负责的人身上：
+// 登录态归 store，跳转归 router，强制改密弹窗归布局层。
+useTokenStore(useUserStore().asTokenStore())
+handleAuthLost(() => {
+  if (router.currentRoute.value.name !== 'login') router.push({ name: 'login' })
+})
+handlePasswordGate(() => window.dispatchEvent(new CustomEvent('app:force-password')))
 app.use(ElLoading) // 注册 v-loading 指令
 registerSW({ immediate: true })
 app.mount('#app')

@@ -22,6 +22,7 @@ from ...core.response import ok, paginate
 from ...domain.enums import LIVE_LEASE_STATUSES
 from ...services.audit import client_ip, log_op
 from ...services.lease_lifecycle import sync_lease_status
+from ...services.occupancy import sync_rooms
 from ...utils.crypto import decrypt_text, digest, encrypt_text, mask_id_card
 from ...utils.seq import next_no
 from ...utils.timez import today
@@ -193,7 +194,7 @@ def create_lease(body: LeaseCreateIn, request: Request, db: Session = Depends(ge
     )
     db.add(lease)
     db.flush()
-    room.status = "rented" if lease.status == "active" else "booked"
+    sync_rooms(db, [room.id])  # 房态由合同派生，见 domain/occupancy.py
     # 押金账单：让押金和租金一样有应收/实收记录，退租时按实收金额退
     create_deposit_bill(db, lease)
     db.commit()
@@ -294,14 +295,11 @@ def renew_lease(lease_id: int, body: RenewIn, request: Request, db: Session = De
     db.add(new_lease)
     db.flush()
     # 原合同已到期时，续约即刻生效并接管房间；押金沿用旧合同，不重复收取
-    if new_lease.status == "active":
-        if lease.status in ("active", "expiring", "expired"):
-            lease.status = "terminated"
-            lease.checkout_date = lease.end_date
-            lease.remark = ((lease.remark or "") + f"；已由 {new_lease.lease_no} 续约接续").lstrip("；")
-        room = db.get(Room, lease.room_id)
-        if room is not None:
-            room.status = "rented"
+    if new_lease.status == "active" and lease.status in ("active", "expiring", "expired"):
+        lease.status = "terminated"
+        lease.checkout_date = lease.end_date
+        lease.remark = ((lease.remark or "") + f"；已由 {new_lease.lease_no} 续约接续").lstrip("；")
+    sync_rooms(db, [lease.room_id])
     db.commit()
     db.refresh(new_lease)
     log_op(
