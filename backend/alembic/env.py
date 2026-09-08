@@ -79,8 +79,6 @@ def run_migrations_online() -> None:
             target_metadata=target_metadata,
             compare_type=True,
             process_revision_directives=process_revision_directives,
-            # SQLite 不支持大部分 ALTER，用批量模式重建表
-            render_as_batch=connection.dialect.name == "sqlite",
         )
         with context.begin_transaction():
             context.run_migrations()

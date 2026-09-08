@@ -384,7 +384,8 @@ def bill_detail(bill_id: int, db: Session = Depends(get_db), user=Depends(get_cu
 def _lock_bill(db: Session, bill_id: int) -> Bill:
     """取账单并加行锁：并发收款时先到先得，避免两笔同时通过「不超过剩余应缴」的校验。
 
-    SQLite 不支持 FOR UPDATE，SQLAlchemy 会自动省略该子句（本地测试仍是单写模型，安全）。
+    InnoDB 的 SELECT ... FOR UPDATE 会持有行锁到事务结束，后到的那笔要等前一笔提交后
+    才读到新的 amount_received，从而被「不超过剩余应缴」挡下。
     """
     bill = db.query(Bill).filter(Bill.id == bill_id).with_for_update().first()
     if bill is None:

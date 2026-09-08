@@ -3,9 +3,14 @@
 跑法（在 backend 目录）：
     ../.venv/bin/python -m pytest tests/ -v
 
-默认用 SQLite，不依赖 MySQL。想按生产同款数据库跑（推荐上线前做一次），
-先起一个 MySQL 再指定连接串：
+测试按**生产同款的 MySQL** 跑，不再用 SQLite——DECIMAL 精度、ENUM、FOR UPDATE
+这些行为两者并不一致，用 SQLite 测出来的绿灯说明不了生产没问题。
+
+测试库（默认 rental_test）不存在时会自动创建，不需要手工 CREATE DATABASE。
+换实例用 TEST_DATABASE_URL 指定：
     TEST_DATABASE_URL=mysql+pymysql://root:pass@127.0.0.1:3306/rental_test ../.venv/bin/python -m pytest tests/
+
+不碰数据库的规则单测（tests/test_billing_rules.py）不需要 MySQL 在跑，可以单独执行。
 """
 import os
 import sys
@@ -16,9 +21,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-TEST_DB = "test_rental.db"
-_db_path = Path(__file__).resolve().parents[1] / TEST_DB
-os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL", f"sqlite:///./{TEST_DB}")
+# 用 root：测试要建库/删表，业务账号 rental 只有单库权限
+DEFAULT_TEST_DB_URL = "mysql+pymysql://root@127.0.0.1:3307/rental_test?charset=utf8mb4"
+os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL", DEFAULT_TEST_DB_URL)
 os.environ.setdefault("JWT_SECRET", "test-secret-only-for-pytest-0123456789")
 os.environ.setdefault("AES_KEY", "test-aes-key-only-for-pytest-0123456789")
 os.environ.setdefault("TIMEZONE", "Asia/Shanghai")
@@ -26,6 +31,9 @@ os.environ.setdefault("TIMEZONE", "Asia/Shanghai")
 from contextlib import contextmanager  # noqa: E402
 
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import URL, create_engine, text  # noqa: E402
+from sqlalchemy.engine import make_url  # noqa: E402
+from sqlalchemy.exc import SQLAlchemyError  # noqa: E402
 
 from app.core.database import Base, engine  # noqa: E402
 from app.domain import clock as clock_module  # noqa: E402
@@ -52,6 +60,45 @@ def month_str(offset: int) -> str:
     return f"{total // 12:04d}-{total % 12 + 1:02d}"
 
 
+def _ensure_database() -> None:
+    """测试库不存在就建一个，免得为了跑测试还要先手工 CREATE DATABASE。"""
+    url = make_url(os.environ["DATABASE_URL"])
+    name = url.database
+    # 注意：URL.set(database=None) 表示「不修改」，要连到 server 本身必须重建 URL
+    server_url = URL.create(
+        url.drivername,
+        username=url.username,
+        password=url.password,
+        host=url.host,
+        port=url.port,
+        query=url.query,
+    )
+    try:
+        server = create_engine(server_url, pool_pre_ping=True)
+        with server.connect() as conn:
+            conn.execute(text(f"CREATE DATABASE IF NOT EXISTS `{name}` DEFAULT CHARACTER SET utf8mb4"))
+            conn.commit()
+        server.dispose()
+    except SQLAlchemyError as exc:
+        raise RuntimeError(
+            f"连不上 MySQL 或建不了测试库 `{name}`（{url.host}:{url.port}，用户 {url.username}）。\n"
+            f"测试按生产同款数据库跑，需要先起一个：\n"
+            f"    ./scripts/dev.sh --mysql        # 用 Docker 起一个开发库\n"
+            f"    或启动本机 MySQL，见 README「测试」一节\n"
+            f"账号需要有建库权限；换实例用：\n"
+            f"    TEST_DATABASE_URL=mysql+pymysql://user:pass@host:port/rental_test\n"
+            f"（不碰数据库的规则单测可以直接跑：pytest tests/test_billing_rules.py）\n"
+            f"原始错误：{getattr(exc, 'orig', exc)}"
+        ) from None
+
+
+@pytest.fixture(scope="session")
+def database():
+    """只有真正用到库的测试才会触发建库——规则单测不需要 MySQL 在跑。"""
+    _ensure_database()
+    return os.environ["DATABASE_URL"]
+
+
 @contextmanager
 def travel_to(when):
     """把系统时间挪到某一天，退出时还原。
@@ -67,7 +114,7 @@ def travel_to(when):
 
 
 @pytest.fixture()
-def client():
+def client(database):
     clock_module.reset()
     Base.metadata.drop_all(bind=engine)
     with TestClient(app) as c:  # lifespan 里会 create_all + 建初始管理员

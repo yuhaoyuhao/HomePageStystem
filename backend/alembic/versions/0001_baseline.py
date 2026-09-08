@@ -15,7 +15,7 @@ down_revision = None
 branch_labels = None
 depends_on = None
 
-PK = sa.BigInteger().with_variant(sa.Integer, "sqlite")
+PK = sa.BigInteger
 
 
 def upgrade() -> None:

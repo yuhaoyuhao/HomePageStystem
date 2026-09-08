@@ -27,14 +27,10 @@ def upgrade() -> None:
     )
     # 搬迁已有的调度戳，再从业务参数表里删掉
     keys = ", ".join(f"'{k}'" for k in INTERNAL_KEYS)
-    op.execute(f"INSERT INTO sys_state (`key`, value) SELECT `key`, value FROM sys_config WHERE `key` IN ({keys})"
-               if op.get_bind().dialect.name == "mysql"
-               else f'INSERT INTO sys_state ("key", value) SELECT "key", value FROM sys_config WHERE "key" IN ({keys})')
-    op.execute(f"DELETE FROM sys_config WHERE {'`key`' if op.get_bind().dialect.name == 'mysql' else chr(34) + 'key' + chr(34)} IN ({keys})")
+    op.execute(f"INSERT INTO sys_state (`key`, value) SELECT `key`, value FROM sys_config WHERE `key` IN ({keys})")
+    op.execute(f"DELETE FROM sys_config WHERE `key` IN ({keys})")
 
 
 def downgrade() -> None:
-    is_mysql = op.get_bind().dialect.name == "mysql"
-    col = "`key`" if is_mysql else '"key"'
-    op.execute(f"INSERT INTO sys_config ({col}, value) SELECT {col}, value FROM sys_state")
+    op.execute("INSERT INTO sys_config (`key`, value) SELECT `key`, value FROM sys_state")
     op.drop_table("sys_state")

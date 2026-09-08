@@ -19,8 +19,7 @@ from sqlalchemy.orm import relationship
 
 from ..core.database import Base
 
-# SQLite 测试环境主键需要 Integer 才能自增；MySQL 仍用 BIGINT
-PK = BigInteger().with_variant(Integer, "sqlite")
+PK = BigInteger
 
 
 class SysUser(Base):

@@ -100,4 +100,4 @@ curl -sf -o /dev/null "http://localhost:${FRONT_PORT}/" \
   || die "前端未就绪,请查看 /tmp/rental-frontend.log"
 
 ok "开发环境启动完成。停止: ./scripts/dev.sh stop"
-say "跑测试: cd backend && $VENV/bin/python -m pytest tests/ -v"
+say "跑测试: cd backend && $VENV/bin/python -m pytest tests/ -v   (用 MySQL，测试库自动创建)"

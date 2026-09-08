@@ -22,7 +22,7 @@
 
 ## 技术栈
 
-- **后端**：Python 3.12 · FastAPI · SQLAlchemy 2.0 · **Alembic** · MySQL 8.0 · JWT(bcrypt) · 读时推进的状态机（每日收敛，免定时器）· openpyxl
+- **后端**：Python 3.12 · FastAPI · SQLAlchemy 2.0 · **Alembic** · MySQL 8.0（开发、测试、生产统一）· JWT(bcrypt) · 读时推进的状态机（每日收敛，免定时器）· openpyxl
 - **前端**：Vue 3 · Vite · Pinia · Vue Router · Element Plus · ECharts 5 · PWA
 - **部署**：Docker Compose（mysql + api + nginx），启动自动执行数据库迁移
 
@@ -152,12 +152,28 @@ cd backend
 ## 测试
 
 ```bash
-cd backend  && ../.venv/bin/python -m pytest tests/ -v        # 后端 118 个
-cd backend  && ../.venv/bin/python -m pytest tests/test_billing_rules.py -q  # 规则单测，约 0.1 秒
+cd backend  && ../.venv/bin/python -m pytest tests/ -v        # 后端 118 个（需要 MySQL）
+cd backend  && ../.venv/bin/python -m pytest tests/test_billing_rules.py -q  # 规则单测，0.07 秒，不需要 MySQL
 cd frontend && npm test                                        # 前端 38 个，约 0.8 秒
 ```
 
 前端测试已接进 `npm run build`：导入检查 → lint → 测试 → 打包，任一步失败都不出产物。
+
+**后端测试按生产同款的 MySQL 跑**，不用 SQLite——DECIMAL 精度、ENUM、`FOR UPDATE`
+这些行为两者并不一致，拿 SQLite 测出来的绿灯说明不了生产没问题。
+
+- 测试库 `rental_test` **会自动创建**，不需要手工 `CREATE DATABASE`；每个用例前重建表。
+- 需要一个能建库的账号，默认连本机 `root@127.0.0.1:3307`。换实例：
+  ```bash
+  TEST_DATABASE_URL=mysql+pymysql://user:pass@host:3306/rental_test ../.venv/bin/python -m pytest tests/
+  ```
+- 没有 MySQL 时，**规则单测仍可单独跑**（它们不碰数据库），连不上会给出带启动命令的提示而不是一串连接错误。
+
+起一个开发用 MySQL：
+
+```bash
+./scripts/dev.sh --mysql     # Docker 起在 3307
+```
 
 测试分两层：**规则层**直接调纯函数（不起服务、不连库、不建夹具，毫秒级，金额断言精确到分）；**HTTP 层**只测串接、权限与状态流转。
 
@@ -179,10 +195,3 @@ cd frontend && npm test                                        # 前端 38 个�
 | `useListPage.spec.js` | 两种返回 shape 归一、空值不发给后端、改筛选回第一页、失败态与重试 |
 | `format.spec.js` | 日期的时区安全（`addMonths('2026-01-31', 1)` 落月末而非溢出）、金额格式、`applyEnums` 的标签覆盖与样式保留 |
 | `request.spec.js` | 403 认机器码而非中文文案、账号停用不浪费续期、重试不死循环、`fileUrl` 拼 token |
-
-默认用 SQLite 跑（不依赖 MySQL）。**上线前建议按生产同款数据库跑一次**，DECIMAL 精度与部分 SQL 行为两者并不完全一致：
-
-```bash
-cd backend
-TEST_DATABASE_URL="mysql+pymysql://root:pass@127.0.0.1:3306/rental_test" ../.venv/bin/python -m pytest tests/ -v
-```
