@@ -276,7 +276,9 @@ def sign_upload_url(body: SignFileIn, user=Depends(get_current_user)):
     合同扫描件里有身份证，<img>/<a> 带不了请求头，以前把 access token 拼进
     ?token= 会落进 nginx 日志与浏览器历史；现在只暴露一个短期签名。
     """
-    if _resolve_upload_rel(body.url) is None:
+    rel = _resolve_upload_rel(body.url)
+    if rel is None or not (Path(settings.UPLOAD_DIR) / rel[0] / rel[1]).is_file():
+        # 不存在的文件不签：签了只能换来一个 404 JSON 页，还平白多发一个可用直链
         raise AppError(404, "文件不存在", FILE_NOT_FOUND)
     sig, exp = sign_download_path(body.url, settings.FILE_SIGN_TTL_SECONDS)
     return ok({"url": f"{body.url}?exp={exp}&sig={sig}", "expires_in": settings.FILE_SIGN_TTL_SECONDS})

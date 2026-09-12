@@ -1,5 +1,6 @@
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from jose.exceptions import ExpiredSignatureError
 from sqlalchemy.orm import Session
 
 from ..domain import clock as clock_module
@@ -34,9 +35,12 @@ def resolve_user(raw_token: str | None, db: Session, enforce_password_gate: bool
         raise AppError(401, "未登录", NOT_AUTHENTICATED)
     try:
         payload = decode_token(raw_token)
-    except Exception:
+    except ExpiredSignatureError:
         # 过期与伪造分开：过期值得用 refresh token 静默续期，伪造不值得
         raise AppError(401, "登录已过期，请重新登录", TOKEN_EXPIRED)
+    except Exception:
+        # 签名错误/垃圾串：不给前端续期的机会（refresh 也过不了），排障时也能区分
+        raise AppError(401, "无效令牌，请重新登录", TOKEN_INVALID)
     if payload.get("type") != "access":
         raise AppError(401, "无效令牌", TOKEN_INVALID)
 

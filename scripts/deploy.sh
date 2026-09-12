@@ -113,12 +113,18 @@ EOF
   ok ".env 已生成(权限 600)"
 else
   say ".env 已存在,跳过生成。"
-  # 老版本 .env 可能缺 MYSQL_ROOT_PASSWORD 等新变量，补齐后 compose 才能起来
-  for kv in "MYSQL_ROOT_PASSWORD=$(gen)" "TZ=Asia/Shanghai" "APP_ENV=prod" "WEB_TLS_PORT=8443" \
+  # 老版本 .env 可能缺必需变量，补齐后 compose 才能起来——清单必须与 docker-compose.yml
+  # 的 :? 强制变量一一对应。AES_KEY 只能随机补：生产模式的密钥校验本来就拒绝模板值。
+  # 若历史数据是用模板默认加密的，补随机值前必须先解密（见警告输出）。
+  for kv in "MYSQL_ROOT_PASSWORD=$(gen)" "MYSQL_PASSWORD=$(python3 -c "import secrets;print(secrets.token_hex(12))" 2>/dev/null || openssl rand -hex 12)" "JWT_SECRET=$(gen)" "AES_KEY=$(gen)" "TZ=Asia/Shanghai" "APP_ENV=prod" "WEB_TLS_PORT=8443" \
             "ADMIN_INIT_PASSWORD=$(gen)" "LOG_LEVEL=INFO" "WEB_CONCURRENCY=2" "DB_POOL_SIZE=5" "BACKUP_REMOTE="; do
     key="${kv%%=*}"
     grep -qE "^${key}=" .env || { echo "$kv" >> .env; say "补充 .env 缺失项: $key"; }
   done
+  # 用模板默认密钥跑过业务的库，换新 AES_KEY 后历史身份证密文将无法解密
+  if [ -d backend/uploads ] || [ -n "$(docker volume ls -q 2>/dev/null | grep uploads)" ]; then
+    grep -qE "^AES_KEY=" .env && warn "请确认新补的 AES_KEY 与历史数据加密时所用的一致：不一致则已存身份证号无法解密（此前未显式配置过的部署用的是模板默认值）" || true
+  fi
 fi
 
 # 校验密钥不是模板值
@@ -157,7 +163,7 @@ ok "服务已就绪: http://localhost:${WEB_PORT}"
 if [ "$DEMO" = "1" ]; then
   say "灌入演示数据…"
   $COMPOSE exec -T api python scripts/seed_demo.py || die "演示数据灌入失败"
-  ok "演示数据完成(账号 admin/admin123,房管员 xiaowang/staff123)"
+  ok "演示数据完成。管理员仍是 .env 里的随机初始密码（见下方打印），演示账号 xiaowang/staff123 已关闭强制改密"
 fi
 
 # ---------- 6. 每日自动备份 ----------
@@ -180,10 +186,10 @@ if [ -n "$TLS_DOMAIN" ]; then
   say "为 $TLS_DOMAIN 申请 Let's Encrypt 证书…"
   [ -n "$TLS_EMAIL" ] || die "签发证书需要邮箱,请加 --email you@example.com"
   command -v docker >/dev/null || die "需要 Docker 来运行 certbot"
-  # 用 webroot 模式，通过已在跑的 web 容器完成校验（80 端口必须能被公网访问）
+  # standalone 模式：certbot 自己起临时服务验证，要求 80 端口能被公网访问且未被占用
+  # （WEB_PORT=80 时会与 web 容器冲突，届时先 $COMPOSE stop web 再签发）
   docker run --rm \
     -v "$ROOT/certs-le:/etc/letsencrypt" \
-    -v "$ROOT/certs-www:/var/www/certbot" \
     -p 80:80 \
     certbot/certbot certonly --standalone --non-interactive --agree-tos \
     -m "$TLS_EMAIL" -d "$TLS_DOMAIN" || die "证书签发失败(检查域名解析与 80 端口是否可达)"
@@ -192,9 +198,18 @@ if [ -n "$TLS_DOMAIN" ]; then
   chmod 600 certs/privkey.pem
   $COMPOSE restart web
   ok "HTTPS 已启用: https://$TLS_DOMAIN:$(grep -E '^WEB_TLS_PORT=' .env | cut -d= -f2)"
-  warn "证书 90 天到期。续期命令(建议加进 crontab,每月执行一次):"
-  echo "  docker run --rm -v $ROOT/certs-le:/etc/letsencrypt -p 80:80 certbot/certbot renew && \\"
-  echo "  cp $ROOT/certs-le/live/$TLS_DOMAIN/*.pem $ROOT/certs/ && cd $ROOT && $COMPOSE restart web"
+  # 证书 90 天到期：续期装进 crontab（每月 1 号凌晨 4 点），不再只打印提示靠人记
+  RENEW_LINE="0 4 1 * * docker run --rm -v $ROOT/certs-le:/etc/letsencrypt -p 80:80 certbot/certbot renew && cp $ROOT/certs-le/live/$TLS_DOMAIN/*.pem $ROOT/certs/ && cd $ROOT && $COMPOSE restart web >> $ROOT/backups/cert-renew.log 2>&1"
+  if crontab -l 2>/dev/null | grep -Fq "certbot/certbot renew"; then
+    say "证书续期任务已存在,跳过。"
+  elif command -v crontab >/dev/null 2>&1; then
+    ( crontab -l 2>/dev/null; echo "$RENEW_LINE" ) | crontab -
+    ok "已安装每月 1 日 04:00 证书续期任务(日志 backups/cert-renew.log)"
+  else
+    warn "系统没有 crontab，未能自动续期。请每月手工执行："
+    echo "  docker run --rm -v $ROOT/certs-le:/etc/letsencrypt -p 80:80 certbot/certbot renew && \\"
+    echo "  cp $ROOT/certs-le/live/$TLS_DOMAIN/*.pem $ROOT/certs/ && cd $ROOT && $COMPOSE restart web"
+  fi
 fi
 
 ok "首次部署完成!"

@@ -14,7 +14,8 @@ const requestHandler = request.interceptors.request.handlers[0]
 
 const httpError = (status, data, config = {}) => ({
   response: { status, data },
-  config: { url: '/bills', headers: {}, ...config },
+  // __usedToken 模拟请求拦截器记下的「发出时用的令牌」；401 分支据此判断令牌是否已被换新
+  config: { url: '/bills', headers: {}, __usedToken: 'access-1', ...config },
   message: 'Request failed',
 })
 
@@ -30,9 +31,11 @@ beforeEach(() => {
   useTokenStore({
     get: () => tokens.access,
     getRefresh: () => tokens.refresh,
-    save: (t, u) => {
+    save: (t, u, r) => {
       tokens.access = t
-      tokens.saved.push([t, u])
+      tokens.saved.push([t, u, r])
+      // refresh 轮换：续期响应会带新 refresh token，存取器要落第三参
+      if (r) tokens.refresh = r
     },
     clear: () => {
       tokens.access = null
@@ -139,6 +142,83 @@ describe('401 处理', () => {
     ).rejects.toBeTruthy()
     expect(lost).toHaveBeenCalledOnce()
   })
+
+  it('令牌已被换新时直接用新令牌重试，不拿旧 refresh 去撞必然失败的续期', async () => {
+    // 模拟改密刚落地：store 里的令牌已不是请求发出时的那枚
+    const retried = []
+    request.defaults.adapter = async (config) => {
+      retried.push(config.url)
+      return { data: { code: 0, data: 'ok' }, status: 200, config }
+    }
+    try {
+      tokens.access = 'token-new'
+      const out = await responseHandlers.rejected(
+        httpError(401, { error: 'token_expired' }, { __usedToken: 'token-old' })
+      )
+      expect(out).toBe('ok')
+      expect(retried).toEqual(['/bills'])
+    } finally {
+      delete request.defaults.adapter
+    }
+  })
+
+  it('续期失败后宽限期内出现新令牌，放弃登出并用新令牌重试', async () => {
+    const lost = vi.fn()
+    handleAuthLost(lost)
+    const retried = []
+    request.defaults.adapter = async (config) => {
+      retried.push(config.url)
+      return { data: { code: 0, data: 'ok' }, status: 200, config }
+    }
+    try {
+      // refresh token 已随改密作废；宽限窗口内 setAuth 落地了新 access
+      tokens.refresh = null
+      tokens.access = 'token-new'
+      const out = await responseHandlers.rejected(
+        httpError(401, { error: 'token_expired' }, { __usedToken: 'token-old' })
+      )
+      expect(out).toBe('ok')
+      expect(retried).toEqual(['/bills'])
+      expect(lost).not.toHaveBeenCalled()
+      expect(tokens.cleared).toBe(0)
+    } finally {
+      delete request.defaults.adapter
+    }
+  })
+
+  it('续期失败且没有新令牌时照常登出（宽限只是多等一拍）', async () => {
+    const lost = vi.fn()
+    handleAuthLost(lost)
+    tokens.refresh = null
+    await expect(
+      responseHandlers.rejected(httpError(401, { error: 'token_expired', message: '登录已过期' }))
+    ).rejects.toBeTruthy()
+    expect(tokens.cleared).toBe(1)
+    expect(lost).toHaveBeenCalledOnce()
+  })
+
+  it('续期成功后轮换保存新 refresh token 并重放原请求', async () => {
+    const axios = (await import('axios')).default
+    const post = vi.spyOn(axios, 'post').mockResolvedValue({
+      data: { code: 0, data: { access_token: 'access-2', refresh_token: 'refresh-2', user: { id: 1 } } },
+    })
+    const retried = []
+    request.defaults.adapter = async (config) => {
+      retried.push(config.url)
+      return { data: { code: 0, data: 'ok' }, status: 200, config }
+    }
+    try {
+      const out = await responseHandlers.rejected(httpError(401, { error: 'token_expired' }))
+      expect(out).toBe('ok')
+      expect(post).toHaveBeenCalledWith('/api/v1/auth/refresh', { refresh_token: 'refresh-1' })
+      expect(tokens.refresh).toBe('refresh-2')
+      expect(tokens.saved.at(-1)).toEqual(['access-2', { id: 1 }, 'refresh-2'])
+      expect(retried).toEqual(['/bills'])
+    } finally {
+      post.mockRestore()
+      delete request.defaults.adapter
+    }
+  })
 })
 
 describe('signFileUrl', () => {
@@ -150,7 +230,7 @@ describe('signFileUrl', () => {
     post.mockRestore()
   })
 
-  it('签名失败时返回空串，调用方据此禁用链接', async () => {
+  it('签名失败时向外抛错，由调用方（LeaseDetail 的 allSettled）兜底禁用链接', async () => {
     const post = vi.spyOn(request, 'post').mockRejectedValue(new Error('boom'))
     await expect(signFileUrl('/api/v1/uploads/a.png')).rejects.toThrow('boom')
     post.mockRestore()

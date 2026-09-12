@@ -241,7 +241,9 @@ def generate_bills(db: Session, period: str) -> dict:
                     Lease.start_date <= end,
                     Lease.end_date >= start,
                 ),
-                and_(Lease.status == "expired", Lease.start_date <= start, Lease.end_date >= end),
+                # 自然到期的合同同样按「账期与租期重叠」判定：到期落在月中时，
+                # 末月只出到到期日为止（month_rent 会按天折算），否则末月永远漏收
+                and_(Lease.status == "expired", Lease.start_date <= end, Lease.end_date >= start),
             )
         )
         .all()
@@ -345,6 +347,27 @@ def generate_bills(db: Session, period: str) -> dict:
 
 
 # ---------------- 退租结算 ----------------
+def _cycle_bill_covering(db: Session, lease: Lease, period: str) -> Bill | None:
+    """覆盖某账期的未作废租金单。
+
+    季/半年/年付在周期起始月出一张账单、覆盖其后几个月（detail.cycle_end）——
+    退租结算若不查覆盖关系，覆盖月会再被收一次折算租金。
+    """
+    for bill in db.query(Bill).filter(
+        Bill.lease_id == lease.id,
+        Bill.type == "rent",
+        Bill.period.isnot(None),
+        Bill.status != "voided",
+    ).all():
+        if str(bill.period) == period:
+            return bill
+        detail = bill.detail if isinstance(bill.detail, dict) else {}
+        cycle_end = detail.get("cycle_end")
+        if cycle_end and str(bill.period) <= period <= str(cycle_end):
+            return bill
+    return None
+
+
 def _record_final_reading(db: Session, lease: Lease, checkout: date, mtype: str, value: Decimal, operator_id: int) -> Decimal:
     """退租抄表快照：写/更新当月抄表记录，返回重算金额。"""
     room = lease.room
@@ -456,21 +479,46 @@ def checkout_settlement(
     prorated = prorate(lease.rent_price, occupied_days, days_in_month)
     final.set("fixed", prorate(fixed_fee_total(lease), occupied_days, days_in_month))
 
-    # 兼容历史数据 + 非月付合同：作废当期未付的独立水电账单，统一并入退租结算单
-    _void_bills(
-        db,
-        db.query(Bill).filter(
-            Bill.lease_id == lease.id,
-            Bill.type.in_(["water", "electric", "utility"]),
-            Bill.period == period,
-            Bill.status.in_(["unpaid", "partial"]),
-        ),
-        "退租抄表重算作废",
-    )
+    # 部分已收/已收的当期水电/固定费账单不作废——作废会让已收的钱凭空蒸发。改为把应收
+    # 调整到退租折算后的公平值（终读水电 + 按天固定费），多收部分并入押金退还，
+    # 结算单不再重复收这部分。完全未收的才作废并入结算单。
+    overpaid = Decimal("0")
+    kept_carrier = False
+    for bill in db.query(Bill).filter(
+        Bill.lease_id == lease.id,
+        Bill.type.in_(["water", "electric", "utility"]),
+        Bill.period == period,
+        Bill.status.in_(["unpaid", "partial", "paid"]),
+    ).all():
+        if q2(bill.amount_received) <= 0:
+            bill.status = "voided"
+            bill.remark = ((bill.remark or "") + "；退租抄表重算作废").lstrip("；")
+            continue
+        charges = Charges.of(bill)
+        fair = Charges.of(bill)
+        fair.set("water", final.get("water")).set("electric", final.get("electric")).set("fixed", final.get("fixed"))
+        old_total = charges.total()
+        target = fair.total()
+        charges.adjust_total_to(target).apply_to(bill, floor=bill.amount_received)
+        received = q2(bill.amount_received)
+        if received > target:
+            overpaid = q2(overpaid + received - target)
+        if received >= bill.amount_due:
+            bill.status = "paid"
+            bill.paid_at = bill.paid_at or checkout
+        else:
+            bill.status = "partial"
+        if bill.amount_due != old_total:
+            bill.remark = ((bill.remark or "") + f"；退租折算调整：应收{old_total}→{bill.amount_due}").lstrip("；")
+        kept_carrier = True
 
     settle = Charges.single("rent", prorated)
     for key in ("water", "electric", "fixed"):
         settle.set(key, final.get(key))
+    if kept_carrier:
+        # 水电与固定费已由上面保留的部分收款账单承载，结算单不再重复收
+        for key in ("water", "electric", "fixed"):
+            settle.set(key, 0)
     checkout_remark = (
         f"退租结算：租金{prorated}（{occupied_days}/{days_in_month}天）"
         + ("" if final.total() == 0 else " + " + final.describe())
@@ -482,23 +530,35 @@ def checkout_settlement(
         .first()
     )
     if rent_bill is None:
-        b = create_bill(db, lease, "rent", period, settle, checkout, remark=checkout_remark)
-        created_bills.append(b.bill_no)
+        if _cycle_bill_covering(db, lease, period) is not None:
+            # 当月租金已由周期账单（季/半年/年付）覆盖，结算单只补水电与固定费，
+            # 不再收一次折算租金——否则覆盖月被收两遍租
+            settle.set("rent", 0)
+        if settle.total() > 0:
+            b = create_bill(db, lease, "rent", period, settle, checkout, remark=checkout_remark)
+            created_bills.append(b.bill_no)
     elif rent_bill.status == "unpaid" and rent_bill.amount_received == 0:
         rent_bill.status = "voided"
         rent_bill.remark = (rent_bill.remark or "") + "；退租折算作废"
         b = create_bill(db, lease, "rent", period, settle, checkout, remark=checkout_remark)
         created_bills.append(b.bill_no)
     else:
-        # 已收/部分收：终读重算的水电高于账单已含部分时，补一张差额结算单，避免漏收
-        paid = Charges.of(rent_bill)
-        diff = q2(final.total() - (paid.utility_total() + paid.get("fixed")))
-        if diff > 0:
-            b = create_bill(
-                db, lease, "other", period, Charges.single("other", diff), checkout,
-                remark="退租终读补差：终读水电高于当月账单已含部分",
-            )
-            created_bills.append(b.bill_no)
+        # 已收/部分收：租金同样按天折算、水电按终读重算——应收调到公平值但不会降
+        # 到已收之下，被压掉的部分属于租客多缴，并入押金退还。否则「交了一部分
+        # 租再走人」的租客会被按整月全额追缴，系统性多收。
+        old_total = Charges.of(rent_bill).total()
+        target = settle.total()
+        Charges.of(rent_bill).adjust_total_to(target).apply_to(rent_bill, floor=rent_bill.amount_received)
+        received = q2(rent_bill.amount_received)
+        if received > target:
+            overpaid = q2(overpaid + received - target)
+        if received >= rent_bill.amount_due:
+            rent_bill.status = "paid"
+            rent_bill.paid_at = rent_bill.paid_at or checkout
+        elif received > 0:
+            rent_bill.status = "partial"
+        if rent_bill.amount_due != old_total:
+            rent_bill.remark = ((rent_bill.remark or "") + f"；退租折算调整：应收{old_total}→{rent_bill.amount_due}").lstrip("；")
 
     # 3. 作废退租日之后账期的未收账单（人已离开，不再追缴未来月份）
     _void_bills(
@@ -524,18 +584,37 @@ def checkout_settlement(
     )
     db.flush()
 
-    # 4. 结算：应退 = 实收押金 - 欠缴 - 赔偿扣款（负数表示租客还需补缴）
-    unpaid_total = q2(lease_unpaid_total(db, lease.id, exclude_types=["deposit"]))
+    # 4. 结算：应退 = 实收押金 - 欠缴 - 赔偿扣款 + 多缴（负数表示租客还需补缴）。
+    # 赔偿不进欠缴合计：未收的赔偿账单本身还要单独追缴，参数里的 compensation
+    # 只从押金里扣一次——两边都算就是同一笔赔偿扣两回。
+    unpaid_total = q2(lease_unpaid_total(db, lease.id, exclude_types=["deposit", "compensation"]))
     deposit = deposit_held(db, lease)
     compensation = q2(compensation or 0)
-    refund = q2(deposit - unpaid_total - compensation)
+    refund = q2(deposit - unpaid_total - compensation + overpaid)
 
     if refund > 0:
+        formula = f"押金{deposit} - 欠缴{unpaid_total} - 赔偿{compensation}"
+        if overpaid > 0:
+            formula += f" + 多缴{overpaid}"
         b = create_bill(
             db, lease, "deposit_refund", period, Charges.single("deposit_refund", refund), checkout,
-            remark=f"押金退还：押金{deposit} - 欠缴{unpaid_total} - 赔偿{compensation}",
+            remark=f"押金退还：{formula}",
         )
         created_bills.append(b.bill_no)
+
+    # 未来账期已收的钱（预交的租金等）不自动退，提示出来让人工决定
+    prepaid_future = (
+        db.query(func.coalesce(func.sum(Bill.amount_received), 0))
+        .filter(
+            Bill.lease_id == lease.id,
+            Bill.amount_received > 0,
+            Bill.status.in_(["partial", "paid"]),
+            Bill.period.isnot(None),
+            Bill.period > period,
+        )
+        .scalar()
+    )
+    prepaid_future = q2(prepaid_future)
 
     lease.status = "terminated"
     lease.checkout_date = checkout
@@ -554,12 +633,20 @@ def checkout_settlement(
         "deposit": float(deposit),
         "unpaid_total": float(unpaid_total),
         "compensation": float(compensation),
+        "overpaid": float(overpaid),
         "refund": float(refund),
         "occupied_days": occupied_days,
         "prorated_rent": float(prorated),
         "bills_created": created_bills,
         "refund_bill_pending": refund > 0,
-        "note": "多收的租金不自动退款，已在欠缴合计中体现为负欠款" if float(unpaid_total) < 0 else "",
+        "note": "；".join(
+            n
+            for n in (
+                "租客有未收的赔偿账单，它会继续单独追缴，赔偿只从押金扣了一次" if unpaid_total and compensation else "",
+                f"未来账期还有预收款项 {prepaid_future}，不自动退还，请人工处理" if prepaid_future > 0 else "",
+                "多收的租金不自动退款，已在欠缴合计中体现为负欠款" if float(unpaid_total) < 0 else "",
+            )
+        ),
     }
 
 

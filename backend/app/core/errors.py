@@ -40,6 +40,13 @@ PAYMENT_USE_REFUND = "payment_use_refund"
 NOT_A_REFUND_BILL = "not_a_refund_bill"
 PAY_AMOUNT_INVALID = "pay_amount_invalid"
 PAY_OVER_REMAINING = "pay_over_remaining"
+IDEMPOTENCY_KEY_CONFLICT = "idempotency_key_conflict"
+
+# ---- 账单作废 ----
+BILL_VOID_HAS_PAYMENTS = "bill_void_has_payments"
+
+# ---- 认证补充 ----
+ACCOUNT_LOCKED = "account_locked"
 
 # ---- 实体不存在（按域给码，前端能精确分支）----
 COURTYARD_NOT_FOUND = "courtyard_not_found"
@@ -101,6 +108,3 @@ class AppError(HTTPException):
     def __init__(self, status_code: int, message: str, error: str | None = None):
         super().__init__(status_code=status_code, detail=message)
         self.error = error
-
-# ---- 账单作废 ----
-BILL_VOID_HAS_PAYMENTS = "bill_void_has_payments"

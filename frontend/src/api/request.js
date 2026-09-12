@@ -52,6 +52,9 @@ export const handlePasswordGate = (fn) => {
 
 const request = axios.create({ baseURL: '/api/v1', timeout: 30000 })
 
+// 改密竞态的宽限窗口：旧令牌 401 之后等多久，给「改密响应落地新令牌对」一个机会
+const AUTH_LOSS_GRACE_MS = 300
+
 // access token 只有 12 小时，过期直接踢回登录页等于每天重登一次。
 // 这里用 refresh token 静默续期：并发请求共用同一次刷新，避免刷新风暴。
 let refreshing = null
@@ -75,7 +78,11 @@ const refreshAccessToken = () => {
 
 request.interceptors.request.use((config) => {
   const token = tokens.get()
-  if (token) config.headers.Authorization = `Bearer ${token}`
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`
+    // 记下这次请求用的是哪枚令牌：401 时据此判断令牌是否已被别处换新（改密/续期）
+    config.__usedToken = token
+  }
   return config
 })
 
@@ -101,11 +108,27 @@ request.interceptors.response.use(
 
     if (status === 401 && !config.__retried && !config.url?.includes('/auth/') && !UNRECOVERABLE.has(code)) {
       config.__retried = true
+      // 快路径：请求发出后令牌已被换新（改密/另一处续期刚落地），直接用新令牌重试，
+      // 不再拿已经作废的旧 refresh 去撞一次必然失败的续期
+      const current = tokens.get()
+      if (current && current !== config.__usedToken) {
+        config.headers = { ...(config.headers || {}), Authorization: `Bearer ${current}` }
+        return request(config)
+      }
       try {
         const token = await refreshAccessToken()
         config.headers = { ...(config.headers || {}), Authorization: `Bearer ${token}` }
         return request(config)
       } catch {
+        // 改密竞态：改密会同时作废新旧令牌对，而改密响应（带新令牌对）可能还在路上。
+        // 宽限一拍再确认——期间出现了不同的新令牌就放弃登出，让调用方拿着它重试；
+        // 真过期则令牌不会变化，照常清态回登录页。
+        await new Promise((resolve) => setTimeout(resolve, AUTH_LOSS_GRACE_MS))
+        const revived = tokens.get()
+        if (revived && revived !== config.__usedToken) {
+          config.headers = { ...(config.headers || {}), Authorization: `Bearer ${revived}` }
+          return request(config)
+        }
         tokens.clear()
         onAuthLost()
         return Promise.reject(error)

@@ -137,10 +137,11 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 
 @app.exception_handler(StarletteHTTPException)
 async def starlette_http_exception_handler(request: Request, exc: StarletteHTTPException):
-    # 路由级 404/405 等由 Starlette 抛出，统一成与业务一致的 {code, message, data} 形态
+    # 路由级 404/405 等由 Starlette 抛出，统一成与业务一致的 {code, message, error} 形态
+    error = {404: "route_not_found", 405: "method_not_allowed"}.get(exc.status_code)
     return JSONResponse(
         status_code=exc.status_code,
-        content={"code": exc.status_code, "message": str(exc.detail), "data": None},
+        content={"code": exc.status_code, "message": str(exc.detail), "error": error, "data": None},
     )
 
 
@@ -153,7 +154,10 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         message = f"参数错误：{loc} {first.get('msg', '')}"
     else:
         message = "参数错误"
-    return JSONResponse(status_code=422, content={"code": 422, "message": message, "data": None})
+    return JSONResponse(
+        status_code=422,
+        content={"code": 422, "message": message, "error": "validation_error", "data": None},
+    )
 
 
 @app.exception_handler(Exception)

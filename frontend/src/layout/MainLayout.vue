@@ -236,6 +236,8 @@ const submitPassword = async () => {
     ElMessage.success('密码已修改')
     pwdVisible.value = false
     forcePwd.value = false
+  } catch {
+    // 错误提示由 request 拦截器统一弹出，这里吞掉避免全局兜底再弹一条英文
   } finally {
     pwdLoading.value = false
   }

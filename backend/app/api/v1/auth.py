@@ -1,17 +1,20 @@
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Request
+from jose.exceptions import ExpiredSignatureError
 from sqlalchemy.orm import Session
 
 from ...core.config import settings
 from ...core.database import get_db
 from ...core.errors import (
     ACCOUNT_DISABLED,
+    ACCOUNT_LOCKED,
     ACCOUNT_UNAVAILABLE,
     AppError,
     BAD_CREDENTIALS,
     OLD_PASSWORD_WRONG,
     PASSWORD_UNCHANGED,
+    TOKEN_EXPIRED,
     TOKEN_INVALID,
 )
 from ...core.deps import get_current_user
@@ -50,8 +53,10 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
 
     # 账号锁定优先于密码校验，避免锁定期间还能靠密码正确性做探测
     if user is not None and user.locked_until and user.locked_until > current:
-        left = int((user.locked_until - current).total_seconds() // 60) + 1
-        raise AppError(429, f"登录失败次数过多，请 {left} 分钟后再试", "account_locked")
+        # 15:00 显示 15 分钟：ceil 到分钟，不再出现「锁 15 分钟却提示 16」
+        left_seconds = int((user.locked_until - current).total_seconds())
+        left = max(1, (left_seconds + 59) // 60)
+        raise AppError(429, f"登录失败次数过多，请 {left} 分钟后再试", ACCOUNT_LOCKED)
 
     if user is None or not verify_password(body.password, user.password_hash):
         if user is not None:
@@ -89,6 +94,8 @@ def refresh(body: RefreshIn, db: Session = Depends(get_db)):
     """
     try:
         payload = decode_token(body.refresh_token)
+    except ExpiredSignatureError:
+        raise AppError(401, "登录已过期，请重新登录", TOKEN_EXPIRED)
     except Exception:
         raise AppError(401, "刷新令牌无效，请重新登录", TOKEN_INVALID)
     if payload.get("type") != "refresh":

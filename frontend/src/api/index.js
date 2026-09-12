@@ -9,8 +9,10 @@ export const listEnums = () => request.get('/meta/enums')
 // ---------- 认证 ----------
 export const login = (data) => request.post('/auth/login', data)
 export const changePassword = (data) => request.put('/auth/password', data)
-// 登出即服务端吊销：后端递增令牌版本，这个账号所有已签发令牌（含其他设备）全部失效
-export const logout = () => request.post('/auth/logout', {}, { silent: true })
+// 登出即服务端吊销：后端递增令牌版本，这个账号所有已签发令牌（含其他设备）全部失效。
+// token 由调用方显式传入——store 先清本地再调用，拦截器已无从取到它。
+export const logout = (token) =>
+  request.post('/auth/logout', {}, { silent: true, headers: token ? { Authorization: `Bearer ${token}` } : undefined })
 
 // ---------- 院落 ----------
 export const listCourtyards = () => request.get('/courtyards')

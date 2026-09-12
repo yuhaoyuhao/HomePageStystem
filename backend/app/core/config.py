@@ -3,7 +3,8 @@ import secrets
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# 模板/占位密钥：出现在生产环境即视为未配置
+# 模板/占位密钥：出现在生产环境即视为未配置。
+# 前缀命中同样算弱密钥——项目自带的 dev/example 值格式会变，认前缀比枚举可靠。
 INSECURE_SECRETS = {
     "rental-system-jwt-secret-please-change-in-production",
     "rental-aes-key-please-change-in-production",
@@ -11,6 +12,7 @@ INSECURE_SECRETS = {
     "change-me-to-a-long-random-string",
     "change-me-to-another-random-string",
 }
+INSECURE_SECRET_PREFIXES = ("rental-dev-", "dev-only-", "change-me", "please-change")
 
 
 class Settings(BaseSettings):
@@ -52,12 +54,16 @@ settings = Settings()
 
 
 def check_secrets() -> None:
-    """生产环境不允许沿用模板密钥；开发环境只告警。"""
-    weak = [
-        name
-        for name in ("JWT_SECRET", "AES_KEY")
-        if getattr(settings, name) in INSECURE_SECRETS or len(getattr(settings, name)) < 16
-    ]
+    """生产环境不允许沿用模板/开发密钥；开发环境只告警。"""
+    def is_weak(name: str) -> bool:
+        value = getattr(settings, name)
+        return (
+            value in INSECURE_SECRETS
+            or len(value) < 16
+            or value.startswith(INSECURE_SECRET_PREFIXES)
+        )
+
+    weak = [name for name in ("JWT_SECRET", "AES_KEY") if is_weak(name)]
     if not weak:
         return
     message = (

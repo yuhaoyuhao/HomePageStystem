@@ -24,6 +24,7 @@ from ..core.errors import (
     BILL_ALREADY_VOIDED,
     BILL_NOT_FOUND,
     BILL_SETTLED,
+    IDEMPOTENCY_KEY_CONFLICT,
     NOT_A_REFUND_BILL,
     PAY_AMOUNT_INVALID,
     PAY_OVER_REMAINING,
@@ -40,6 +41,17 @@ DIRECTION_RULES = {
     "in": {"voucher_prefix": "SJ", "settled": "该账单已结清", "amount_invalid": "收款金额必须大于 0", "over": "收款金额不能超过剩余应缴 {}"},
     "out": {"voucher_prefix": "TK", "settled": "该押金已退还完毕", "amount_invalid": "退款金额必须大于 0", "over": "退款金额不能超过待退 {}"},
 }
+
+
+def _idempotent_hit(db: Session, key: str, bill_id: int) -> PaymentRecord | None:
+    """查幂等键命中。键的语义是「这次对这张账单的收款意图」——
+    跨账单复用同一键是客户端缺陷，直接返回既有流水会把 A 账单的结果发给 B 的请求、
+    让 B 分文未入账还显示成功，所以命中其他账单时按冲突拒绝，而不是重放。
+    """
+    record = db.query(PaymentRecord).filter(PaymentRecord.idempotency_key == key).first()
+    if record is not None and record.bill_id != bill_id:
+        raise AppError(409, "幂等键已被其他账单使用，请更换幂等键后重试", IDEMPOTENCY_KEY_CONFLICT)
+    return record
 
 
 def _lock_bill(db: Session, bill_id: int) -> Bill:
@@ -68,7 +80,7 @@ def register_payment(
     rules = DIRECTION_RULES[direction]
 
     if idempotency_key:
-        existing = db.query(PaymentRecord).filter(PaymentRecord.idempotency_key == idempotency_key).first()
+        existing = _idempotent_hit(db, idempotency_key, bill_id)
         if existing:
             return db.get(Bill, existing.bill_id), existing, True
 
@@ -118,7 +130,7 @@ def register_payment(
         # 幂等键并发撞车：另一个请求已入账，返回既有结果而不是报错。
         # 以前只有收款路径有这段兜底，退款路径漏了。
         db.rollback()
-        existing = db.query(PaymentRecord).filter(PaymentRecord.idempotency_key == idempotency_key).first() if idempotency_key else None
+        existing = _idempotent_hit(db, idempotency_key, bill_id) if idempotency_key else None
         if existing is None:
             raise
         return db.get(Bill, bill_id), existing, True

@@ -21,6 +21,15 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # dependabot 不递归扫描：backend/frontend 的 Dockerfile 基础镜像要单独登记
+  - package-ecosystem: docker
+    directory: /backend
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /frontend
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:

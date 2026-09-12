@@ -108,7 +108,7 @@
       <div class="file-list">
         <a
           v-for="(url, i) in lease.contract_files"
-          :key="url"
+          :key="url + '-' + i"
           class="file-item"
           :class="{ 'is-disabled': !fileHrefs[url] }"
           :href="fileHrefs[url] || 'javascript:;'"
@@ -121,7 +121,7 @@
           <span class="text-12 text-muted">{{ url.split('.').pop().toUpperCase() }}</span>
         </a>
       </div>
-      <div class="text-12 text-muted mt-8">扫描件含身份证信息，链接为 10 分钟有效的短期直链，过期请刷新页面，请勿转发。</div>
+      <div class="text-12 text-muted mt-8">扫描件含身份证信息，链接为短期有效的直链，过期请刷新页面，请勿转发。</div>
     </div>
 
     <!-- 租客信息 -->

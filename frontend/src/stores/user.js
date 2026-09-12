@@ -36,11 +36,11 @@ export const useUserStore = defineStore('user', {
       if (this.user) this.setUser({ ...this.user, must_change_password: false })
     },
     logout() {
-      // 先清本地再吊销，跳转不被网络等待拖住；吊销失败也只是这枚令牌活到自然过期。
-      // 服务端登出会递增令牌版本，这个账号所有已签发令牌（含其他设备）一起失效。
-      const hadToken = !!this.token
+      // 先摘下令牌再清本地：吊销请求必须带着这枚即将作废的令牌，否则后端拿不到
+      // 身份直接 401，「登出即吊销」从未生效（质量审计 P1）。清完先跳转，不被网络拖住。
+      const token = this.token
       this.clearLocal()
-      if (hadToken) logoutApi().catch(() => {})
+      if (token) logoutApi(token).catch(() => {})
     },
     clearLocal() {
       this.token = ''
