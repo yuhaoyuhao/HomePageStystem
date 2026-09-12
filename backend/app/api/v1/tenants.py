@@ -130,6 +130,14 @@ def tenant_detail(
         if user.role != "admin":
             raise AppError(403, "仅管理员可查看证件号原文", REVEAL_ADMIN_ONLY)
         plain = decrypt_text(t.id_card_no)
+        if t.id_card_no and plain is None:
+            # 密文存在却解不开：几乎总是 AES_KEY 被更换过（数据用旧密钥加密）。
+            # 必须明确报错，不能静默返回空——否则前端会把「解密失败」当「未登记」。
+            raise AppError(
+                500,
+                "证件号解密失败：数据可能使用了旧的 AES_KEY 加密，请检查密钥配置或重新录入",
+                "id_card_decrypt_failed",
+            )
         log_op(db, user.id, "租客", "查看证件号", {"id": t.id, "name": t.name}, ip=client_ip(request))
         db.commit()
     data = _serialize(t, id_card_plain=plain)
