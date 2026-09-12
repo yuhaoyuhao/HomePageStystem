@@ -3,16 +3,29 @@ import uuid
 from datetime import timedelta
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from ...core.config import settings
 from ...core.database import get_db
 from ...core.deps import bearer, get_current_user, require_admin, resolve_user
-from ...core.security import hash_password
+from ...core.errors import (
+    AppError,
+    CONFIG_KEY_UNKNOWN,
+    FILE_LINK_EXPIRED,
+    FILE_NOT_FOUND,
+    LAST_ADMIN,
+    SELF_DELETION_FORBIDDEN,
+    SELF_MANAGE_FORBIDDEN,
+    UPLOAD_INVALID_TYPE,
+    UPLOAD_TOO_LARGE,
+    USER_EXISTS,
+    USER_NOT_FOUND,
+)
+from ...core.security import hash_password, sign_download_path, verify_download_path
 from ...models.models import OperationLog, SysConfig, SysUser
-from ...schemas.schemas import ConfigUpdateIn, ResetPasswordIn, UserCreateIn, UserUpdateIn
+from ...schemas.schemas import ConfigUpdateIn, ResetPasswordIn, SignFileIn, UserCreateIn, UserUpdateIn
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
 
@@ -48,7 +61,7 @@ def list_users(db: Session = Depends(get_db), user=Depends(require_admin)):
 @user_router.post("")
 def create_user(body: UserCreateIn, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     if db.query(SysUser).filter(SysUser.username == body.username.strip()).first():
-        raise HTTPException(status_code=400, detail="登录名已存在")
+        raise AppError(400, "登录名已存在", USER_EXISTS)
     u = SysUser(
         username=body.username.strip(),
         password_hash=hash_password(body.password),
@@ -71,16 +84,19 @@ def create_user(body: UserCreateIn, request: Request, db: Session = Depends(get_
 def update_user(user_id: int, body: UserUpdateIn, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     u = db.get(SysUser, user_id)
     if u is None:
-        raise HTTPException(status_code=404, detail="用户不存在")
+        raise AppError(404, "用户不存在", USER_NOT_FOUND)
     if u.id == user.id and (body.role is not None or body.status is not None):
-        raise HTTPException(status_code=400, detail="不能修改自己的角色或状态")
+        raise AppError(400, "不能修改自己的角色或状态", SELF_MANAGE_FORBIDDEN)
     data = body.model_dump(exclude_none=True)
     if data.get("role") == "staff" and u.role == "admin":
         others = db.query(SysUser).filter(SysUser.role == "admin", SysUser.status == 1, SysUser.id != u.id).count()
         if others == 0:
-            raise HTTPException(status_code=400, detail="至少保留一名启用状态的管理员")
+            raise AppError(400, "至少保留一名启用状态的管理员", LAST_ADMIN)
     for k, v in data.items():
         setattr(u, k, v)
+    if "status" in data:
+        # 启停都递增令牌版本：停用立刻踢下线；重新启用也不会让停用前的旧令牌复活
+        u.token_version += 1
     if data.get("status") == 1:
         u.locked_until = None
         u.failed_attempts = 0
@@ -94,11 +110,14 @@ def update_user(user_id: int, body: UserUpdateIn, request: Request, db: Session 
 def reset_password(user_id: int, body: ResetPasswordIn, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     u = db.get(SysUser, user_id)
     if u is None:
-        raise HTTPException(status_code=404, detail="用户不存在")
+        raise AppError(404, "用户不存在", USER_NOT_FOUND)
     u.password_hash = hash_password(body.new_password)
     u.must_change_password = 1
     u.failed_attempts = 0
     u.locked_until = None
+    # 递增令牌版本：被重置者手里的旧 access/refresh 令牌立即失效，
+    # 否则重置密码挡不住已经拿到令牌的人
+    u.token_version += 1
     log_op(db, user.id, "用户", "重置密码", {"id": u.id, "username": u.username}, ip=client_ip(request))
     db.commit()
     return ok()
@@ -108,7 +127,7 @@ def reset_password(user_id: int, body: ResetPasswordIn, request: Request, db: Se
 def unlock_user(user_id: int, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     u = db.get(SysUser, user_id)
     if u is None:
-        raise HTTPException(status_code=404, detail="用户不存在")
+        raise AppError(404, "用户不存在", USER_NOT_FOUND)
     u.failed_attempts = 0
     u.locked_until = None
     log_op(db, user.id, "用户", "解除锁定", {"id": u.id, "username": u.username}, ip=client_ip(request))
@@ -120,11 +139,11 @@ def unlock_user(user_id: int, request: Request, db: Session = Depends(get_db), u
 def delete_user(user_id: int, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     u = db.get(SysUser, user_id)
     if u is None:
-        raise HTTPException(status_code=404, detail="用户不存在")
+        raise AppError(404, "用户不存在", USER_NOT_FOUND)
     if u.id == user.id:
-        raise HTTPException(status_code=400, detail="不能删除自己")
+        raise AppError(400, "不能删除自己", SELF_DELETION_FORBIDDEN)
     if u.role == "admin" and db.query(SysUser).filter(SysUser.role == "admin", SysUser.status == 1).count() <= 1:
-        raise HTTPException(status_code=400, detail="至少保留一名管理员")
+        raise AppError(400, "至少保留一名管理员", LAST_ADMIN)
     log_op(db, user.id, "用户", "删除用户", {"id": u.id, "username": u.username}, ip=client_ip(request))
     db.delete(u)
     db.commit()
@@ -194,7 +213,7 @@ def get_config(db: Session = Depends(get_db), user=Depends(get_current_user)):
 def update_config(body: ConfigUpdateIn, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     unknown = set(body.items) - KNOWN_CONFIG_KEYS
     if unknown:
-        raise HTTPException(status_code=400, detail=f"不支持的参数：{', '.join(sorted(unknown))}")
+        raise AppError(400, f"不支持的参数：{', '.join(sorted(unknown))}", CONFIG_KEY_UNKNOWN)
     for key, value in body.items.items():
         c = db.get(SysConfig, key)
         if c is None:
@@ -212,6 +231,7 @@ upload_router = APIRouter(prefix="/uploads", tags=["文件"])
 ALLOWED_EXTS = {".jpg", ".jpeg", ".png", ".pdf"}
 SUB_PATTERN = re.compile(r"^\d{6}$")
 NAME_PATTERN = re.compile(r"^[0-9a-f]{32}\.(jpg|jpeg|png|pdf)$")
+UPLOAD_PREFIX = "/api/v1/uploads/"
 CONTENT_TYPES = {
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
@@ -224,10 +244,10 @@ CONTENT_TYPES = {
 async def upload_file(file: UploadFile, user=Depends(get_current_user)):
     ext = Path(file.filename or "").suffix.lower()
     if ext not in ALLOWED_EXTS:
-        raise HTTPException(status_code=400, detail=f"不支持的文件类型 {ext}，仅支持 jpg/png/pdf")
+        raise AppError(400, f"不支持的文件类型 {ext}，仅支持 jpg/png/pdf", UPLOAD_INVALID_TYPE)
     content = await file.read()
     if len(content) > settings.UPLOAD_MAX_MB * 1024 * 1024:
-        raise HTTPException(status_code=400, detail=f"文件不能超过 {settings.UPLOAD_MAX_MB}MB")
+        raise AppError(400, f"文件不能超过 {settings.UPLOAD_MAX_MB}MB", UPLOAD_TOO_LARGE)
     from ...utils.timez import today
 
     sub = today().strftime("%Y%m")
@@ -239,28 +259,56 @@ async def upload_file(file: UploadFile, user=Depends(get_current_user)):
     return ok({"url": f"/api/v1/uploads/{sub}/{name}", "filename": file.filename})
 
 
+def _resolve_upload_rel(url: str) -> tuple[str, str] | None:
+    """把 /api/v1/uploads/{sub}/{name} 拆出来并按生成规则校验；非法返回 None。"""
+    if not url.startswith(UPLOAD_PREFIX):
+        return None
+    parts = url[len(UPLOAD_PREFIX):].split("/")
+    if len(parts) != 2 or not SUB_PATTERN.match(parts[0]) or not NAME_PATTERN.match(parts[1]):
+        return None
+    return parts[0], parts[1]
+
+
+@upload_router.post("/sign")
+def sign_upload_url(body: SignFileIn, user=Depends(get_current_user)):
+    """为已上传文件签发短期直链（默认 10 分钟）。
+
+    合同扫描件里有身份证，<img>/<a> 带不了请求头，以前把 access token 拼进
+    ?token= 会落进 nginx 日志与浏览器历史；现在只暴露一个短期签名。
+    """
+    if _resolve_upload_rel(body.url) is None:
+        raise AppError(404, "文件不存在", FILE_NOT_FOUND)
+    sig, exp = sign_download_path(body.url, settings.FILE_SIGN_TTL_SECONDS)
+    return ok({"url": f"{body.url}?exp={exp}&sig={sig}", "expires_in": settings.FILE_SIGN_TTL_SECONDS})
+
+
 @upload_router.get("/{sub}/{name}")
 def download_file(
     sub: str,
     name: str,
-    token: str | None = Query(default=None, description="<img>/<a> 无法带 Authorization 头时用它传令牌"),
+    sig: str | None = Query(default=None, description="短期签名，见 POST /uploads/sign"),
+    exp: int | None = Query(default=None, description="签名到期时间(unix 秒)"),
     credentials=Depends(bearer),
     db: Session = Depends(get_db),
 ):
-    """受控下载：合同扫描件里有身份证，必须登录才能看。
+    """受控下载：合同扫描件里有身份证，必须登录或持有效签名直链才能看。
 
-    浏览器直接渲染 <img src> 时带不了请求头，因此额外接受 ?token=<access_token>。
+    带请求头的直接走登录解析；<img>/<a> 场景没有请求头，校验 ?exp=&sig= 短期签名。
+    以前接受的 ?token=<access_token> 已移除——长效令牌进 URL 会被日志和历史记录留痕。
     """
-    # 走与 get_current_user 同一处解析：以前这里抄了一份，抄漏了强制改密闸门
-    resolve_user(credentials.credentials if credentials else token, db)
+    if credentials is not None:
+        resolve_user(credentials.credentials, db)
+    else:
+        url = f"{UPLOAD_PREFIX}{sub}/{name}"
+        if not sig or exp is None or not verify_download_path(url, sig, exp):
+            raise AppError(401, "下载链接无效或已过期，请刷新页面重试", FILE_LINK_EXPIRED)
 
-    # 目录与文件名都按生成规则校验，杜绝 ../ 穿越
     if not SUB_PATTERN.match(sub) or not NAME_PATTERN.match(name):
-        raise HTTPException(status_code=404, detail="文件不存在")
+        raise AppError(404, "文件不存在", FILE_NOT_FOUND)
     path = (Path(settings.UPLOAD_DIR) / sub / name).resolve()
     root = Path(settings.UPLOAD_DIR).resolve()
     if root not in path.parents or not path.is_file():
-        raise HTTPException(status_code=404, detail="文件不存在")
+        raise AppError(404, "文件不存在", FILE_NOT_FOUND)
     return FileResponse(
         path,
         media_type=CONTENT_TYPES.get(path.suffix.lower(), "application/octet-stream"),

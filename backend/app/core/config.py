@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     AES_KEY: str = "rental-aes-key-please-change-in-production"
     UPLOAD_DIR: str = "uploads"
     UPLOAD_MAX_MB: int = 10
+    # 合同扫描件的免头下载链接有效期：<img>/<a> 带不了 Authorization 头，
+    # 改用短期签名 URL，避免把长效 access token 拼进查询参数（会落进访问日志与浏览器历史）
+    FILE_SIGN_TTL_SECONDS: int = 600
     # 登录失败锁定：连续 N 次失败锁定 M 分钟
     LOGIN_MAX_ATTEMPTS: int = 5
     LOGIN_LOCK_MINUTES: int = 15

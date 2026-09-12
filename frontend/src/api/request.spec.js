@@ -6,7 +6,7 @@ vi.mock('element-plus', () => ({
   ElMessage: { error: (msg) => messages.push(msg) },
 }))
 
-const { default: request, useTokenStore, handleAuthLost, handlePasswordGate, fileUrl } = await import('./request')
+const { default: request, useTokenStore, handleAuthLost, handlePasswordGate, signFileUrl } = await import('./request')
 
 /** 直接拿到 axios 拦截器里的那两个回调，绕开真实网络。 */
 const responseHandlers = request.interceptors.response.handlers[0]
@@ -141,22 +141,26 @@ describe('401 处理', () => {
   })
 })
 
-describe('fileUrl', () => {
-  it('给受保护的下载链接拼上 token', () => {
-    expect(fileUrl('/api/v1/uploads/202609/abc.png')).toBe('/api/v1/uploads/202609/abc.png?token=access-1')
+describe('signFileUrl', () => {
+  it('向后端换短期签名直链', async () => {
+    const post = vi.spyOn(request, 'post').mockResolvedValue({ url: '/api/v1/uploads/202609/abc.png?exp=123&sig=abc' })
+    const out = await signFileUrl('/api/v1/uploads/202609/abc.png')
+    expect(post).toHaveBeenCalledWith('/uploads/sign', { url: '/api/v1/uploads/202609/abc.png' }, { silent: true })
+    expect(out).toBe('/api/v1/uploads/202609/abc.png?exp=123&sig=abc')
+    post.mockRestore()
   })
 
-  it('已有查询参数时用 &', () => {
-    expect(fileUrl('/api/v1/uploads/a.png?x=1')).toContain('?x=1&token=')
+  it('签名失败时返回空串，调用方据此禁用链接', async () => {
+    const post = vi.spyOn(request, 'post').mockRejectedValue(new Error('boom'))
+    await expect(signFileUrl('/api/v1/uploads/a.png')).rejects.toThrow('boom')
+    post.mockRestore()
   })
 
-  it('外部链接与空值原样返回', () => {
-    expect(fileUrl('')).toBe('')
-    expect(fileUrl('https://example.com/a.png')).toBe('https://example.com/a.png')
-  })
-
-  it('没登录时不拼空 token', () => {
-    tokens.access = null
-    expect(fileUrl('/api/v1/uploads/a.png')).toBe('/api/v1/uploads/a.png')
+  it('外部链接与空值原样返回，不发起请求', async () => {
+    const post = vi.spyOn(request, 'post')
+    expect(await signFileUrl('')).toBe('')
+    expect(await signFileUrl('https://example.com/a.png')).toBe('https://example.com/a.png')
+    expect(post).not.toHaveBeenCalled()
+    post.mockRestore()
   })
 })

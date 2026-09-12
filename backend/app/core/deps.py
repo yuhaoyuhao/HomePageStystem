@@ -1,4 +1,4 @@
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -7,6 +7,7 @@ from ..domain.clock import Clock
 from .database import get_db
 from .errors import (
     ACCOUNT_UNAVAILABLE,
+    ADMIN_REQUIRED,
     NOT_AUTHENTICATED,
     PASSWORD_CHANGE_REQUIRED,
     TOKEN_EXPIRED,
@@ -17,8 +18,9 @@ from .security import decode_token
 
 bearer = HTTPBearer(auto_error=False)
 
-# 强制改密期间仍然放行的路径（否则用户无法完成改密，直接把自己锁在门外）
-PASSWORD_GATE_ALLOW = ("/api/v1/auth/me", "/api/v1/auth/password", "/api/v1/auth/refresh")
+# 强制改密期间仍然放行的路径（否则用户无法完成改密，直接把自己锁在门外）；
+# 登出也放行——被闸住的人有权退出登录，而不是被弹窗困在系统里
+PASSWORD_GATE_ALLOW = ("/api/v1/auth/me", "/api/v1/auth/password", "/api/v1/auth/refresh", "/api/v1/auth/logout")
 
 
 def resolve_user(raw_token: str | None, db: Session, enforce_password_gate: bool = True):
@@ -44,6 +46,10 @@ def resolve_user(raw_token: str | None, db: Session, enforce_password_gate: bool
     if user is None or user.status != 1:
         # 账号停用时续期也没用，前端据此直接回登录页
         raise AppError(401, "账号不可用", ACCOUNT_UNAVAILABLE)
+    if payload.get("ver") != user.token_version:
+        # 版本对不上 = 改密/重置/停用/登出之后签发的旧令牌，直接当过期处理，
+        # 前端会走静默续期；refresh 令牌的版本同样对不上，最终回到登录页
+        raise AppError(401, "登录已过期，请重新登录", TOKEN_EXPIRED)
     if enforce_password_gate and user.must_change_password:
         raise AppError(403, "首次登录请先修改初始密码", PASSWORD_CHANGE_REQUIRED)
     return user
@@ -63,7 +69,7 @@ def get_current_user(
 
 def require_admin(user=Depends(get_current_user)):
     if user.role != "admin":
-        raise HTTPException(status_code=403, detail="需要管理员权限")
+        raise AppError(403, "需要管理员权限", ADMIN_REQUIRED)
     return user
 
 

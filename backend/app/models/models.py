@@ -35,6 +35,9 @@ class SysUser(Base):
     must_change_password = Column(SmallInteger, nullable=False, default=0, comment="1需强制修改密码(初始/重置后)")
     failed_attempts = Column(SmallInteger, nullable=False, default=0, comment="连续登录失败次数")
     locked_until = Column(DateTime, comment="锁定到期时间")
+    # 令牌版本：改密/重置/停用/登出时递增，payload 里的 ver 不匹配即视为旧令牌失效。
+    # 没有它，管理员重置密码后对方手里的旧 access token 还能用满 12 小时。
+    token_version = Column(Integer, nullable=False, default=0, server_default="0", comment="令牌版本号")
     last_login_at = Column(DateTime)
     created_at = Column(DateTime, server_default=func.now())
 

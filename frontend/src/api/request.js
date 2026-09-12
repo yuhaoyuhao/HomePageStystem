@@ -18,9 +18,11 @@ import { ElMessage } from 'element-plus'
 let tokens = {
   get: () => localStorage.getItem('token'),
   getRefresh: () => localStorage.getItem('refresh_token'),
-  save: (accessToken, user) => {
+  save: (accessToken, user, refreshToken) => {
     localStorage.setItem('token', accessToken)
     if (user) localStorage.setItem('user', JSON.stringify(user))
+    // refresh 轮换：每次续期后端会发一个新 refresh token，旧的可能已被记录待失效
+    if (refreshToken) localStorage.setItem('refresh_token', refreshToken)
   },
   clear: () => {
     localStorage.removeItem('token')
@@ -62,7 +64,7 @@ const refreshAccessToken = () => {
     .then((res) => {
       const body = res.data
       if (!body || body.code !== 0) throw new Error('refresh failed')
-      tokens.save(body.data.access_token, body.data.user)
+      tokens.save(body.data.access_token, body.data.user, body.data.refresh_token)
       return body.data.access_token
     })
     .finally(() => {
@@ -122,12 +124,13 @@ request.interceptors.response.use(
   }
 )
 
-/** 受保护的上传文件在 <img>/<a> 里没法带请求头，用 token 查询参数访问。 */
-export const fileUrl = (url) => {
-  if (!url) return ''
-  if (!url.startsWith('/api/')) return url
-  const token = tokens.get()
-  return token ? `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}` : url
+/** 受保护文件（合同扫描件）在 <img>/<a> 里带不了请求头：向后端换一张短期签名直链。
+ *  以前这里把长效 access token 拼进 ?token=，会落进 nginx 日志与浏览器历史；
+ *  现在只暴露一个 10 分钟后过期的 HMAC 签名，泄露面小得多。 */
+export const signFileUrl = async (url) => {
+  if (!url || !url.startsWith('/api/')) return url
+  const data = await request.post('/uploads/sign', { url }, { silent: true })
+  return data.url
 }
 
 export default request

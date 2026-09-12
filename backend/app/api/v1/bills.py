@@ -1,6 +1,5 @@
 import io
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -13,16 +12,16 @@ from sqlalchemy.orm import Session, joinedload
 from ...core.database import get_db
 from ...core.deps import get_clock, get_current_user, require_admin
 from ...domain import bill_kind, enums, overdue
-from ...domain.charges import Charges, q2
+from ...domain.charges import Charges
 from ...domain.clock import Clock
-from ...models.models import Bill, Lease, PaymentRecord, Room, Tenant
+from ...models.models import Bill, Lease, Room, Tenant
 from ...schemas.schemas import BillCreateIn, BillGenerateIn, BillUpdateIn, PayIn, RefundIn
 from ...services.bill_service import create_bill, generate_bills, overdue_cutoff
+from ...services.payment_service import register_payment
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
 from ...services.lease_lifecycle import sync_lease_status
-from ...utils.seq import next_no
-from ...utils.timez import now, today
+from ...utils.timez import today
 
 router = APIRouter(prefix="/bills", tags=["账单"])
 
@@ -381,161 +380,69 @@ def bill_detail(bill_id: int, db: Session = Depends(get_db), user=Depends(get_cu
     return ok(data)
 
 
-def _lock_bill(db: Session, bill_id: int) -> Bill:
-    """取账单并加行锁：并发收款时先到先得，避免两笔同时通过「不超过剩余应缴」的校验。
-
-    InnoDB 的 SELECT ... FOR UPDATE 会持有行锁到事务结束，后到的那笔要等前一笔提交后
-    才读到新的 amount_received，从而被「不超过剩余应缴」挡下。
-    """
-    bill = db.query(Bill).filter(Bill.id == bill_id).with_for_update().first()
-    if bill is None:
-        raise HTTPException(status_code=404, detail="账单不存在")
-    return bill
-
-
 @router.post("/{bill_id}/pay")
 def pay(bill_id: int, body: PayIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
-    if body.idempotency_key:
-        existing = db.query(PaymentRecord).filter(PaymentRecord.idempotency_key == body.idempotency_key).first()
-        if existing:
-            fresh = db.get(Bill, existing.bill_id)
-            return ok(
-                {
-                    "bill": _serialize(fresh, overdue_cutoff(db)),
-                    "payment": {"id": existing.id, "amount": float(existing.amount), "voucher_no": existing.voucher_no},
-                    "duplicated": True,
-                }
-            )
-
-    bill = _lock_bill(db, bill_id)
-    if bill.status == "voided":
-        raise HTTPException(status_code=400, detail="已作废账单不能收款")
-    if bill_kind.is_refund(bill.type):
-        raise HTTPException(status_code=400, detail="押金退还请使用「登记退款」")
-    remaining = Decimal(bill.amount_due) - Decimal(bill.amount_received)
-    if remaining <= 0:
-        raise HTTPException(status_code=400, detail="该账单已结清")
-
-    amount = Decimal(body.amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    if amount <= 0:
-        raise HTTPException(status_code=400, detail="收款金额必须大于 0")
-    if amount > remaining:
-        raise HTTPException(status_code=400, detail=f"收款金额不能超过剩余应缴 {remaining}")
-
-    paid_at = body.paid_at or now()
-    record = PaymentRecord(
-        bill_id=bill.id,
-        amount=amount,
+    """登记收款。账务规则（幂等/行锁/校验/状态推进）单点在 payment_service。"""
+    bill, record, duplicated = register_payment(
+        db,
+        bill_id=bill_id,
+        amount=body.amount,
         pay_method=body.pay_method,
-        direction="in",
-        paid_at=paid_at,
+        paid_at=body.paid_at,
         operator_id=user.id,
-        voucher_no=next_no(db, "SJ"),
+        direction="in",
         idempotency_key=body.idempotency_key,
     )
-    db.add(record)
-    bill.amount_received = Decimal(bill.amount_received) + amount
-    if bill.amount_received >= bill.amount_due:
-        bill.status = "paid"
-        bill.paid_at = paid_at
-    else:
-        bill.status = "partial"
-    try:
-        db.commit()
-    except IntegrityError:
-        # 幂等键并发撞车：另一个请求已入账，返回既有结果而不是报错
-        db.rollback()
-        existing = db.query(PaymentRecord).filter(PaymentRecord.idempotency_key == body.idempotency_key).first()
-        if existing is None:
-            raise
-        fresh = db.get(Bill, bill_id)
-        return ok(
-            {
-                "bill": _serialize(fresh, overdue_cutoff(db)),
-                "payment": {"id": existing.id, "amount": float(existing.amount), "voucher_no": existing.voucher_no},
-                "duplicated": True,
-            }
+    if not duplicated:
+        log_op(
+            db,
+            user.id,
+            "收款",
+            "登记收款",
+            {"bill_no": bill.bill_no, "amount": float(record.amount), "method": body.pay_method, "voucher_no": record.voucher_no},
+            ip=client_ip(request),
         )
-    db.refresh(bill)
-    log_op(
-        db,
-        user.id,
-        "收款",
-        "登记收款",
-        {"bill_no": bill.bill_no, "amount": float(amount), "method": body.pay_method, "voucher_no": record.voucher_no},
-        ip=client_ip(request),
-    )
-    db.commit()
-    return ok(
-        {
-            "bill": _serialize(bill, overdue_cutoff(db)),
-            "payment": {"id": record.id, "amount": float(amount), "voucher_no": record.voucher_no},
-        }
-    )
+        db.commit()
+    result = {
+        "bill": _serialize(bill, overdue_cutoff(db)),
+        "payment": {"id": record.id, "amount": float(record.amount), "voucher_no": record.voucher_no},
+    }
+    if duplicated:
+        result["duplicated"] = True
+    return ok(result)
 
 
 @router.post("/{bill_id}/refund")
-def refund(bill_id: int, body: RefundIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
-    """登记押金退还：把退给租客的钱记成一笔 out 方向的流水并核销退款单。"""
-    if body.idempotency_key:
-        existing = db.query(PaymentRecord).filter(PaymentRecord.idempotency_key == body.idempotency_key).first()
-        if existing:
-            fresh = db.get(Bill, existing.bill_id)
-            return ok(
-                {
-                    "bill": _serialize(fresh, overdue_cutoff(db)),
-                    "payment": {"id": existing.id, "amount": float(existing.amount)},
-                    "duplicated": True,
-                }
-            )
+def refund(bill_id: int, body: RefundIn, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
+    """登记押金退还：把退给租客的钱记成一笔 out 方向的流水并核销退款单。
 
-    bill = _lock_bill(db, bill_id)
-    if not bill_kind.is_refund(bill.type):
-        raise HTTPException(status_code=400, detail="只有押金退还单可以登记退款")
-    if bill.status == "voided":
-        raise HTTPException(status_code=400, detail="该退款单已作废")
-    remaining = Decimal(bill.amount_due) - Decimal(bill.amount_received)
-    if remaining <= 0:
-        raise HTTPException(status_code=400, detail="该押金已退还完毕")
-
-    amount = q2(body.amount) if body.amount is not None else q2(remaining)
-    if amount <= 0:
-        raise HTTPException(status_code=400, detail="退款金额必须大于 0")
-    if amount > remaining:
-        raise HTTPException(status_code=400, detail=f"退款金额不能超过待退 {remaining}")
-
-    paid_at = body.paid_at or now()
-    record = PaymentRecord(
-        bill_id=bill.id,
-        amount=amount,
+    仅管理员可操作（ADR 0007）：退款是钱出，金额大频率低，错了直接是资金损失；
+    房管员日常的收款（钱进）不受影响。amount 缺省按待退金额全额退还。
+    """
+    bill, record, duplicated = register_payment(
+        db,
+        bill_id=bill_id,
+        amount=body.amount,
         pay_method=body.pay_method,
-        direction="out",
-        paid_at=paid_at,
+        paid_at=body.paid_at,
         operator_id=user.id,
-        voucher_no=next_no(db, "TK"),
+        direction="out",
         idempotency_key=body.idempotency_key,
     )
-    db.add(record)
-    bill.amount_received = Decimal(bill.amount_received) + amount
-    if bill.amount_received >= bill.amount_due:
-        bill.status = "paid"
-        bill.paid_at = paid_at
-    else:
-        bill.status = "partial"
-    db.commit()
-    db.refresh(bill)
-    log_op(
-        db,
-        user.id,
-        "收款",
-        "登记退款",
-        {"bill_no": bill.bill_no, "amount": float(amount), "method": body.pay_method, "voucher_no": record.voucher_no},
-        ip=client_ip(request),
-    )
-    db.commit()
-    return ok(
-        {
-            "bill": _serialize(bill, overdue_cutoff(db)),
-            "payment": {"id": record.id, "amount": float(amount), "voucher_no": record.voucher_no},
-        }
-    )
+    if not duplicated:
+        log_op(
+            db,
+            user.id,
+            "收款",
+            "登记退款",
+            {"bill_no": bill.bill_no, "amount": float(record.amount), "method": body.pay_method, "voucher_no": record.voucher_no},
+            ip=client_ip(request),
+        )
+        db.commit()
+    result = {
+        "bill": _serialize(bill, overdue_cutoff(db)),
+        "payment": {"id": record.id, "amount": float(record.amount), "voucher_no": record.voucher_no},
+    }
+    if duplicated:
+        result["duplicated"] = True
+    return ok(result)

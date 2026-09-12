@@ -9,12 +9,43 @@
 """
 from fastapi import HTTPException
 
+# ---- 认证与会话 ----
 # 前端会分支处理的错误码
 PASSWORD_CHANGE_REQUIRED = "password_change_required"
 TOKEN_EXPIRED = "token_expired"
 TOKEN_INVALID = "token_invalid"
 ACCOUNT_UNAVAILABLE = "account_unavailable"
 NOT_AUTHENTICATED = "not_authenticated"
+BAD_CREDENTIALS = "bad_credentials"
+ACCOUNT_DISABLED = "account_disabled"
+ADMIN_REQUIRED = "admin_required"
+OLD_PASSWORD_WRONG = "old_password_wrong"
+PASSWORD_UNCHANGED = "password_unchanged"
+
+# ---- 用户管理 ----
+USER_EXISTS = "user_exists"
+USER_NOT_FOUND = "user_not_found"
+LAST_ADMIN = "last_admin"
+SELF_MANAGE_FORBIDDEN = "self_manage_forbidden"
+SELF_DELETION_FORBIDDEN = "self_deletion_forbidden"
+
+# ---- 系统参数 ----
+CONFIG_KEY_UNKNOWN = "config_key_unknown"
+
+# ---- 资金流水（收款/退款，规则在 services/payment_service.py）----
+BILL_NOT_FOUND = "bill_not_found"
+BILL_ALREADY_VOIDED = "bill_already_voided"
+BILL_SETTLED = "bill_settled"
+PAYMENT_USE_REFUND = "payment_use_refund"
+NOT_A_REFUND_BILL = "not_a_refund_bill"
+PAY_AMOUNT_INVALID = "pay_amount_invalid"
+PAY_OVER_REMAINING = "pay_over_remaining"
+
+# ---- 文件 ----
+FILE_NOT_FOUND = "file_not_found"
+FILE_LINK_EXPIRED = "file_link_expired"
+UPLOAD_INVALID_TYPE = "upload_invalid_type"
+UPLOAD_TOO_LARGE = "upload_too_large"
 
 
 class AppError(HTTPException):

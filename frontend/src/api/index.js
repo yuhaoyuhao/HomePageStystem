@@ -1,6 +1,6 @@
-import request, { fileUrl } from './request'
+import request, { signFileUrl } from './request'
 
-export { fileUrl }
+export { signFileUrl }
 
 // ---------- 元数据 ----------
 // 枚举的中文标签以后端为准，前端只负责颜色与样式（见 utils/format.js 的 applyEnums）
@@ -9,6 +9,8 @@ export const listEnums = () => request.get('/meta/enums')
 // ---------- 认证 ----------
 export const login = (data) => request.post('/auth/login', data)
 export const changePassword = (data) => request.put('/auth/password', data)
+// 登出即服务端吊销：后端递增令牌版本，这个账号所有已签发令牌（含其他设备）全部失效
+export const logout = () => request.post('/auth/logout', {}, { silent: true })
 
 // ---------- 院落 ----------
 export const listCourtyards = () => request.get('/courtyards')

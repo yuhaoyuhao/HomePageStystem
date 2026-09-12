@@ -219,3 +219,10 @@ class ResetPasswordIn(BaseModel):
 
 class ConfigUpdateIn(BaseModel):
     items: dict[str, str]
+
+
+# ---------- 文件 ----------
+class SignFileIn(BaseModel):
+    """为已上传文件换发短期直链（合同扫描件等，见 POST /uploads/sign）。"""
+
+    url: str

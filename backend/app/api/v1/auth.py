@@ -1,11 +1,19 @@
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from ...core.config import settings
 from ...core.database import get_db
-from ...core.errors import AppError
+from ...core.errors import (
+    ACCOUNT_DISABLED,
+    ACCOUNT_UNAVAILABLE,
+    AppError,
+    BAD_CREDENTIALS,
+    OLD_PASSWORD_WRONG,
+    PASSWORD_UNCHANGED,
+    TOKEN_INVALID,
+)
 from ...core.deps import get_current_user
 from ...core.security import (
     create_access_token,
@@ -53,10 +61,10 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
                 user.failed_attempts = 0
                 log_op(db, user.id, "认证", "登录锁定", {"minutes": settings.LOGIN_LOCK_MINUTES}, ip=ip)
             db.commit()
-        raise HTTPException(status_code=400, detail="用户名或密码错误")
+        raise AppError(400, "用户名或密码错误", BAD_CREDENTIALS)
 
     if user.status != 1:
-        raise HTTPException(status_code=403, detail="账号已停用，请联系管理员")
+        raise AppError(403, "账号已停用，请联系管理员", ACCOUNT_DISABLED)
 
     user.failed_attempts = 0
     user.locked_until = None
@@ -74,16 +82,30 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
 
 @router.post("/refresh")
 def refresh(body: RefreshIn, db: Session = Depends(get_db)):
+    """静默续期。每次同时轮换 refresh token，缩短被冒用窗口。
+
+    旧 refresh token 在过期前仍然可用（无服务端吊销清单，单人小系统不值得多一张表），
+    但一旦改密/登出递增了 token_version，新旧令牌会一起失效。
+    """
     try:
         payload = decode_token(body.refresh_token)
     except Exception:
-        raise HTTPException(status_code=401, detail="刷新令牌无效，请重新登录")
+        raise AppError(401, "刷新令牌无效，请重新登录", TOKEN_INVALID)
     if payload.get("type") != "refresh":
-        raise HTTPException(status_code=401, detail="刷新令牌无效，请重新登录")
+        raise AppError(401, "刷新令牌无效，请重新登录", TOKEN_INVALID)
     user = db.get(SysUser, int(payload["sub"]))
     if user is None or user.status != 1:
-        raise HTTPException(status_code=401, detail="账号不可用")
-    return ok({"access_token": create_access_token(user), "user": _user_info(user)})
+        raise AppError(401, "账号不可用", ACCOUNT_UNAVAILABLE)
+    if payload.get("ver") != user.token_version:
+        # 改密/重置/登出后，旧 refresh token 一起作废
+        raise AppError(401, "登录已失效，请重新登录", TOKEN_INVALID)
+    return ok(
+        {
+            "access_token": create_access_token(user),
+            "refresh_token": create_refresh_token(user),
+            "user": _user_info(user),
+        }
+    )
 
 
 @router.get("/me")
@@ -99,11 +121,33 @@ def change_password(
     db: Session = Depends(get_db),
 ):
     if not verify_password(body.old_password, user.password_hash):
-        raise HTTPException(status_code=400, detail="原密码不正确")
+        raise AppError(400, "原密码不正确", OLD_PASSWORD_WRONG)
     if body.new_password == body.old_password:
-        raise HTTPException(status_code=400, detail="新密码不能与原密码相同")
+        raise AppError(400, "新密码不能与原密码相同", PASSWORD_UNCHANGED)
     user.password_hash = hash_password(body.new_password)
     user.must_change_password = 0
+    # 递增版本吊销所有旧令牌（包括其他设备），再给当前会话发一对新令牌，
+    # 改密后不必重新登录，别的会话则全部踢掉
+    user.token_version += 1
     log_op(db, user.id, "系统", "修改密码", ip=client_ip(request))
+    db.commit()
+    return ok(
+        {
+            "access_token": create_access_token(user),
+            "refresh_token": create_refresh_token(user),
+        }
+    )
+
+
+@router.post("/logout")
+def logout(request: Request, user: SysUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    """登出即吊销：递增令牌版本，这个账号签发的所有令牌（含其他设备）全部失效。
+
+    单人小系统没有「只踢当前设备」的需求，服务端也无会话表可精确吊销；
+    换来的确定性是：登出之后，任何拿到旧令牌的人（包括自己这台设备上的）都进不来。
+    前端拿不到响应也无妨——本地照常清空登录态。
+    """
+    user.token_version += 1
+    log_op(db, user.id, "认证", "登出", ip=client_ip(request))
     db.commit()
     return ok()

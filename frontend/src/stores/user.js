@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { logout as logoutApi } from '../api'
 
 const KEYS = { access: 'token', refresh: 'refresh_token', user: 'user' }
 
@@ -35,6 +36,13 @@ export const useUserStore = defineStore('user', {
       if (this.user) this.setUser({ ...this.user, must_change_password: false })
     },
     logout() {
+      // 先清本地再吊销，跳转不被网络等待拖住；吊销失败也只是这枚令牌活到自然过期。
+      // 服务端登出会递增令牌版本，这个账号所有已签发令牌（含其他设备）一起失效。
+      const hadToken = !!this.token
+      this.clearLocal()
+      if (hadToken) logoutApi().catch(() => {})
+    },
+    clearLocal() {
       this.token = ''
       this.user = null
       localStorage.removeItem(KEYS.access)
@@ -47,12 +55,15 @@ export const useUserStore = defineStore('user', {
       return {
         get: () => this.token || localStorage.getItem(KEYS.access),
         getRefresh: () => localStorage.getItem(KEYS.refresh),
-        save: (accessToken, user) => {
+        save: (accessToken, user, refreshToken) => {
           this.token = accessToken
           localStorage.setItem(KEYS.access, accessToken)
+          // refresh 轮换：续期响应里带新 refresh token，覆盖旧的
+          if (refreshToken) localStorage.setItem(KEYS.refresh, refreshToken)
           if (user) this.setUser(user)
         },
-        clear: () => this.logout(),
+        // 401 兜底路径：只清本地，不发登出请求（令牌已经救不回来了）
+        clear: () => this.clearLocal(),
       }
     },
   },

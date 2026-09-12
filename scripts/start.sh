@@ -8,8 +8,8 @@
 #   ./scripts/start.sh restart      # 重启
 #   ./scripts/start.sh status       # 查看运行状态
 #   ./scripts/start.sh logs [服务]  # 看日志(服务: mysql/api/web,默认跟踪 api+web)
-#   ./scripts/start.sh backup       # 备份 MySQL 到 backups/ 并清理 30 天前的旧备份
-#   ./scripts/start.sh restore <文件>  # 从备份文件恢复(会覆盖当前数据,需二次确认)
+#   ./scripts/start.sh backup       # 备份数据库 + 上传文件(合同扫描件)到 backups/,清理 30 天前的旧备份
+#   ./scripts/start.sh restore <文件>  # 从备份文件恢复数据库或上传文件(会覆盖当前数据,需二次确认)
 #   ./scripts/start.sh migrate      # 只执行数据库迁移(一般由 api 启动时自动完成)
 # =====================================================================
 set -euo pipefail
@@ -64,8 +64,25 @@ case "$CMD" in
       echo "[错误] 备份失败(输出为空),请检查 MySQL 是否在运行" >&2
       exit 1
     fi
-    find backups -name 'rental_*.sql.gz' -type f -mtime "+${BACKUP_KEEP_DAYS}" -delete 2>/dev/null || true
-    echo "[完成] 已备份到 $FILE ($(du -h "$FILE" | cut -f1))，保留最近 ${BACKUP_KEEP_DAYS} 天"
+    echo "[完成] 已备份数据库到 $FILE ($(du -h "$FILE" | cut -f1))"
+
+    # 上传文件（合同扫描件，含身份证）在 api 容器的 uploads 卷里，和数据库分开存——
+    # 只备 MySQL 的话，库恢复了扫描件也找不回来，等于身份证档案全毁
+    UFILE="backups/rental_uploads_$(date +%Y%m%d_%H%M%S).tar.gz"
+    if $COMPOSE exec -T api sh -c 'test -d /app/uploads' 2>/dev/null; then
+      $COMPOSE exec -T api tar czf - -C /app uploads > "$UFILE"
+      if [ -s "$UFILE" ]; then
+        echo "[完成] 已备份上传文件到 $UFILE ($(du -h "$UFILE" | cut -f1))"
+      else
+        rm -f "$UFILE"
+        echo "[警告] uploads 备份为空,跳过" >&2
+      fi
+    else
+      echo "[警告] api 容器不可用,本次只备了数据库,上传文件(合同扫描件)未备份" >&2
+    fi
+
+    find backups -name 'rental_*_*.gz' -type f -mtime "+${BACKUP_KEEP_DAYS}" -delete 2>/dev/null || true
+    echo "[完成] 备份保留最近 ${BACKUP_KEEP_DAYS} 天"
     # 异地同步：本机磁盘坏了备份也就一起没了。失败只告警——本机那份已经落地，
     # 不该因为网络问题让整个备份任务算失败。
     REMOTE=$(grep -E '^BACKUP_REMOTE=' .env 2>/dev/null | cut -d= -f2-)
@@ -74,14 +91,18 @@ case "$CMD" in
         rclone:*)
           TARGET="${REMOTE#rclone:}"
           if command -v rclone >/dev/null 2>&1; then
-            rclone copy "$FILE" "$TARGET" && echo "[完成] 已同步到 $TARGET" \
-              || echo "[警告] 异地同步失败（本机备份仍在）: $TARGET"
+            SYNC_OK=1
+            for f in backups/rental_*.gz; do
+              [ -f "$f" ] || continue
+              rclone copy "$f" "$TARGET" || { SYNC_OK=0; echo "[警告] 异地同步失败（本机备份仍在）: $f"; }
+            done
+            [ "$SYNC_OK" = "1" ] && echo "[完成] 已同步到 $TARGET"
           else
             echo "[警告] 配了 BACKUP_REMOTE 但没装 rclone，跳过异地同步"
           fi ;;
         *)
           if command -v rsync >/dev/null 2>&1; then
-            rsync -az "$FILE" "$REMOTE/" && echo "[完成] 已同步到 $REMOTE" \
+            rsync -az backups/rental_*.gz "$REMOTE/" && echo "[完成] 已同步到 $REMOTE" \
               || echo "[警告] 异地同步失败（本机备份仍在）: $REMOTE"
           else
             echo "[警告] 配了 BACKUP_REMOTE 但没装 rsync，跳过异地同步"
@@ -91,12 +112,21 @@ case "$CMD" in
   restore)
     FILE="${2:-}"
     [ -f "$FILE" ] || { echo "[错误] 请指定备份文件: ./scripts/start.sh restore backups/rental_xxx.sql.gz"; exit 1; }
-    echo "[警告] 这会用 $FILE 覆盖当前数据库的全部数据，且不可撤销。"
+    echo "[警告] 这会用 $FILE 覆盖当前数据，且不可撤销。"
     printf "确认请输入 yes: "; read -r ans
     [ "$ans" = "yes" ] || { echo "已取消"; exit 0; }
-    gzip -dc "$FILE" | $COMPOSE exec -T mysql sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'
-    $COMPOSE restart api
-    echo "[完成] 已从 $FILE 恢复" ;;
+    case "$FILE" in
+      *rental_uploads_*)
+        # 上传文件备份：解回 api 容器的 uploads 卷
+        $COMPOSE exec -T api sh -c 'mkdir -p /app/uploads'
+        gunzip -c "$FILE" | $COMPOSE exec -T api tar xzf - -C /app
+        $COMPOSE restart api
+        echo "[完成] 已从 $FILE 恢复上传文件" ;;
+      *)
+        gzip -dc "$FILE" | $COMPOSE exec -T mysql sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'
+        $COMPOSE restart api
+        echo "[完成] 已从 $FILE 恢复数据库" ;;
+    esac ;;
   *)
     grep '^#' "$0" | sed 's/^# \{0,2\}//'; exit 1 ;;
 esac

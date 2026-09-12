@@ -39,7 +39,9 @@ services:
       ENV: ${APP_ENV:-prod}
       TZ: ${TZ:-Asia/Shanghai}
       TIMEZONE: ${TZ:-Asia/Shanghai}
-      ADMIN_INIT_PASSWORD: ${ADMIN_INIT_PASSWORD:-admin123}
+      # 初始管理员密码必须显式提供：deploy.sh 会生成随机值写入 .env 并打印一次。
+      # 弱默认（admin123）曾让任何知道默认口令的人拿到管理员会话。
+      ADMIN_INIT_PASSWORD: ${ADMIN_INIT_PASSWORD:?请在 .env 设置 ADMIN_INIT_PASSWORD（随机串，部署完成后仅显示一次）}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # uvicorn worker 数；每个 worker 一份连接池，DB_POOL_SIZE 是单个 worker 的
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}

@@ -106,13 +106,22 @@
     <div v-if="lease.contract_files?.length" class="page-card mt-16">
       <div class="fw-600 mb-16" style="font-size:var(--fs-md)">合同扫描件</div>
       <div class="file-list">
-        <a v-for="(url, i) in lease.contract_files" :key="url" class="file-item" :href="fileUrl(url)" target="_blank" rel="noopener">
+        <a
+          v-for="(url, i) in lease.contract_files"
+          :key="url"
+          class="file-item"
+          :class="{ 'is-disabled': !fileHrefs[url] }"
+          :href="fileHrefs[url] || 'javascript:;'"
+          :aria-disabled="!fileHrefs[url]"
+          target="_blank"
+          rel="noopener"
+        >
           <el-icon :size="16"><Document /></el-icon>
           <span>附件 {{ i + 1 }}</span>
           <span class="text-12 text-muted">{{ url.split('.').pop().toUpperCase() }}</span>
         </a>
       </div>
-      <div class="text-12 text-muted mt-8">扫描件含身份证信息，链接需要登录态才能打开，请勿转发。</div>
+      <div class="text-12 text-muted mt-8">扫描件含身份证信息，链接为 10 分钟有效的短期直链，过期请刷新页面，请勿转发。</div>
     </div>
 
     <!-- 租客信息 -->
@@ -165,7 +174,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { getLease, createBill, fileUrl } from '../api'
+import { getLease, createBill, signFileUrl } from '../api'
 import { money, MANUAL_BILL_TYPE, BILL_STATUS, LEASE_STATUS, PAY_CYCLE, todayStr, billTypeLabelOf } from '../utils/format'
 import CheckoutDialog from '../components/CheckoutDialog.vue'
 import RenewDialog from '../components/RenewDialog.vue'
@@ -191,11 +200,24 @@ const load = async () => {
   error.value = null
   try {
     lease.value = await getLease(route.params.id)
+    resolveFileLinks()
   } catch (e) {
     error.value = e
   } finally {
     loading.value = false
   }
+}
+
+// 合同扫描件不能把 token 拼进链接，逐个向后端换短期签名直链（10 分钟有效）
+const fileHrefs = ref({})
+const resolveFileLinks = async () => {
+  const files = lease.value.contract_files || []
+  const results = await Promise.allSettled(files.map((url) => signFileUrl(url)))
+  const map = {}
+  files.forEach((url, i) => {
+    map[url] = results[i].status === 'fulfilled' ? results[i].value : ''
+  })
+  fileHrefs.value = map
 }
 
 const saveManual = async () => {
@@ -223,4 +245,5 @@ onMounted(load)
   transition: all 0.15s ease;
 }
 .file-item:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-light); }
+.file-item.is-disabled { opacity: 0.5; pointer-events: none; }
 </style>

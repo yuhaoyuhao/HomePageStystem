@@ -99,8 +99,9 @@ MYSQL_PASSWORD=$(python3 -c "import secrets;print(secrets.token_hex(12))" 2>/dev
 # JWT / 敏感字段加密密钥。改 AES_KEY 会导致已存的身份证号无法解密,上线后不要动。
 JWT_SECRET=$(gen)
 AES_KEY=$(gen)
-# 管理员初始密码(首次登录会强制要求修改)
-ADMIN_INIT_PASSWORD=admin123
+# 管理员初始密码(首次登录会强制要求修改)。随机生成,部署完成后会打印一次,
+# 不要用 admin123 这类弱口令——它出现在 compose 默认值里的日子已经结束了。
+ADMIN_INIT_PASSWORD=$(gen)
 # 日志级别与并发
 LOG_LEVEL=INFO
 WEB_CONCURRENCY=2
@@ -114,7 +115,7 @@ else
   say ".env 已存在,跳过生成。"
   # 老版本 .env 可能缺 MYSQL_ROOT_PASSWORD 等新变量，补齐后 compose 才能起来
   for kv in "MYSQL_ROOT_PASSWORD=$(gen)" "TZ=Asia/Shanghai" "APP_ENV=prod" "WEB_TLS_PORT=8443" \
-            "ADMIN_INIT_PASSWORD=admin123" "LOG_LEVEL=INFO" "WEB_CONCURRENCY=2" "DB_POOL_SIZE=5" "BACKUP_REMOTE="; do
+            "ADMIN_INIT_PASSWORD=$(gen)" "LOG_LEVEL=INFO" "WEB_CONCURRENCY=2" "DB_POOL_SIZE=5" "BACKUP_REMOTE="; do
     key="${kv%%=*}"
     grep -qE "^${key}=" .env || { echo "$kv" >> .env; say "补充 .env 缺失项: $key"; }
   done
@@ -197,11 +198,17 @@ if [ -n "$TLS_DOMAIN" ]; then
 fi
 
 ok "首次部署完成!"
+# 初始密码只在这里完整显示一次(已在 .env 里,权限 600);老版本部署仍是 admin123 的话,提示改掉
+ADMIN_PW=$(grep -E '^ADMIN_INIT_PASSWORD=' .env | cut -d= -f2-)
+ADMIN_NOTE="首次登录会强制要求修改密码"
+if [ "$ADMIN_PW" = "admin123" ]; then
+  ADMIN_NOTE="⚠ 仍是弱口令 admin123,请改 .env 后重建 api 容器,或首次登录立即修改"
+fi
 cat <<EOF
 
   访问地址 : http://localhost:${WEB_PORT}   (局域网用服务器 IP 访问)
-  默认账号 : admin / admin123   ← 首次登录会强制要求修改密码
-  数据备份 : 每日 03:15 自动备份到 backups/,保留 30 天
+  默认账号 : admin / ${ADMIN_PW}   ← ${ADMIN_NOTE}
+  数据备份 : 每日 03:15 自动备份到 backups/(数据库 + 合同扫描件),保留 30 天
   常用运维 : ./scripts/start.sh status | logs | backup | stop | restart
   开启 HTTPS: ./scripts/deploy.sh --tls 你的域名 --email 你的邮箱
 

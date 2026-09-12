@@ -69,13 +69,27 @@ def test_upload_requires_auth_and_blocks_traversal(client, admin):
     url = r.json()["data"]["url"]
     assert url.startswith("/api/v1/uploads/")
 
-    # 未登录不给看：合同扫描件里有身份证
+    # 未登录不给看：合同扫描件里有身份证；?token= 参数已废弃，伪造签名也不行
     assert client.get(url).status_code == 401
     assert client.get(url, headers=admin).status_code == 200
-    # <img> 带不了请求头，允许用 token 查询参数
-    token = admin["Authorization"].split(" ")[1]
-    assert client.get(f"{url}?token={token}").status_code == 200
-    assert client.get(f"{url}?token=forged").status_code == 401
+    assert client.get(f"{url}?token=whatever").status_code == 401
+    assert client.get(f"{url}?exp=9999999999&sig=forged").status_code == 401
+
+    # <img>/<a> 的合法通道是短期签名直链：签名端点要登录，签出来的链接免头可下
+    signed = client.post("/api/v1/uploads/sign", headers=admin, json={"url": url})
+    assert signed.status_code == 200
+    direct = signed.json()["data"]["url"]
+    assert direct.startswith(f"{url}?exp=")
+    assert client.get(direct).status_code == 200, "有效签名直链不需要请求头"
+    # 过期与篡改都拒绝
+    exp = direct.split("exp=")[1].split("&")[0]
+    sig = direct.split("sig=")[1]
+    assert client.get(f"{url}?exp=1&sig={sig}").status_code == 401, "过期的签名不能用"
+    assert client.get(f"{url}?exp={exp}&sig={'0' * len(sig)}").status_code == 401, "篡改过的签名不能用"
+
+    # 只能给本系统上传的文件签名，乱指路径直接 404
+    assert client.post("/api/v1/uploads/sign", headers=admin, json={"url": "/api/v1/users"}).status_code == 404
+    assert client.post("/api/v1/uploads/sign", headers=admin, json={"url": "/api/v1/uploads/../../etc"}).status_code == 404
 
     # 路径穿越与非法文件名
     assert client.get("/api/v1/uploads/202601/..%2f..%2fapp%2fmain.py", headers=admin).status_code == 404
@@ -88,7 +102,7 @@ def test_upload_requires_auth_and_blocks_traversal(client, admin):
 
 
 def test_password_gate_also_covers_file_download(client, admin):
-    """强制改密期间不能下载合同扫描件。
+    """强制改密期间不能下载合同扫描件，也不能签出免头直链。
 
     下载接口曾经自己抄了一份令牌解析，抄漏了这道闸门——初始密码没改掉时别的接口
     全 403，唯独含身份证的扫描件能下载。
@@ -112,7 +126,8 @@ def test_password_gate_also_covers_file_download(client, admin):
 
     assert client.get("/api/v1/rooms", headers=gated).status_code == 403
     assert client.get(url, headers=gated).status_code == 403, "改密闸门必须覆盖文件下载"
-    assert client.get(f"{url}?token={token}").status_code == 403, "走 token 参数也要挡"
+    # 被闸住的人也签不出免头直链，否则等于绕过闸门
+    assert client.post("/api/v1/uploads/sign", headers=gated, json={"url": url}).status_code == 403
 
     # 改完密码就能下载了
     client.put("/api/v1/auth/password", headers=gated, json={"old_password": STAFF_PASSWORD, "new_password": "Staff#Nine2026"})
