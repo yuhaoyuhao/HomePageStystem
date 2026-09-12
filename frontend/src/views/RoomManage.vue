@@ -10,7 +10,7 @@
     </div>
 
     <!-- 院落信息卡行：名称/地址/水电价/状态统计，选中卡主色描边；编辑/删除 hover 浮现（选中卡常驻） -->
-    <div class="cy-grid">
+    <div class="cy-grid" ref="cyScroller">
       <div
         v-for="c in courtyards"
         :key="c.id"
@@ -166,7 +166,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { createCourtyard, updateCourtyard, deleteCourtyard, listRooms, createRoom, updateRoom, deleteRoom, setRoomStatus } from '../api'
 import { money, ROOM_STATUS } from '../utils/format'
@@ -188,6 +188,13 @@ const current = computed(() => courtyards.value.find((c) => c.id === currentCour
 const facilityOptions = ['独立卫浴', '空调', '洗衣机', '床', '衣柜', '暖气', '宽带', '电磁炉', '冰箱', '阳台']
 
 const rooms = computed(() => roomsAll.value.filter((r) => r.courtyard_id === currentCourtyard.value))
+
+// 选中卡不在视野内时平滑滚入（横向单行卡片行的丝滑切换）
+const cyScroller = ref(null)
+watch(currentCourtyard, async () => {
+  await nextTick()
+  cyScroller.value?.querySelector('.cy-card.active')?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' })
+})
 
 // 状态点的展示顺序与颜色直接取 ROOM_STATUS 的定义，后端枚举配色变更时这里跟着走
 const STATUS_ORDER = ['rented', 'booked', 'repairing', 'vacant', 'disabled']
@@ -296,22 +303,42 @@ onMounted(async () => {
 .page-head .title { font-size: 18px; font-weight: 700; }
 .page-head .sub { color: var(--text-muted); font-size: 13px; margin-top: 4px; }
 
-.cy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-bottom: 14px; }
+/* 单行横向滚动：卡片永不换行，放不下时左右滑（细滚动条 + scroll-snap 平滑吸附） */
+.cy-grid {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 14px;
+  overflow-x: auto;
+  scroll-behavior: smooth;
+  scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
+  padding-bottom: 6px;
+}
+.cy-grid::-webkit-scrollbar { height: 6px; }
+.cy-grid::-webkit-scrollbar-track { background: transparent; }
+.cy-grid::-webkit-scrollbar-thumb { background: #d7dee7; border-radius: 999px; }
+.cy-grid::-webkit-scrollbar-thumb:hover { background: #c0cbd8; }
+.cy-grid { scrollbar-width: thin; scrollbar-color: #d7dee7 transparent; }
+
 .cy-card {
   position: relative;
+  flex: 1 0 300px;
+  max-width: 380px;
+  min-width: 300px;
+  scroll-snap-align: start;
   background: var(--card);
   border-radius: 14px;
   border: 2px solid transparent;
   box-shadow: 0 1px 3px rgba(16, 24, 40, 0.06);
   padding: 14px 16px;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
-.cy-card:hover { border-color: var(--primary-light, #c7d2fe); }
+.cy-card:hover { border-color: var(--primary-light); box-shadow: 0 4px 14px rgba(79, 70, 229, 0.1); }
 .cy-card.active { border-color: var(--primary); background: linear-gradient(180deg, #fbfbff, #f5f6ff); }
 .cy-card .row1 { display: flex; align-items: center; gap: 8px; }
 .cy-card .name { font-size: 15px; font-weight: 700; color: var(--text-title); }
-.cy-card .badge { margin-left: auto; font-size: 12px; color: var(--primary); background: var(--primary-light, #eef2ff); border-radius: 999px; padding: 2px 10px; font-weight: 600; }
+.cy-card .badge { margin-left: auto; font-size: 12px; color: var(--primary); background: var(--primary-light); border-radius: 999px; padding: 2px 10px; font-weight: 600; }
 .cy-card.active .badge { background: var(--primary); color: #fff; }
 .cy-card .addr { color: var(--text-muted); font-size: 13px; margin-top: 4px; }
 .cy-card .price { color: var(--text-body); font-size: 13px; margin-top: 8px; }
@@ -327,15 +354,16 @@ onMounted(async () => {
   width: 26px; height: 26px; border-radius: 8px; border: none; background: #f1f4f8;
   color: var(--text-muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 13px;
 }
-.cy-ops button:hover { background: var(--primary-light, #eef2ff); color: var(--primary); }
+.cy-ops button:hover { background: var(--primary-light); color: var(--primary); }
 .cy-ops button.del:hover { color: var(--danger); background: #fee2e2; }
 
 .cy-add {
+  flex: 0 0 280px;
   display: flex; align-items: center; justify-content: center; min-height: 104px;
   border-style: dashed; border-width: 2px; border-color: var(--border);
   box-shadow: none; color: var(--text-muted); font-size: 14px;
 }
-.cy-add:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-light, #eef2ff); }
+.cy-add:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-light); }
 
 .room-panel { flex: 1; min-width: 0; }
 </style>
