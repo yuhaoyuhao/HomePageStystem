@@ -1,0 +1,137 @@
+<!-- FRAGMENT:reports · 方向三 Terracotta Slate 统计报表 -->
+<section id="pg-reports" class="pg">
+  <style>
+    #pg-reports .mono { font-family:'JetBrains Mono',monospace; font-size:12.5px; }
+    #pg-reports .segbar { margin-bottom:16px; }
+    #pg-reports .card + .grid3, #pg-reports .grid3 + .grid2 { margin-top:14px; }
+    #pg-reports .skbars { display:flex; flex-direction:column; gap:10px; padding:6px 0 2px; }
+    #pg-reports .skbars .skel { height:12px; }
+    #pg-reports .sknote { font-size:12px; color:var(--faint); margin-top:12px; }
+    #pg-reports .comp .cl { display:flex; align-items:center; gap:6px; font-size:12.5px; color:var(--sub); }
+    #pg-reports .comp .cl .ph { font-size:14px; color:var(--faint); }
+    #pg-reports .comp .cv { font-family:'JetBrains Mono',monospace; font-size:20px; font-weight:600; letter-spacing:-.02em; margin-top:8px; }
+    #pg-reports .statline { display:flex; align-items:baseline; justify-content:space-between; margin:2px 0 2px; }
+    #pg-reports .statline .l { font-size:12.5px; color:var(--sub); }
+    #pg-reports .statline .v { font-family:'JetBrains Mono',monospace; font-size:20px; font-weight:600; letter-spacing:-.02em; }
+    #pg-reports .seg a:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+  </style>
+
+  <div class="tt-head">
+    <div><h2>统计报表</h2><div class="sub">2026 年 9 月 · 数据每天凌晨汇总</div></div>
+    <div class="acts"><button class="btn ghost"><i class="ph ph-download-simple"></i>导出 Excel</button></div>
+  </div>
+
+  <div class="segbar">
+    <div class="seg">
+      <a class="on">收入统计</a>
+      <a>维修成本</a>
+      <a>押金台账</a>
+      <a>入住率</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-chart-line-up"></i>收费趋势图<span class="more">近 6 个月</span></div>
+    <div class="skbars">
+      <div class="skel" style="width:92%"></div>
+      <div class="skel" style="width:76%"></div>
+      <div class="skel" style="width:58%"></div>
+    </div>
+    <div class="sknote">图表加载中，通常 1 秒内完成</div>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-receipt"></i>收入月度汇总</div>
+    <table class="tbl">
+      <thead>
+        <tr><th>月份</th><th class="r">应收</th><th class="r">实收</th><th class="r">回收率</th><th class="r">净收入</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>4 月</td>
+          <td class="r num">¥12,100.00</td>
+          <td class="r num">¥11,268.00</td>
+          <td class="r num">93.1%</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥10,812.00</td>
+        </tr>
+        <tr>
+          <td>5 月</td>
+          <td class="r num">¥12,100.00</td>
+          <td class="r num">¥11,592.50</td>
+          <td class="r num">95.8%</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥11,032.50</td>
+        </tr>
+        <tr>
+          <td>6 月</td>
+          <td class="r num">¥11,850.00</td>
+          <td class="r num">¥10,977.00</td>
+          <td class="r num">92.6%</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥10,432.00</td>
+        </tr>
+        <tr>
+          <td>7 月</td>
+          <td class="r num">¥12,586.50</td>
+          <td class="r num">¥11,930.00</td>
+          <td class="r num">94.8%</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥11,330.00</td>
+        </tr>
+        <tr>
+          <td>8 月</td>
+          <td class="r num">¥12,586.50</td>
+          <td class="r num">¥10,554.00</td>
+          <td class="r num" style="color:var(--warn); font-weight:600">83.8%</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥9,864.00</td>
+        </tr>
+        <tr>
+          <td>9 月</td>
+          <td class="r num">¥12,586.50</td>
+          <td class="r num">¥11,386.50</td>
+          <td class="r num">90.5%</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥10,586.50 <span class="tag w" style="margin-left:6px">进行中</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="cluster">收入构成</div>
+  <div class="grid3">
+    <div class="card comp">
+      <div class="cl"><i class="ph ph-house"></i>租金</div>
+      <div class="cv num">¥10,850.00</div>
+    </div>
+    <div class="card comp">
+      <div class="cl"><i class="ph ph-drop"></i>水电</div>
+      <div class="cv num">¥1,286.50</div>
+    </div>
+    <div class="card comp">
+      <div class="cl"><i class="ph ph-basket"></i>其他</div>
+      <div class="cv num">¥250.00</div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <div class="ct"><i class="ph ph-wrench"></i>维修成本</div>
+      <div class="statline"><span class="l">本月合计</span><span class="v num">¥800.00</span></div>
+      <table class="tbl">
+        <tbody>
+          <tr>
+            <td><b class="strong">B101 热水器漏水</b><div class="muted" style="font-size:12px">材料 ¥620.00 · 人工 ¥180.00</div></td>
+            <td class="r num" style="font-weight:600">¥800.00</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <div class="ct"><i class="ph ph-hand-coins"></i>押金台账速览</div>
+      <table class="tbl">
+        <tbody>
+          <tr><td>月初结存</td><td class="r num" style="font-weight:600; color:var(--ink)">¥7,243.00</td></tr>
+          <tr><td>本月收</td><td class="r num" style="font-weight:600; color:var(--ok)">+¥1,500.00</td></tr>
+          <tr><td>本月退</td><td class="r num" style="font-weight:600; color:var(--bad)">-¥743.00</td></tr>
+          <tr><td>月末结存</td><td class="r num" style="font-weight:600; color:var(--ink)">¥6,500.00</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>

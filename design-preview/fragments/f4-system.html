@@ -1,0 +1,93 @@
+<!-- FRAGMENT:system · 方向三 Terracotta Slate 系统设置 -->
+<section id="pg-system" class="pg">
+  <style>
+    #pg-system .mono { font-family:'JetBrains Mono',monospace; font-size:12.5px; }
+    #pg-system .sub2 { font-size:12px; color:var(--faint); margin-top:2px; }
+    #pg-system .segbar { margin-bottom:16px; }
+    #pg-system .unit { font-size:12px; color:var(--faint); white-space:nowrap; }
+    #pg-system .factions { display:flex; justify-content:flex-end; }
+    #pg-system .note { margin-top:12px; display:flex; align-items:flex-start; gap:8px; background:var(--acc-soft); border-radius:10px; padding:10px 14px; font-size:12.5px; color:var(--acc); }
+    #pg-system .note .ph { font-size:14px; margin-top:1px; }
+    #pg-system .seg a:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+    #pg-system .tbl .ops button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; border-radius:4px; }
+  </style>
+
+  <div class="tt-head">
+    <div><h2>系统设置</h2><div class="sub">仅管理员可见</div></div>
+  </div>
+
+  <div class="segbar">
+    <div class="seg">
+      <a class="on">用户与角色</a>
+      <a>业务参数</a>
+      <a>操作日志</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-users"></i>用户与角色<button class="btn ghost sm" style="margin-left:auto"><i class="ph ph-plus"></i>新增用户</button></div>
+    <table class="tbl">
+      <thead>
+        <tr><th>用户</th><th>角色</th><th>状态</th><th>最近登录</th><th class="r">操作</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b class="strong">于海</b><div class="mono sub2">admin</div></td>
+          <td><span class="tag g">管理员</span></td>
+          <td><span class="tag g">启用</span></td>
+          <td class="mono num">09-12 08:41</td>
+          <td class="r ops"><button>编辑</button><button>重置密码</button></td>
+        </tr>
+        <tr>
+          <td><b class="strong">王小鱼</b><div class="mono sub2">xiaowang</div></td>
+          <td><span class="tag n">房管员</span></td>
+          <td><span class="tag g">启用</span></td>
+          <td class="mono num">09-11 19:02</td>
+          <td class="r ops"><button>编辑</button><button>重置密码</button></td>
+        </tr>
+        <tr>
+          <td><b class="strong">陈嘉禾</b><div class="mono sub2">test03</div></td>
+          <td><span class="tag n">房管员</span></td>
+          <td><span class="tag n">停用</span></td>
+          <td class="mono num">08-30 11:20</td>
+          <td class="r ops"><button>编辑</button><button>重置密码</button></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="note"><i class="ph ph-info"></i><span>新建成用户的初始密码只显示一次，首次登录会强制修改</span></div>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-sliders-horizontal"></i>业务参数</div>
+    <div class="grid3">
+      <div class="field">
+        <label class="fl" for="sys-company">公司名称</label>
+        <div class="inp"><input id="sys-company" value="平房租房工作室"></div>
+      </div>
+      <div class="field">
+        <label class="fl" for="sys-remind">到期提醒天数</label>
+        <div class="inp"><input id="sys-remind" class="num" inputmode="numeric" value="30"><span class="unit">天</span></div>
+      </div>
+      <div class="field">
+        <label class="fl" for="sys-grace">逾期宽限天数</label>
+        <div class="inp"><input id="sys-grace" class="num" inputmode="numeric" value="0"><span class="unit">天</span></div>
+      </div>
+    </div>
+    <div class="factions"><button class="btn primary"><i class="ph ph-floppy-disk"></i>保存参数</button></div>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-clock-counter-clockwise"></i>操作日志</div>
+    <table class="tbl">
+      <thead>
+        <tr><th>时间</th><th>操作人</th><th>模块</th><th>动作</th><th>IP</th></tr>
+      </thead>
+      <tbody>
+        <tr><td class="mono num">09-12 08:41</td><td>于海</td><td>系统</td><td>修改参数</td><td class="mono">192.168.31.19</td></tr>
+        <tr><td class="mono num">09-11 18:20</td><td>于海</td><td>收款</td><td>登记收款</td><td class="mono">192.168.31.19</td></tr>
+        <tr><td class="mono num">09-11 10:03</td><td>王小鱼</td><td>合同</td><td>新签合同</td><td class="mono">192.168.31.45</td></tr>
+        <tr><td class="mono num">09-10 09:02</td><td>于海</td><td>退租</td><td>退租结算</td><td class="mono">192.168.31.19</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>

@@ -1,0 +1,58 @@
+<!-- FRAGMENT:repairs · 方向三 Terracotta Slate 报修工单 -->
+<section id="pg-repairs" class="pg">
+  <style>
+    #pg-repairs .mono { font-family: 'JetBrains Mono',monospace; font-size: 12.5px; }
+  </style>
+
+  <div class="tt-head">
+    <div><h2>报修工单</h2><div class="sub">处理中 1 · 本月办结 1</div></div>
+    <div class="acts"><button class="btn primary"><i class="ph ph-plus"></i>报修登记</button></div>
+  </div>
+
+  <div class="seg" style="margin-bottom:14px;">
+    <a class="on">全部<span class="n">2</span></a>
+    <a>处理中<span class="n">1</span></a>
+    <a>已完成<span class="n">1</span></a>
+    <a>已取消<span class="n">0</span></a>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-wrench"></i>工单明细</div>
+    <table class="tbl">
+      <thead>
+        <tr><th>工单号</th><th>房源</th><th>问题</th><th>报修人</th><th class="r">费用</th><th>承担方</th><th>状态</th><th class="r">操作</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="mono">WX20260901001</td>
+          <td><b class="strong">B101</b></td>
+          <td>热水器漏水</td>
+          <td><b class="strong">张伟</b><div class="muted" style="font-size:12px">师傅</div></td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥800.00</td>
+          <td>房东承担</td>
+          <td><span class="tag w">处理中</span></td>
+          <td class="r ops"><button>完工</button><button>换我处理</button></td>
+        </tr>
+        <tr>
+          <td class="mono">WX20260802003</td>
+          <td><b class="strong">A104</b></td>
+          <td>门锁更换</td>
+          <td><b class="strong">刘一鸣</b><div class="muted" style="font-size:12px">租客</div></td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥120.00</td>
+          <td>租客承担</td>
+          <td><span class="tag g">已完成</span></td>
+          <td class="r ops"><button>详情</button></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card" style="padding-top:6px; padding-bottom:8px;">
+    <div class="cluster">已取消 视图的空状态示意</div>
+    <div class="empty">
+      <i class="ph ph-tray"></i>
+      <div class="t">没有已取消的工单</div>
+      <p>切换上方状态筛选后，已取消的工单会显示在这里。</p>
+    </div>
+  </div>
+</section>
