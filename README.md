@@ -53,7 +53,7 @@ HomePageStystem/
 ## 部署与启动
 
 ```bash
-# 首次部署(Linux/macOS，自动装 Docker → 生成随机密钥 → 构建 → 启动 → 装每日备份)
+# 首次部署(Linux/macOS，自动装 Docker → 生成随机密钥与初始密码 → 构建 → 启动 → 装每日备份)
 ./scripts/deploy.sh            # 加 --demo 灌演示数据；--check 只做环境预检
 ./scripts/deploy.sh --tls example.com --email me@example.com   # 顺带签发证书开 HTTPS
 
@@ -63,7 +63,7 @@ HomePageStystem/
 ./scripts/start.sh stop        # 停止(数据保留)
 ./scripts/start.sh status      # 运行状态
 ./scripts/start.sh logs        # 跟踪日志(api+web)
-./scripts/start.sh backup      # 立即备份并清理 30 天前的旧备份
+./scripts/start.sh backup      # 立即备份(数据库+合同扫描件)并清理 30 天前的旧备份
 ./scripts/start.sh restore backups/rental_xxx.sql.gz   # 从备份恢复
 ./scripts/start.sh migrate     # 单独执行数据库迁移
 
@@ -73,9 +73,10 @@ HomePageStystem/
 ./scripts/dev.sh stop
 ```
 
-**首次登录**：`admin / admin123`，系统会强制要求先改密码才能使用其它功能。演示数据里的账号（`admin`、`xiaowang/staff123`）已关闭强制改密，方便直接体验。
+**首次登录**：生产部署由 `deploy.sh` 生成随机初始密码并在部署完成时打印一次（只显示这一回）；
+本地开发是 `admin / admin123`。首次登录都会强制要求先改密码才能使用其它功能。演示数据里的账号（`admin`、`xiaowang/staff123`）已关闭强制改密，方便直接体验。
 
-> ⚠️ 不要绕过 `deploy.sh` 直接 `docker compose up`：`JWT_SECRET`、`AES_KEY`、`MYSQL_PASSWORD` 没有默认值，缺失会直接拒绝启动。这是刻意的——用默认密钥上线等于任何人都能伪造管理员令牌。
+> ⚠️ 不要绕过 `deploy.sh` 直接 `docker compose up`：`JWT_SECRET`、`AES_KEY`、`MYSQL_PASSWORD`、`ADMIN_INIT_PASSWORD` 没有默认值，缺失会直接拒绝启动。这是刻意的——用默认密钥上线等于任何人都能伪造管理员令牌。
 > `AES_KEY` 一旦有数据就不能再改，改了已存的身份证号将无法解密。
 
 ## 领域层
@@ -119,7 +120,7 @@ cd backend
 
 ## 备份
 
-`deploy.sh` 会装一条 cron：每天 03:15 执行 `./scripts/start.sh backup`，备份到 `backups/`（gzip 压缩、`--single-transaction` 不锁表），保留 30 天，日志在 `backups/cron.log`。备份产出为空时会自动删除并报错，不会让空文件顶掉好备份。
+`deploy.sh` 会装一条 cron：每天 03:15 执行 `./scripts/start.sh backup`，**数据库与上传文件（合同扫描件，含身份证）一起备**到 `backups/`（`rental_*.sql.gz` + `rental_uploads_*.tar.gz`；数据库 gzip 压缩、`--single-transaction` 不锁表），保留 30 天，日志在 `backups/cron.log`。备份产出为空时会自动删除并报错，不会让空文件顶掉好备份。
 
 **备份文件在服务器本机，磁盘坏了就一起没了。** 配一份异地同步：在 `.env` 里设 `BACKUP_REMOTE`，
 每次备份完会自动推一份过去（留空则跳过，只在本机保留）。

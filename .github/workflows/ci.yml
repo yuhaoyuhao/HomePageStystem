@@ -57,9 +57,15 @@ jobs:
         working-directory: backend
         run: python -m pytest tests/test_billing_rules.py -q
 
-      - name: 全量测试
+      - name: 全量测试（覆盖率门槛 80%，当前约 88%）
         working-directory: backend
-        run: python -m pytest tests/ -q
+        run: python -m pytest tests/ -q --cov=app --cov-report=term-missing --cov-fail-under=80
+
+      - name: 依赖漏洞扫描
+        working-directory: backend
+        # ecdsa 是 python-jose 的传递依赖，PYSEC-2026-1325 暂无修复版本；
+        # 本项目只用 HS256，不走 ecdsa 的代码路径。修复版本发布后移除忽略项。
+        run: pip-audit -r requirements.lock --no-deps --ignore-vuln PYSEC-2026-1325
 
       - name: 迁移能从零建库
         working-directory: backend
@@ -100,6 +106,10 @@ jobs:
       - name: 检查、测试与构建
         working-directory: frontend
         run: npm run build
+
+      - name: 依赖漏洞扫描（生产依赖）
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
 
   docker:
     name: 镜像能构建

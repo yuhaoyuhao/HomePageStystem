@@ -1,0 +1,27 @@
+# 依赖自动升级：每周一早上检查一次，有更新的包会自动开 PR。
+# 升级后 CI（测试 + 迁移一致性 + 双镜像构建 + 漏洞扫描）会验证能不能合。
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+    groups:
+      # 次要版本捆成一组，避免 PR 雨；主版本单独开，升级说明要人看
+      minor-and-patch:
+        update-types: ["minor", "patch"]
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

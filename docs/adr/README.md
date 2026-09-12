@@ -12,3 +12,5 @@
 | [0003](0003-room-status-derived-from-leases.md) | 房态由合同派生，人工状态除外 | 已采纳 |
 | [0004](0004-lease-status-advanced-on-read.md) | 合同状态机在读接口推进，不用定时任务 | 已采纳 |
 | [0005](0005-deposit-is-not-income.md) | 押金是负债，不计入经营收入 | 已采纳 |
+| [0006](0006-hard-delete-with-guards.md) | 租客/房间/院落采用守卫式硬删除 | 已采纳 |
+| [0007](0007-refund-admin-only.md) | 收款房管员可做，退款仅限管理员 | 已采纳 |
