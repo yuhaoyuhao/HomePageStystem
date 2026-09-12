@@ -10,6 +10,7 @@ from ...core.errors import (
     LEASE_DATE_INVALID,
     LEASE_NOT_FOUND,
     LEASE_OVERLAP,
+    TENANT_LEASE_OVERLAP,
     LEASE_TERMINATED_NO_RENEW,
     RENEW_DATE_INVALID,
     ROOM_NOT_FOUND,
@@ -188,6 +189,27 @@ def create_lease(body: LeaseCreateIn, request: Request, db: Session = Depends(ge
     if overlap:
         db.rollback()
         raise AppError(400, f"该房间在所选时间段已有合同（{overlap.lease_no}），请先退租或调整日期", LEASE_OVERLAP)
+
+    # 同一租客不能同时持有两份生效中的合同（pending/active/expiring）。
+    # 到期未退租（expired）不算生效：租客换住房时允许先签新居，老房间走退租结算释放；
+    # 老合同还没到期就想续，请走「续约」而不是新签。
+    tenant_overlap = (
+        db.query(Lease)
+        .filter(
+            Lease.tenant_id == tenant.id,
+            Lease.status.in_(LIVE_LEASE_STATUSES),
+            Lease.start_date <= body.end_date,
+            Lease.end_date >= body.start_date,
+        )
+        .first()
+    )
+    if tenant_overlap:
+        db.rollback()
+        raise AppError(
+            400,
+            f"该租客已有生效中的合同（{tenant_overlap.lease_no}），同一时段不能重复签约",
+            TENANT_LEASE_OVERLAP,
+        )
 
     today_ = today()
     lease = Lease(

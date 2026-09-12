@@ -126,7 +126,7 @@ def test_tenant_delete_guard_and_blacklist(client, admin, base_data):
     r = client.delete(f"/api/v1/tenants/{tid}", headers=admin)
     assert r.status_code == 400 and r.json()["error"] == "tenant_has_leases"
 
-    # 拉黑后新签约被拦，强制签约可越过；解除黑名单恢复
+    # 拉黑后新签约被拦（黑名单先于其他校验）；强制签约可越过黑名单
     assert client.put(f"/api/v1/tenants/{tid}/blacklist", headers=admin, json={"is_blacklist": True, "remark": "欠薪跑路"}).status_code == 200
     r = client.post(
         "/api/v1/leases",
@@ -140,13 +140,33 @@ def test_tenant_delete_guard_and_blacklist(client, admin, base_data):
         },
     )
     assert r.status_code == 400 and r.json()["error"] == "tenant_blacklisted"
+    # 该租客已有一份生效中合同，即使 force 也过不了时段重叠校验（两道闸各自生效）
+    r = client.post(
+        "/api/v1/leases",
+        headers=admin,
+        json={
+            "room_id": base_data["room2"],
+            "tenant_id": tid,
+            "start_date": "2026-03-01",
+            "end_date": "2026-12-31",
+            "rent_price": "900",
+            "force": True,
+        },
+    )
+    assert r.status_code == 400 and r.json()["error"] == "tenant_lease_overlap"
+
+    # 强制签约越过黑名单：换一个没有生效合同的拉黑租客
+    tid2 = client.post(
+        "/api/v1/tenants", headers=admin, json={"name": "黑名单新客", "phone": "13600000001"}
+    ).json()["data"]["id"]
+    client.put(f"/api/v1/tenants/{tid2}/blacklist", headers=admin, json={"is_blacklist": True})
     assert (
         client.post(
             "/api/v1/leases",
             headers=admin,
             json={
                 "room_id": base_data["room2"],
-                "tenant_id": tid,
+                "tenant_id": tid2,
                 "start_date": "2026-03-01",
                 "end_date": "2026-12-31",
                 "rent_price": "900",
@@ -203,3 +223,42 @@ def test_logs_filterable_by_module(client, admin):
     assert items and all(i["module"] == "院落" for i in items)
     modules = client.get("/api/v1/logs/modules", headers=admin).json()["data"]
     assert "院落" in modules
+
+
+def test_tenant_cannot_hold_two_live_leases(client, admin, base_data):
+    """同一租客不能同时持有两份生效中的合同；时段不重叠（先签后住）允许。
+
+    前端选客卡片据此禁选（current_lease.status 在 pending/active/expiring 内）。
+    """
+    from datetime import timedelta
+
+    from conftest import TODAY
+
+    def sign(room_id, start, end):
+        return client.post(
+            "/api/v1/leases",
+            headers=admin,
+            json={
+                "room_id": room_id,
+                "tenant_id": base_data["tenant_id"],
+                "start_date": start.isoformat(),
+                "end_date": end.isoformat(),
+                "rent_price": "1000",
+                "deposit": "500",
+            },
+        )
+
+    r = sign(base_data["room1"], TODAY - timedelta(days=65), TODAY + timedelta(days=300))
+    assert r.status_code == 200 and r.json()["data"]["status"] == "active", r.text
+
+    # 同租客另一间房、时段重叠 → 拦
+    r = sign(base_data["room2"], TODAY - timedelta(days=10), TODAY + timedelta(days=100))
+    assert r.status_code == 400 and r.json()["error"] == "tenant_lease_overlap"
+
+    # 同租客另一间房、时段在第一份合同结束之后 → 放行（先签后住）
+    r = sign(base_data["room2"], TODAY + timedelta(days=301), TODAY + timedelta(days=600))
+    assert r.status_code == 200, r.text
+
+    # 列表契约：current_lease.status 供前端禁选判断
+    items = client.get("/api/v1/tenants", headers=admin, params={"keyword": "张三"}).json()["data"]["items"]
+    assert items[0]["current_lease"]["status"] in ("pending", "active", "expiring")

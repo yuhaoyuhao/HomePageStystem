@@ -44,10 +44,20 @@
       </div>
 
       <div v-if="tenantMode === 'existing'" class="tenant-grid" v-loading="tenantLoading">
-        <div v-for="t in tenantOptions" :key="t.id" class="pick-tenant" :class="{ selected: form.tenant_id === t.id }" @click="pickTenant(t)">
+        <div
+          v-for="t in tenantOptions"
+          :key="t.id"
+          class="pick-tenant"
+          :class="{ selected: form.tenant_id === t.id, disabled: hasLiveLease(t) }"
+          @click="pickTenant(t)"
+        >
           <el-avatar :size="36" class="t-avatar">{{ t.name.slice(0, 1) }}</el-avatar>
           <div>
-            <div class="fw-600">{{ t.name }} <el-tag v-if="t.is_blacklist" type="danger" size="small">黑名单</el-tag></div>
+            <div class="fw-600">
+              {{ t.name }}
+              <el-tag v-if="t.is_blacklist" type="danger" size="small">黑名单</el-tag>
+              <el-tag v-if="hasLiveLease(t)" type="warning" size="small" effect="light">合同生效中</el-tag>
+            </div>
             <div class="text-12 text-muted num">{{ t.phone }}</div>
           </div>
         </div>
@@ -218,7 +228,18 @@ const pickRoom = (room) => {
   if (!form.end_date) form.end_date = addDays(addMonths(form.start_date, 12), -1)
 }
 
-const pickTenant = (t) => { form.tenant_id = t.id }
+// 生效中 = 待生效/履行中/即将到期（与后端 LIVE_LEASE_STATUSES 同口径）；
+// 到期未退租（expired）不算生效，租客换住房时允许先签新居
+const LIVE_LEASE = ['pending', 'active', 'expiring']
+const hasLiveLease = (t) => !!t.current_lease && LIVE_LEASE.includes(t.current_lease.status)
+
+const pickTenant = (t) => {
+  if (hasLiveLease(t)) {
+    const where = t.current_lease.room_no ? `（${t.current_lease.courtyard_name || ''}·${t.current_lease.room_no}）` : ''
+    return ElMessage.warning(`${t.name} 已有生效中的合同${where}，不能重复签约`)
+  }
+  form.tenant_id = t.id
+}
 
 const onFileChange = async (file) => {
   const fd = new FormData()
@@ -313,6 +334,8 @@ onMounted(async () => {
 }
 .pick-tenant:hover { border-color: var(--primary-hover); }
 .pick-tenant.selected { border-color: var(--primary); background: var(--primary-light); }
+.pick-tenant.disabled { opacity: 0.6; cursor: not-allowed; background: #fafbfc; }
+.pick-tenant.disabled:hover { border-color: var(--border); }
 .t-avatar { background: var(--brand-gradient); color: #fff; font-weight: 600; }
 
 .wizard-footer { margin-top: 20px; display: flex; justify-content: flex-end; gap: 10px; }

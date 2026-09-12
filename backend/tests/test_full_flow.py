@@ -175,13 +175,17 @@ def test_full_billing_flow(client, admin, base_data):
     assert row1["water"]["reading"] == 115.0 and row1["water"]["usage"] == 15.0 and row1["water"]["locked"] is True
 
     # ---------- 退租结算：押金实收才退 ----------
+    # 租客不能同时持有两份生效中合同，第二份合同换一个新租客
     second_start = TODAY - timedelta(days=10)
+    tenant2 = client.post(
+        "/api/v1/tenants", headers=admin, json={"name": "李四", "phone": "13800000002"}
+    ).json()["data"]["id"]
     lease2 = client.post(
         "/api/v1/leases",
         headers=admin,
         json={
             "room_id": room2,
-            "tenant_id": tenant_id,
+            "tenant_id": tenant2,
             "start_date": second_start.isoformat(),
             "end_date": (TODAY + timedelta(days=350)).isoformat(),
             "rent_price": "1000",

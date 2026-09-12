@@ -110,12 +110,15 @@ class TestReceipt:
     def test_payment_must_belong_to_the_bill(self, client, admin, base_data):
         """拿别的账单的收款 id 来开收据，应当 404 而不是开出一张错的。"""
         _, bill = _sign_and_bill(client, admin, base_data)
+        tenant2 = client.post(
+            "/api/v1/tenants", headers=admin, json={"name": "王二", "phone": "13800000009"}
+        ).json()["data"]["id"]
         other = client.post(
             "/api/v1/leases",
             headers=admin,
             json={
                 "room_id": base_data["room2"],
-                "tenant_id": base_data["tenant_id"],
+                "tenant_id": tenant2,
                 "start_date": TODAY.replace(day=1).isoformat(),
                 "end_date": (TODAY + timedelta(days=200)).isoformat(),
                 "rent_price": "900",
