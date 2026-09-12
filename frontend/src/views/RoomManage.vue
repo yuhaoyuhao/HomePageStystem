@@ -1,40 +1,56 @@
 <template>
-  <div class="rooms-layout">
-    <!-- 左侧：院落 -->
-    <div class="page-card courtyard-panel">
-      <div class="flex-between mb-16">
-        <span class="fw-600" style="font-size:var(--fs-md)">院落</span>
-        <el-button type="primary" size="small" @click="openCourtyardDialog()"><el-icon><Plus /></el-icon></el-button>
+  <div class="rooms-page">
+    <!-- 页头：标题 + 新增房间 -->
+    <div class="page-head">
+      <div>
+        <div class="title">房源管理</div>
+        <div class="sub">点击院落卡切换下方的房间列表</div>
       </div>
+      <el-button type="primary" @click="openRoomDialog()"><el-icon><Plus /></el-icon>&nbsp;新增房间</el-button>
+    </div>
+
+    <!-- 院落信息卡行：名称/地址/水电价/状态统计，选中卡主色描边；编辑/删除 hover 浮现（选中卡常驻） -->
+    <div class="cy-grid">
       <div
         v-for="c in courtyards"
         :key="c.id"
-        class="cy-item"
+        class="cy-card"
         :class="{ active: currentCourtyard === c.id }"
         @click="currentCourtyard = c.id"
       >
-        <div>
-          <div class="fw-600">{{ c.name }}</div>
-          <div class="text-12 text-muted">{{ c.address }}</div>
-          <div class="text-12 mt-8">
-            水价 <b class="num">{{ money(c.water_price) }}</b>/吨 ·
-            电价 <b class="num">{{ money(c.electric_price) }}</b>/度
-          </div>
+        <span class="cy-ops">
+          <button title="编辑院落" @click.stop="openCourtyardDialog(c)"><el-icon><Edit /></el-icon></button>
+          <button v-if="isAdmin" class="del" title="删除院落" @click.stop="removeCourtyard(c)"><el-icon><Delete /></el-icon></button>
+        </span>
+        <div class="row1">
+          <span class="name">{{ c.name }}</span>
+          <span class="badge num">{{ cyStats(c.id).total }} 间</span>
         </div>
-        <el-tag effect="plain" size="small" round>{{ c.room_count }} 间</el-tag>
+        <div class="addr">{{ c.address }}</div>
+        <div class="price">水价 <b class="num">{{ money(c.water_price) }}</b>/吨 · 电价 <b class="num">{{ money(c.electric_price) }}</b>/度</div>
+        <div class="stats">
+          <template v-if="cyStats(c.id).total">
+            <i v-for="s in cyStats(c.id).lines" :key="s.label">
+              <span class="dot" :style="{ background: s.color }"></span>{{ s.label }} {{ s.count }}
+            </i>
+          </template>
+          <i v-else class="muted">暂无房间</i>
+        </div>
       </div>
-      <div class="cy-actions" v-if="currentCourtyard">
-        <el-button text type="primary" size="small" @click="openCourtyardDialog(current)">编辑院落</el-button>
-        <el-button v-if="isAdmin" text type="danger" size="small" @click="removeCourtyard(current)">删除院落</el-button>
+
+      <div class="cy-card cy-add" @click="openCourtyardDialog()">
+        <el-icon><Plus /></el-icon>&nbsp;新增院落
       </div>
     </div>
 
-    <!-- 右侧：房间 -->
+    <!-- 房间列表 -->
     <div class="page-card room-panel">
       <div class="page-header">
         <div>
-          <div class="title">房间列表<span v-if="current" class="text-13 text-muted" style="font-weight:400;margin-left:8px">{{ current.name }}</span></div>
-          <div class="sub">共 {{ rooms.length }} 间</div>
+          <div class="title">
+            房间列表<span v-if="current" class="text-13 text-muted" style="font-weight:400;margin-left:8px">{{ current.name }}</span>
+          </div>
+          <div class="sub num">{{ roomsSummary }}</div>
         </div>
         <el-button type="primary" @click="openRoomDialog()"><el-icon><Plus /></el-icon>&nbsp;新增房间</el-button>
       </div>
@@ -163,13 +179,29 @@ const isAdmin = computed(() => userStore.isAdmin)
 const meta = useMetaStore()
 // 院落是全站共享的静态数据，从 store 取；本页的增删改再回写 store
 const courtyards = computed(() => meta.courtyards)
-const rooms = ref([])
+const roomsAll = ref([])
 const currentCourtyard = ref(null)
 const loading = ref(false)
 const saving = ref(false)
 
 const current = computed(() => courtyards.value.find((c) => c.id === currentCourtyard.value))
 const facilityOptions = ['独立卫浴', '空调', '洗衣机', '床', '衣柜', '暖气', '宽带', '电磁炉', '冰箱', '阳台']
+
+const rooms = computed(() => roomsAll.value.filter((r) => r.courtyard_id === currentCourtyard.value))
+
+// 状态点的展示顺序与颜色直接取 ROOM_STATUS 的定义，后端枚举配色变更时这里跟着走
+const STATUS_ORDER = ['rented', 'booked', 'repairing', 'vacant', 'disabled']
+const cyStats = (courtyardId) => {
+  const list = roomsAll.value.filter((r) => r.courtyard_id === courtyardId)
+  const lines = STATUS_ORDER.map((status) => ({ label: ROOM_STATUS[status]?.label || status, color: ROOM_STATUS[status]?.color, count: list.filter((r) => r.status === status).length }))
+    .filter((s) => s.count > 0)
+  return { total: list.length, lines }
+}
+const roomsSummary = computed(() => {
+  const stats = cyStats(currentCourtyard.value)
+  if (!stats.total) return current.value ? '暂无房间' : ''
+  return `共 ${stats.total} 间 · ${stats.lines.map((s) => `${s.label} ${s.count}`).join(' / ')}`
+})
 
 const loadCourtyards = async () => {
   await meta.refreshCourtyards()
@@ -178,12 +210,12 @@ const loadCourtyards = async () => {
   }
   loadRooms()
 }
+// 一次拉全量房间：院落卡的统计与当前列表共用同一份数据，省掉按院落的重复请求
 const loadRooms = async () => {
-  if (!currentCourtyard.value) { rooms.value = []; return }
   loading.value = true
   try {
-    const data = await listRooms({ courtyard_id: currentCourtyard.value, page_size: 200 })
-    rooms.value = data.items
+    const data = await listRooms({ page_size: 200 })
+    roomsAll.value = data.items
   } finally {
     loading.value = false
   }
@@ -260,22 +292,50 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.rooms-layout { display: flex; gap: 16px; align-items: flex-start; }
-.courtyard-panel { width: 280px; flex-shrink: 0; }
-.room-panel { flex: 1; min-width: 0; }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 16px; }
+.page-head .title { font-size: 18px; font-weight: 700; }
+.page-head .sub { color: var(--text-muted); font-size: 13px; margin-top: 4px; }
 
-.cy-item {
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  margin-bottom: 10px;
+.cy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.cy-card {
+  position: relative;
+  background: var(--card);
+  border-radius: 14px;
+  border: 2px solid transparent;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.06);
+  padding: 14px 16px;
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  transition: all 0.15s;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
-.cy-item:hover { border-color: var(--primary); }
-.cy-item.active { border-color: var(--primary); background: var(--primary-light); }
-.cy-actions { display: flex; justify-content: space-between; margin-top: 4px; }
+.cy-card:hover { border-color: var(--primary-light, #c7d2fe); }
+.cy-card.active { border-color: var(--primary); background: linear-gradient(180deg, #fbfbff, #f5f6ff); }
+.cy-card .row1 { display: flex; align-items: center; gap: 8px; }
+.cy-card .name { font-size: 15px; font-weight: 700; color: var(--text-title); }
+.cy-card .badge { margin-left: auto; font-size: 12px; color: var(--primary); background: var(--primary-light, #eef2ff); border-radius: 999px; padding: 2px 10px; font-weight: 600; }
+.cy-card.active .badge { background: var(--primary); color: #fff; }
+.cy-card .addr { color: var(--text-muted); font-size: 13px; margin-top: 4px; }
+.cy-card .price { color: var(--text-body); font-size: 13px; margin-top: 8px; }
+.cy-card .price b { font-weight: 600; }
+.cy-card .stats { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: 12px; color: var(--text-muted); }
+.cy-card .stats i { font-style: normal; display: inline-flex; align-items: center; gap: 4px; }
+.cy-card .stats .muted { opacity: 0.75; }
+.cy-card .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+
+.cy-ops { position: absolute; top: 10px; right: 12px; display: none; gap: 4px; }
+.cy-card:hover .cy-ops, .cy-card.active .cy-ops { display: flex; }
+.cy-ops button {
+  width: 26px; height: 26px; border-radius: 8px; border: none; background: #f1f4f8;
+  color: var(--text-muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 13px;
+}
+.cy-ops button:hover { background: var(--primary-light, #eef2ff); color: var(--primary); }
+.cy-ops button.del:hover { color: var(--danger); background: #fee2e2; }
+
+.cy-add {
+  display: flex; align-items: center; justify-content: center; min-height: 104px;
+  border-style: dashed; border-width: 2px; border-color: var(--border);
+  box-shadow: none; color: var(--text-muted); font-size: 14px;
+}
+.cy-add:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-light, #eef2ff); }
+
+.room-panel { flex: 1; min-width: 0; }
 </style>
