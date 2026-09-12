@@ -229,12 +229,13 @@ const submitPassword = async () => {
   if (pwdForm.new_password !== pwdForm.confirm) return ElMessage.warning('两次输入的新密码不一致')
   pwdLoading.value = true
   try {
-    await changePassword({ old_password: pwdForm.old_password, new_password: pwdForm.new_password })
-    ElMessage.success('密码已修改，请重新登录')
+    const data = await changePassword({ old_password: pwdForm.old_password, new_password: pwdForm.new_password })
+    // 改密递增了令牌版本、旧令牌已作废，响应里带着新令牌对：直接续上，无需重新登录
+    userStore.setAuth(data.access_token, userStore.user, data.refresh_token)
+    userStore.passwordChanged()
+    ElMessage.success('密码已修改')
     pwdVisible.value = false
     forcePwd.value = false
-    userStore.logout()
-    router.push('/login')
   } finally {
     pwdLoading.value = false
   }
