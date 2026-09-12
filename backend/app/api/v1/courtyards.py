@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ...core.database import get_db
+from ...core.errors import AppError, COURTYARD_HAS_ROOMS, COURTYARD_NOT_FOUND
 from ...core.deps import get_current_user, require_admin
 from ...models.models import Courtyard, Room
 from ...schemas.schemas import CourtyardIn
@@ -53,7 +54,7 @@ def create_courtyard(body: CourtyardIn, request: Request, db: Session = Depends(
 def update_courtyard(courtyard_id: int, body: CourtyardIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     c = db.get(Courtyard, courtyard_id)
     if c is None:
-        raise HTTPException(status_code=404, detail="院落不存在")
+        raise AppError(404, "院落不存在", COURTYARD_NOT_FOUND)
     for k, v in body.model_dump().items():
         setattr(c, k, v)
     log_op(db, user.id, "院落", "编辑", {"id": c.id, "name": c.name}, ip=client_ip(request))
@@ -66,9 +67,9 @@ def update_courtyard(courtyard_id: int, body: CourtyardIn, request: Request, db:
 def delete_courtyard(courtyard_id: int, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     c = db.get(Courtyard, courtyard_id)
     if c is None:
-        raise HTTPException(status_code=404, detail="院落不存在")
+        raise AppError(404, "院落不存在", COURTYARD_NOT_FOUND)
     if db.query(func.count(Room.id)).filter(Room.courtyard_id == c.id).scalar() > 0:
-        raise HTTPException(status_code=400, detail="该院落下还有房间，无法删除")
+        raise AppError(400, "该院落下还有房间，无法删除", COURTYARD_HAS_ROOMS)
     log_op(db, user.id, "院落", "删除", {"id": c.id, "name": c.name}, ip=client_ip(request))
     db.delete(c)
     db.commit()

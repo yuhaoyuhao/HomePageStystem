@@ -1,8 +1,9 @@
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 
-// 只测纯逻辑（列表形态、枚举合并、日期与金额、HTTP 错误分支），
-// 不测渲染——组件测试的维护成本对这个规模的项目不划算。
+// 纯逻辑（列表形态、枚举合并、日期与金额、HTTP 错误分支）全测；
+// 组件只测资金相关的（PaymentDrawer / CheckoutDialog）——钱进钱出的最后一道闸，
+// 断言用全局注册的插槽替身摸到，不真渲染 Element Plus。
 export default defineConfig({
   plugins: [vue()],
   test: {

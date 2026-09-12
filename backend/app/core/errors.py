@@ -41,6 +41,55 @@ NOT_A_REFUND_BILL = "not_a_refund_bill"
 PAY_AMOUNT_INVALID = "pay_amount_invalid"
 PAY_OVER_REMAINING = "pay_over_remaining"
 
+# ---- 实体不存在（按域给码，前端能精确分支）----
+COURTYARD_NOT_FOUND = "courtyard_not_found"
+ROOM_NOT_FOUND = "room_not_found"
+TENANT_NOT_FOUND = "tenant_not_found"
+LEASE_NOT_FOUND = "lease_not_found"
+REPAIR_NOT_FOUND = "repair_not_found"
+METER_READING_NOT_FOUND = "meter_reading_not_found"
+RECEIPT_NOT_FOUND = "receipt_not_found"
+PAYMENT_NOT_FOUND = "payment_not_found"
+HANDLER_NOT_FOUND = "handler_not_found"
+
+# ---- 院落与房间 ----
+COURTYARD_HAS_ROOMS = "courtyard_has_rooms"
+DUPLICATE_ROOM_NO = "duplicate_room_no"
+ROOM_HAS_LEASES = "room_has_leases"
+ROOM_OCCUPIED = "room_occupied"
+ROOM_NOT_RENTABLE = "room_not_rentable"
+
+# ---- 租客与合同 ----
+TENANT_DUPLICATE_ID_CARD = "tenant_duplicate_id_card"
+TENANT_HAS_LEASES = "tenant_has_leases"
+TENANT_BLACKLISTED = "tenant_blacklisted"
+TENANT_REQUIRED = "tenant_required"
+REVEAL_ADMIN_ONLY = "reveal_admin_only"
+LEASE_DATE_INVALID = "lease_date_invalid"
+LEASE_OVERLAP = "lease_overlap"
+LEASE_TERMINATED_NO_RENEW = "lease_terminated_no_renew"
+RENEW_DATE_INVALID = "renew_date_invalid"
+LEASE_NOT_CHECKOUTABLE = "lease_not_checkoutable"
+CHECKOUT_DATE_INVALID = "checkout_date_invalid"
+CHECKOUT_READING_BELOW_LAST = "checkout_reading_below_last"
+
+# ---- 账单与抄表 ----
+AMOUNT_INVALID = "amount_invalid"
+BILL_ONLY_UNPAID_EDITABLE = "bill_only_unpaid_editable"
+METER_READING_BELOW_LAST = "meter_reading_below_last"
+METER_READING_LOCKED = "meter_reading_locked"
+METER_READING_DUPLICATE = "meter_reading_duplicate"
+METER_BATCH_CONFLICT = "meter_batch_conflict"
+
+# ---- 报修工单 ----
+REPAIR_ALREADY_CLOSED = "repair_already_closed"
+REPAIR_NO_ACTIVE_LEASE = "repair_no_active_lease"
+REPAIR_HAS_BILL = "repair_has_bill"
+
+# ---- 收据 ----
+RECEIPT_VOIDED_BILL = "receipt_voided_bill"
+RECEIPT_CODE_FAILED = "receipt_code_failed"
+
 # ---- 文件 ----
 FILE_NOT_FOUND = "file_not_found"
 FILE_LINK_EXPIRED = "file_link_expired"
@@ -52,3 +101,6 @@ class AppError(HTTPException):
     def __init__(self, status_code: int, message: str, error: str | None = None):
         super().__init__(status_code=status_code, detail=message)
         self.error = error
+
+# ---- 账单作废 ----
+BILL_VOID_HAS_PAYMENTS = "bill_void_has_payments"

@@ -1,7 +1,15 @@
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
+from ...core.errors import (
+    AppError,
+    COURTYARD_NOT_FOUND,
+    DUPLICATE_ROOM_NO,
+    ROOM_HAS_LEASES,
+    ROOM_NOT_FOUND,
+    ROOM_OCCUPIED,
+)
 from ...core.deps import get_current_user, require_admin
 from ...models.models import Bill, Courtyard, Lease, MeterReading, Room, Tenant
 from ...schemas.schemas import RoomIn, RoomStatusIn
@@ -117,14 +125,14 @@ def board(db: Session = Depends(get_db), user=Depends(get_current_user)):
 @router.post("")
 def create_room(body: RoomIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     if db.get(Courtyard, body.courtyard_id) is None:
-        raise HTTPException(status_code=404, detail="院落不存在")
+        raise AppError(404, "院落不存在", COURTYARD_NOT_FOUND)
     exists = (
         db.query(Room)
         .filter(Room.courtyard_id == body.courtyard_id, Room.room_no == body.room_no.strip())
         .first()
     )
     if exists:
-        raise HTTPException(status_code=400, detail="该院落下已存在相同房间号")
+        raise AppError(400, "该院落下已存在相同房间号", DUPLICATE_ROOM_NO)
     room = Room(status="vacant", **body.model_dump())
     room.room_no = body.room_no.strip()
     db.add(room)
@@ -139,14 +147,14 @@ def create_room(body: RoomIn, request: Request, db: Session = Depends(get_db), u
 def update_room(room_id: int, body: RoomIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     room = db.get(Room, room_id)
     if room is None:
-        raise HTTPException(status_code=404, detail="房间不存在")
+        raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
     exists = (
         db.query(Room)
         .filter(Room.courtyard_id == body.courtyard_id, Room.room_no == body.room_no.strip(), Room.id != room.id)
         .first()
     )
     if exists:
-        raise HTTPException(status_code=400, detail="该院落下已存在相同房间号")
+        raise AppError(400, "该院落下已存在相同房间号", DUPLICATE_ROOM_NO)
     for k, v in body.model_dump().items():
         setattr(room, k, v)
     room.room_no = body.room_no.strip()
@@ -160,9 +168,9 @@ def update_room(room_id: int, body: RoomIn, request: Request, db: Session = Depe
 def delete_room(room_id: int, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     room = db.get(Room, room_id)
     if room is None:
-        raise HTTPException(status_code=404, detail="房间不存在")
+        raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
     if db.query(Lease).filter(Lease.room_id == room.id).count() > 0:
-        raise HTTPException(status_code=400, detail="该房间存在租约记录，建议改为停用而非删除")
+        raise AppError(400, "该房间存在租约记录，建议改为停用而非删除", ROOM_HAS_LEASES)
     log_op(db, user.id, "房间", "删除", {"id": room.id, "name": room.room_no}, ip=client_ip(request))
     db.delete(room)
     db.commit()
@@ -173,12 +181,12 @@ def delete_room(room_id: int, request: Request, db: Session = Depends(get_db), u
 def update_room_status(room_id: int, body: RoomStatusIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     room = db.get(Room, room_id)
     if room is None:
-        raise HTTPException(status_code=404, detail="房间不存在")
+        raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
     has_live_lease = (
         db.query(Lease).filter(Lease.room_id == room.id, Lease.status.in_(OCCUPYING_LEASE_STATUSES)).count() > 0
     )
     if has_live_lease:
-        raise HTTPException(status_code=400, detail="该房间有在租/预订/已到期未退租的合同，请先办理退租结算再改状态")
+        raise AppError(400, "该房间有在租/预订/已到期未退租的合同，请先办理退租结算再改状态", ROOM_OCCUPIED)
     room.status = body.status
     log_op(db, user.id, "房间", "修改状态", {"id": room.id, "room_no": room.room_no, "status": body.status}, ip=client_ip(request))
     db.commit()
@@ -189,7 +197,7 @@ def update_room_status(room_id: int, body: RoomStatusIn, request: Request, db: S
 def room_detail(room_id: int, db: Session = Depends(get_db), user=Depends(get_current_user)):
     room = db.get(Room, room_id)
     if room is None:
-        raise HTTPException(status_code=404, detail="房间不存在")
+        raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
     lease_map = _current_leases(db, [room.id])
     leases = (
         db.query(Lease)

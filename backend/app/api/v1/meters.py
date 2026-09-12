@@ -5,6 +5,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
+from ...core.errors import (
+    AppError,
+    METER_BATCH_CONFLICT,
+    METER_READING_BELOW_LAST,
+    METER_READING_DUPLICATE,
+    METER_READING_LOCKED,
+    METER_READING_NOT_FOUND,
+    ROOM_NOT_FOUND,
+)
 from ...core.deps import get_current_user
 from ...models.models import Bill, Lease, MeterReading, Room
 from ...schemas.schemas import PERIOD_PATTERN, MeterBatchIn, MeterReadingIn, MeterUpdateIn
@@ -85,13 +94,13 @@ def _upsert_reading(db: Session, room: Room, mtype: str, period: str, value: Dec
     prev_value = prev.reading if prev else None
     usage = (Decimal(value) - prev_value) if prev_value is not None else None
     if usage is not None and usage < 0:
-        raise HTTPException(status_code=400, detail=f"{room.room_no} 的本次读数不能小于上次读数（{prev_value}）")
+        raise AppError(400, f"{room.room_no} 的本次读数不能小于上次读数（{prev_value}）", METER_READING_BELOW_LAST)
     price = unit_price(room, mtype)
     amount = (Decimal(usage) * price).quantize(Decimal("0.01")) if usage is not None else None
 
     if existing:
         if _bill_locked(db, room.id, mtype, period):
-            raise HTTPException(status_code=400, detail=f"{room.room_no} 的{'水' if mtype == 'water' else '电'}表当月账单已结清，不能修改读数")
+            raise AppError(400, f"{room.room_no} 的{'水' if mtype == 'water' else '电'}表当月账单已结清，不能修改读数", METER_READING_LOCKED)
         existing.reading = value
         existing.previous_reading = prev_value
         existing.usage_amount = usage
@@ -217,7 +226,7 @@ def batch_create(body: MeterBatchIn, request: Request, db: Session = Depends(get
     for item in body.items:
         key = (item.room_id, item.meter_type)
         if key in seen:
-            raise HTTPException(status_code=400, detail="批量提交中存在同一房间同一表的多条读数，请合并为一条")
+            raise AppError(400, "批量提交中存在同一房间同一表的多条读数，请合并为一条", METER_BATCH_CONFLICT)
         seen.add(key)
     created, updated, errors = 0, 0, []
     for item in body.items:
@@ -244,7 +253,7 @@ def batch_create(body: MeterBatchIn, request: Request, db: Session = Depends(get
 def create_reading(body: MeterReadingIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     room = db.get(Room, body.room_id)
     if room is None:
-        raise HTTPException(status_code=404, detail="房间不存在")
+        raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
     period = body.billing_month or (body.reading_date or today()).strftime("%Y-%m")
     reading_date = body.reading_date or today()
     exists = (
@@ -257,7 +266,7 @@ def create_reading(body: MeterReadingIn, request: Request, db: Session = Depends
         .first()
     )
     if exists:
-        raise HTTPException(status_code=400, detail="该房间当月已录入此表读数，请使用修改功能")
+        raise AppError(400, "该房间当月已录入此表读数，请使用修改功能", METER_READING_DUPLICATE)
     record, _ = _upsert_reading(db, room, body.meter_type, period, body.reading, reading_date, user.id)
     db.commit()
     db.refresh(record)
@@ -298,17 +307,17 @@ def list_readings(
 def update_reading(reading_id: int, body: MeterUpdateIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     record = db.get(MeterReading, reading_id)
     if record is None:
-        raise HTTPException(status_code=404, detail="抄表记录不存在")
+        raise AppError(404, "抄表记录不存在", METER_READING_NOT_FOUND)
     room = db.get(Room, record.room_id)
     if room is None:
-        raise HTTPException(status_code=404, detail="房间不存在")
+        raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
     if _bill_locked(db, record.room_id, record.meter_type, record.billing_month):
-        raise HTTPException(status_code=400, detail="该账单已结清，不能修改读数")
+        raise AppError(400, "该账单已结清，不能修改读数", METER_READING_LOCKED)
     prev = _latest_previous(db, record.room_id, record.meter_type, record.billing_month, record.reading_date)
     prev_value = prev.reading if prev else None
     usage = (body.reading - prev_value) if prev_value is not None else None
     if usage is not None and usage < 0:
-        raise HTTPException(status_code=400, detail=f"本次读数不能小于上次读数（{prev_value}）")
+        raise AppError(400, f"本次读数不能小于上次读数（{prev_value}）", METER_READING_BELOW_LAST)
     record.reading = body.reading
     record.previous_reading = prev_value
     record.usage_amount = usage

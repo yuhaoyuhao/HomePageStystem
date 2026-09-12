@@ -273,7 +273,7 @@ class RepairOrder(Base):
         default="landlord",
         comment="费用承担方：房东(计入成本)/租客(生成账单)",
     )
-    bill_id = Column(BigInteger, comment="向租客收费时生成的账单")
+    bill_id = Column(BigInteger, index=True, comment="向租客收费时生成的账单")
     result = Column(String(500), comment="处理结果")
     created_by = Column(BigInteger)
     created_at = Column(DateTime, server_default=func.now())
@@ -284,7 +284,11 @@ class RepairOrder(Base):
 
 class OperationLog(Base):
     __tablename__ = "operation_log"
-    __table_args__ = (Index("idx_log_user_time", "user_id", "created_at"),)
+    __table_args__ = (
+        Index("idx_log_user_time", "user_id", "created_at"),
+        # 系统设置页按模块筛日志；没有它就是全表扫
+        Index("idx_log_module_time", "module", "created_at"),
+    )
 
     id = Column(PK, primary_key=True, autoincrement=True)
     user_id = Column(BigInteger, nullable=False)
@@ -336,6 +340,7 @@ class Receipt(Base):
     __tablename__ = "receipt"
     __table_args__ = (
         Index("idx_receipt_bill_payment", "bill_id", "payment_id"),
+        Index("idx_receipt_payment", "payment_id"),
     )
 
     id = Column(PK, primary_key=True, autoincrement=True)

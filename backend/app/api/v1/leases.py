@@ -1,10 +1,24 @@
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
+from ...core.errors import (
+    AppError,
+    LEASE_DATE_INVALID,
+    LEASE_NOT_FOUND,
+    LEASE_OVERLAP,
+    LEASE_TERMINATED_NO_RENEW,
+    RENEW_DATE_INVALID,
+    ROOM_NOT_FOUND,
+    ROOM_NOT_RENTABLE,
+    TENANT_BLACKLISTED,
+    TENANT_DUPLICATE_ID_CARD,
+    TENANT_NOT_FOUND,
+    TENANT_REQUIRED,
+)
 from ...core.deps import get_clock, get_current_user
 from ...domain import bill_kind
 from ...domain.clock import Clock
@@ -128,28 +142,28 @@ def list_leases(
 @router.post("")
 def create_lease(body: LeaseCreateIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     if body.start_date >= body.end_date:
-        raise HTTPException(status_code=400, detail="合同结束日期必须晚于开始日期")
+        raise AppError(400, "合同结束日期必须晚于开始日期", LEASE_DATE_INVALID)
     if not body.tenant_id and not body.new_tenant:
-        raise HTTPException(status_code=400, detail="请选择已有租客或填写新租客信息")
+        raise AppError(400, "请选择已有租客或填写新租客信息", TENANT_REQUIRED)
     room = db.get(Room, body.room_id)
     if room is None:
-        raise HTTPException(status_code=404, detail="房间不存在")
+        raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
     if room.status not in ("vacant", "booked"):
-        raise HTTPException(status_code=400, detail="房间当前状态不可出租（在租/维修中/停用）")
+        raise AppError(400, "房间当前状态不可出租（在租/维修中/停用）", ROOM_NOT_RENTABLE)
 
     # 新租客与合同在同一事务内创建：签约校验没过就整体回滚，不会留下孤儿租客档案
     created_tenant = False
     if body.tenant_id:
         tenant = db.get(Tenant, body.tenant_id)
         if tenant is None:
-            raise HTTPException(status_code=404, detail="租客不存在")
+            raise AppError(404, "租客不存在", TENANT_NOT_FOUND)
     else:
         payload = body.new_tenant
         card_hash = digest(payload.id_card_no)
         if card_hash:
             dup = db.query(Tenant).filter(Tenant.id_card_hash == card_hash).first()
             if dup is not None:
-                raise HTTPException(status_code=400, detail=f"该身份证号已存在租客档案「{dup.name}」，请直接选择老租客")
+                raise AppError(400, f"该身份证号已存在租客档案「{dup.name}」，请直接选择老租客", TENANT_DUPLICATE_ID_CARD)
         tenant = Tenant(**payload.model_dump(exclude={"id_card_no"}))
         tenant.id_card_no = encrypt_text(payload.id_card_no)
         tenant.id_card_hash = card_hash
@@ -159,7 +173,7 @@ def create_lease(body: LeaseCreateIn, request: Request, db: Session = Depends(ge
 
     if tenant.is_blacklist and not body.force:
         db.rollback()
-        raise HTTPException(status_code=400, detail="该租客在黑名单中，如确认出租请勾选“强制签约”")
+        raise AppError(400, "该租客在黑名单中，如确认出租请勾选“强制签约”", TENANT_BLACKLISTED)
 
     overlap = (
         db.query(Lease)
@@ -173,7 +187,7 @@ def create_lease(body: LeaseCreateIn, request: Request, db: Session = Depends(ge
     )
     if overlap:
         db.rollback()
-        raise HTTPException(status_code=400, detail=f"该房间在所选时间段已有合同（{overlap.lease_no}），请先退租或调整日期")
+        raise AppError(400, f"该房间在所选时间段已有合同（{overlap.lease_no}），请先退租或调整日期", LEASE_OVERLAP)
 
     today_ = today()
     lease = Lease(
@@ -229,7 +243,7 @@ def lease_detail(lease_id: int, db: Session = Depends(get_db), user=Depends(get_
         .first()
     )
     if lease is None:
-        raise HTTPException(status_code=404, detail="合同不存在")
+        raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
     data = _serialize(lease, float(lease_unpaid_total(db, lease.id)), float(deposit_held(db, lease)))
     tenant = lease.tenant
     if tenant:
@@ -267,12 +281,12 @@ def lease_detail(lease_id: int, db: Session = Depends(get_db), user=Depends(get_
 def renew_lease(lease_id: int, body: RenewIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     lease = db.get(Lease, lease_id)
     if lease is None:
-        raise HTTPException(status_code=404, detail="合同不存在")
+        raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
     # 到期未办退租的合同同样允许续约（人没搬走，只是合同过期了）
     if lease.status not in ("pending", "active", "expiring", "expired"):
-        raise HTTPException(status_code=400, detail="已退租的合同不能续约")
+        raise AppError(400, "已退租的合同不能续约", LEASE_TERMINATED_NO_RENEW)
     if body.end_date <= lease.end_date:
-        raise HTTPException(status_code=400, detail="续约结束日期必须晚于原合同结束日期")
+        raise AppError(400, "续约结束日期必须晚于原合同结束日期", RENEW_DATE_INVALID)
 
     start_date = lease.end_date + timedelta(days=1)
     today_ = today()
@@ -326,7 +340,7 @@ def checkout(
     sync_lease_status(db, clock=clock, force=True)
     lease = db.get(Lease, lease_id)
     if lease is None:
-        raise HTTPException(status_code=404, detail="合同不存在")
+        raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
     settlement = checkout_settlement(
         db,
         lease,

@@ -2,7 +2,7 @@ import io
 from datetime import date
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from sqlalchemy import case, func, or_
@@ -10,6 +10,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
+from ...core.errors import (
+    AppError,
+    AMOUNT_INVALID,
+    BILL_ALREADY_VOIDED,
+    BILL_NOT_FOUND,
+    BILL_ONLY_UNPAID_EDITABLE,
+    BILL_VOID_HAS_PAYMENTS,
+    LEASE_NOT_FOUND,
+)
 from ...core.deps import get_clock, get_current_user, require_admin
 from ...domain import bill_kind, enums, overdue
 from ...domain.charges import Charges
@@ -231,9 +240,9 @@ def generate(
 def create_bill_manual(body: BillCreateIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     lease = db.get(Lease, body.lease_id)
     if lease is None:
-        raise HTTPException(status_code=404, detail="合同不存在")
+        raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
     if body.amount_due <= 0:
-        raise HTTPException(status_code=400, detail="金额必须大于 0")
+        raise AppError(400, "金额必须大于 0", AMOUNT_INVALID)
     bill = create_bill(
         db,
         lease,
@@ -254,13 +263,13 @@ def create_bill_manual(body: BillCreateIn, request: Request, db: Session = Depen
 def update_bill(bill_id: int, body: BillUpdateIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     bill = db.get(Bill, bill_id)
     if bill is None:
-        raise HTTPException(status_code=404, detail="账单不存在")
+        raise AppError(404, "账单不存在", BILL_NOT_FOUND)
     if bill.status not in ("unpaid", "partial") or bill.amount_received > 0:
-        raise HTTPException(status_code=400, detail="只有未收款账单可以修改")
+        raise AppError(400, "只有未收款账单可以修改", BILL_ONLY_UNPAID_EDITABLE)
     before = {"amount_due": float(bill.amount_due), "due_date": str(bill.due_date), "remark": bill.remark}
     if body.amount_due is not None:
         if body.amount_due <= 0:
-            raise HTTPException(status_code=400, detail="金额必须大于 0")
+            raise AppError(400, "金额必须大于 0", AMOUNT_INVALID)
         # 差额记成一条 discount 行项目：后续抄表只重算水电行，减免不会被冲掉
         Charges.of(bill).adjust_total_to(body.amount_due).apply_to(bill)
     if body.due_date is not None:
@@ -287,11 +296,11 @@ def update_bill(bill_id: int, body: BillUpdateIn, request: Request, db: Session 
 def void_bill(bill_id: int, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     bill = db.get(Bill, bill_id)
     if bill is None:
-        raise HTTPException(status_code=404, detail="账单不存在")
+        raise AppError(404, "账单不存在", BILL_NOT_FOUND)
     if bill.status == "voided":
-        raise HTTPException(status_code=400, detail="账单已作废")
+        raise AppError(400, "账单已作废", BILL_ALREADY_VOIDED)
     if bill.amount_received > 0:
-        raise HTTPException(status_code=400, detail="该账单已有收款记录，不能作废")
+        raise AppError(400, "该账单已有收款记录，不能作废", BILL_VOID_HAS_PAYMENTS)
     bill.status = "voided"
     log_op(db, user.id, "账单", "作废", {"bill_no": bill.bill_no, "amount": float(bill.amount_due)}, ip=client_ip(request))
     db.commit()
@@ -363,7 +372,7 @@ def bill_detail(bill_id: int, db: Session = Depends(get_db), user=Depends(get_cu
         .first()
     )
     if bill is None:
-        raise HTTPException(status_code=404, detail="账单不存在")
+        raise AppError(404, "账单不存在", BILL_NOT_FOUND)
     data = _serialize(bill, overdue_cutoff(db))
     data["payments"] = [
         {

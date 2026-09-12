@@ -1,7 +1,14 @@
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
+from ...core.errors import (
+    AppError,
+    REVEAL_ADMIN_ONLY,
+    TENANT_DUPLICATE_ID_CARD,
+    TENANT_HAS_LEASES,
+    TENANT_NOT_FOUND,
+)
 from ...core.deps import get_current_user, require_admin
 from ...models.models import Lease, Room, Tenant
 from ...schemas.schemas import BlacklistIn, TenantIn
@@ -55,7 +62,7 @@ def _check_duplicate(db: Session, id_card_no: str | None, exclude_id: int | None
         query = query.filter(Tenant.id != exclude_id)
     dup = query.first()
     if dup is not None:
-        raise HTTPException(status_code=400, detail=f"该身份证号已存在租客档案「{dup.name}」，请勿重复建档")
+        raise AppError(400, f"该身份证号已存在租客档案「{dup.name}」，请勿重复建档", TENANT_DUPLICATE_ID_CARD)
     return card_hash
 
 
@@ -110,7 +117,7 @@ def tenant_detail(
 ):
     t = db.get(Tenant, tenant_id)
     if t is None:
-        raise HTTPException(status_code=404, detail="租客不存在")
+        raise AppError(404, "租客不存在", TENANT_NOT_FOUND)
     leases = (
         db.query(Lease)
         .options(joinedload(Lease.room))
@@ -121,7 +128,7 @@ def tenant_detail(
     plain = None
     if reveal == 1:
         if user.role != "admin":
-            raise HTTPException(status_code=403, detail="仅管理员可查看证件号原文")
+            raise AppError(403, "仅管理员可查看证件号原文", REVEAL_ADMIN_ONLY)
         plain = decrypt_text(t.id_card_no)
         log_op(db, user.id, "租客", "查看证件号", {"id": t.id, "name": t.name}, ip=client_ip(request))
         db.commit()
@@ -159,7 +166,7 @@ def create_tenant(body: TenantIn, request: Request, db: Session = Depends(get_db
 def update_tenant(tenant_id: int, body: TenantIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     t = db.get(Tenant, tenant_id)
     if t is None:
-        raise HTTPException(status_code=404, detail="租客不存在")
+        raise AppError(404, "租客不存在", TENANT_NOT_FOUND)
     if body.id_card_no:
         t.id_card_hash = _check_duplicate(db, body.id_card_no, exclude_id=t.id)
         t.id_card_no = encrypt_text(body.id_card_no)
@@ -174,9 +181,9 @@ def update_tenant(tenant_id: int, body: TenantIn, request: Request, db: Session 
 def delete_tenant(tenant_id: int, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     t = db.get(Tenant, tenant_id)
     if t is None:
-        raise HTTPException(status_code=404, detail="租客不存在")
+        raise AppError(404, "租客不存在", TENANT_NOT_FOUND)
     if db.query(Lease).filter(Lease.tenant_id == t.id).count() > 0:
-        raise HTTPException(status_code=400, detail="该租客存在租约记录，建议加入黑名单而非删除")
+        raise AppError(400, "该租客存在租约记录，建议加入黑名单而非删除", TENANT_HAS_LEASES)
     log_op(db, user.id, "租客", "删除", {"id": t.id, "name": t.name}, ip=client_ip(request))
     db.delete(t)
     db.commit()
@@ -187,7 +194,7 @@ def delete_tenant(tenant_id: int, request: Request, db: Session = Depends(get_db
 def set_blacklist(tenant_id: int, body: BlacklistIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     t = db.get(Tenant, tenant_id)
     if t is None:
-        raise HTTPException(status_code=404, detail="租客不存在")
+        raise AppError(404, "租客不存在", TENANT_NOT_FOUND)
     t.is_blacklist = 1 if body.is_blacklist else 0
     if body.remark:
         t.remark = (t.remark or "") + ("" if not t.remark else "；") + body.remark

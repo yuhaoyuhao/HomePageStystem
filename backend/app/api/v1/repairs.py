@@ -1,11 +1,21 @@
 """报修工单：登记 → 处理中 → 已完成，维修费用可计入成本或转为租客账单。"""
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
+from ...core.errors import (
+    AppError,
+    HANDLER_NOT_FOUND,
+    LEASE_NOT_FOUND,
+    REPAIR_ALREADY_CLOSED,
+    REPAIR_HAS_BILL,
+    REPAIR_NOT_FOUND,
+    REPAIR_NO_ACTIVE_LEASE,
+    ROOM_NOT_FOUND,
+)
 from ...core.deps import get_current_user, require_admin
 from ...models.models import Bill, Lease, RepairOrder, Room, SysUser
 from ...schemas.schemas import RepairCreateIn, RepairUpdateIn
@@ -124,7 +134,7 @@ def list_repairs(
 def create_repair(body: RepairCreateIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     room = db.get(Room, body.room_id)
     if room is None:
-        raise HTTPException(status_code=404, detail="房间不存在")
+        raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
     lease = (
         db.query(Lease)
         .filter(Lease.room_id == room.id, Lease.status.in_(OCCUPYING_LEASE_STATUSES))
@@ -181,7 +191,7 @@ def repair_detail(order_id: int, db: Session = Depends(get_db), user=Depends(get
         .first()
     )
     if order is None:
-        raise HTTPException(status_code=404, detail="工单不存在")
+        raise AppError(404, "工单不存在", REPAIR_NOT_FOUND)
     names = _tenant_names(db, [order])
     data = _serialize(order, tenant_name=names.get(order.lease_id))
     if order.bill_id:
@@ -204,9 +214,9 @@ def repair_detail(order_id: int, db: Session = Depends(get_db), user=Depends(get
 def update_repair(order_id: int, body: RepairUpdateIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     order = db.get(RepairOrder, order_id)
     if order is None:
-        raise HTTPException(status_code=404, detail="工单不存在")
+        raise AppError(404, "工单不存在", REPAIR_NOT_FOUND)
     if order.status in ("done", "cancelled") and body.status not in ("pending", "processing"):
-        raise HTTPException(status_code=400, detail="工单已结束，如需修改请先重新打开")
+        raise AppError(400, "工单已结束，如需修改请先重新打开", REPAIR_ALREADY_CLOSED)
 
     before_status = order.status
     for field in ("category", "title", "description", "images", "handler_name", "result", "cost_bearer"):
@@ -216,7 +226,7 @@ def update_repair(order_id: int, body: RepairUpdateIn, request: Request, db: Ses
     if body.handler_id is not None:
         handler = db.get(SysUser, body.handler_id)
         if handler is None:
-            raise HTTPException(status_code=404, detail="处理人不存在")
+            raise AppError(404, "处理人不存在", HANDLER_NOT_FOUND)
         order.handler_id = handler.id
         order.handler_name = order.handler_name or handler.real_name
     if body.cost is not None:
@@ -232,10 +242,10 @@ def update_repair(order_id: int, body: RepairUpdateIn, request: Request, db: Ses
     # 完成且约定由租客承担时，自动挂一张维修费账单（幂等：已生成过就不重复）
     if order.status == "done" and order.cost_bearer == "tenant" and order.cost and order.cost > 0 and not order.bill_id:
         if not order.lease_id:
-            raise HTTPException(status_code=400, detail="该房间报修时没有在租合同，无法向租客收费")
+            raise AppError(400, "该房间报修时没有在租合同，无法向租客收费", REPAIR_NO_ACTIVE_LEASE)
         lease = db.get(Lease, order.lease_id)
         if lease is None:
-            raise HTTPException(status_code=400, detail="关联合同不存在，无法向租客收费")
+            raise AppError(400, "关联合同不存在，无法向租客收费", LEASE_NOT_FOUND)
         bill = create_bill(
             db,
             lease,
@@ -264,9 +274,9 @@ def update_repair(order_id: int, body: RepairUpdateIn, request: Request, db: Ses
 def delete_repair(order_id: int, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     order = db.get(RepairOrder, order_id)
     if order is None:
-        raise HTTPException(status_code=404, detail="工单不存在")
+        raise AppError(404, "工单不存在", REPAIR_NOT_FOUND)
     if order.bill_id:
-        raise HTTPException(status_code=400, detail="该工单已生成维修费账单，不能删除，请改为取消")
+        raise AppError(400, "该工单已生成维修费账单，不能删除，请改为取消", REPAIR_HAS_BILL)
     log_op(db, user.id, "报修", "删除", {"order_no": order.order_no}, ip=client_ip(request))
     db.delete(order)
     db.commit()

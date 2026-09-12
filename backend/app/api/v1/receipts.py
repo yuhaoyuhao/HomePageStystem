@@ -6,11 +6,19 @@
 """
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
+from ...core.errors import (
+    AppError,
+    BILL_NOT_FOUND,
+    PAYMENT_NOT_FOUND,
+    RECEIPT_CODE_FAILED,
+    RECEIPT_NOT_FOUND,
+    RECEIPT_VOIDED_BILL,
+)
 from ...core.deps import get_current_user
 from ...domain import bill_kind
 from ...models.models import Bill, Lease, Receipt, Room, SysConfig
@@ -32,13 +40,13 @@ def _new_code(db: Session) -> str:
         code = secrets.token_hex(8)  # 16 位随机十六进制,不可枚举
         if not db.query(Receipt.id).filter(Receipt.code == code).first():
             return code
-    raise HTTPException(status_code=500, detail="收据码生成失败,请重试")
+    raise AppError(500, "收据码生成失败,请重试", RECEIPT_CODE_FAILED)
 
 
 def _get_receipt(db: Session, code: str) -> Receipt:
     receipt = db.query(Receipt).filter(Receipt.code == code).first()
     if receipt is None:
-        raise HTTPException(status_code=404, detail="收据不存在或已失效")
+        raise AppError(404, "收据不存在或已失效", RECEIPT_NOT_FOUND)
     return receipt
 
 
@@ -47,14 +55,14 @@ def create_receipt(bill_id: int, body: ReceiptCreateIn | None = None, db: Sessio
     """为账单(可指定某笔收款)生成/获取分享短码;重复请求返回同一短码。"""
     bill = db.get(Bill, bill_id)
     if bill is None:
-        raise HTTPException(status_code=404, detail="账单不存在")
+        raise AppError(404, "账单不存在", BILL_NOT_FOUND)
     if bill.status == "voided":
-        raise HTTPException(status_code=400, detail="已作废账单不可生成收据")
+        raise AppError(400, "已作废账单不可生成收据", RECEIPT_VOIDED_BILL)
     payment_id = body.payment_id if body else None
     if payment_id is not None:
         from ...models.models import PaymentRecord
         if not db.query(PaymentRecord.id).filter(PaymentRecord.id == payment_id, PaymentRecord.bill_id == bill_id).first():
-            raise HTTPException(status_code=404, detail="收款记录不存在")
+            raise AppError(404, "收款记录不存在", PAYMENT_NOT_FOUND)
 
     existing = (
         db.query(Receipt)
@@ -84,7 +92,7 @@ def public_receipt(code: str, db: Session = Depends(get_db)):
         .first()
     )
     if bill is None or bill.status == "voided":
-        raise HTTPException(status_code=404, detail="收据不存在或已失效")
+        raise AppError(404, "收据不存在或已失效", RECEIPT_NOT_FOUND)
 
     lease = bill.lease
     tenant = lease.tenant if lease else None

@@ -15,7 +15,12 @@ import calendar
 from datetime import date
 from decimal import Decimal
 
-from fastapi import HTTPException
+from ..core.errors import (
+    AppError,
+    CHECKOUT_DATE_INVALID,
+    CHECKOUT_READING_BELOW_LAST,
+    LEASE_NOT_CHECKOUTABLE,
+)
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
@@ -379,7 +384,7 @@ def _record_final_reading(db: Session, lease: Lease, checkout: date, mtype: str,
     usage = (Decimal(value) - prev_value) if prev_value is not None else None
     if usage is not None and usage < 0:
         label = "水" if mtype == "water" else "电"
-        raise HTTPException(status_code=400, detail=f"退租{label}表读数不能小于上次读数（{prev_value}）")
+        raise AppError(400, f"退租{label}表读数不能小于上次读数（{prev_value}）", CHECKOUT_READING_BELOW_LAST)
     price = unit_price(room, mtype)
     amount = q2(usage * price) if usage is not None else Decimal("0")
 
@@ -430,11 +435,11 @@ def checkout_settlement(
     today_ = (clock or clock_module.current()).today()
     checkout = checkout or today_
     if checkout < lease.start_date:
-        raise HTTPException(status_code=400, detail="退租日期不能早于合同开始日期")
+        raise AppError(400, "退租日期不能早于合同开始日期", CHECKOUT_DATE_INVALID)
     if checkout > today_:
-        raise HTTPException(status_code=400, detail="退租日期不能晚于今天")
+        raise AppError(400, "退租日期不能晚于今天", CHECKOUT_DATE_INVALID)
     if lease.status not in CHECKOUTABLE_STATUSES:
-        raise HTTPException(status_code=400, detail="该合同已退租或状态异常，无法办理退租")
+        raise AppError(400, "该合同已退租或状态异常，无法办理退租", LEASE_NOT_CHECKOUTABLE)
 
     period = checkout.strftime("%Y-%m")
     created_bills = []
