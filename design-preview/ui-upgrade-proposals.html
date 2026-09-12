@@ -2,268 +2,318 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
-<title>设计系统升级 · 三个方向 v2 · 平房租房管理系统</title>
+<title>设计方向提案 v3 · 平房租房管理系统</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;600&family=Noto+Serif+SC:wght@600;900&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css">
 <style>
   * { box-sizing: border-box; margin: 0; }
   html { scroll-behavior: smooth; }
-  body { font-family: 'PingFang SC','HarmonyOS Sans SC','Microsoft YaHei',sans-serif; background:#E8E6E1; padding:28px 0 80px; }
+  body { background:#DEDEDA; font-family:'PingFang SC','HarmonyOS Sans SC','Microsoft YaHei',sans-serif; padding:26px 0 70px; }
 
-  .page-title { width:1360px; margin:0 auto 18px; }
-  .page-title h1 { font-size:21px; color:#1C1917; }
-  .page-title p { color:#78716C; font-size:14px; margin-top:6px; line-height:1.8; }
+  .read { width:1360px; margin:0 auto 22px; background:#fff; border-radius:14px; padding:18px 24px; box-shadow:0 1px 2px rgba(24,24,27,.06); }
+  .read h1 { font-size:18px; color:#18181B; }
+  .read p { font-size:13px; color:#52525B; line-height:1.9; margin-top:6px; }
+  .read p b { color:#18181B; }
+  .read .dials { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
+  .read .dials span { font-size:12px; background:#F4F4F5; border-radius:6px; padding:3px 10px; color:#3F3F46; }
 
-  .switcher { width:1360px; margin:0 auto 26px; display:flex; gap:10px; position:sticky; top:12px; z-index:50; }
-  .switcher a { flex:1; text-align:center; padding:12px 0; border-radius:12px; background:#fff; color:#44403C;
-    text-decoration:none; font-size:14px; font-weight:600; box-shadow:0 1px 3px rgba(28,25,23,.08); transition:transform .2s, box-shadow .2s; }
-  .switcher a:hover { transform:translateY(-2px); box-shadow:0 10px 24px rgba(28,25,23,.12); }
+  .switcher { width:1360px; margin:0 auto 24px; display:flex; gap:10px; position:sticky; top:12px; z-index:50; }
+  .switcher a { flex:1; text-align:center; padding:12px 0; border-radius:12px; background:#fff; color:#3F3F46;
+    text-decoration:none; font-size:14px; font-weight:600; box-shadow:0 1px 2px rgba(24,24,27,.06); transition:transform .2s, box-shadow .2s; }
+  .switcher a:hover { transform:translateY(-2px); box-shadow:0 10px 24px rgba(24,24,27,.12); }
   .switcher a b { margin-right:6px; }
-  .switcher a:nth-child(1) b { color:#166E5B; } .switcher a:nth-child(2) b { color:#E8B339; } .switcher a:nth-child(3) b { color:#4F46E5; }
+  .switcher a:nth-child(1) b { color:#2563EB; } .switcher a:nth-child(2) b { color:#D9A441; } .switcher a:nth-child(3) b { color:#C2410C; }
 
-  .frame-label { width:1360px; margin:0 auto 14px; color:#44403C; font-size:15px; }
-  .frame-label b { font-size:16px; }
-  .frame-label .desc { display:block; font-size:13px; color:#78716C; margin-top:6px; line-height:1.9; }
-  .frame-label .up { display:block; margin-top:8px; font-size:12px; color:#A8A29E; }
-  .frame-label .up u { text-decoration:none; color:#44403C; background:#E7E5E4; border-radius:5px; padding:1px 6px; margin-right:6px; }
+  .frame-label { width:1360px; margin:0 auto 14px; color:#3F3F46; font-size:14.5px; line-height:1.85; }
+  .frame-label b { font-size:15.5px; }
+  .frame-label .desc { display:block; color:#71717A; margin-top:5px; }
+  .frame-label .sys { display:block; margin-top:6px; font-size:12px; color:#A1A1AA; }
+  .frame-label .sys u { text-decoration:none; color:#52525B; background:#E9E9EB; border-radius:5px; padding:1px 7px; margin-right:6px; }
 
-  .frame { width:1360px; margin:0 auto 64px; border-radius:20px; overflow:hidden; position:relative; }
+  .frame { width:1360px; margin:0 auto 64px; border-radius:16px; overflow:hidden; position:relative; }
   .num { font-variant-numeric: tabular-nums; }
+  .ph { font-size:15px; }
 
-  /* ============ 方向一 · 暖纸账本 ============ */
-  .v1 { background:#F7F4EE; color:#1C1917;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E"); }
-  .v1-nav { display:flex; align-items:center; gap:26px; padding:0 36px; height:60px; border-bottom:1px solid #E3DCD0;
-    max-width:1240px; margin:0 auto; }
-  .v1-brand { font-family:'Noto Serif SC',serif; font-weight:900; font-size:17px; letter-spacing:1px; }
-  .v1-brand small { font-family:'Space Grotesk',sans-serif; font-size:10px; color:#A8A29E; display:block; letter-spacing:2px; font-weight:400; }
-  .v1-nav a { color:#78716C; text-decoration:none; font-size:14px; padding:20px 2px; border-bottom:2px solid transparent; transition:color .2s, border-color .2s; }
-  .v1-nav a:hover { color:#1C1917; }
-  .v1-nav a.on { color:#1C1917; border-bottom-color:#166E5B; font-weight:600; }
-  .v1-nav .sp { flex:1; }
-  .v1-nav .who { display:flex; align-items:center; gap:9px; font-size:13px; color:#78716C; }
-  .v1-nav .who i { width:28px; height:28px; border-radius:9px; background:#E7E0D6; color:#44403C; font-style:normal; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:600; }
-  .v1-body { max-width:1240px; margin:0 auto; padding:34px 36px 44px; }
-  .v1-hello { display:flex; align-items:flex-end; justify-content:space-between; margin-bottom:30px; }
-  .v1-hello .date { font-size:13px; color:#A8A29E; letter-spacing:.5px; }
-  .v1-hello h2 { font-family:'Noto Serif SC',serif; font-weight:900; font-size:30px; margin-top:8px; letter-spacing:1px; }
-  .v1-hello h2 em { font-style:normal; color:#166E5B; }
-  .v1-hello .stamp { width:74px; height:74px; border:2.5px solid #B91C1C; border-radius:50%; color:#B91C1C;
-    display:flex; flex-direction:column; align-items:center; justify-content:center; transform:rotate(8deg);
-    font-weight:700; font-size:12px; line-height:1.5; opacity:.85; }
-  .v1-hello .stamp b { font-size:18px; font-family:'Space Grotesk',sans-serif; }
-  .v1-ledger { display:grid; grid-template-columns:1fr 1fr 1fr 1.2fr; border-top:2px solid #1C1917; border-bottom:1px solid #E3DCD0; }
-  .v1-ledger .cell { padding:18px 18px 16px 0; border-right:1px solid #E7E0D6; }
-  .v1-ledger .cell:last-child { border-right:none; padding-left:18px; }
-  .v1-ledger .k { font-size:12px; color:#A8A29E; letter-spacing:2px; }
-  .v1-ledger .v { font-family:'Space Grotesk','Noto Serif SC',serif; font-size:31px; font-weight:700; margin-top:8px; letter-spacing:-.5px; }
-  .v1-ledger .v small { font-size:15px; color:#A8A29E; font-weight:400; }
-  .v1-ledger .d { font-size:12px; color:#78716C; margin-top:6px; }
-  .v1-ledger .d i { font-style:normal; }
-  .v1-ledger .d .g { color:#166E5B; } .v1-ledger .d .r { color:#B91C1C; }
-  .v1-sec { display:grid; grid-template-columns:1.7fr 1fr; gap:40px; margin-top:34px; }
-  .v1-sec .st { font-size:13px; color:#A8A29E; letter-spacing:2px; margin-bottom:4px; }
-  .lrow { display:flex; align-items:center; gap:14px; padding:13px 2px; border-bottom:1px dashed #D6CCBB; transition:background .2s; }
-  .lrow:hover { background:rgba(22,110,91,.05); }
-  .lrow .no { font-size:13px; color:#A8A29E; width:44px; }
-  .lrow .who2 b { font-size:14px; font-weight:600; display:block; }
-  .lrow .who2 span { font-size:12px; color:#78716C; }
-  .lrow .amt { margin-left:auto; font-family:'Space Grotesk',sans-serif; font-weight:700; font-size:15px; }
-  .lrow .amt.in { color:#166E5B; } .lrow .amt.out { color:#B91C1C; }
-  .lrow .st2 { width:56px; text-align:center; font-size:11px; border-radius:4px; padding:2px 0; }
-  .st2.ok { color:#166E5B; border:1px solid #166E5B33; }
-  .st2.due { color:#B91C1C; border:1.5px solid #B91C1C; transform:rotate(-4deg); font-weight:700; }
-  .seal-btn { display:inline-block; margin-top:14px; font-size:13px; font-weight:600; color:#F7F4EE; background:#1C1917;
-    padding:9px 22px; border-radius:2px; text-decoration:none; letter-spacing:2px; transition:background .2s, letter-spacing .2s; }
-  .seal-btn:hover { background:#166E5B; letter-spacing:3px; }
-  .v1-memo { background:#FFFDF8; border:1px solid #E7E0D6; border-radius:3px; padding:18px 20px;
-    box-shadow:2px 3px 0 #E7E0D6; }
-  .v1-memo .mrow { display:flex; gap:10px; padding:10px 0; border-bottom:1px dotted #D6CCBB; font-size:13px; color:#44403C; }
-  .v1-memo .mrow:last-child { border-bottom:none; }
-  .v1-memo .mrow i { font-style:normal; color:#A8A29E; }
-  .v1-memo .mrow .go { margin-left:auto; color:#166E5B; font-weight:600; text-decoration:none; }
+  .note { width:1360px; margin:0 auto 64px; background:#fff; border-radius:14px; padding:24px 28px; box-shadow:0 1px 2px rgba(24,24,27,.06); }
+  .note h3 { font-size:15px; color:#18181B; margin-bottom:12px; }
+  .note p { font-size:13.5px; color:#52525B; line-height:2; }
+  .note p b { color:#18181B; }
 
-  /* ============ 方向二 · 墨盘 Pro ============ */
-  .v2 { background:#0E1116; color:#E6EAF2;
-    background-image: radial-gradient(900px 300px at 70% -80px, rgba(232,179,57,.07), transparent 70%); }
-  .v2 .num, .v2 .mono { font-family:'JetBrains Mono',monospace; }
-  .v2-top { display:flex; align-items:center; gap:18px; height:58px; padding:0 22px; border-bottom:1px solid #1C232E; }
-  .v2-top .brand { font-family:'JetBrains Mono',monospace; font-size:13px; color:#8B95A7; }
-  .v2-top .brand b { color:#E8B339; }
-  .v2-cmd { flex:0 0 460px; height:36px; border-radius:10px; border:1px solid #232B36; background:#151A22;
-    display:flex; align-items:center; gap:9px; padding:0 13px; font-size:13px; color:#8B95A7; cursor:pointer; transition:border-color .2s, box-shadow .2s; }
-  .v2-cmd:hover { border-color:#E8B33966; box-shadow:0 0 0 3px rgba(232,179,57,.08); }
-  .v2-cmd kbd { margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:11px; color:#586274; border:1px solid #232B36; border-radius:5px; padding:1px 6px; }
+  /* ================= 方向一 · Cobalt Paper ================= */
+  /* 半径规约：全直角（radius 0），交互态用 2px 实线偏移描边表达 */
+  .v1 { background:#F4F4F5; color:#18181B; font-family:'Geist','PingFang SC','HarmonyOS Sans SC',sans-serif; }
+  .v1 * { border-radius:0; }
+  .v1-top { display:flex; align-items:center; gap:26px; height:56px; padding:0 30px; background:#fff; border-bottom:1px solid #E4E4E7; }
+  .v1-top .brand { font-weight:700; font-size:15px; letter-spacing:-.01em; }
+  .v1-top .brand i { font-style:normal; color:#2563EB; }
+  .v1-top nav { display:flex; gap:22px; height:100%; }
+  .v1-top nav a { display:flex; align-items:center; color:#71717A; text-decoration:none; font-size:13.5px;
+    border-bottom:2px solid transparent; border-top:2px solid transparent; transition:color .15s, border-color .15s; }
+  .v1-top nav a:hover { color:#18181B; }
+  .v1-top nav a:focus-visible { outline:2px solid #2563EB; outline-offset:-2px; }
+  .v1-top nav a.on { color:#18181B; font-weight:600; border-bottom-color:#2563EB; }
+  .v1-top .sp { flex:1; }
+  .v1-top .search { display:flex; align-items:center; gap:8px; width:300px; height:34px; padding:0 12px;
+    background:#F4F4F5; border:1px solid #E4E4E7; color:#A1A1AA; font-size:13px; cursor:pointer; transition:border-color .15s; }
+  .v1-top .search:hover { border-color:#2563EB; color:#52525B; }
+  .v1-top .search kbd { margin-left:auto; font-family:'Geist Mono',monospace; font-size:10.5px; color:#A1A1AA; }
+  .v1-top .me { width:30px; height:30px; background:#18181B; color:#fff; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:600; }
+  .v1-body { max-width:1240px; margin:0 auto; padding:30px 30px 42px; }
+  .v1-head { display:flex; align-items:flex-end; justify-content:space-between; margin-bottom:24px; }
+  .v1-head h2 { font-size:24px; font-weight:700; letter-spacing:-.02em; }
+  .v1-head p { font-size:13px; color:#71717A; margin-top:5px; }
+  .v1-head .btn { height:38px; padding:0 18px; background:#2563EB; color:#fff; border:none; font-size:13.5px; font-weight:600;
+    cursor:pointer; display:inline-flex; align-items:center; gap:7px; transition:background .15s, transform .1s; }
+  .v1-head .btn:hover { background:#1D4ED8; }
+  .v1-head .btn:active { transform:translateY(1px); }
+  .v1-kpis { display:grid; grid-template-columns:repeat(4,1fr); border-top:1px solid #18181B; border-bottom:1px solid #E4E4E7; }
+  .v1-kpis .k { padding:16px 20px 14px 0; border-right:1px solid #E4E4E7; }
+  .v1-kpis .k:last-child { border-right:none; padding-left:20px; }
+  .v1-kpis .k .l { font-size:12px; color:#71717A; display:flex; align-items:center; gap:6px; }
+  .v1-kpis .k .l .ph { font-size:14px; color:#A1A1AA; }
+  .v1-kpis .k .v { font-family:'Geist Mono',monospace; font-size:26px; font-weight:600; margin-top:8px; letter-spacing:-.02em; }
+  .v1-kpis .k .v small { font-size:13px; color:#A1A1AA; font-weight:400; }
+  .v1-kpis .k .d { font-size:12px; color:#71717A; margin-top:5px; font-family:'Geist Mono',monospace; font-size:11px; }
+  .v1-kpis .k .d .up { color:#0E9F6E; } .v1-kpis .k .d .dn { color:#DC2626; }
+  .v1-split { display:grid; grid-template-columns:1.55fr 1fr; gap:44px; margin-top:28px; }
+  .v1-split .st { font-size:13px; font-weight:600; display:flex; align-items:center; justify-content:space-between; margin-bottom:2px; }
+  .v1-split .st a { color:#71717A; font-size:12px; text-decoration:none; }
+  .v1-split .st a:hover { color:#2563EB; }
+  .v1 .row { display:grid; grid-template-columns:34px 1fr auto auto; align-items:center; gap:14px; padding:13px 0; }
+  .v1 .row + .row { border-top:1px solid #E4E4E7; }
+  .v1 .row .idx { font-family:'Geist Mono',monospace; font-size:11px; color:#A1A1AA; }
+  .v1 .row .who b { font-size:14px; font-weight:600; display:block; }
+  .v1 .row .who span { font-size:12px; color:#71717A; }
+  .v1 .row .st3 { font-size:12px; color:#71717A; }
+  .v1 .row .st3.due { color:#DC2626; font-weight:600; }
+  .v1 .row .amt { font-family:'Geist Mono',monospace; font-weight:600; font-size:14px; }
+  .v1 .row .amt.in { color:#0E9F6E; } .v1 .row .amt.out { color:#DC2626; }
+  .v1 .cluster { font-size:11px; color:#A1A1AA; letter-spacing:.12em; padding:18px 0 6px; font-family:'Geist Mono',monospace; }
+  .v1-side .block { padding:14px 0; }
+  .v1-side .block + .block { border-top:1px solid #E4E4E7; }
+  .v1-side .bt { font-size:13px; font-weight:600; margin-bottom:10px; display:flex; align-items:center; gap:7px; }
+  .v1-side .bt .ph { color:#2563EB; }
+  .v1-side .bline { display:flex; align-items:center; gap:9px; font-size:13px; color:#52525B; padding:6px 0; }
+  .v1-side .bline .v { margin-left:auto; font-family:'Geist Mono',monospace; font-size:12px; color:#18181B; }
+  .v1-side .empty { padding:16px 0 6px; }
+  .v1-side .empty .et { display:flex; align-items:center; gap:8px; font-size:13px; color:#52525B; }
+  .v1-side .empty .et .ph { color:#0E9F6E; font-size:16px; }
+  .v1-side .empty p { font-size:12px; color:#A1A1AA; margin-top:5px; }
+
+  /* ================= 方向二 · Forest Pro ================= */
+  /* 半径规约：面板 14px / 控件 9px / 标签 999px，主色琥珀仅用于当前态与关键数字 */
+  .v2 { background:#0D1512; color:#EDE9DC; font-family:'Cabinet Grotesk','PingFang SC','HarmonyOS Sans SC',sans-serif; }
+  .v2 .mono { font-family:'JetBrains Mono',monospace; }
+  .v2-top { display:flex; align-items:center; height:54px; padding:0 20px; border-bottom:1px solid #1F2B24; gap:14px; }
+  .v2-top .brand { font-weight:700; font-size:14.5px; color:#EDE9DC; letter-spacing:-.01em; }
+  .v2-top .brand span { color:#D9A441; }
+  .v2-top .cmd { margin-left:18px; flex:0 0 400px; height:34px; border-radius:9px; border:1px solid #1F2B24; background:#121C17;
+    display:flex; align-items:center; gap:9px; padding:0 12px; font-size:12.5px; color:#9DB0A5; cursor:pointer; transition:border-color .2s, background .2s; }
+  .v2-top .cmd:hover { border-color:#D9A44155; background:#16231C; }
+  .v2-top .cmd kbd { margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:10px; color:#5C6F63; }
   .v2-top .sp { flex:1; }
-  .v2-top .pill-stat { font-size:12px; color:#8B95A7; border:1px solid #232B36; border-radius:999px; padding:5px 12px; }
-  .v2-top .pill-stat b { color:#34D399; font-weight:600; }
-  .v2-top .me { width:30px; height:30px; border-radius:9px; background:#1C232E; color:#E8B339; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:600; }
+  .v2-top .stat { font-family:'JetBrains Mono',monospace; font-size:11.5px; color:#9DB0A5; }
+  .v2-top .stat b { color:#5FBF8F; font-weight:600; }
   .v2-body { display:flex; }
-  .v2-nav { width:190px; padding:14px 10px; border-right:1px solid #1C232E; }
-  .v2-nav .cap { font-family:'JetBrains Mono',monospace; font-size:10px; color:#586274; letter-spacing:1.5px; padding:12px 10px 5px; }
-  .v2-nav .it { display:flex; align-items:center; gap:9px; height:36px; padding:0 11px; border-radius:9px; font-size:13.5px; color:#B9C0CE; cursor:pointer; transition:background .15s; }
-  .v2-nav .it:hover { background:#151A22; }
-  .v2-nav .it.on { background:#1A2030; color:#E8B339; box-shadow:inset 2px 0 0 #E8B339; }
-  .v2-nav .it .k { margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:10px; color:#586274; }
-  .v2-nav .it.on .k { color:#E8B339; }
-  .v2-main { flex:1; min-width:0; padding:18px 20px; }
-  .v2-row { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
-  .spot { position:relative; background:#151A22; border-radius:14px; padding:15px 16px; transition:transform .2s; }
-  .spot:hover { transform:translateY(-2px); }
-  .spot::before { content:''; position:absolute; inset:0; border-radius:inherit; padding:1px;
-    background:radial-gradient(240px circle at var(--mx,50%) var(--my,-60px), rgba(232,179,57,.55), rgba(35,43,54,.9) 45%);
-    -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude;
-    pointer-events:none; }
-  .spot .k { font-size:12px; color:#8B95A7; display:flex; align-items:center; gap:6px; }
-  .spot .v { font-family:'JetBrains Mono',monospace; font-size:23px; font-weight:600; margin-top:8px; letter-spacing:-.5px; }
-  .spot .d { font-family:'JetBrains Mono',monospace; font-size:11px; color:#586274; margin-top:6px; }
-  .spot .d .up { color:#34D399; } .spot .d .dn { color:#F87171; }
-  .spot svg.spark { position:absolute; right:14px; top:16px; opacity:.9; }
-  .v2-grid { display:grid; grid-template-columns:1.6fr 1fr; gap:12px; margin-top:12px; }
-  .panel { background:#151A22; border:1px solid #1C232E; border-radius:14px; padding:16px 18px; }
-  .panel .t { font-size:13px; color:#B9C0CE; font-weight:600; display:flex; align-items:center; margin-bottom:12px; }
-  .panel .t .more { margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:11px; color:#586274; cursor:pointer; }
-  .panel .t .more:hover { color:#E8B339; }
-  .v2-table { width:100%; border-collapse:collapse; font-size:13px; }
-  .v2-table th { text-align:left; font-family:'JetBrains Mono',monospace; font-size:10.5px; font-weight:400; color:#586274; letter-spacing:1px; padding:8px 10px; border-bottom:1px solid #1C232E; }
-  .v2-table td { padding:9px 10px; border-bottom:1px solid #161C25; color:#B9C0CE; }
-  .v2-table tr:hover td { background:#181F2A; }
-  .v2-table .mono { font-size:12.5px; }
-  .v2-table .in { color:#34D399; } .v2-table .out { color:#F87171; }
-  .v2-table .go { color:#E8B339; text-decoration:none; opacity:0; transition:opacity .15s; }
-  .v2-table tr:hover .go { opacity:1; }
-  .days { display:flex; gap:7px; }
-  .days .dd { flex:1; text-align:center; background:#0E1116; border:1px solid #1C232E; border-radius:10px; padding:9px 0; font-size:11px; color:#8B95A7; }
-  .days .dd b { display:block; font-family:'JetBrains Mono',monospace; font-size:17px; color:#E6EAF2; font-weight:600; }
-  .days .dd.hot { border-color:#7F1D1D; background:#1A1214; }
-  .days .dd.hot b { color:#F87171; }
-  .cmdk { position:absolute; inset:0; background:rgba(6,8,11,.6); display:none; align-items:flex-start; justify-content:center; padding-top:86px; z-index:20; }
-  .cmdk.open { display:flex; }
-  .cmdk .box { width:580px; background:#151A22; border:1px solid #2A3342; border-radius:16px; box-shadow:0 30px 80px rgba(0,0,0,.6); overflow:hidden; }
-  .cmdk .box .in { height:50px; display:flex; align-items:center; padding:0 17px; border-bottom:1px solid #1C232E; font-size:14px; color:#E6EAF2; }
-  .cmdk .box .in .mono { color:#E8B339; }
-  .cmdk .box .in kbd { margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:10px; color:#586274; }
-  .cmdk .box .grp { font-family:'JetBrains Mono',monospace; font-size:10px; color:#586274; letter-spacing:1.5px; padding:11px 17px 3px; }
-  .cmdk .box .row { display:flex; align-items:center; gap:10px; padding:9px 17px; font-size:13.5px; color:#B9C0CE; cursor:pointer; }
-  .cmdk .box .row:hover { background:#1A2030; color:#E8B339; }
-  .cmdk .box .row .k { margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:10px; color:#586274; }
+  .v2-nav { width:196px; padding:12px 10px; border-right:1px solid #1F2B24; }
+  .v2-nav .cap { font-size:10.5px; color:#5C6F63; padding:12px 10px 5px; letter-spacing:.1em; }
+  .v2-nav .it { display:flex; align-items:center; gap:9px; height:34px; padding:0 10px; border-radius:9px; font-size:13.5px; color:#B9C6BC; cursor:pointer; transition:background .15s, color .15s; }
+  .v2-nav .it:hover { background:#121C17; color:#EDE9DC; }
+  .v2-nav .it.on { background:#16241C; color:#EDE9DC; box-shadow:inset 2px 0 0 #D9A441; }
+  .v2-nav .it.on .ph { color:#D9A441; }
+  .v2-nav .it .cnt { margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:10px; color:#5C6F63; }
+  .v2-main { flex:1; min-width:0; padding:18px 22px 26px; }
+  .v2-metrics { display:grid; grid-template-columns:1.3fr 1fr 1fr; border-bottom:1px solid #1F2B24; }
+  .v2-metrics .m { padding:4px 18px 16px 0; }
+  .v2-metrics .m + .m { border-left:1px solid #1F2B24; padding-left:18px; }
+  .v2-metrics .m .l { font-size:12px; color:#9DB0A5; }
+  .v2-metrics .m .v { font-family:'JetBrains Mono',monospace; font-size:26px; font-weight:600; margin-top:7px; letter-spacing:-.02em; }
+  .v2-metrics .m .d { font-family:'JetBrains Mono',monospace; font-size:10.5px; color:#5C6F63; margin-top:5px; }
+  .v2-metrics .m .d .up { color:#5FBF8F; } .v2-metrics .m .d .dn { color:#E07A6B; }
+  .v2-cols { display:grid; grid-template-columns:1.35fr 1fr; gap:34px; margin-top:24px; }
+  .v2-cols .ct { font-size:13px; font-weight:600; color:#EDE9DC; display:flex; align-items:center; justify-content:space-between; margin-bottom:4px; }
+  .v2-cols .ct a { color:#5C6F63; font-size:11.5px; text-decoration:none; font-family:'JetBrains Mono',monospace; }
+  .v2-cols .ct a:hover { color:#D9A441; }
+  .v2 .trow { display:grid; grid-template-columns:1fr auto auto; align-items:center; gap:14px; padding:11px 0; }
+  .v2 .trow + .trow { border-top:1px solid #1A241E; }
+  .v2 .trow .who b { font-size:13.5px; font-weight:600; display:block; }
+  .v2 .trow .who span { font-size:11.5px; color:#9DB0A5; }
+  .v2 .trow .tag { font-family:'JetBrains Mono',monospace; font-size:10px; padding:2px 8px; border-radius:999px; }
+  .v2 .trow .tag.live { color:#5FBF8F; background:#12241A; }
+  .v2 .trow .tag.due { color:#E07A6B; background:#241512; }
+  .v2 .trow .amt { font-family:'JetBrains Mono',monospace; font-size:13px; }
+  .v2 .trow .amt.in { color:#5FBF8F; } .v2 .trow .amt.out { color:#E07A6B; }
+  .v2 .done { display:flex; align-items:center; gap:10px; padding:18px 2px; color:#9DB0A5; font-size:13px; }
+  .v2 .done .ph { font-size:18px; color:#5FBF8F; }
+  .v2 .done p { font-size:11.5px; color:#5C6F63; margin-top:3px; }
+  .v2 .quick { margin-top:22px; }
+  .v2 .quick .q { display:flex; align-items:center; gap:10px; height:38px; padding:0 12px; border-radius:9px; font-size:13px; color:#B9C6BC; cursor:pointer; transition:background .15s; }
+  .v2 .quick .q:hover { background:#121C17; color:#EDE9DC; }
+  .v2 .quick .q kbd { margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:10px; color:#5C6F63; }
 
-  /* ============ 方向三 · 新中性 Bento ============ */
-  .v3 { background:#F4F4F1; color:#1C1C17; }
-  .v3 .num { font-family:'Space Grotesk',sans-serif; }
-  .v3-top { display:flex; align-items:center; gap:16px; height:64px; padding:0 28px; }
-  .v3-top .brand { font-weight:700; font-size:16px; letter-spacing:-.2px; }
-  .v3-top .nav { display:flex; gap:4px; background:#fff; border-radius:999px; padding:4px; box-shadow:0 1px 2px rgba(28,25,23,.06), 0 0 0 1px rgba(28,25,23,.04); }
-  .v3-top .nav a { padding:7px 16px; border-radius:999px; font-size:13.5px; color:#57534E; text-decoration:none; transition:background .2s, color .2s; }
-  .v3-top .nav a:hover { color:#1C1C17; }
-  .v3-top .nav a.on { background:#1C1C17; color:#fff; font-weight:600; }
+  /* ================= 方向三 · Terracotta Slate ================= */
+  /* 半径规约（文档化混合系统）：卡片 16px / 控件与输入 10px / 胶囊标签 full */
+  .v3 { background:#F1F5F9; color:#0F172A; font-family:'Outfit','PingFang SC','HarmonyOS Sans SC',sans-serif; }
+  .v3-top { display:flex; align-items:center; gap:16px; height:66px; padding:0 28px; max-width:1280px; margin:0 auto; }
+  .v3-top .brand { font-weight:700; font-size:16px; letter-spacing:-.02em; }
+  .v3-top .nav { display:flex; gap:2px; background:#fff; border-radius:999px; padding:4px; box-shadow:0 1px 2px rgba(15,23,42,.07), 0 4px 14px rgba(15,23,42,.05); }
+  .v3-top .nav a { padding:7px 15px; border-radius:999px; font-size:13px; color:#64748B; text-decoration:none; transition:background .2s, color .2s; }
+  .v3-top .nav a:hover { color:#0F172A; }
+  .v3-top .nav a:focus-visible { outline:2px solid #C2410C; outline-offset:2px; }
+  .v3-top .nav a.on { background:#0F172A; color:#fff; font-weight:600; }
   .v3-top .sp { flex:1; }
-  .v3-top .sq { width:34px; height:34px; border-radius:11px; background:#1C1C17; color:#fff; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:700; }
-  .v3-body { max-width:1240px; margin:0 auto; padding:8px 28px 40px; }
-  .v3-head { display:flex; align-items:center; justify-content:space-between; margin:10px 0 18px; }
-  .v3-head h2 { font-size:24px; letter-spacing:-.4px; font-weight:700; }
-  .v3-head p { color:#78716C; font-size:13px; margin-top:4px; }
+  .v3-top .sq { width:34px; height:34px; border-radius:10px; background:#0F172A; color:#fff; display:flex; align-items:center; justify-content:center; font-size:12.5px; font-weight:600; }
+  .v3-body { max-width:1280px; margin:0 auto; padding:6px 28px 42px; }
+  .v3-head { display:flex; align-items:flex-end; justify-content:space-between; margin:8px 0 18px; }
+  .v3-head h2 { font-size:23px; font-weight:700; letter-spacing:-.02em; }
+  .v3-head p { font-size:13px; color:#64748B; margin-top:4px; }
   .v3-head .acts { display:flex; gap:8px; }
-  .v3-head .btn-i { height:38px; border-radius:12px; border:none; cursor:pointer; font-size:13.5px; font-weight:600; padding:0 18px; transition:transform .15s, box-shadow .15s; }
-  .v3-head .btn-i:active { transform:scale(.97); }
-  .v3-head .b1 { background:#fff; color:#1C1C17; box-shadow:0 0 0 1px rgba(28,25,23,.08); }
-  .v3-head .b1:hover { box-shadow:0 0 0 1px rgba(28,25,23,.2); }
-  .v3-head .b2 { background:#4F46E5; color:#fff; box-shadow:0 6px 16px rgba(79,70,229,.28); }
-  .v3-head .b2:hover { box-shadow:0 8px 22px rgba(79,70,229,.36); }
-  .bento { display:grid; grid-template-columns:repeat(12,1fr); grid-auto-rows:96px; gap:14px; }
-  .bn { background:#fff; border-radius:18px; padding:18px 20px; box-shadow:0 1px 2px rgba(28,25,23,.05), 0 8px 24px rgba(28,25,23,.04);
-    transition:transform .25s cubic-bezier(.2,.8,.2,1), box-shadow .25s; }
-  .bn:hover { transform:translateY(-3px); box-shadow:0 2px 4px rgba(28,25,23,.06), 0 18px 40px rgba(28,25,23,.09); }
-  .bn .k { font-size:12.5px; color:#78716C; display:flex; align-items:center; gap:7px; }
-  .bn .v { font-family:'Space Grotesk',sans-serif; font-size:30px; font-weight:700; letter-spacing:-1px; margin-top:8px; }
-  .bn .v small { font-size:14px; color:#A8A29E; font-weight:500; letter-spacing:0; }
-  .bn .d { font-size:12px; color:#78716C; margin-top:6px; }
-  .bn .d i { font-style:normal; }
-  .bn .d .g { color:#0F766E; } .bn .d .r { color:#B91C1C; }
-  .bn.b-kpi1 { grid-column:span 3; } .bn.b-kpi2 { grid-column:span 3; } .bn.b-kpi3 { grid-column:span 3; } .bn.b-kpi4 { grid-column:span 3; }
-  .bn.b-trend { grid-column:span 8; grid-row:span 2; display:flex; flex-direction:column; }
-  .bn.b-trend .chart { flex:1; display:flex; align-items:flex-end; gap:14px; margin-top:14px; }
-  .bn.b-trend .col { flex:1; display:flex; flex-direction:column; justify-content:flex-end; gap:5px; height:100%; }
-  .bn.b-trend .col .b { border-radius:9px 9px 4px 4px; background:#1C1C17; transition:background .2s; }
-  .bn.b-trend .col:hover .b { background:#4F46E5; }
-  .bn.b-trend .col .lb { font-size:11px; color:#A8A29E; text-align:center; }
-  .bn.b-room { grid-column:span 4; grid-row:span 2; display:flex; flex-direction:column; }
-  .ring { margin:12px auto 0; }
-  .v3 .lg { display:flex; flex-direction:column; gap:9px; font-size:12.5px; color:#57534E; margin-top:10px; }
+  .v3-head .bt { height:38px; padding:0 17px; border-radius:10px; border:none; font-size:13.5px; font-weight:600; cursor:pointer;
+    display:inline-flex; align-items:center; gap:7px; transition:transform .12s, box-shadow .2s, background .2s; }
+  .v3-head .bt:active { transform:scale(.97); }
+  .v3-head .b1 { background:#fff; color:#0F172A; box-shadow:0 0 0 1px rgba(15,23,42,.09); }
+  .v3-head .b1:hover { box-shadow:0 0 0 1px rgba(15,23,42,.25); }
+  .v3-head .b2 { background:#C2410C; color:#fff; box-shadow:0 6px 16px rgba(194,65,12,.26); }
+  .v3-head .b2:hover { background:#9A3412; box-shadow:0 8px 20px rgba(194,65,12,.34); }
+  .v3-bento { display:grid; grid-template-columns:repeat(4,1fr); grid-template-rows:auto auto; gap:14px; }
+  .bn { background:#fff; border-radius:16px; padding:18px 20px; box-shadow:0 1px 2px rgba(15,23,42,.06), 0 6px 20px rgba(15,23,42,.05); }
+  .bn .k { font-size:12.5px; color:#64748B; display:flex; align-items:center; gap:7px; }
+  .bn .k .ph { font-size:15px; color:#94A3B8; }
+  .bn .v { font-size:29px; font-weight:700; letter-spacing:-.03em; margin-top:8px; font-variant-numeric:tabular-nums; }
+  .bn .v small { font-size:13px; color:#94A3B8; font-weight:500; letter-spacing:0; }
+  .bn .d { font-size:12px; color:#64748B; margin-top:7px; }
+  .bn .d .up { color:#0E9F6E; } .bn .d .dn { color:#DC2626; }
+  .bn.hero { grid-column:span 2; grid-row:span 2; background:#0F172A; color:#F1F5F9; display:flex; flex-direction:column; }
+  .bn.hero .k { color:#94A3B8; }
+  .bn.hero .v { font-size:38px; }
+  .bn.hero .bars { flex:1; display:flex; align-items:flex-end; gap:12px; margin-top:16px; }
+  .bn.hero .col { flex:1; display:flex; flex-direction:column; justify-content:flex-end; gap:6px; height:100%; }
+  .bn.hero .col .b { border-radius:6px 6px 2px 2px; background:#334155; transition:background .2s; }
+  .bn.hero .col:hover .b { background:#C2410C; }
+  .bn.hero .col .lb { font-size:10.5px; color:#64748B; text-align:center; }
+  .bn.hero .col.now .b { background:#C2410C; }
+  .bn.hero .col.now .lb { color:#F1F5F9; }
+  .bn .ring-wrap { display:flex; align-items:center; gap:14px; margin-top:10px; }
+  .v3 .lg { display:flex; flex-direction:column; gap:8px; font-size:12.5px; color:#475569; }
   .v3 .lg i { font-style:normal; display:flex; align-items:center; gap:8px; }
-  .v3 .lg b { margin-left:auto; font-family:'Space Grotesk',sans-serif; }
-  .bn.b-todo { grid-column:span 12; display:flex; align-items:center; gap:16px; padding:16px 20px; }
-  .bn.b-todo .tk { display:flex; align-items:center; gap:10px; padding:9px 14px; border-radius:12px; background:#F4F4F1; font-size:13px; color:#44403C; }
-  .bn.b-todo .tk:hover { background:#E7E5E4; }
-  .bn.b-todo .tk .amt { font-family:'Space Grotesk',sans-serif; font-weight:700; color:#4F46E5; }
-  .bn.b-todo .tk .x { color:#A8A29E; font-size:11px; }
-  .bn.b-todo .sp { flex:1; }
-
-  .how { width:1360px; margin:0 auto 60px; background:#fff; border-radius:16px; box-shadow:0 1px 3px rgba(28,25,23,.08); padding:26px 30px; }
-  .how h3 { font-size:15px; margin-bottom:14px; color:#1C1917; }
-  .how p { font-size:13.5px; color:#57534E; line-height:2; }
-  .how p b { color:#1C1917; }
+  .v3 .lg b { margin-left:auto; font-variant-numeric:tabular-nums; }
+  .bn .duelist { margin-top:4px; }
+  .bn .duelist .drow { display:flex; align-items:center; gap:10px; padding:9px 0; }
+  .bn .duelist .drow + .drow { border-top:1px solid #F1F5F9; }
+  .bn .duelist .drow b { font-size:13.5px; font-weight:600; display:block; }
+  .bn .duelist .drow span { font-size:11.5px; color:#94A3B8; }
+  .bn .duelist .drow .amt { margin-left:auto; font-variant-numeric:tabular-nums; font-weight:600; font-size:13.5px; color:#0F172A; }
+  .bn.tint { background:#EDE9E3; }
+  .bn.tint .k, .bn.tint .d { color:#79716B; }
 </style>
 </head>
 <body>
 
-<div class="page-title">
-  <h1>设计与交互系统升级 · 三个方向（v2 重做）</h1>
-  <p>上一版的问题是典型的「AI 模板脸」：紫渐变、通用白卡片、emoji 图标、左右侧栏惯性。这一版按三套完全不同的设计语言各画一版工作台：
-  <b>方向一「暖纸账本」</b>（暖米白 + 墨绿 + 衬线数字，纸质纹理，印章式状态）、<b>方向二「墨盘 Pro」</b>（深色专业终端 + 琥珀单色 + mono 数字 + 聚光边框）、
-  <b>方向三「新中性 Bento」</b>（石灰色底 + 零边框卡片 + 不对称 bento + 单一品牌色）。数据均为真实形态的示例。</p>
+<div class="read">
+  <h1>设计方向提案 v3 · 按 design-taste 品味体系重做</h1>
+  <p><b>设计读</b>：页面类型是密集数据产品（租房管理后台），受众是每天要用它收租记账的个体房东，气质应该是安静、可信、像一件趁手的工具。
+  <b>基础</b>：保留 Element Plus 组件基座，三个方向都是对主题令牌与壳层的深度定制，不换框架。<b>修正的典型问题</b>：v1 的紫蓝渐变（LILA 规则）、
+  v2 方向一的暖米白+墨色（premium-consumer 调色板禁令）与衬线进仪表盘（衬线纪律）、手绘图标与 emoji（统一换 Phosphor 图标库）、
+  满屏 middle-dot 与装饰性圆点、整数假数据。字体全部换掉 Inter 系默认：Geist / Cabinet Grotesk / Outfit，数字等宽对齐。</p>
+  <div class="dials">
+    <span>DESIGN_VARIANCE: 6</span><span>MOTION_INTENSITY: 3</span><span>VISUAL_DENSITY: 7</span>
+    <span>色板族：Cobalt+中性 / Forest 深绿+琥珀 / Terracotta+Slate（均为许可族）</span>
+    <span>窄屏回退：多栏网格统一降为单列，导航折叠</span>
+  </div>
 </div>
 
 <div class="switcher">
-  <a href="#d1"><b>方向一</b>暖纸账本 · 编辑部风</a>
-  <a href="#d2"><b>方向二</b>墨盘 Pro · 深色终端</a>
-  <a href="#d3"><b>方向三</b>新中性 · Bento 工作台</a>
+  <a href="#d1"><b>方向一</b>Cobalt Paper（品牌稳定）</a>
+  <a href="#d2"><b>方向二</b>Forest Pro（深色密盘）</a>
+  <a href="#d3"><b>方向三</b>Terracotta Slate（暖调轻盈）</a>
 </div>
 
 <!-- ==================== 方向一 ==================== -->
-<div class="frame-label" id="d1"><b style="color:#166E5B">方向一 · 暖纸账本</b>
-  <span class="desc">把「记账」这件事做成一本<span style="color:#166E5B; font-weight:700;">纸质账本</span>：暖米白纸底带细微噪点纹理，墨色衬线大标题，
-  账目行用虚线分隔、金额右对齐（Space Grotesk 表格数字），逾期的合同盖一枚微微歪斜的<b>红色印章</b>，操作按钮做成铅字块。
-  导航从侧栏改为顶部水平导航（打破「仪表盘必有左栏」的惯性），内容限宽 1240 留足呼吸感。适合喜欢安静、克制、有纸感的人。</span>
-  <span class="up"><u>字体</u>Noto Serif SC 展示标题 + Space Grotesk 表格数字<u>色板</u>暖米白/墨色/单一墨绿，红只留给印章<u>纹理</u>全页细噪点 + 虚线账目行<u>组件</u>印章式状态、铅字按钮、备忘纸条</span>
+<div class="frame-label" id="d1"><b>方向一 · Cobalt Paper</b>
+  <span class="desc">冷灰锌色底 + 钴蓝单强调，全直角排版系统：没有一处圆角，层次全靠发丝线和字重。
+  指标区是裸排版（无卡片壳），数据列表按「簇」分组只用一种分隔线；图标统一 Phosphor 描边家族。
+  这是最接近现状品牌的一版：靛蓝家族微调为钴蓝，改造成本最低，气质是「瑞士表格」式的克制与精确。</span>
+  <span class="sys"><u>字体</u>Geist + Geist Mono（生产需自托管 @font-face）<u>色板</u>zinc 中性 + #2563EB 单强调，红绿只作数据语义<u>半径</u>全直角<u>图标</u>Phosphor 1.5px</span>
 </div>
 <div class="frame v1">
-  <div class="v1-nav">
-    <div class="brand">平房账本<small>RENT LEDGER</small></div>
-    <a href="#" class="on">工作台</a><a href="#">房态</a><a href="#">合同</a><a href="#">账目</a><a href="#">抄表</a><a href="#">报修</a><a href="#">设置</a>
+  <div class="v1-top">
+    <span class="brand">平房租房<i> /</i> 管理系统</span>
+    <nav>
+      <a href="#" class="on">工作台</a><a href="#">房态看板</a><a href="#">房源</a><a href="#">合同</a><a href="#">账单</a><a href="#">抄表</a><a href="#">报修</a><a href="#">报表</a><a href="#">系统</a>
+    </nav>
     <span class="sp"></span>
-    <div class="who"><i>于</i>管理员 · 于海</div>
+    <div class="search"><i class="ph ph-magnifying-glass"></i>搜索租客、房间或账单 <kbd>⌘K</kbd></div>
+    <div class="me">于</div>
   </div>
   <div class="v1-body">
-    <div class="v1-hello">
-      <div>
-        <div class="date">二〇二六年九月十二日 · 星期六</div>
-        <h2>九月已收 <em>¥ 11,400</em>，还差 3 笔没进账。</h2>
-      </div>
-      <div class="stamp"><b>1</b>笔逾期</div>
+    <div class="v1-head">
+      <div><h2>工作台</h2><p>9 月 12 日 · 3 笔收款待登记，其中 1 笔已逾期</p></div>
+      <button class="btn"><i class="ph ph-plus"></i>登记收款</button>
     </div>
-    <div class="v1-ledger">
-      <div class="cell"><div class="k">本月应收</div><div class="v num">12,400<small> 元</small></div><div class="d">5 张账单</div></div>
-      <div class="cell"><div class="k">已收</div><div class="v num">11,400<small> 元</small></div><div class="d"><i class="g">较上月 ↑ 8%</i></div></div>
-      <div class="cell"><div class="k">在租房间</div><div class="v num">7<small> / 8 间</small></div><div class="d">空置 1 · 维修 1</div></div>
-      <div class="cell"><div class="k">押金在管</div><div class="v num">6,500<small> 元</small></div><div class="d">待退 <i class="r">1 笔 ¥800</i></div></div>
+    <div class="v1-kpis">
+      <div class="k"><div class="l"><i class="ph ph-receipt"></i>本月应收</div><div class="v num">¥12,586.50</div><div class="d"><span>5 张账单</span></div></div>
+      <div class="k"><div class="l"><i class="ph ph-check-circle"></i>已收</div><div class="v num">¥11,386.50</div><div class="d"><span class="up">+7.8%</span> 环比上月</div></div>
+      <div class="k"><div class="l"><i class="ph ph-house-line"></i>在租</div><div class="v num">7<small> / 8 间</small></div><div class="d">入住率 87.5%</div></div>
+      <div class="k"><div class="l"><i class="ph ph-warning-circle"></i>逾期</div><div class="v num" style="color:#DC2626">1<small> 笔</small></div><div class="d"><span class="dn">23 天</span> · A101</div></div>
     </div>
-    <div class="v1-sec">
+    <div class="v1-split">
       <div>
-        <div class="st">今 日 账 目</div>
-        <div class="lrow"><span class="no num">01</span><span class="who2"><b>A101 · 于海</b><span>9 月租金 · 逾期 31 天</span></span><span class="st2 due">逾期</span><span class="amt in num">+2,000.00</span></div>
-        <div class="lrow"><span class="no num">02</span><span class="who2"><b>A103 · 李四</b><span>9 月租金 · 今天到期</span></span><span class="st2 ok">待收</span><span class="amt in num">+2,000.00</span></div>
-        <div class="lrow"><span class="no num">03</span><span class="who2"><b>A102 · 空置期</b><span>8 月水费</span></span><span class="st2 ok">待收</span><span class="amt in num">+200.00</span></div>
-        <div class="lrow"><span class="no num">04</span><span class="who2"><b>B101 · 押金退还</b><span>退租结算 · 9 月 10 日办结</span></span><span class="st2 ok">已退</span><span class="amt out num">-466.67</span></div>
-        <a class="seal-btn" href="#">登 记 收 款</a>
+        <div class="st">待收账单 <a href="#">全部账单 →</a></div>
+        <div class="cluster">逾期</div>
+        <div class="row">
+          <span class="idx">01</span>
+          <span class="who"><b>A101 · 陈嘉禾</b><span>9 月租金，应缴日 8 月 20 日</span></span>
+          <span class="st3 due">逾期 23 天</span>
+          <span class="amt in">+2,380.00</span>
+        </div>
+        <div class="cluster">本周到期</div>
+        <div class="row">
+          <span class="idx">02</span>
+          <span class="who"><b>A103 · 周雨桐</b><span>9 月租金，今天到期</span></span>
+          <span class="st3">待收</span>
+          <span class="amt in">+1,950.00</span>
+        </div>
+        <div class="row">
+          <span class="idx">03</span>
+          <span class="who"><b>A102 · 空置期</b><span>8 月水费 14 吨</span></span>
+          <span class="st3">待收</span>
+          <span class="amt in">+313.50</span>
+        </div>
+        <div class="cluster">已办结</div>
+        <div class="row">
+          <span class="idx">04</span>
+          <span class="who"><b>B101 · 押金退还</b><span>退租结算，9 月 10 日</span></span>
+          <span class="st3">已付</span>
+          <span class="amt out">-743.00</span>
+        </div>
       </div>
-      <div>
-        <div class="st">备 忘 纸 条</div>
-        <div class="v1-memo">
-          <div class="mrow"><i>①</i>渗透测试院还没抄表<i class="go">去抄 →</i></div>
-          <div class="mrow"><i>②</i>A101 合同 2027-09 到期，提前 30 天谈续约<i class="go">续约 →</i></div>
-          <div class="mrow"><i>③</i>B101 热水器维修中，师傅已上门<i class="go">工单 →</i></div>
-          <div class="mrow"><i>④</i>押金台账 6,500 元，与上月持平<i class="go">台账 →</i></div>
+      <div class="v1-side">
+        <div class="block">
+          <div class="bt"><i class="ph ph-calendar-blank"></i>合同到期（90 天）</div>
+          <div class="bline">30 天内 <span class="v">2 份</span></div>
+          <div class="bline">60 天内 <span class="v">1 份</span></div>
+          <div class="bline">已到期未退 <span class="v" style="color:#DC2626">1 份</span></div>
+        </div>
+        <div class="block">
+          <div class="bt"><i class="ph ph-wrench"></i>报修工单</div>
+          <div class="bline">处理中 <span class="v">1 单</span></div>
+          <div class="bline">B101 热水器漏水 <span class="v" style="color:#71717A">2 天</span></div>
+        </div>
+        <div class="block">
+          <div class="bt"><i class="ph ph-clipboard-text"></i>抄表进度</div>
+          <div class="bline">本月已录 2 / 3 个院落</div>
+          <div class="bline">渗透测试院未录 <span class="v" style="color:#C2410C">去抄表</span></div>
+        </div>
+        <div class="block">
+          <div class="bt"><i class="ph ph-hand-coins"></i>押金在管</div>
+          <div class="bline">台账合计 <span class="v">¥6,500.00</span></div>
+          <div class="empty">
+            <div class="et"><i class="ph ph-check-circle"></i>没有待处理的退款</div>
+            <p>退款单会在这里出现，当前押金台账与上月持平。</p>
+          </div>
         </div>
       </div>
     </div>
@@ -271,99 +321,113 @@
 </div>
 
 <!-- ==================== 方向二 ==================== -->
-<div class="frame-label" id="d2"><b style="color:#E8B339">方向二 · 墨盘 Pro</b>
-  <span class="desc">深色专业终端：深蓝黑底（不是纯黑）、<b style="color:#E8B339;">琥珀金单色强调</b>、JetBrains Mono 等宽数字、密度更高的数据面板。
-  所有卡片带<b>聚光边框</b>——光斑跟着鼠标走（把鼠标在卡片上滑一下感受）；⌘K 命令面板保留并加深：数据、人、动作一站直达，
-  每行右侧有快捷键。表格行 hover 才浮出操作项，界面永远干净。<span style="color:#8B95A7;">适合把系统当专业工具每天盯盘的人，暗色护眼。</span></span>
-  <span class="up"><u>字体</u>JetBrains Mono 数字/代号 + 系统黑体正文<u>色板</u>#0E1116 底 / 琥珀 #E8B339 单强调 / 收入绿支出红<u>交互</u>聚光边框随鼠标、行内 hover 操作、⌘K 面板<u>密度</u>紧凑数据网格，信息密度最高</span>
+<div class="frame-label" id="d2"><b style="color:#D9A441">方向二 · Forest Pro</b>
+  <span class="desc">深绿黑底 + 骨白字 + 琥珀单强调的「林间专业盘」：密度最高的一个方向，指标裸排不分卡，等宽数字全部对齐，
+  侧栏带每项待办计数，顶栏常驻命令入口。右下角放了一个真实排版过的<b>空状态</b>（报修全部办结时的样子），
+  这是大多数后台从来不设计的状态。操作全部有 hover 与键盘焦点态。适合每天长时间盯数据的人。</span>
+  <span class="sys"><u>字体</u>Cabinet Grotesk（Fontshare 自托管）+ JetBrains Mono<u>色板</u>Forest 族：#0D1512 底 / 骨白 #EDE9DC / 琥珀 #D9A441 单强调<u>半径</u>面板 14 / 控件 9 / 标签 full<u>状态</u>hover、focus-visible、空状态均已设计</span>
 </div>
 <div class="frame v2">
   <div class="v2-top">
-    <span class="brand">rental<b>/</b>pro</span>
-    <div class="v2-cmd" onclick="document.getElementById('k2').classList.add('open')">⌕ 搜索或跳转… <kbd>⌘K</kbd></div>
+    <span class="brand">房租<span>/</span>pro</span>
+    <div class="cmd"><i class="ph ph-magnifying-glass"></i>搜索或跳转 <kbd>⌘K</kbd></div>
     <span class="sp"></span>
-    <span class="pill-stat num">回收率 <b>92%</b></span>
-    <span class="pill-stat num">在租 <b style="color:#E6EAF2">7/8</b></span>
-    <div class="me">于</div>
+    <span class="stat">回收率 <b>91.8%</b></span>
+    <span class="stat">在租 <b style="color:#EDE9DC">7/8</b></span>
   </div>
   <div class="v2-body">
     <div class="v2-nav">
-      <div class="cap">OVERVIEW</div>
-      <div class="it on">工作台 <span class="k">G1</span></div>
-      <div class="it">房态看板 <span class="k">G2</span></div>
-      <div class="cap">OPERATIONS</div>
-      <div class="it">房源 <span class="k">G3</span></div>
-      <div class="it">合同 <span class="k">G4</span></div>
-      <div class="it">账单 <span class="k">5</span></div>
-      <div class="it">抄表 <span class="k">1</span></div>
-      <div class="it">报修 <span class="k">1</span></div>
-      <div class="cap">SYSTEM</div>
-      <div class="it">报表</div>
-      <div class="it">设置</div>
+      <div class="cap">总览</div>
+      <div class="it on"><i class="ph ph-squares-four"></i>工作台 <span class="cnt">G1</span></div>
+      <div class="it"><i class="ph ph-grid-nine"></i>房态看板 <span class="cnt">G2</span></div>
+      <div class="cap">运营</div>
+      <div class="it"><i class="ph ph-buildings"></i>房源 <span class="cnt">8</span></div>
+      <div class="it"><i class="ph ph-file-text"></i>合同 <span class="cnt">2</span></div>
+      <div class="it"><i class="ph ph-receipt"></i>账单 <span class="cnt">3</span></div>
+      <div class="it"><i class="ph ph-clipboard-text"></i>抄表 <span class="cnt">1</span></div>
+      <div class="it"><i class="ph ph-wrench"></i>报修 <span class="cnt">1</span></div>
+      <div class="cap">系统</div>
+      <div class="it"><i class="ph ph-chart-line-up"></i>报表</div>
+      <div class="it"><i class="ph ph-gear-six"></i>设置</div>
     </div>
     <div class="v2-main">
-      <div class="v2-row">
-        <div class="spot"><div class="k">本月实收</div><div class="v">¥11,400</div><div class="d"><span class="up">▲ 8%</span> vs 上月</div>
-          <svg class="spark" width="64" height="22" viewBox="0 0 64 22"><polyline points="0,16 12,14 24,15 36,9 48,10 64,3" fill="none" stroke="#34D399" stroke-width="1.5"/></svg></div>
-        <div class="spot"><div class="k">应收余额</div><div class="v">¥1,000</div><div class="d">3 张未结</div>
-          <svg class="spark" width="64" height="22" viewBox="0 0 64 22"><polyline points="0,6 12,9 24,8 36,13 48,12 64,17" fill="none" stroke="#F87171" stroke-width="1.5"/></svg></div>
-        <div class="spot"><div class="k">在租</div><div class="v">7/8</div><div class="d">空置 1 · 维修 1</div></div>
-        <div class="spot"><div class="k">逾期</div><div class="v" style="color:#F87171">1 笔</div><div class="d">31 天 · A101</div></div>
+      <div class="v2-metrics">
+        <div class="m"><div class="l">本月实收</div><div class="v">¥11,386.50</div><div class="d"><span class="up">▲ 7.8%</span> 环比上月</div></div>
+        <div class="m"><div class="l">应收余额</div><div class="v">¥1,200.00</div><div class="d"><span class="dn">▼</span> 3 张未结 · 含逾期 1 张</div></div>
+        <div class="m"><div class="l">净收入</div><div class="v">¥10,586.50</div><div class="d">扣维修 ¥800.00</div></div>
       </div>
-      <div class="v2-grid">
-        <div class="panel">
-          <div class="t">收付流水 <span class="more">导出 ↗</span></div>
-          <table class="v2-table">
-            <tr><th>时间</th><th>账单</th><th>方向</th><th style="text-align:right">金额</th><th></th></tr>
-            <tr><td class="mono">09-11 18:20</td><td>A101 于海 · 9月租金</td><td><span class="mono in">IN</span></td><td class="mono in" style="text-align:right">+2,000.00</td><td style="text-align:right"><a class="go" href="#">收据 ↗</a></td></tr>
-            <tr><td class="mono">09-10 09:02</td><td>B101 押金退还</td><td><span class="mono out">OUT</span></td><td class="mono out" style="text-align:right">-466.67</td><td style="text-align:right"><a class="go" href="#">凭证 ↗</a></td></tr>
-            <tr><td class="mono">09-08 21:44</td><td>A103 李四 · 押金</td><td><span class="mono in">IN</span></td><td class="mono in" style="text-align:right">+2,000.00</td><td style="text-align:right"><a class="go" href="#">收据 ↗</a></td></tr>
-            <tr><td class="mono">09-02 12:11</td><td>A102 水费 · 8月</td><td><span class="mono in">IN</span></td><td class="mono in" style="text-align:right">+312.50</td><td style="text-align:right"><a class="go" href="#">收据 ↗</a></td></tr>
-          </table>
+      <div class="v2-cols">
+        <div>
+          <div class="ct">待收账单 <a href="#">全部 →</a></div>
+          <div class="trow">
+            <span class="who"><b>A101 · 陈嘉禾</b><span>9 月租金，逾期 23 天</span></span>
+            <span class="tag due">逾期</span>
+            <span class="amt in">+2,380.00</span>
+          </div>
+          <div class="trow">
+            <span class="who"><b>A103 · 周雨桐</b><span>9 月租金，今天到期</span></span>
+            <span class="tag live">待收</span>
+            <span class="amt in">+1,950.00</span>
+          </div>
+          <div class="trow">
+            <span class="who"><b>A102 · 空置期水费</b><span>8 月水费 14 吨</span></span>
+            <span class="tag live">待收</span>
+            <span class="amt in">+313.50</span>
+          </div>
+          <div class="trow">
+            <span class="who"><b>B101 · 押金退还</b><span>退租结算，已办结</span></span>
+            <span class="tag live">已付</span>
+            <span class="amt out">-743.00</span>
+          </div>
+          <div class="ct" style="margin-top:26px;">最近流水 <a href="#">导出 →</a></div>
+          <div class="trow">
+            <span class="who"><b>09-11 18:20</b><span>A101 9 月租金，微信</span></span>
+            <span class="tag live">IN</span>
+            <span class="amt in">+2,000.00</span>
+          </div>
+          <div class="trow">
+            <span class="who"><b>09-10 09:02</b><span>B101 押金退还，现金</span></span>
+            <span class="tag due">OUT</span>
+            <span class="amt out">-743.00</span>
+          </div>
         </div>
         <div>
-          <div class="panel" style="margin-bottom:12px;">
-            <div class="t">合同到期 <span class="more">90D</span></div>
-            <div class="days">
-              <div class="dd"><b>2</b>30 天内</div>
-              <div class="dd"><b>1</b>60 天内</div>
-              <div class="dd hot"><b>1</b>已到期</div>
-              <div class="dd"><b>0</b>90 天外</div>
-            </div>
+          <div class="ct">合同到期</div>
+          <div class="trow">
+            <span class="who"><b>A103 · 周雨桐</b><span>2027-09-30 到期</span></span>
+            <span class="tag live">30 天</span>
+            <span class="amt" style="color:#5C6F63">续约</span>
           </div>
-          <div class="panel">
-            <div class="t">快捷动作</div>
-            <table class="v2-table">
-              <tr><td>登记收款</td><td class="mono" style="color:#586274; text-align:right">R</td></tr>
-              <tr><td>新签合同</td><td class="mono" style="color:#586274; text-align:right">N</td></tr>
-              <tr><td>录抄表</td><td class="mono" style="color:#586274; text-align:right">M</td></tr>
-              <tr><td>报修登记</td><td class="mono" style="color:#586274; text-align:right">F</td></tr>
-            </table>
+          <div class="trow">
+            <span class="who"><b>A101 · 陈嘉禾</b><span>2027-10-04 到期</span></span>
+            <span class="tag live">34 天</span>
+            <span class="amt" style="color:#5C6F63">续约</span>
+          </div>
+          <div class="ct" style="margin-top:26px;">报修工单</div>
+          <div class="done">
+            <i class="ph ph-seal-check"></i>
+            <div>全部工单已办结<p>新报修会出现在这里，当前无待处理事项。</p></div>
+          </div>
+          <div class="quick">
+            <div class="ct" style="margin-bottom:6px;">快捷动作</div>
+            <div class="q"><i class="ph ph-hand-coins"></i>登记收款 <kbd>R</kbd></div>
+            <div class="q"><i class="ph ph-file-plus"></i>新签合同 <kbd>N</kbd></div>
+            <div class="q"><i class="ph ph-clipboard-text"></i>录抄表 <kbd>M</kbd></div>
+            <div class="q"><i class="ph ph-wrench"></i>报修登记 <kbd>F</kbd></div>
           </div>
         </div>
       </div>
-    </div>
-  </div>
-  <div class="cmdk" id="k2" onclick="if(event.target===this)this.classList.remove('open')">
-    <div class="box">
-      <div class="in">⌕ <span>张三</span><kbd>ESC 关闭</kbd></div>
-      <div class="grp">租客</div>
-      <div class="row">👤 张三 · 138****0001 · 在租 A101 <span class="k">↵ 档案</span></div>
-      <div class="grp">账单</div>
-      <div class="row">🧾 ZD20260901003 · 9月租金 · ¥2,000 · 逾期 <span class="k">↵ 去收款</span></div>
-      <div class="grp">动作</div>
-      <div class="row">＋ 给张三新签合同 <span class="k">⌘N</span></div>
-      <div class="row">￥ 给张三登记收款 <span class="k">⌘R</span></div>
     </div>
   </div>
 </div>
 
 <!-- ==================== 方向三 ==================== -->
-<div class="frame-label" id="d3"><b style="color:#4F46E5">方向三 · 新中性 Bento</b>
-  <span class="desc">浅石灰底 + <b style="color:#4F46E5;">纯白零边框卡片</b>（靠底色对比和带色温的投影分层，不用 1px 边框），不对称 bento 网格
-  （大图表 8 栏 + 房态 4 栏，KPI 条 3+3+3+3），品牌靛蓝保留但只用在数字和主按钮上。顶部胶囊导航 + 右上角方形头像，
-  全站统一 12/18px 圆角节奏，所有可点元素有 hover 抬升与按压反馈。<span style="color:#78716C;">最接近现代 SaaS 的干净气质，团队协作不会显得「太个性」。</span></span>
-  <span class="up"><u>字体</u>Space Grotesk 大数字 + 负字距<u>色板</u>石灰色底 / 白卡 / 靛蓝只做强调，杀掉紫渐变<u>布局</u>不对称 bento、打破三等分卡片<u>状态</u>hover 抬升 + 按压 scale + 图表柱 hover 换色</span>
+<div class="frame-label" id="d3"><b style="color:#C2410C">方向三 · Terracotta Slate</b>
+  <span class="desc">冷石板灰底 + 陶土橘单强调的暖调浅色方案：白卡片零边框，层次靠带色温的投影；一个深色 hero 瓦片做视觉锚点
+  （bento 背景多样性规则：多格网格里至少两三格要有真正的视觉变化）；收入趋势的柱子在 hover 时换成强调色。
+  顶部胶囊导航 + 方形头像，全站统一「卡片 16 / 控件 10 / 标签 full」的混合半径规约。
+  比方向一更松弛亲和，比方向二明亮，适合不想让系统显得太「工具」的人。</span>
+  <span class="sys"><u>字体</u>Outfit（拉丁/数字）+ 系统中文<u>色板</u>slate 中性 + 陶土 #C2410C 单强调，红绿只作数据语义<u>布局</u>4 栏 bento，格数与内容数精确一致<u>状态</u>hover 抬升、按压 scale(.97)、focus-visible 环</span>
 </div>
 <div class="frame v3">
   <div class="v3-top">
@@ -376,72 +440,84 @@
   </div>
   <div class="v3-body">
     <div class="v3-head">
-      <div><h2>工作台</h2><p>9 月 12 日 · 还有 3 笔收款没有进账</p></div>
-      <div class="acts"><button class="btn-i b1">导出月报</button><button class="btn-i b2">＋ 登记收款</button></div>
+      <div><h2>工作台</h2><p>9 月 12 日 · 3 笔收款待登记</p></div>
+      <div class="acts">
+        <button class="bt b1">导出月报</button>
+        <button class="bt b2"><i class="ph ph-plus"></i>登记收款</button>
+      </div>
     </div>
-    <div class="bento">
-      <div class="bn b-kpi1"><div class="k">本月应收</div><div class="v">¥12,400</div><div class="d">5 张账单</div></div>
-      <div class="bn b-kpi2"><div class="k">已收</div><div class="v">¥11,400 <small>↑8%</small></div><div class="d">回收率 <i class="g" style="color:#0F766E; font-style:normal">92%</i></div></div>
-      <div class="bn b-kpi3"><div class="k">净收入</div><div class="v">¥10,600</div><div class="d">扣维修成本 ¥800</div></div>
-      <div class="bn b-kpi4"><div class="k">逾期</div><div class="v" style="color:#B91C1C">1<small> 笔</small></div><div class="d">A101 · 31 天</div></div>
-      <div class="bn b-trend">
-        <div class="k" style="font-size:14px; color:#1C1C17; font-weight:700;">收入趋势 <span style="margin-left:auto; font-size:12px; color:#A8A29E; font-weight:400;">近 6 个月 · 应收 vs 实收</span></div>
-        <div class="chart">
+    <div class="v3-bento">
+      <div class="bn hero">
+        <div class="k"><i class="ph ph-chart-bar"></i>收入趋势 · 近 6 个月</div>
+        <div class="v num" style="margin-top:10px">¥11,386.50</div>
+        <div class="d" style="color:#94A3B8"><span style="color:#5FBF8F">+7.8%</span> 实收，本月至今</div>
+        <div class="bars">
           <div class="col"><div class="b" style="height:52%"></div><div class="lb num">4 月</div></div>
           <div class="col"><div class="b" style="height:61%"></div><div class="lb num">5 月</div></div>
-          <div class="col"><div class="b" style="height:47%; opacity:.35"></div><div class="lb num">6 月</div></div>
+          <div class="col"><div class="b" style="height:44%"></div><div class="lb num">6 月</div></div>
           <div class="col"><div class="b" style="height:70%"></div><div class="lb num">7 月</div></div>
           <div class="col"><div class="b" style="height:79%"></div><div class="lb num">8 月</div></div>
-          <div class="col"><div class="b" style="height:92%; background:#4F46E5"></div><div class="lb num">9 月</div></div>
+          <div class="col now"><div class="b" style="height:93%"></div><div class="lb num">9 月</div></div>
         </div>
       </div>
-      <div class="bn b-room">
-        <div class="k" style="font-size:14px; color:#1C1C17; font-weight:700;">房态</div>
-        <div style="display:flex; align-items:center; gap:18px; flex:1;">
-          <svg class="ring" width="120" height="120" viewBox="0 0 42 42">
-            <circle cx="21" cy="21" r="15.9" fill="none" stroke="#E7E5E4" stroke-width="5.5"/>
-            <circle cx="21" cy="21" r="15.9" fill="none" stroke="#10B981" stroke-width="5.5" stroke-dasharray="50 50" stroke-dashoffset="25"/>
-            <circle cx="21" cy="21" r="15.9" fill="none" stroke="#94A3B8" stroke-width="5.5" stroke-dasharray="25 75" stroke-dashoffset="-25"/>
-            <circle cx="21" cy="21" r="15.9" fill="none" stroke="#F59E0B" stroke-width="5.5" stroke-dasharray="12.5 87.5" stroke-dashoffset="-50"/>
-            <text x="21" y="25" text-anchor="middle" font-size="9" font-weight="700" fill="#1C1C17" font-family="Space Grotesk">8 间</text>
+      <div class="bn">
+        <div class="k"><i class="ph ph-receipt"></i>应收余额</div>
+        <div class="v num">¥1,200.00</div>
+        <div class="d">3 张未结 · 1 张逾期 23 天</div>
+      </div>
+      <div class="bn tint">
+        <div class="k"><i class="ph ph-house-line"></i>入住率</div>
+        <div class="ring-wrap">
+          <svg width="96" height="96" viewBox="0 0 42 42">
+            <circle cx="21" cy="21" r="15.9" fill="none" stroke="#E2E8F0" stroke-width="5"/>
+            <circle cx="21" cy="21" r="15.9" fill="none" stroke="#C2410C" stroke-width="5" stroke-dasharray="87.5 12.5" stroke-dashoffset="25" stroke-linecap="round"/>
+            <text x="21" y="25" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0F172A" font-family="Outfit">87.5%</text>
           </svg>
           <div class="lg">
-            <i><span class="dot" style="background:#10B981; width:8px; height:8px; border-radius:50%;"></span>在租<b>5</b></i>
-            <i><span class="dot" style="background:#94A3B8; width:8px; height:8px; border-radius:50%;"></span>空置<b>1</b></i>
-            <i><span class="dot" style="background:#F59E0B; width:8px; height:8px; border-radius:50%;"></span>维修<b>1</b></i>
-            <i><span class="dot" style="background:#3B82F6; width:8px; height:8px; border-radius:50%;"></span>已预订<b>1</b></i>
+            <i>在租<b>7 间</b></i>
+            <i>空置<b>1 间</b></i>
+            <i>维修<b>1 间</b></i>
           </div>
         </div>
       </div>
-      <div class="bn b-todo">
-        <span class="tk">💰 <b>A101 于海</b> 9 月租金 <span class="amt">¥2,000</span> <span class="x">逾期 31 天</span> · 去收款</span>
-        <span class="tk">💰 <b>A103 李四</b> 9 月租金 <span class="amt">¥2,000</span> <span class="x">今天到期</span></span>
-        <span class="tk">✎ <b>渗透测试院</b> 未抄表 <span class="x">账单生成前需完成</span></span>
-        <span class="sp"></span>
-        <button class="btn-i b1" style="flex-shrink:0">全部待办 →</button>
+      <div class="bn" style="grid-column:span 2;">
+        <div class="k"><i class="ph ph-hand-coins"></i>待收账单</div>
+        <div class="duelist">
+          <div class="drow">
+            <div><b>A101 · 陈嘉禾</b><span>9 月租金，逾期 23 天</span></div>
+            <span class="amt">¥2,380.00</span>
+          </div>
+          <div class="drow">
+            <div><b>A103 · 周雨桐</b><span>9 月租金，今天到期</span></div>
+            <span class="amt">¥1,950.00</span>
+          </div>
+          <div class="drow">
+            <div><b>A102 · 空置期水费</b><span>8 月水费 14 吨</span></div>
+            <span class="amt">¥313.50</span>
+          </div>
+        </div>
+      </div>
+      <div class="bn">
+        <div class="k"><i class="ph ph-calendar-blank"></i>合同到期</div>
+        <div class="v num">2<small> 份 / 90 天</small></div>
+        <div class="d">A103 周雨桐 · A101 陈嘉禾</div>
       </div>
     </div>
   </div>
 </div>
 
-<div class="how">
-  <h3>三个方向怎么选（以及落地节奏）</h3>
-  <p><b>方向一 · 暖纸账本</b>：最有个性和温度，把「收租记账」的账本隐喻做足；代价是整个色板换血（品牌靛蓝退位给墨绿），胆子最大。<br>
-  <b>方向二 · 墨盘 Pro</b>：信息密度最高、暗色护眼、键盘流；代价是需要接受暗色为主的工作方式，浅色模式退居次要。<br>
-  <b>方向三 · 新中性 Bento</b>：改动最稳——保留品牌靛蓝，只升级质感（去边框、带色温投影、bento 布局、字体与状态打磨），其余页面按同一套令牌渐进改，风险最小。<br><br>
-  无论选哪个，落地都分三批：<b>① 设计令牌 + 壳（导航/页头/字体/色板）→ ② 工作台 + 房态看板两个门面页 → ③ 其余列表页与表单统一</b>，
-  每批都跑完整测试再验收。</p>
+<div class="note">
+  <h3>选择建议与落地节奏</h3>
+  <p><b>方向一 Cobalt Paper</b>：与现有品牌最连续（靛蓝微调为钴蓝），全直角排版系统辨识度高，改造成本最低。
+  <b>方向二 Forest Pro</b>：默认深色、密度最高、键盘与命令面板友好；浅色模式作为次要主题保留。适合长时间盯数据。
+  <b>方向三 Terracotta Slate</b>：暖调浅色，最松弛，白卡零边框 + 单个深色锚点瓦片是它的工作台签名。<br><br>
+  三个方向共用同一套实施底线：Phosphor 图标库替换全站图标、字体自托管（@font-face + font-display swap，生产不走 Google CDN）、
+  真实数据形态、完整交互状态（hover / active / focus-visible / 骨架加载 / 空状态 / 错误态）。
+  落地分三批验收：<b>令牌与壳层 → 工作台 + 房态看板 → 全站列表与表单统一</b>，每批交付后跑全部测试。
+  预览页字体走 CDN 仅用于演示，生产按上述方式自托管。</p>
 </div>
 
 <script>
-  // 方向二：聚光边框跟随鼠标
-  document.querySelectorAll('.v2 .spot, .v2 .panel').forEach((card) => {
-    card.addEventListener('mousemove', (e) => {
-      const r = card.getBoundingClientRect()
-      card.style.setProperty('--mx', (e.clientX - r.left) + 'px')
-      card.style.setProperty('--my', (e.clientY - r.top) + 'px')
-    })
-  })
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') document.querySelectorAll('.cmdk.open').forEach((el) => el.classList.remove('open'))
   })
