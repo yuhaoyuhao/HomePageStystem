@@ -1,0 +1,2150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>Terracotta Hifi 全站 · 平房租房管理系统</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css">
+<style>
+  /* ===== 令牌（与 terracotta-site.html 同源） ===== */
+  :root {
+    --bg:#F1F5F9; --card:#fff; --ink:#0F172A; --ink-2:#334155; --sub:#64748B; --faint:#94A3B8;
+    --line:#E2E8F0; --line-soft:#F1F5F9;
+    --acc:#C2410C; --acc-hover:#9A3412; --acc-soft:#FDF0E7;
+    --ok:#0E9F6E; --bad:#DC2626; --warn:#B45309; --info:#2563EB; --neutral:#94A3B8;
+    --shadow-card:0 1px 2px rgba(15,23,42,.06), 0 6px 20px rgba(15,23,42,.05);
+    --shadow-pop:0 18px 50px rgba(15,23,42,.22);
+  }
+  * { box-sizing:border-box; margin:0; }
+  html { scroll-behavior:smooth; }
+  body { background:var(--bg); color:var(--ink); font-family:'Outfit','PingFang SC','HarmonyOS Sans SC','Microsoft YaHei',sans-serif; }
+  .num { font-variant-numeric:tabular-nums; }
+  .mono { font-family:'JetBrains Mono',monospace; }
+  button { font-family:inherit; }
+
+  /* ===== 壳：左侧索引 + 内容 ===== */
+  .shell { display:flex; min-height:100vh; }
+  .side { width:212px; flex-shrink:0; background:#fff; border-right:1px solid var(--line); padding:16px 12px; position:sticky; top:0; height:100vh; overflow:auto; }
+  .side .brand { font-weight:700; font-size:15px; letter-spacing:-.02em; padding:2px 10px 4px; }
+  .side .brand span { color:var(--acc); }
+  .side .cap { font-size:10.5px; color:var(--faint); letter-spacing:.12em; padding:14px 10px 5px; }
+  .side a { display:flex; align-items:center; gap:9px; height:36px; padding:0 11px; border-radius:9px; font-size:13.5px; color:var(--ink-2); text-decoration:none; cursor:pointer; transition:background .15s, color .15s; }
+  .side a:hover { background:var(--line-soft); }
+  .side a:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+  .side a.on { background:var(--acc-soft); color:var(--acc); font-weight:600; }
+  .side a .cnt { margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:10px; color:var(--faint); }
+  .main { flex:1; min-width:0; }
+  .pg { display:none; max-width:1240px; margin:0 auto; padding:22px 30px 50px; }
+  .pg.on { display:block; animation:fadein .25s ease; }
+  @keyframes fadein { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
+  @media (prefers-reduced-motion:reduce) { .pg.on { animation:none; } }
+  /* 单页出图模式：?only=key 或 #only=key 时隐藏侧栏、只显示该页 */
+  body.only .side { display:none; }
+  body.only .pg { display:none; }
+  body.only .pg.on { display:block; padding-top:34px; }
+
+  /* ===== 页头 ===== */
+  .tt-head { display:flex; align-items:flex-end; justify-content:space-between; margin:4px 0 18px; gap:16px; }
+  .tt-head h2 { font-size:22px; font-weight:700; letter-spacing:-.02em; }
+  .tt-head .sub { font-size:13px; color:var(--sub); margin-top:4px; }
+  .tt-head .acts { display:flex; gap:8px; flex-shrink:0; }
+
+  /* ===== 按钮 ===== */
+  .btn { height:38px; padding:0 17px; border-radius:10px; border:none; font-size:13.5px; font-weight:600; cursor:pointer;
+    display:inline-flex; align-items:center; gap:7px; transition:transform .12s, box-shadow .2s, background .2s; }
+  .btn:active { transform:scale(.97); }
+  .btn:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+  .btn.primary { background:var(--acc); color:#fff; box-shadow:0 6px 16px rgba(194,65,12,.26); }
+  .btn.primary:hover { background:var(--acc-hover); }
+  .btn.ghost { background:#fff; color:var(--ink); box-shadow:0 0 0 1px rgba(15,23,42,.09); }
+  .btn.ghost:hover { box-shadow:0 0 0 1px rgba(15,23,42,.25); }
+  .btn.soft { background:var(--acc-soft); color:var(--acc); }
+  .btn.sm { height:30px; padding:0 12px; font-size:12.5px; }
+  .txbtn { background:none; border:none; color:var(--acc); font-size:13px; font-weight:600; cursor:pointer; padding:0 4px; }
+  .txbtn:hover { color:var(--acc-hover); }
+  .txbtn.danger { color:var(--bad); }
+
+  /* ===== 卡片 / 表格 / 标签 / 分段 ===== */
+  .card { background:var(--card); border-radius:16px; padding:18px 20px; box-shadow:var(--shadow-card); }
+  .card .ct { font-size:14px; font-weight:700; display:flex; align-items:center; gap:8px; margin-bottom:12px; }
+  .card .ct .more { margin-left:auto; font-size:12px; color:var(--sub); font-weight:400; cursor:pointer; }
+  .card .ct .more:hover { color:var(--acc); }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .grid3 { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
+  @media (max-width:900px) { .grid2,.grid3 { grid-template-columns:1fr; } .tt-head { flex-direction:column; align-items:flex-start; } }
+
+  .tbl { width:100%; border-collapse:collapse; font-size:13.5px; }
+  .tbl th { text-align:left; font-size:12px; font-weight:500; color:var(--faint); padding:9px 12px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  .tbl td { padding:12px; border-bottom:1px solid var(--line-soft); color:var(--ink-2); }
+  .tbl tr:last-child td { border-bottom:none; }
+  .tbl tbody tr { transition:background .15s; }
+  .tbl tbody tr:hover { background:#FAFBFC; }
+  .tbl .r { text-align:right; }
+  .tbl b.strong { color:var(--ink); font-weight:600; }
+  .tbl .ops a, .tbl .ops button { color:var(--acc); text-decoration:none; font-size:13px; background:none; border:none; cursor:pointer; margin-right:13px; padding:0; font-weight:600; }
+  .tbl .ops .danger { color:var(--bad); }
+
+  .tag { display:inline-block; font-size:12px; font-weight:600; padding:2px 10px; border-radius:999px; }
+  .tag.g { color:#0E9F6E; background:#D9F2E6; }
+  .tag.n { color:#64748B; background:#EEF1F5; }
+  .tag.b { color:#2563EB; background:#DBEAFE; }
+  .tag.w { color:#B45309; background:#FDEBD3; }
+  .tag.r { color:#DC2626; background:#FEE2E2; }
+
+  .seg { display:inline-flex; gap:2px; background:#fff; border-radius:999px; padding:3px; box-shadow:0 0 0 1px rgba(15,23,42,.06); }
+  .seg a { padding:6px 14px; border-radius:999px; font-size:12.5px; color:var(--sub); text-decoration:none; cursor:pointer; transition:background .2s, color .2s; }
+  .seg a:hover { color:var(--ink); }
+  .seg a.on { background:var(--ink); color:#fff; font-weight:600; }
+  .seg a .n { margin-left:5px; font-size:11px; opacity:.75; }
+
+  .field { margin-bottom:14px; }
+  .field .fl { font-size:12.5px; color:var(--sub); margin-bottom:6px; display:block; }
+  .inp { height:38px; border-radius:10px; border:1px solid var(--line); background:#fff; padding:0 12px; font-size:13.5px; color:var(--ink); display:flex; align-items:center; gap:8px; transition:border-color .15s, box-shadow .15s; }
+  .inp:focus-within { border-color:var(--acc); box-shadow:0 0 0 3px var(--acc-soft); }
+  .inp input { border:none; outline:none; flex:1; font:inherit; background:none; }
+  .inp.big { height:46px; font-size:19px; font-weight:700; font-variant-numeric:tabular-nums; color:var(--acc); }
+
+  .empty { display:flex; flex-direction:column; align-items:center; gap:6px; padding:28px 0 18px; text-align:center; }
+  .empty .ph { font-size:26px; color:var(--ok); }
+  .empty .t { font-size:13.5px; color:var(--ink-2); font-weight:600; }
+  .empty p { font-size:12px; color:var(--faint); }
+  .skel { border-radius:8px; background:linear-gradient(90deg,#EEF1F4 25%,#F7F8FA 45%,#EEF1F4 65%); background-size:200% 100%; animation:shimmer 1.4s infinite; }
+  @keyframes shimmer { from { background-position:200% 0; } to { background-position:-200% 0; } }
+  @media (prefers-reduced-motion:reduce) { .skel { animation:none; } }
+  .cluster { font-size:11px; color:var(--faint); letter-spacing:.12em; padding:16px 0 6px; font-family:'JetBrains Mono',monospace; }
+  .muted { color:var(--faint); }
+
+  /* ===== 抽屉 ===== */
+  .scrim { position:fixed; inset:0; background:rgba(15,23,42,.4); z-index:90; display:none; }
+  .scrim.open { display:block; }
+  .drawer { position:fixed; top:0; right:0; bottom:0; width:420px; max-width:92vw; background:#fff; z-index:95; box-shadow:var(--shadow-pop); display:none; flex-direction:column; }
+  .drawer.open { display:flex; animation:slidein .22s ease; }
+  @keyframes slidein { from { transform:translateX(30px); opacity:0; } to { transform:none; opacity:1; } }
+  .drawer .dh { padding:16px 20px; border-bottom:1px solid var(--line-soft); display:flex; align-items:center; font-weight:700; font-size:14.5px; }
+  .drawer .dh .x { margin-left:auto; background:none; border:none; color:var(--sub); font-size:16px; cursor:pointer; }
+  .drawer .db { padding:18px 20px; flex:1; overflow:auto; }
+  .drawer .df { padding:14px 20px; border-top:1px solid var(--line-soft); display:flex; gap:10px; justify-content:flex-end; }
+
+  /* ===== 新增组件：账本时间线（方向 1+3 融合） ===== */
+  .ledger { position:relative; padding-left:26px; }
+  .ledger::before { content:''; position:absolute; left:8px; top:6px; bottom:6px; width:1px; background:var(--line); }
+  .litem { position:relative; display:flex; align-items:center; gap:14px; padding:12px 0; }
+  .litem::before { content:''; position:absolute; left:-22px; width:9px; height:9px; border-radius:50%; background:var(--card); border:2px solid var(--faint); }
+  .litem.in::before { border-color:var(--ok); background:var(--ok); }
+  .litem.out::before { border-color:var(--bad); background:var(--bad); }
+  .litem.due::before { border-color:var(--warn); background:var(--warn); }
+  .litem .who b { font-size:13.5px; font-weight:600; display:block; color:var(--ink); }
+  .litem .who span { font-size:11.5px; color:var(--sub); }
+  .litem .amt { margin-left:auto; font-family:'JetBrains Mono',monospace; font-weight:600; font-size:13.5px; }
+  .litem .amt.in { color:var(--ok); } .litem .amt.out { color:var(--bad); } .litem .amt.pending { color:var(--warn); }
+
+  /* ===== 新增组件：智能表徽章（方向 4 硬件直连） ===== */
+  .auto-badge { display:inline-flex; align-items:center; gap:4px; font-size:11px; color:#0E7490; background:#E0F2FE; border-radius:999px; padding:2px 8px; font-weight:600; }
+  .auto-badge .ph { font-size:12px; }
+
+  /* ===== 新增组件：手机框（方向 2 移动优先） ===== */
+  .phone { width:320px; height:660px; border-radius:38px; background:#0B0F14; padding:12px; box-shadow:var(--shadow-pop); flex-shrink:0; }
+  .phone .screen { background:var(--bg); border-radius:28px; height:100%; overflow:hidden; display:flex; flex-direction:column; }
+  .phone .notch { height:26px; display:flex; align-items:center; justify-content:center; }
+  .phone .notch i { width:74px; height:20px; background:#0B0F14; border-radius:999px; }
+  .phone .pbody { flex:1; overflow:auto; padding:10px 14px 12px; }
+  .phone .ptabs { display:flex; background:#fff; border-top:1px solid var(--line); }
+  .phone .ptabs a { flex:1; text-align:center; padding:9px 0 7px; font-size:10.5px; color:var(--faint); text-decoration:none; }
+  .phone .ptabs a.on { color:var(--acc); font-weight:600; }
+  .phone .ptabs a .ph { display:block; font-size:17px; margin:0 auto 3px; }
+  .pcard { background:#fff; border-radius:14px; padding:13px 14px; box-shadow:var(--shadow-card); margin-bottom:10px; }
+  .phone h3 { font-size:16px; font-weight:700; letter-spacing:-.02em; }
+  .phone .psub { font-size:11px; color:var(--sub); margin-top:2px; }
+  .pbtn { display:flex; align-items:center; justify-content:center; height:42px; border-radius:12px; background:var(--acc); color:#fff; font-size:14px; font-weight:700; box-shadow:0 6px 16px rgba(194,65,12,.3); }
+  .phone .bignum { font-size:30px; font-weight:700; letter-spacing:-.03em; font-variant-numeric:tabular-nums; }
+
+  /* ===== 新增组件：租客门户（方向 5） ===== */
+  .portal-top { display:flex; align-items:center; gap:14px; height:56px; padding:0 24px; background:#fff; border-bottom:1px solid var(--line); }
+  .portal-top .brand { font-weight:700; font-size:15px; }
+  .portal-top .who { margin-left:auto; display:flex; align-items:center; gap:8px; font-size:13px; color:var(--sub); }
+  .portal-strip { display:flex; gap:12px; margin-bottom:16px; }
+  .portal-strip .ps { flex:1; text-align:center; background:var(--acc-soft); color:var(--acc); border-radius:12px; padding:10px 0; font-size:13px; font-weight:600; cursor:pointer; }
+  .portal-strip .ps:hover { background:#FBE3D2; }
+
+    .kpirow { display:grid; grid-template-columns:repeat(4,1fr); border-top:1px solid var(--ink); border-bottom:1px solid var(--line); }
+  .kpirow .k { padding:16px 20px 14px 0; border-right:1px solid var(--line); }
+  .kpirow .k:last-child { border-right:none; padding-left:20px; }
+  .kpirow .k .l { font-size:12px; color:var(--sub); display:flex; align-items:center; gap:6px; }
+  .kpirow .k .l .ph { font-size:14px; color:var(--faint); }
+  .kpirow .k .v { font-family:'JetBrains Mono',monospace; font-size:25px; font-weight:600; margin-top:8px; letter-spacing:-.02em; }
+  .kpirow .k .v small { font-size:13px; color:var(--faint); font-weight:400; }
+  .kpirow .k .d { font-size:11.5px; color:var(--sub); margin-top:5px; font-family:'JetBrains Mono',monospace; }
+  .kpirow .k .d .up { color:var(--ok); } .kpirow .k .d .dn { color:var(--bad); }
+  /* ===== 从 v1 底座补齐的共享组件（复制页依赖） ===== */
+.steps .stp.done i { background: var(--ink); color: #fff; box-shadow: none; }
+.steps .stp.now i { background: var(--acc); color: #fff; box-shadow: none; }
+.steps .stp.now { color: var(--ink); font-weight: 600; }
+.steps .ln { flex: 1; height: 1px; background: var(--line); }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <aside class="side">
+    <div class="brand">平房租房<span> · Hifi</span></div>
+    <div class="cap">经营</div>
+    <a data-go="workbench" class="on"><i class="ph ph-squares-four"></i>工作台</a>
+    <a data-go="ledger"><i class="ph ph-hand-coins"></i>收款流水</a>
+    <a data-go="reports"><i class="ph ph-chart-line-up"></i>报表</a>
+    <div class="cap">资产</div>
+    <a data-go="board"><i class="ph ph-grid-nine"></i>房态看板</a>
+    <a data-go="rooms"><i class="ph ph-buildings"></i>房源</a>
+    <div class="cap">业务</div>
+    <a data-go="tenants"><i class="ph ph-users-three"></i>租客</a>
+    <a data-go="leases"><i class="ph ph-file-text"></i>合同</a>
+    <a data-go="wizard"><i class="ph ph-file-plus"></i>新签合同</a>
+    <a data-go="meters"><i class="ph ph-clipboard-text"></i>抄表</a>
+    <a data-go="bills"><i class="ph ph-receipt"></i>账单 <span class="cnt">3</span></a>
+    <a data-go="repairs"><i class="ph ph-wrench"></i>报修 <span class="cnt">1</span></a>
+    <div class="cap">门户与移动</div>
+    <a data-go="portal"><i class="ph ph-device-mobile"></i>租客门户</a>
+    <a data-go="mobile"><i class="ph ph-device-mobile-camera"></i>移动端</a>
+    <div class="cap">系统</div>
+    <a data-go="settings"><i class="ph ph-gear-six"></i>设置</a>
+  </aside>
+  <main class="main">
+
+  <!-- FRAGMENT:workbench · 方向三 Terracotta Slate 工作台（待办泳道 + 账本时间线） -->
+<section id="pg-workbench" class="pg">
+  <style>
+    #pg-workbench .grid2.lane { margin-top: 22px; grid-template-columns: 1.55fr 1fr; align-items: start; }
+    #pg-workbench .lane .actcell { white-space: nowrap; }
+    #pg-workbench .statline { display: flex; align-items: baseline; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid var(--line-soft); }
+    #pg-workbench .statline:last-of-type { border-bottom: none; }
+    #pg-workbench .statline .l { font-size: 12.5px; color: var(--sub); }
+    #pg-workbench .statline .v { font-family: 'JetBrains Mono',monospace; font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+    #pg-workbench .allrow { margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; }
+    #pg-workbench .txbtn { border-radius: 4px; }
+    #pg-workbench .txbtn:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+    #pg-workbench .txbtn:active { opacity: .6; }
+    #pg-workbench .tcard { margin-top: 14px; }
+    #pg-workbench .ledger { margin-top: 2px; }
+    #pg-workbench .litem { margin: 0 -10px; padding: 12px 10px; border-radius: 10px; transition: background .15s; }
+    #pg-workbench .litem:hover { background: #FAFBFC; }
+    #pg-workbench .litem .who { min-width: 0; }
+    #pg-workbench .litem .who .tag { margin-left: 8px; }
+    #pg-workbench .litem .amt { min-width: 96px; text-align: right; flex-shrink: 0; }
+    #pg-workbench .litem .act { min-width: 74px; text-align: right; flex-shrink: 0; }
+    #pg-workbench .litem .act .btn { white-space: nowrap; }
+    @media (max-width: 900px) { #pg-workbench .grid2.lane { grid-template-columns: 1fr; } }
+    @media (prefers-reduced-motion: reduce) { #pg-workbench .litem { transition: none; } }
+  </style>
+
+  <div class="tt-head">
+    <div><h2>工作台</h2><div class="sub">早上好，于海 · 今天有 3 笔款要收</div></div>
+    <div class="acts"><button class="btn ghost">导出月报</button><button class="btn primary"><i class="ph ph-plus"></i>登记收款</button></div>
+  </div>
+
+  <div class="kpirow">
+    <div class="k"><div class="l"><i class="ph ph-receipt"></i>本月应收</div><div class="v num">¥12,586.50</div><div class="d">5 张账单</div></div>
+    <div class="k"><div class="l"><i class="ph ph-check-circle"></i>已收</div><div class="v num">¥11,386.50</div><div class="d"><span class="up">+7.8%</span> 环比上月</div></div>
+    <div class="k"><div class="l"><i class="ph ph-house-line"></i>在租</div><div class="v num">7<small> / 9 间</small></div><div class="d">入住率 77.8%</div></div>
+    <div class="k"><div class="l"><i class="ph ph-warning-circle"></i>逾期</div><div class="v num" style="color:var(--bad)">1<small> 笔</small></div><div class="d"><span class="dn">23 天</span> · A101</div></div>
+  </div>
+
+  <div class="grid2 lane">
+    <div class="card">
+      <div class="ct"><i class="ph ph-list-checks"></i>今天要处理<span class="more num">9 月 12 日 周六</span></div>
+      <div class="cluster">逾期</div>
+      <table class="tbl">
+        <tbody>
+          <tr>
+            <td><b class="strong">A101 · 陈嘉禾</b><div class="muted" style="font-size:12px">9 月租金，应缴日 8 月 20 日</div></td>
+            <td><span class="tag r">逾期 23 天</span></td>
+            <td class="r num" style="font-weight:600">+2,380.00</td>
+            <td class="r actcell"><button class="btn primary sm">去收款</button></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="cluster">本周到期</div>
+      <table class="tbl">
+        <tbody>
+          <tr>
+            <td><b class="strong">A103 · 周雨桐</b><div class="muted" style="font-size:12px">9 月租金，今天到期</div></td>
+            <td><span class="tag n">待收</span></td>
+            <td class="r num" style="font-weight:600">+1,950.00</td>
+            <td class="r actcell"><button class="btn soft sm">去收款</button></td>
+          </tr>
+          <tr>
+            <td><b class="strong">A102 · 空置期</b><div class="muted" style="font-size:12px">8 月水费 14 吨</div></td>
+            <td><span class="tag n">待收</span></td>
+            <td class="r num" style="font-weight:600">+313.50</td>
+            <td class="r actcell"><button class="btn soft sm">去收款</button></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="cluster">已办结</div>
+      <table class="tbl">
+        <tbody>
+          <tr>
+            <td><b class="strong">B101 · 押金退还</b><div class="muted" style="font-size:12px">退租结算，9 月 10 日办结</div></td>
+            <td><span class="tag n">已付</span></td>
+            <td class="r num" style="font-weight:600; color:var(--bad)">-743.00</td>
+            <td class="r ops"><button>凭证</button></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="ct"><i class="ph ph-wallet"></i>九月的账</div>
+      <div class="statline"><span class="l">应收</span><span class="v num">¥12,586.50</span></div>
+      <div class="statline"><span class="l">已收</span><span class="v num" style="color:var(--ok)">¥11,386.50</span></div>
+      <div class="statline"><span class="l">回收率</span><span class="v num">90.5%</span></div>
+      <div class="statline"><span class="l">待收</span><span class="v num" style="color:var(--warn)">¥1,200.00</span></div>
+      <div class="allrow"><button class="txbtn" onclick="go('ledger')">查看全部流水 →</button></div>
+    </div>
+  </div>
+
+  <div class="card tcard">
+    <div class="ct"><i class="ph ph-hand-coins"></i>账本时间线<span class="more">最近 30 天</span></div>
+    <div class="ledger">
+      <div class="cluster">今天</div>
+      <div class="litem due">
+        <div class="who"><b>A103 周雨桐 · 9 月租金</b><span>账单 ZD20260901002，今天到期</span></div>
+        <span class="amt num pending">+1,950.00</span>
+        <span class="act"><button class="btn soft sm">去收款</button></span>
+      </div>
+      <div class="cluster">昨天</div>
+      <div class="litem out">
+        <div class="who"><b>B101 押金退还</b><span>退租结算办结，已付款</span></div>
+        <span class="amt num out">-743.00</span>
+        <span class="act"><button class="txbtn">凭证</button></span>
+      </div>
+      <div class="cluster">本周</div>
+      <div class="litem due">
+        <div class="who"><b>A101 陈嘉禾 · 9 月租金<span class="tag r">逾期 23 天</span></b><span>应缴日 8 月 20 日</span></div>
+        <span class="amt num pending">+2,380.00</span>
+        <span class="act"><button class="btn soft sm">去收款</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who"><b>A102 空置期水费</b><span>8 月水 14 吨，微信收款</span></div>
+        <span class="amt num in">+313.50</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="cluster">九月初</div>
+      <div class="litem in">
+        <div class="who"><b>A104 刘一鸣 · 8 月租金</b><span>账单 ZD20260801004，微信</span></div>
+        <span class="amt num in">+2,150.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who"><b>B102 郑楠 · 8 月租金</b><span>账单 ZD20260801005，支付宝</span></div>
+        <span class="amt num in">+1,880.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="cluster">八月下旬</div>
+      <div class="litem in">
+        <div class="who"><b>A105 林晚晴 · 8 月租金</b><span>银行转账到账</span></div>
+        <span class="amt num in">+2,380.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who"><b>A101 陈嘉禾 · 7 月水电</b><span>抄表结算，微信</span></div>
+        <span class="amt num in">+486.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem out">
+        <div class="who"><b>B101 维修支出</b><span>热水器维修，房东承担</span></div>
+        <span class="amt num out">-800.00</span>
+        <span class="act"><button class="txbtn">凭证</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who"><b>A106 苏航 · 8 月租金</b><span>现金收讫</span></div>
+        <span class="amt num in">+1,760.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+    </div>
+  </div>
+</section>
+  <!-- FRAGMENT:ledger · 方向三 Terracotta Slate 收款流水（记账效率流） -->
+<section id="pg-ledger" class="pg">
+  <style>
+    #pg-ledger .mono { font-family: 'JetBrains Mono',monospace; font-size: 12px; }
+    #pg-ledger .topbar { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; }
+    #pg-ledger .topbar > .seg { flex-shrink: 0; }
+    #pg-ledger .sums { flex: 1; min-width: 0; }
+    #pg-ledger .sums .card { padding: 12px 16px 11px; }
+    #pg-ledger .sums .sl { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--sub); }
+    #pg-ledger .sums .sl .ph { font-size: 14px; color: var(--faint); }
+    #pg-ledger .sums .sv { font-family: 'JetBrains Mono',monospace; font-size: 21px; font-weight: 600; letter-spacing: -.02em; margin-top: 5px; }
+    #pg-ledger .filterbar { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+    #pg-ledger .filterbar .fnote { font-size: 12px; color: var(--faint); }
+    #pg-ledger .seg a:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+    #pg-ledger .seg a:active { opacity: .75; }
+    #pg-ledger .txbtn { border-radius: 4px; }
+    #pg-ledger .txbtn:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+    #pg-ledger .txbtn:active { opacity: .6; }
+    #pg-ledger .ledger { margin-top: 4px; }
+    #pg-ledger .litem { margin: 0 -10px; padding: 11px 10px; border-radius: 10px; transition: background .15s; }
+    #pg-ledger .litem:hover { background: #FAFBFC; }
+    #pg-ledger .litem .who { flex: 1; min-width: 0; }
+    #pg-ledger .litem .who span { display: block; margin-top: 3px; font-family: 'JetBrains Mono',monospace; font-size: 11px; color: var(--sub); letter-spacing: -.01em; }
+    #pg-ledger .litem .who .tag { margin-left: 8px; }
+    #pg-ledger .litem .date { flex-shrink: 0; width: 44px; text-align: right; font-family: 'JetBrains Mono',monospace; font-size: 12px; color: var(--sub); }
+    #pg-ledger .litem .amt { flex-shrink: 0; width: 104px; text-align: right; }
+    #pg-ledger .litem .act { flex-shrink: 0; width: 62px; text-align: right; opacity: 0; transition: opacity .15s; }
+    #pg-ledger .litem:hover .act, #pg-ledger .litem:focus-within .act { opacity: 1; }
+    #pg-ledger .demo { margin-top: 14px; padding-top: 6px; padding-bottom: 10px; }
+    #pg-ledger .demo .cluster { padding: 8px 0 0; }
+    #pg-ledger .demo .empty .ph { color: var(--faint); }
+    @media (max-width: 900px) { #pg-ledger .topbar { flex-direction: column; align-items: stretch; } #pg-ledger .litem .date { display: none; } }
+    @media (prefers-reduced-motion: reduce) { #pg-ledger .litem, #pg-ledger .litem .act { transition: none; } }
+  </style>
+
+  <div class="tt-head">
+    <div><h2>收款流水</h2><div class="sub">每一笔进出的钱都在这里，可导出对账</div></div>
+    <div class="acts"><button class="btn ghost"><i class="ph ph-download-simple"></i>导出对账单</button></div>
+  </div>
+
+  <div class="topbar">
+    <div class="seg" aria-label="账期月份">
+      <a class="on num" tabindex="0">2026-09</a>
+      <a class="num" tabindex="0">2026-08</a>
+      <a class="num" tabindex="0">2026-07</a>
+    </div>
+    <div class="grid3 sums">
+      <div class="card">
+        <div class="sl"><i class="ph ph-trend-up"></i>收入</div>
+        <div class="sv num" style="color:var(--ok)">¥11,386.50</div>
+      </div>
+      <div class="card">
+        <div class="sl"><i class="ph ph-trend-down"></i>支出</div>
+        <div class="sv num" style="color:var(--bad)">¥1,543.00</div>
+      </div>
+      <div class="card">
+        <div class="sl"><i class="ph ph-scales"></i>净额</div>
+        <div class="sv num">¥9,843.50</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="filterbar">
+    <div class="seg" aria-label="流水类型筛选">
+      <a class="on" tabindex="0">全部</a>
+      <a tabindex="0">收入</a>
+      <a tabindex="0">支出</a>
+      <a tabindex="0">待收</a>
+    </div>
+    <span class="fnote">按账单日期倒序，含待收与支出凭证</span>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-receipt"></i>流水明细<span class="more num">共 14 条</span></div>
+    <div class="ledger">
+      <div class="cluster">2026-09</div>
+      <div class="litem due">
+        <div class="who">
+          <b>A103 周雨桐 · 9 月租金</b>
+          <span>ZD20260901002 · 今天到期</span>
+        </div>
+        <span class="date num">09-12</span>
+        <span class="amt num pending">+1,950.00</span>
+        <span class="act"><button class="txbtn">去收款</button></span>
+      </div>
+      <div class="litem due">
+        <div class="who">
+          <b>A101 陈嘉禾 · 9 月租金<span class="tag r">逾期 23 天</span></b>
+          <span>ZD20260901001 · 应缴 08-20</span>
+        </div>
+        <span class="date num">09-12</span>
+        <span class="amt num pending">+2,380.00</span>
+        <span class="act"><button class="txbtn">去收款</button></span>
+      </div>
+      <div class="litem out">
+        <div class="who">
+          <b>B101 押金退还</b>
+          <span>TJ20260911006 · 退租结算</span>
+        </div>
+        <span class="date num">09-11</span>
+        <span class="amt num out">-743.00</span>
+        <span class="act"><button class="txbtn">凭证</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>A102 空置期水费</b>
+          <span>ZD20260901003 · 8 月水 14 吨</span>
+        </div>
+        <span class="date num">09-08</span>
+        <span class="amt num in">+313.50</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>A104 刘一鸣 · 8 月租金</b>
+          <span>ZD20260801004 · 微信</span>
+        </div>
+        <span class="date num">09-02</span>
+        <span class="amt num in">+2,150.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>B102 郑楠 · 8 月租金</b>
+          <span>ZD20260801005 · 支付宝</span>
+        </div>
+        <span class="date num">09-01</span>
+        <span class="amt num in">+1,880.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="cluster">2026-08</div>
+      <div class="litem in">
+        <div class="who">
+          <b>A105 林晚晴 · 8 月租金</b>
+          <span>ZD20260801006 · 银行转账</span>
+        </div>
+        <span class="date num">08-31</span>
+        <span class="amt num in">+2,380.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>A101 陈嘉禾 · 7 月水电</b>
+          <span>ZD20260801009 · 抄表结算</span>
+        </div>
+        <span class="date num">08-28</span>
+        <span class="amt num in">+486.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem out">
+        <div class="who">
+          <b>B101 维修支出</b>
+          <span>WX20260825011 · 房东承担</span>
+        </div>
+        <span class="date num">08-25</span>
+        <span class="amt num out">-800.00</span>
+        <span class="act"><button class="txbtn">凭证</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>B103 何静 · 8 月租金</b>
+          <span>ZD20260801008 · 微信</span>
+        </div>
+        <span class="date num">08-21</span>
+        <span class="amt num in">+1,920.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>A106 苏航 · 8 月租金</b>
+          <span>ZD20260801007 · 现金</span>
+        </div>
+        <span class="date num">08-20</span>
+        <span class="amt num in">+1,760.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>A103 周雨桐 · 押金</b>
+          <span>YJ20260815001 · 银行转账</span>
+        </div>
+        <span class="date num">08-15</span>
+        <span class="amt num in">+2,000.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>A101 陈嘉禾 · 押金</b>
+          <span>YJ20260810002 · 现金</span>
+        </div>
+        <span class="date num">08-10</span>
+        <span class="amt num in">+2,380.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>A105 林晚晴 · 7 月电费</b>
+          <span>ZD20260805003 · 抄表 259 度</span>
+        </div>
+        <span class="date num">08-05</span>
+        <span class="amt num in">+388.50</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card demo">
+    <div class="cluster">空状态示意 · 切换到无数据的月份时显示</div>
+    <div class="empty">
+      <i class="ph ph-tray"></i>
+      <div class="t">2026-07 还没有登记过收付</div>
+      <p>选定月份没有流水时会显示这个状态，登记收款后即可在此对账。</p>
+    </div>
+  </div>
+</section>
+  <section id="pg-reports" class="pg">
+  <style>
+    #pg-reports .mono { font-family:'JetBrains Mono',monospace; font-size:12.5px; }
+    #pg-reports .segbar { margin-bottom:16px; }
+    #pg-reports .card + .grid3, #pg-reports .grid3 + .grid2 { margin-top:14px; }
+    #pg-reports .skbars { display:flex; flex-direction:column; gap:10px; padding:6px 0 2px; }
+    #pg-reports .skbars .skel { height:12px; }
+    #pg-reports .sknote { font-size:12px; color:var(--faint); margin-top:12px; }
+    #pg-reports .comp .cl { display:flex; align-items:center; gap:6px; font-size:12.5px; color:var(--sub); }
+    #pg-reports .comp .cl .ph { font-size:14px; color:var(--faint); }
+    #pg-reports .comp .cv { font-family:'JetBrains Mono',monospace; font-size:20px; font-weight:600; letter-spacing:-.02em; margin-top:8px; }
+    #pg-reports .statline { display:flex; align-items:baseline; justify-content:space-between; margin:2px 0 2px; }
+    #pg-reports .statline .l { font-size:12.5px; color:var(--sub); }
+    #pg-reports .statline .v { font-family:'JetBrains Mono',monospace; font-size:20px; font-weight:600; letter-spacing:-.02em; }
+    #pg-reports .seg a:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+  </style>
+
+  <div class="tt-head">
+    <div><h2>统计报表</h2><div class="sub">2026 年 9 月 · 数据每天凌晨汇总</div></div>
+    <div class="acts"><button class="btn ghost"><i class="ph ph-download-simple"></i>导出 Excel</button></div>
+  </div>
+
+  <div class="segbar">
+    <div class="seg">
+      <a class="on">收入统计</a>
+      <a>维修成本</a>
+      <a>押金台账</a>
+      <a>入住率</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-chart-line-up"></i>收费趋势图<span class="more">近 6 个月</span></div>
+    <div class="skbars">
+      <div class="skel" style="width:92%"></div>
+      <div class="skel" style="width:76%"></div>
+      <div class="skel" style="width:58%"></div>
+    </div>
+    <div class="sknote">图表加载中，通常 1 秒内完成</div>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-receipt"></i>收入月度汇总</div>
+    <table class="tbl">
+      <thead>
+        <tr><th>月份</th><th class="r">应收</th><th class="r">实收</th><th class="r">回收率</th><th class="r">净收入</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>4 月</td>
+          <td class="r num">¥12,100.00</td>
+          <td class="r num">¥11,268.00</td>
+          <td class="r num">93.1%</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥10,812.00</td>
+        </tr>
+        <tr>
+          <td>5 月</td>
+          <td class="r num">¥12,100.00</td>
+          <td class="r num">¥11,592.50</td>
+          <td class="r num">95.8%</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥11,032.50</td>
+        </tr>
+        <tr>
+          <td>6 月</td>
+          <td class="r num">¥11,850.00</td>
+          <td class="r num">¥10,977.00</td>
+          <td class="r num">92.6%</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥10,432.00</td>
+        </tr>
+        <tr>
+          <td>7 月</td>
+          <td class="r num">¥12,586.50</td>
+          <td class="r num">¥11,930.00</td>
+          <td class="r num">94.8%</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥11,330.00</td>
+        </tr>
+        <tr>
+          <td>8 月</td>
+          <td class="r num">¥12,586.50</td>
+          <td class="r num">¥10,554.00</td>
+          <td class="r num" style="color:var(--warn); font-weight:600">83.8%</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥9,864.00</td>
+        </tr>
+        <tr>
+          <td>9 月</td>
+          <td class="r num">¥12,586.50</td>
+          <td class="r num">¥11,386.50</td>
+          <td class="r num">90.5%</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥10,586.50 <span class="tag w" style="margin-left:6px">进行中</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="cluster">收入构成</div>
+  <div class="grid3">
+    <div class="card comp">
+      <div class="cl"><i class="ph ph-house"></i>租金</div>
+      <div class="cv num">¥10,850.00</div>
+    </div>
+    <div class="card comp">
+      <div class="cl"><i class="ph ph-drop"></i>水电</div>
+      <div class="cv num">¥1,286.50</div>
+    </div>
+    <div class="card comp">
+      <div class="cl"><i class="ph ph-basket"></i>其他</div>
+      <div class="cv num">¥250.00</div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <div class="ct"><i class="ph ph-wrench"></i>维修成本</div>
+      <div class="statline"><span class="l">本月合计</span><span class="v num">¥800.00</span></div>
+      <table class="tbl">
+        <tbody>
+          <tr>
+            <td><b class="strong">B101 热水器漏水</b><div class="muted" style="font-size:12px">材料 ¥620.00 · 人工 ¥180.00</div></td>
+            <td class="r num" style="font-weight:600">¥800.00</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <div class="ct"><i class="ph ph-hand-coins"></i>押金台账速览</div>
+      <table class="tbl">
+        <tbody>
+          <tr><td>月初结存</td><td class="r num" style="font-weight:600; color:var(--ink)">¥7,243.00</td></tr>
+          <tr><td>本月收</td><td class="r num" style="font-weight:600; color:var(--ok)">+¥1,500.00</td></tr>
+          <tr><td>本月退</td><td class="r num" style="font-weight:600; color:var(--bad)">-¥743.00</td></tr>
+          <tr><td>月末结存</td><td class="r num" style="font-weight:600; color:var(--ink)">¥6,500.00</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+  <!-- FRAGMENT:board · 方向三 Terracotta Slate 房态看板（融合方向 4：房态图 C 位，颜色即状态） -->
+<section id="pg-board" class="pg">
+  <style>
+    #pg-board .sub .d { color:var(--faint); padding:0 1px; }
+    #pg-board .seg { margin-bottom:2px; }
+    #pg-board .seg a:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+    #pg-board .seg a:active { opacity:.75; }
+    #pg-board .strip { display:flex; align-items:center; flex-wrap:wrap; row-gap:8px; border-top:1px solid var(--line); border-bottom:1px solid var(--line); padding:13px 2px; margin:2px 0 16px; }
+    #pg-board .strip .cell { display:flex; align-items:baseline; gap:8px; padding:0 26px; border-left:1px solid var(--line); }
+    #pg-board .strip .cell:first-child { border-left:none; padding-left:0; }
+    #pg-board .strip .k { font-size:12.5px; color:var(--sub); display:inline-flex; align-items:center; gap:6px; }
+    #pg-board .strip .sdot { width:7px; height:7px; border-radius:50%; flex-shrink:0; }
+    #pg-board .strip .v { font-family:'JetBrains Mono',monospace; font-size:19px; font-weight:600; letter-spacing:-.01em; color:var(--ink); }
+    #pg-board .strip .u { font-size:11px; color:var(--faint); }
+    #pg-board .cluster { padding:16px 0 10px; }
+    #pg-board .wall { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
+    #pg-board .room { position:relative; display:flex; flex-direction:column; background:#fff; border-radius:14px; padding:15px 16px 12px; box-shadow:var(--shadow-card); overflow:hidden; transition:transform .15s ease, box-shadow .2s ease; }
+    #pg-board .room::before { content:''; position:absolute; left:0; right:0; top:0; height:3px; background:var(--ok); }
+    #pg-board .room:hover { transform:translateY(-3px); box-shadow:0 12px 28px rgba(15,23,42,.11); }
+    #pg-board .room.vac { border:1.5px dashed #CBD5E1; box-shadow:none; }
+    #pg-board .room.vac::before { background:var(--neutral); }
+    #pg-board .room.rep::before { background:var(--warn); }
+    #pg-board .rtop { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
+    #pg-board .rno { font-size:19px; font-weight:700; letter-spacing:-.02em; color:var(--ink); }
+    #pg-board .who { font-size:13px; font-weight:500; color:var(--ink-2); margin-bottom:6px; }
+    #pg-board .who.dim { color:var(--faint); font-weight:400; }
+    #pg-board .rent { font-size:14.5px; font-weight:600; color:var(--ink); }
+    #pg-board .rent .cur { font-size:11.5px; color:var(--faint); font-weight:500; margin-right:1px; }
+    #pg-board .rent .per { font-size:11px; color:var(--faint); font-weight:400; margin-left:3px; }
+    #pg-board .due { display:flex; align-items:center; gap:5px; font-size:11.5px; color:var(--sub); margin-top:6px; margin-bottom:11px; }
+    #pg-board .due .ph { font-size:13px; color:var(--faint); }
+    #pg-board .due .mono { font-size:11.5px; }
+    #pg-board .racts { display:flex; align-items:center; gap:6px; margin-top:auto; padding-top:10px; border-top:1px solid var(--line-soft); }
+    #pg-board .racts .txbtn { padding:2px 4px; border-radius:6px; }
+    #pg-board .racts .txbtn:hover { text-decoration:underline; }
+    #pg-board .racts .txbtn:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+    #pg-board .racts .txbtn:active { transform:scale(.95); }
+    #pg-board .racts .btn.sm:hover { background:#FBE3D2; }
+    #pg-board .racts .btn.sm:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+    @media (max-width:1080px) { #pg-board .wall { grid-template-columns:repeat(3,1fr); } }
+    @media (max-width:820px) { #pg-board .wall { grid-template-columns:repeat(2,1fr); } }
+    @media (max-width:520px) { #pg-board .wall { grid-template-columns:1fr; } #pg-board .strip .cell { padding:0 16px; } }
+  </style>
+
+  <div class="tt-head">
+    <div><h2>房态看板</h2><div class="sub">9 间房
+      <span class="d">·</span> 在租 7
+      <span class="d">·</span> 空置 1
+      <span class="d">·</span> 维修 1
+      <span class="d">·</span> 本月应收完成 90.5%</div></div>
+    <div class="acts">
+      <button class="btn primary"><i class="ph ph-plus"></i>新增房间</button>
+    </div>
+  </div>
+
+  <div class="strip">
+    <div class="cell"><span class="k"><span class="sdot" style="background:var(--ok)"></span>在租</span><span class="v num">7</span><span class="u">间</span></div>
+    <div class="cell"><span class="k"><span class="sdot" style="background:var(--neutral)"></span>空置</span><span class="v num">1</span><span class="u">间</span></div>
+    <div class="cell"><span class="k"><span class="sdot" style="background:var(--warn)"></span>维修</span><span class="v num">1</span><span class="u">间</span></div>
+    <div class="cell"><span class="k"><span class="sdot" style="background:var(--acc)"></span>本月已收</span><span class="v num">¥11,386.50</span></div>
+  </div>
+
+  <div class="seg">
+    <a class="on" tabindex="0">南一排<span class="n">6</span></a>
+    <a tabindex="0">渗透测试院<span class="n">3</span></a>
+  </div>
+
+  <div class="cluster">南一排 · A101 至 A106</div>
+  <div class="wall">
+    <article class="room">
+      <div class="rtop"><b class="rno num">A101</b><span class="tag g">在租</span></div>
+      <div class="who">陈嘉禾</div>
+      <div class="rent num"><span class="cur">¥</span>2,380.00<span class="per">/月</span></div>
+      <div class="due"><i class="ph ph-calendar-blank"></i><span class="mono num">2027-10-04</span><span>到期</span></div>
+      <div class="racts"><button class="txbtn" onclick="openDrawer()">去收款</button><button class="txbtn">续约</button></div>
+    </article>
+    <article class="room vac">
+      <div class="rtop"><b class="rno num">A102</b><span class="tag n">空置</span></div>
+      <div class="who dim">待出租</div>
+      <div class="rent num"><span class="cur">¥</span>1,980.00<span class="per">/月 期望租金</span></div>
+      <div class="due"><i class="ph ph-hourglass"></i><span>已空置 26 天</span></div>
+      <div class="racts"><button class="btn soft sm">立即出租</button></div>
+    </article>
+    <article class="room">
+      <div class="rtop"><b class="rno num">A103</b><span class="tag g">在租</span></div>
+      <div class="who">周雨桐</div>
+      <div class="rent num"><span class="cur">¥</span>1,950.00<span class="per">/月</span></div>
+      <div class="due"><i class="ph ph-calendar-blank"></i><span class="mono num">2027-09-30</span><span>到期</span></div>
+      <div class="racts"><button class="txbtn">去收款</button><button class="txbtn">续约</button></div>
+    </article>
+    <article class="room">
+      <div class="rtop"><b class="rno num">A104</b><span class="tag g">在租</span></div>
+      <div class="who">刘一鸣</div>
+      <div class="rent num"><span class="cur">¥</span>2,150.00<span class="per">/月</span></div>
+      <div class="due"><i class="ph ph-calendar-blank"></i><span class="mono num">2027-11-12</span><span>到期</span></div>
+      <div class="racts"><button class="txbtn">去收款</button><button class="txbtn">续约</button></div>
+    </article>
+    <article class="room">
+      <div class="rtop"><b class="rno num">A105</b><span class="tag g">在租</span></div>
+      <div class="who">林晚晴</div>
+      <div class="rent num"><span class="cur">¥</span>2,380.00<span class="per">/月</span></div>
+      <div class="due"><i class="ph ph-calendar-blank"></i><span class="mono num">2027-08-15</span><span>到期</span></div>
+      <div class="racts"><button class="txbtn">去收款</button><button class="txbtn">续约</button></div>
+    </article>
+    <article class="room">
+      <div class="rtop"><b class="rno num">A106</b><span class="tag g">在租</span></div>
+      <div class="who">苏航</div>
+      <div class="rent num"><span class="cur">¥</span>1,760.00<span class="per">/月</span></div>
+      <div class="due"><i class="ph ph-calendar-blank"></i><span class="mono num">2027-06-30</span><span>到期</span></div>
+      <div class="racts"><button class="txbtn">去收款</button><button class="txbtn">续约</button></div>
+    </article>
+  </div>
+
+  <div class="cluster">渗透测试院 · B101 至 B103</div>
+  <div class="wall">
+    <article class="room rep">
+      <div class="rtop"><b class="rno num">B101</b><span class="tag w">维修中</span></div>
+      <div class="who dim">9 月 10 日退租办结</div>
+      <div class="rent num"><span class="cur">¥</span>1,600.00<span class="per">/月</span></div>
+      <div class="due"><i class="ph ph-wrench"></i><span>预计 9 月 18 日完工</span></div>
+      <div class="racts"><button class="txbtn">登记完工</button></div>
+    </article>
+    <article class="room">
+      <div class="rtop"><b class="rno num">B102</b><span class="tag g">在租</span></div>
+      <div class="who">郑楠</div>
+      <div class="rent num"><span class="cur">¥</span>1,880.00<span class="per">/月</span></div>
+      <div class="due"><i class="ph ph-calendar-blank"></i><span class="mono num">2027-12-08</span><span>到期</span></div>
+      <div class="racts"><button class="txbtn">去收款</button><button class="txbtn">续约</button></div>
+    </article>
+    <article class="room">
+      <div class="rtop"><b class="rno num">B103</b><span class="tag g">在租</span></div>
+      <div class="who">何静</div>
+      <div class="rent num"><span class="cur">¥</span>1,920.00<span class="per">/月</span></div>
+      <div class="due"><i class="ph ph-calendar-blank"></i><span class="mono num">2027-07-21</span><span>到期</span></div>
+      <div class="racts"><button class="txbtn">去收款</button><button class="txbtn">续约</button></div>
+    </article>
+  </div>
+</section>
+  <section id="pg-rooms" class="pg">
+  <style>
+    #pg-rooms .yrow { display:flex; gap:14px; overflow-x:auto; padding:6px 2px 12px; scroll-snap-type:x proximity; scrollbar-width:thin; scrollbar-color:var(--line) transparent; }
+    #pg-rooms .yrow::-webkit-scrollbar { height:6px; }
+    #pg-rooms .yrow::-webkit-scrollbar-track { background:transparent; }
+    #pg-rooms .yrow::-webkit-scrollbar-thumb { background:var(--line); border-radius:999px; }
+    #pg-rooms .yrow::-webkit-scrollbar-thumb:hover { background:var(--faint); }
+    #pg-rooms .ycard { position:relative; flex:0 0 320px; scroll-snap-align:start; background:var(--card); border-radius:16px; padding:16px 18px; box-shadow:var(--shadow-card); transition:transform .18s, box-shadow .18s, border-color .18s, background .18s; }
+    #pg-rooms .ycard:hover { transform:translateY(-2px); box-shadow:0 12px 28px rgba(15,23,42,.10); }
+    #pg-rooms .ycard:active { transform:scale(.99); }
+    #pg-rooms .ycard.on, #pg-rooms .ycard.on:hover { box-shadow:0 0 0 2px var(--acc), var(--shadow-card); }
+    #pg-rooms .ycard:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+    #pg-rooms .ytop { display:flex; align-items:center; gap:8px; }
+    #pg-rooms .yname { font-size:15px; font-weight:700; letter-spacing:-.01em; }
+    #pg-rooms .ycnt { font-size:11.5px; font-weight:600; color:var(--acc); background:var(--acc-soft); border-radius:999px; padding:2px 9px; }
+    #pg-rooms .yaddr { margin-top:7px; font-size:12.5px; color:var(--sub); }
+    #pg-rooms .yfee { margin-top:3px; font-size:12.5px; color:var(--faint); }
+    #pg-rooms .ydstats { display:flex; gap:14px; margin-top:11px; padding-top:11px; border-top:1px solid var(--line-soft); }
+    #pg-rooms .ydot { display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:var(--sub); }
+    #pg-rooms .ydot .dt { width:7px; height:7px; border-radius:999px; }
+    #pg-rooms .dt-ok { background:var(--ok); }
+    #pg-rooms .dt-nu { background:var(--neutral); }
+    #pg-rooms .dt-wa { background:var(--warn); }
+    #pg-rooms .yops { position:absolute; top:12px; right:12px; display:flex; gap:4px; opacity:0; transition:opacity .15s; }
+    #pg-rooms .ycard:hover .yops, #pg-rooms .ycard:focus-within .yops { opacity:1; }
+    #pg-rooms .yop { width:26px; height:26px; border-radius:8px; border:none; background:none; color:var(--sub); font-size:14px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:background .15s, color .15s, transform .12s; }
+    #pg-rooms .yop:hover { background:var(--line-soft); color:var(--ink); }
+    #pg-rooms .yop.del:hover { background:#FEE2E2; color:var(--bad); }
+    #pg-rooms .yop:active { transform:scale(.92); }
+    #pg-rooms .yop:focus-visible { outline:2px solid var(--acc); outline-offset:1px; }
+    #pg-rooms .ycard.add { flex:0 0 180px; display:flex; align-items:center; justify-content:center; gap:7px; background:none; border:1.5px dashed var(--line); box-shadow:none; color:var(--sub); font-size:13.5px; font-weight:600; cursor:pointer; }
+    #pg-rooms .ycard.add .ph { font-size:15px; }
+    #pg-rooms .ycard.add:hover { border-color:var(--acc); color:var(--acc); background:var(--acc-soft); transform:translateY(-2px); }
+    #pg-rooms .ycard.add:active { transform:scale(.98); }
+    #pg-rooms .ycard.add:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+    #pg-rooms .rlist { margin-top:4px; }
+    #pg-rooms .rlist .ct .rcnt { font-size:12px; font-weight:400; color:var(--faint); }
+    #pg-rooms .tbl td.money { font-weight:600; color:var(--ink); }
+    #pg-rooms .tbl .tsub { margin-top:2px; font-size:12px; color:var(--faint); }
+    #pg-rooms .tbl td.fac { font-size:12.5px; color:var(--sub); }
+    #pg-rooms .rmore { width:28px; height:28px; margin-right:0; border-radius:8px; border:none; background:none; color:var(--sub); font-size:15px; cursor:pointer; vertical-align:middle; display:inline-flex; align-items:center; justify-content:center; text-decoration:none; transition:background .15s, color .15s, transform .12s; }
+    #pg-rooms .rmore:hover { background:var(--line-soft); color:var(--ink); text-decoration:none; }
+    #pg-rooms .rmore:active { transform:scale(.92); }
+    #pg-rooms .rmore:focus-visible { outline:2px solid var(--acc); outline-offset:1px; }
+    @media (prefers-reduced-motion: reduce) { #pg-rooms .ycard, #pg-rooms .yop, #pg-rooms .rmore { transition:none; } }
+  </style>
+
+  <div class="tt-head">
+    <div><h2>房源管理</h2><div class="sub">点击院落卡切换下方列表</div></div>
+    <div class="acts"><button class="btn primary"><i class="ph ph-plus"></i>新增房间</button></div>
+  </div>
+
+  <div class="yrow">
+    <div class="ycard on" tabindex="0">
+      <div class="yops">
+        <button class="yop" title="编辑院落"><i class="ph ph-pencil-simple"></i></button>
+        <button class="yop del" title="删除院落"><i class="ph ph-trash"></i></button>
+      </div>
+      <div class="ytop"><span class="yname">南一排</span><span class="ycnt num">6 间</span></div>
+      <div class="yaddr">测试路1号</div>
+      <div class="yfee num">水 ¥5.00/吨 · 电 ¥1.50/度</div>
+      <div class="ydstats">
+        <span class="ydot"><i class="dt dt-ok"></i>在租 5</span>
+        <span class="ydot"><i class="dt dt-nu"></i>空置 1</span>
+      </div>
+    </div>
+    <div class="ycard" tabindex="0">
+      <div class="yops">
+        <button class="yop" title="编辑院落"><i class="ph ph-pencil-simple"></i></button>
+        <button class="yop del" title="删除院落"><i class="ph ph-trash"></i></button>
+      </div>
+      <div class="ytop"><span class="yname">渗透测试院</span><span class="ycnt num">3 间</span></div>
+      <div class="yaddr">测试路1号</div>
+      <div class="yfee num">水 ¥5.00/吨 · 电 ¥1.50/度</div>
+      <div class="ydstats">
+        <span class="ydot"><i class="dt dt-ok"></i>在租 2</span>
+        <span class="ydot"><i class="dt dt-wa"></i>维修 1</span>
+      </div>
+    </div>
+    <button class="ycard add"><i class="ph ph-plus"></i>新增院落</button>
+  </div>
+
+  <div class="card rlist">
+    <div class="ct"><i class="ph ph-buildings"></i>南一排<span class="rcnt">共 6 间</span></div>
+    <table class="tbl">
+      <thead>
+        <tr><th>房间号</th><th>状态</th><th class="r">月租</th><th class="r">面积</th><th>在租租客</th><th>设施</th><th class="r">操作</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b class="strong num">A101</b></td>
+          <td><span class="tag g">在租</span></td>
+          <td class="r num money">¥2,380.00</td>
+          <td class="r num">18m²</td>
+          <td><b class="strong">陈嘉禾</b><div class="tsub num">到期 2027-10-04</div></td>
+          <td class="fac">独立卫浴 / 空调 / 床 / 衣柜 / 宽带</td>
+          <td class="r ops"><button>详情</button><button>编辑</button></td>
+        </tr>
+        <tr>
+          <td><b class="strong num">A102</b></td>
+          <td><span class="tag n">空置</span></td>
+          <td class="r num money">¥1,980.00</td>
+          <td class="r num">16m²</td>
+          <td><span class="muted">暂无租客</span></td>
+          <td class="fac">独立卫浴 / 空调 / 床 / 衣柜</td>
+          <td class="r ops"><button>详情</button><button>编辑</button><button class="danger">删除</button><button class="rmore" title="标记维修中 / 停用"><i class="ph ph-dots-three"></i></button></td>
+        </tr>
+        <tr>
+          <td><b class="strong num">A103</b></td>
+          <td><span class="tag g">在租</span></td>
+          <td class="r num money">¥1,950.00</td>
+          <td class="r num">20m²</td>
+          <td><b class="strong">周雨桐</b><div class="tsub num">到期 2027-09-30</div></td>
+          <td class="fac">独立卫浴 / 空调 / 洗衣机 / 床 / 宽带</td>
+          <td class="r ops"><button>详情</button><button>编辑</button></td>
+        </tr>
+        <tr>
+          <td><b class="strong num">A104</b></td>
+          <td><span class="tag g">在租</span></td>
+          <td class="r num money">¥2,150.00</td>
+          <td class="r num">18m²</td>
+          <td><b class="strong">刘一鸣</b><div class="tsub num">到期 2027-11-12</div></td>
+          <td class="fac">空调 / 床 / 衣柜 / 宽带</td>
+          <td class="r ops"><button>详情</button><button>编辑</button></td>
+        </tr>
+        <tr>
+          <td><b class="strong num">A105</b></td>
+          <td><span class="tag g">在租</span></td>
+          <td class="r num money">¥2,380.00</td>
+          <td class="r num">22m²</td>
+          <td><b class="strong">林晚晴</b><div class="tsub num">到期 2027-08-15</div></td>
+          <td class="fac">独立卫浴 / 空调 / 洗衣机 / 床 / 衣柜 / 宽带</td>
+          <td class="r ops"><button>详情</button><button>编辑</button></td>
+        </tr>
+        <tr>
+          <td><b class="strong num">A106</b></td>
+          <td><span class="tag g">在租</span></td>
+          <td class="r num money">¥1,760.00</td>
+          <td class="r num">15m²</td>
+          <td><b class="strong">苏航</b><div class="tsub num">到期 2027-06-30</div></td>
+          <td class="fac">空调 / 床 / 宽带</td>
+          <td class="r ops"><button>详情</button><button>编辑</button></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+  <section id="pg-tenants" class="pg">
+  <style>
+    #pg-tenants .tools { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+    #pg-tenants .tools .inp { width: 264px; margin-left: auto; }
+    #pg-tenants .tools .inp:hover { border-color: rgba(15,23,42,.24); }
+    #pg-tenants .inp input::placeholder { color: var(--faint); }
+    #pg-tenants .seg a:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+    #pg-tenants .seg a:active { opacity: .75; }
+    #pg-tenants .who { display: flex; align-items: center; gap: 10px; }
+    #pg-tenants .ava { width: 32px; height: 32px; border-radius: 10px; background: var(--acc-soft); color: var(--acc); font-size: 12.5px; font-weight: 600; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    #pg-tenants .who .nm { display: inline-flex; align-items: center; gap: 8px; }
+    #pg-tenants .mono { font-family: 'JetBrains Mono',monospace; font-size: 12.5px; letter-spacing: -.01em; }
+    #pg-tenants .ops button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; border-radius: 4px; }
+    #pg-tenants .ops button:active { opacity: .55; }
+    #pg-tenants .ops button:last-child { margin-right: 0; }
+    #pg-tenants details.searchempty { margin-top: 4px; border-top: 1px solid var(--line); }
+    #pg-tenants details.searchempty summary { list-style: none; display: flex; align-items: center; gap: 6px; cursor: pointer; padding: 12px 0 0; font-family: 'JetBrains Mono',monospace; font-size: 11px; letter-spacing: .12em; color: var(--faint); transition: color .15s; }
+    #pg-tenants details.searchempty summary::-webkit-details-marker { display: none; }
+    #pg-tenants details.searchempty summary:hover { color: var(--sub); }
+    #pg-tenants details.searchempty summary:active { color: var(--ink-2); }
+    #pg-tenants details.searchempty summary:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; border-radius: 4px; }
+    #pg-tenants details.searchempty summary i { font-size: 12px; transition: transform .2s; }
+    #pg-tenants details.searchempty[open] summary i { transform: rotate(180deg); }
+    #pg-tenants details.searchempty .empty .ph { color: var(--faint); }
+  </style>
+  <div class="tt-head">
+    <div><h2>租客</h2><div class="sub">8 位租客 · 7 位在租</div></div>
+    <div class="acts"><button class="btn ghost">导出</button><button class="btn primary"><i class="ph ph-plus"></i>新建租客</button></div>
+  </div>
+  <div class="tools">
+    <div class="seg">
+      <a class="on" tabindex="0">全部<span class="n">8</span></a>
+      <a tabindex="0">在租<span class="n">7</span></a>
+      <a tabindex="0">黑名单<span class="n">1</span></a>
+    </div>
+    <div class="inp"><i class="ph ph-magnifying-glass"></i><input placeholder="搜索姓名 / 电话" aria-label="搜索租客"></div>
+  </div>
+  <div class="card">
+    <table class="tbl">
+      <thead>
+        <tr><th>租客</th><th>电话</th><th>证件号</th><th>在租房源</th><th>登记时间</th><th class="r">操作</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><div class="who"><span class="ava">陈</span><b class="strong">陈嘉禾</b></div></td>
+          <td class="mono">138****2461</td>
+          <td class="mono muted">110101********2461</td>
+          <td><b class="strong num">A101</b></td>
+          <td class="num">2025-09-26</td>
+          <td class="r ops"><button>详情</button><button>编辑</button></td>
+        </tr>
+        <tr>
+          <td><div class="who"><span class="ava">周</span><b class="strong">周雨桐</b></div></td>
+          <td class="mono">139****7352</td>
+          <td class="mono muted">110101********7352</td>
+          <td><b class="strong num">A103</b></td>
+          <td class="num">2026-08-24</td>
+          <td class="r ops"><button>详情</button><button>编辑</button></td>
+        </tr>
+        <tr>
+          <td><div class="who"><span class="ava">刘</span><b class="strong">刘一鸣</b></div></td>
+          <td class="mono">137****8843</td>
+          <td class="mono muted">110101********8843</td>
+          <td><b class="strong num">A104</b></td>
+          <td class="num">2025-11-08</td>
+          <td class="r ops"><button>详情</button><button>编辑</button></td>
+        </tr>
+        <tr>
+          <td><div class="who"><span class="ava">林</span><b class="strong">林晚晴</b></div></td>
+          <td class="mono">135****2096</td>
+          <td class="mono muted">110101********2096</td>
+          <td><b class="strong num">A105</b></td>
+          <td class="num">2025-12-28</td>
+          <td class="r ops"><button>详情</button><button>编辑</button></td>
+        </tr>
+        <tr>
+          <td><div class="who"><span class="ava">苏</span><b class="strong">苏航</b></div></td>
+          <td class="mono">188****3357</td>
+          <td class="mono muted">110101********3357</td>
+          <td><b class="strong num">A106</b></td>
+          <td class="num">2026-05-18</td>
+          <td class="r ops"><button>详情</button><button>编辑</button></td>
+        </tr>
+        <tr>
+          <td><div class="who"><span class="ava">郑</span><b class="strong">郑楠</b></div></td>
+          <td class="mono">136****5214</td>
+          <td class="mono muted">110101********5214</td>
+          <td><b class="strong num">B102</b></td>
+          <td class="num">2026-02-25</td>
+          <td class="r ops"><button>详情</button><button>编辑</button></td>
+        </tr>
+        <tr>
+          <td><div class="who"><span class="ava">何</span><b class="strong">何静</b></div></td>
+          <td class="mono">150****6680</td>
+          <td class="mono muted">110101********6680</td>
+          <td><b class="strong num">B103</b></td>
+          <td class="num">2026-07-15</td>
+          <td class="r ops"><button>详情</button><button>编辑</button></td>
+        </tr>
+        <tr>
+          <td><div class="who"><span class="ava">吴</span><b class="strong">吴倩</b></div></td>
+          <td class="mono">133****9027</td>
+          <td class="mono muted">110101********9027</td>
+          <td class="muted">无</td>
+          <td class="num">2026-08-30</td>
+          <td class="r ops"><button>详情</button><button>编辑</button></td>
+        </tr>
+        <tr>
+          <td><div class="who"><span class="ava">马</span><span class="nm"><b class="strong">马鸿飞</b><span class="tag r">黑名单</span></span></div></td>
+          <td class="mono">158****4433</td>
+          <td class="mono muted">110101********4433</td>
+          <td class="muted">无</td>
+          <td class="num">2026-06-03</td>
+          <td class="r ops"><button>详情</button><button>编辑</button></td>
+        </tr>
+      </tbody>
+    </table>
+    <details class="searchempty">
+      <summary><i class="ph ph-caret-down"></i>搜索无结果时的空状态示意</summary>
+      <div class="empty">
+        <i class="ph ph-magnifying-glass"></i>
+        <div class="t">没有找到匹配的租客</div>
+        <p>试试更短的关键词，或切换上方筛选后再搜索。</p>
+      </div>
+    </details>
+  </div>
+</section>
+  <section id="pg-leases" class="pg">
+  <style>
+    #pg-leases .remind { display: flex; align-items: center; }
+    #pg-leases .rcell { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; }
+    #pg-leases .rcell + .rcell { border-left: 1px solid var(--line); padding-left: 24px; }
+    #pg-leases .rcell > i { font-size: 22px; color: var(--faint); flex-shrink: 0; }
+    #pg-leases .rcell.bad > i { color: var(--bad); }
+    #pg-leases .rl { font-size: 12px; color: var(--sub); }
+    #pg-leases .rv { font-family: 'JetBrains Mono',monospace; font-size: 21px; font-weight: 600; letter-spacing: -.02em; margin-top: 4px; }
+    #pg-leases .rv small { font-family: 'Outfit','PingFang SC',sans-serif; font-size: 12px; font-weight: 400; color: var(--faint); margin-left: 4px; letter-spacing: 0; }
+    #pg-leases .rcell.bad .rv { color: var(--bad); }
+    #pg-leases .toolbar { margin: 14px 0; }
+    #pg-leases .seg a:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+    #pg-leases .seg a:active { opacity: .75; }
+    #pg-leases .cid { font-family: 'JetBrains Mono',monospace; font-size: 12.5px; font-weight: 600; color: var(--ink); letter-spacing: -.02em; }
+    #pg-leases .money { font-weight: 600; }
+    #pg-leases .gone { color: var(--faint); }
+    #pg-leases .ops button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; border-radius: 4px; }
+    #pg-leases .ops button:active { opacity: .55; }
+  </style>
+  <div class="tt-head">
+    <div><h2>合同</h2><div class="sub">9 份合同 · 履行中 7 份，已到期未退 1 份，已退租 1 份</div></div>
+    <div class="acts"><button class="btn ghost">导出</button><button class="btn primary" onclick="go('wizard')"><i class="ph ph-plus"></i>新签合同</button></div>
+  </div>
+  <div class="card remind">
+    <div class="rcell">
+      <i class="ph ph-timer"></i>
+      <div><div class="rl">30 天内到期</div><div class="rv num">2<small>份</small></div></div>
+    </div>
+    <div class="rcell">
+      <i class="ph ph-hourglass-medium"></i>
+      <div><div class="rl">60 天内到期</div><div class="rv num">1<small>份</small></div></div>
+    </div>
+    <div class="rcell bad">
+      <i class="ph ph-warning-circle"></i>
+      <div><div class="rl">已到期未退</div><div class="rv num">1<small>份</small></div></div>
+    </div>
+  </div>
+  <div class="toolbar">
+    <div class="seg">
+      <a class="on" tabindex="0">全部</a>
+      <a tabindex="0">履行中</a>
+      <a tabindex="0">即将到期</a>
+      <a tabindex="0">待生效</a>
+      <a tabindex="0">已到期</a>
+      <a tabindex="0">已退租</a>
+    </div>
+  </div>
+  <div class="card">
+    <table class="tbl">
+      <thead>
+        <tr><th>合同号</th><th>房源</th><th>租客</th><th>租期</th><th>付款周期</th><th class="r">月租</th><th>状态</th><th class="r">操作</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="cid">HT20260901003</span></td>
+          <td class="num">A103</td>
+          <td><b class="strong">周雨桐</b></td>
+          <td class="num">2026-09-01 至 2027-09-30</td>
+          <td>月付</td>
+          <td class="r num money">¥1,950.00</td>
+          <td><span class="tag w">18 天后到期</span></td>
+          <td class="r ops"><button>详情</button></td>
+        </tr>
+        <tr>
+          <td><span class="cid">HT20251004008</span></td>
+          <td class="num">A101</td>
+          <td><b class="strong">陈嘉禾</b></td>
+          <td class="num">2025-10-04 至 2027-10-04</td>
+          <td>季付</td>
+          <td class="r num money">¥2,380.00</td>
+          <td><span class="tag w">22 天后到期</span></td>
+          <td class="r ops"><button>详情</button></td>
+        </tr>
+        <tr>
+          <td><span class="cid">HT20251112015</span></td>
+          <td class="num">A104</td>
+          <td><b class="strong">刘一鸣</b></td>
+          <td class="num">2025-11-12 至 2026-10-31</td>
+          <td>月付</td>
+          <td class="r num money">¥2,100.00</td>
+          <td><span class="tag g">履行中</span></td>
+          <td class="r ops"><button>详情</button></td>
+        </tr>
+        <tr>
+          <td><span class="cid">HT20260106009</span></td>
+          <td class="num">A105</td>
+          <td><b class="strong">林晚晴</b></td>
+          <td class="num">2026-01-06 至 2027-01-05</td>
+          <td>季付</td>
+          <td class="r num money">¥2,250.00</td>
+          <td><span class="tag g">履行中</span></td>
+          <td class="r ops"><button>详情</button></td>
+        </tr>
+        <tr>
+          <td><span class="cid">HT20260302011</span></td>
+          <td class="num">B102</td>
+          <td><b class="strong">郑楠</b></td>
+          <td class="num">2026-03-02 至 2027-03-01</td>
+          <td>月付</td>
+          <td class="r num money">¥1,680.00</td>
+          <td><span class="tag g">履行中</span></td>
+          <td class="r ops"><button>详情</button></td>
+        </tr>
+        <tr>
+          <td><span class="cid">HT20260721004</span></td>
+          <td class="num">B103</td>
+          <td><b class="strong">何静</b></td>
+          <td class="num">2026-07-21 至 2026-08-20</td>
+          <td>月付</td>
+          <td class="r num money">¥1,750.00</td>
+          <td><span class="tag n">到期未退</span></td>
+          <td class="r ops"><button>详情</button></td>
+        </tr>
+        <tr>
+          <td><span class="cid">HT20260901010</span></td>
+          <td class="num">A102</td>
+          <td><b class="strong">吴倩</b></td>
+          <td class="num">2026-10-01 起租</td>
+          <td>月付</td>
+          <td class="r num money">¥1,980.00</td>
+          <td><span class="tag b">待生效</span></td>
+          <td class="r ops"><button>详情</button></td>
+        </tr>
+        <tr>
+          <td><span class="cid">HT20250815002</span></td>
+          <td class="num">B101</td>
+          <td class="gone">已迁出</td>
+          <td class="num">2025-08-15 至 2026-08-14</td>
+          <td>季付</td>
+          <td class="r num money">¥1,580.00</td>
+          <td><span class="tag n">已退租</span></td>
+          <td class="r ops"><button>详情</button></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+  <section id="pg-wizard" class="pg">
+  <style>
+    #pg-wizard .tools { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+    #pg-wizard .tools .inp { width: 264px; margin-left: auto; }
+    #pg-wizard .tools .inp:hover { border-color: rgba(15,23,42,.24); }
+    #pg-wizard .inp input::placeholder { color: var(--faint); }
+    #pg-wizard .modeseg { display: inline-flex; gap: 2px; background: #fff; border-radius: 999px; padding: 3px; box-shadow: 0 0 0 1px rgba(15,23,42,.06); }
+    #pg-wizard .rad { position: relative; }
+    #pg-wizard .rad input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
+    #pg-wizard .rad span { display: block; padding: 6px 14px; border-radius: 999px; font-size: 12.5px; color: var(--sub); cursor: pointer; transition: background .2s, color .2s; }
+    #pg-wizard .rad:hover span { color: var(--ink); }
+    #pg-wizard .rad input:checked + span { background: var(--ink); color: #fff; font-weight: 600; }
+    #pg-wizard .rad input:checked:hover + span { color: #fff; }
+    #pg-wizard .rad input:focus-visible + span { outline: 2px solid var(--acc); outline-offset: 2px; }
+    #pg-wizard .rad input:active + span { opacity: .75; }
+    #pg-wizard .hint { display: flex; align-items: center; gap: 8px; background: var(--acc-soft); color: var(--acc); border-radius: 10px; padding: 9px 14px; font-size: 12.5px; font-weight: 500; margin-bottom: 14px; }
+    #pg-wizard .hint i { font-size: 14px; flex-shrink: 0; }
+    #pg-wizard .tgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    @media (max-width: 900px) { #pg-wizard .tgrid { grid-template-columns: 1fr 1fr; } }
+    #pg-wizard .tcard { background: #fff; border-radius: 12px; padding: 14px; box-shadow: 0 0 0 1px var(--line); cursor: pointer; transition: box-shadow .2s, transform .12s; }
+    #pg-wizard .tcard:hover { box-shadow: 0 0 0 1px var(--acc), 0 6px 16px rgba(194,65,12,.14); }
+    #pg-wizard .tcard:active { transform: scale(.985); }
+    #pg-wizard .tcard:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+    #pg-wizard .tcard .hd { display: flex; align-items: center; gap: 10px; }
+    #pg-wizard .tcard .ava { width: 32px; height: 32px; border-radius: 10px; background: var(--acc-soft); color: var(--acc); font-size: 12.5px; font-weight: 600; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    #pg-wizard .tcard .ti { flex: 1; min-width: 0; }
+    #pg-wizard .tcard .ti b { display: block; font-size: 13.5px; font-weight: 600; color: var(--ink); }
+    #pg-wizard .tcard .ti span { font-size: 12px; color: var(--faint); font-family: 'JetBrains Mono',monospace; }
+    #pg-wizard .tcard .hd .tag { margin-left: auto; flex-shrink: 0; }
+    #pg-wizard .tcard .note { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-soft); font-size: 11.5px; color: var(--faint); }
+    #pg-wizard .tcard.off { cursor: not-allowed; background: var(--bg); }
+    #pg-wizard .tcard.off:hover { box-shadow: 0 0 0 1px var(--line); }
+    #pg-wizard .tcard.off:active { transform: none; }
+    #pg-wizard .tcard.off .ava { background: #fff; color: var(--faint); }
+    #pg-wizard .tcard.off .ti b { color: var(--sub); }
+    #pg-wizard .steps .stp i .ph { width: auto; height: auto; background: none; box-shadow: none; border-radius: 0; display: inline; font-size: 12px; }
+    #pg-wizard .wfoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    #pg-wizard .wfoot .tip { font-size: 12.5px; color: var(--sub); }
+    #pg-wizard .wfoot .wbtns { display: flex; gap: 8px; }
+    #pg-wizard .btn.primary[disabled] { opacity: .45; cursor: not-allowed; box-shadow: none; }
+    #pg-wizard .btn.primary[disabled]:hover { background: var(--acc); box-shadow: none; }
+    #pg-wizard .btn.primary[disabled]:active { transform: none; }
+  </style>
+  <div class="tt-head">
+    <div><h2>新签合同</h2><div class="sub">已选房源 A102（空置）· <span class="num">¥1,980.00</span>/月</div></div>
+  </div>
+  <div class="steps">
+    <div class="stp done"><i><i class="ph ph-check"></i></i>选房</div>
+    <div class="ln"></div>
+    <div class="stp now"><i>2</i>选客</div>
+    <div class="ln"></div>
+    <div class="stp"><i>3</i>条款</div>
+  </div>
+  <div class="card">
+    <div class="ct"><i class="ph ph-users-three"></i>选择租客</div>
+    <div class="tools">
+      <div class="modeseg" role="radiogroup" aria-label="租客来源">
+        <label class="rad"><input type="radio" name="tmode" checked><span>老租客</span></label>
+        <label class="rad"><input type="radio" name="tmode"><span>新建租客</span></label>
+      </div>
+      <div class="inp"><i class="ph ph-magnifying-glass"></i><input placeholder="搜索姓名 / 电话" aria-label="搜索租客"></div>
+    </div>
+    <div class="hint"><i class="ph ph-info"></i>有生效中合同的租客不可选；到期未退的租客可先签新居。</div>
+    <div class="tgrid">
+      <div class="tcard" tabindex="0">
+        <div class="hd">
+          <span class="ava">吴</span>
+          <div class="ti"><b>吴倩</b><span>133****9027</span></div>
+          <span class="tag g">可签约</span>
+        </div>
+        <div class="note">当前无在租合同</div>
+      </div>
+      <div class="tcard off" aria-disabled="true" title="该租客有生效中合同，不可选择">
+        <div class="hd">
+          <span class="ava">陈</span>
+          <div class="ti"><b>陈嘉禾</b><span>138****2461</span></div>
+          <span class="tag w">合同生效中</span>
+        </div>
+        <div class="note">在住 A101</div>
+      </div>
+      <div class="tcard off" aria-disabled="true" title="该租客有生效中合同，不可选择">
+        <div class="hd">
+          <span class="ava">周</span>
+          <div class="ti"><b>周雨桐</b><span>139****7352</span></div>
+          <span class="tag w">合同生效中</span>
+        </div>
+        <div class="note">在住 A103</div>
+      </div>
+      <div class="tcard off" aria-disabled="true" title="黑名单租客，需管理员强制签约">
+        <div class="hd">
+          <span class="ava">马</span>
+          <div class="ti"><b>马鸿飞</b><span>158****4433</span></div>
+          <span class="tag r">黑名单</span>
+        </div>
+        <div class="note">需管理员强制签约</div>
+      </div>
+    </div>
+  </div>
+  <div class="card wfoot">
+    <span class="tip">选择一位租客后可进入下一步</span>
+    <div class="wbtns">
+      <button class="btn ghost"><i class="ph ph-arrow-left"></i>上一步</button>
+      <button class="btn primary" disabled>下一步<i class="ph ph-arrow-right"></i></button>
+    </div>
+  </div>
+</section>
+  <!-- FRAGMENT:meters · 方向三 Terracotta Slate 抄表录入（融合方向 2+4：移动优先大输入 + 智能水电表直连） -->
+<section id="pg-meters" class="pg">
+  <style>
+    #pg-meters .mono { font-size:12.5px; }
+    #pg-meters .sub .d { color:var(--faint); padding:0 1px; }
+    #pg-meters .seg { margin-bottom:12px; }
+    #pg-meters .seg a:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+    #pg-meters .seg a:active { opacity:.75; }
+    #pg-meters .note { display:flex; align-items:flex-start; gap:8px; background:var(--acc-soft); border-radius:10px; padding:10px 14px; font-size:12.5px; color:var(--ink-2); margin-bottom:14px; }
+    #pg-meters .note .ph { color:var(--acc); font-size:15px; margin-top:1px; }
+    #pg-meters .note b { color:var(--acc); font-weight:600; }
+    #pg-meters .sub2 { font-size:12px; color:var(--faint); margin-top:2px; }
+    #pg-meters .tscroll { overflow-x:auto; }
+    #pg-meters .tbl td { vertical-align:middle; }
+    #pg-meters .mtype { display:inline-flex; align-items:center; gap:5px; font-size:13px; font-weight:600; color:var(--ink); white-space:nowrap; }
+    #pg-meters .mtype .ph { font-size:14px; }
+    #pg-meters .mtype.water .ph { color:var(--info); }
+    #pg-meters .mtype.elec .ph { color:var(--warn); }
+    #pg-meters .qty { font-weight:600; color:var(--ink); }
+    #pg-meters .amt { font-weight:600; color:var(--ink); }
+    #pg-meters .pend { color:var(--faint); font-size:12.5px; }
+    #pg-meters .tbl .inp { width:126px; height:40px; }
+    #pg-meters .tbl .inp input { font-family:'JetBrains Mono',monospace; font-size:14px; font-weight:600; font-variant-numeric:tabular-nums; }
+    #pg-meters .tbl .inp input::placeholder { color:var(--faint); font-weight:400; font-size:12.5px; font-family:inherit; }
+    #pg-meters .prefill { display:inline-flex; align-items:center; gap:6px; width:126px; height:40px; padding:0 12px; border-radius:10px; background:var(--line-soft); border:1px solid #E8EDF3; color:var(--ink-2); font-family:'JetBrains Mono',monospace; font-size:13.5px; font-weight:600; font-variant-numeric:tabular-nums; }
+    #pg-meters .prefill .ph { font-size:11px; color:var(--faint); font-weight:400; }
+    #pg-meters tr.warnrow td { background:#FEF2F2; }
+    #pg-meters tr.warnrow:hover td { background:#FDECEC; }
+    #pg-meters tr.warnrow td:first-child { box-shadow:inset 3px 0 0 var(--bad); }
+    #pg-meters tr.warnrow .inp { border-color:rgba(220,38,38,.5); }
+    #pg-meters tr.warnrow .inp:focus-within { border-color:var(--bad); box-shadow:0 0 0 3px #FEE2E2; }
+    #pg-meters .vwarn { display:flex; align-items:center; gap:4px; font-size:11.5px; font-weight:600; color:var(--bad); margin-top:6px; white-space:nowrap; }
+    #pg-meters .vwarn .ph { font-size:13px; }
+    #pg-meters .sumline { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 10px; padding:15px 20px; }
+    #pg-meters .sumline .sl { font-size:13px; color:var(--sub); }
+    #pg-meters .sumline .sm { font-size:12px; color:var(--faint); }
+    #pg-meters .sumline .sv { margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:22px; font-weight:600; letter-spacing:-.02em; color:var(--ink); }
+  </style>
+
+  <div class="tt-head">
+    <div><h2>抄表录入</h2><div class="sub">9 月账期
+      <span class="d">·</span> 智能表 3 间已自动上报
+      <span class="d">·</span> 手动 2 间</div></div>
+    <div class="acts">
+      <button class="btn primary"><i class="ph ph-floppy-disk"></i>保存并生成账单</button>
+    </div>
+  </div>
+
+  <div class="seg">
+    <a class="on" tabindex="0">南一排<span class="n">6</span></a>
+    <a tabindex="0">渗透测试院<span class="n">3</span></a>
+  </div>
+
+  <div class="note"><i class="ph ph-info"></i><span>装了<b>智能表</b>的房间，读数每天自动上报，抄表日直接带出；手动房间照常输入</span></div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-clipboard-text"></i>南一排 9 月抄表单<span class="more">切换逐间录入</span></div>
+    <div class="tscroll">
+      <table class="tbl">
+        <thead>
+          <tr><th>房间</th><th>表类型</th><th class="r">上期读数</th><th>本期读数</th><th class="r">用量</th><th class="r">金额</th><th>来源</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b class="strong num">A101</b><div class="sub2">陈嘉禾</div></td>
+            <td><span class="mtype water"><i class="ph ph-drop"></i>水</span></td>
+            <td class="r mono num">101.2</td>
+            <td><span class="prefill"><i class="ph ph-lock-simple"></i>118.6</span></td>
+            <td class="r"><span class="qty num">17.4</span> <span class="muted">吨</span></td>
+            <td class="r amt num">¥87.00</td>
+            <td><span class="auto-badge"><i class="ph ph-broadcast"></i>今日 08:00 自动上报</span></td>
+          </tr>
+          <tr>
+            <td><b class="strong num">A101</b><div class="sub2">陈嘉禾</div></td>
+            <td><span class="mtype elec"><i class="ph ph-lightning"></i>电</span></td>
+            <td class="r mono num">2201</td>
+            <td><span class="prefill"><i class="ph ph-lock-simple"></i>2410</span></td>
+            <td class="r"><span class="qty num">209</span> <span class="muted">度</span></td>
+            <td class="r amt num">¥313.50</td>
+            <td><span class="auto-badge"><i class="ph ph-broadcast"></i>今日 08:00 自动上报</span></td>
+          </tr>
+          <tr>
+            <td><b class="strong num">A103</b><div class="sub2">周雨桐</div></td>
+            <td><span class="mtype water"><i class="ph ph-drop"></i>水</span></td>
+            <td class="r mono num">88.4</td>
+            <td><span class="prefill"><i class="ph ph-lock-simple"></i>97.1</span></td>
+            <td class="r"><span class="qty num">8.7</span> <span class="muted">吨</span></td>
+            <td class="r amt num">¥43.50</td>
+            <td><span class="auto-badge"><i class="ph ph-broadcast"></i>今日 08:00 自动上报</span></td>
+          </tr>
+          <tr>
+            <td><b class="strong num">A103</b><div class="sub2">周雨桐</div></td>
+            <td><span class="mtype elec"><i class="ph ph-lightning"></i>电</span></td>
+            <td class="r mono num">1502</td>
+            <td><span class="prefill"><i class="ph ph-lock-simple"></i>1621</span></td>
+            <td class="r"><span class="qty num">119</span> <span class="muted">度</span></td>
+            <td class="r amt num">¥178.50</td>
+            <td><span class="auto-badge"><i class="ph ph-broadcast"></i>今日 08:00 自动上报</span></td>
+          </tr>
+          <tr>
+            <td><b class="strong num">A104</b><div class="sub2">刘一鸣</div></td>
+            <td><span class="mtype water"><i class="ph ph-drop"></i>水</span></td>
+            <td class="r mono num">45.0</td>
+            <td><div class="inp"><input inputmode="decimal" placeholder="输入本次读数" aria-label="A104 水表本次读数"></div></td>
+            <td class="r pend">待录入</td>
+            <td class="r pend">待计算</td>
+            <td><span class="tag n">手动录入</span></td>
+          </tr>
+          <tr>
+            <td><b class="strong num">A104</b><div class="sub2">刘一鸣</div></td>
+            <td><span class="mtype elec"><i class="ph ph-lightning"></i>电</span></td>
+            <td class="r mono num">1580</td>
+            <td><div class="inp"><input inputmode="decimal" placeholder="输入本次读数" aria-label="A104 电表本次读数"></div></td>
+            <td class="r pend">待录入</td>
+            <td class="r pend">待计算</td>
+            <td><span class="tag n">手动录入</span></td>
+          </tr>
+          <tr>
+            <td><b class="strong num">A105</b><div class="sub2">林晚晴</div></td>
+            <td><span class="mtype water"><i class="ph ph-drop"></i>水</span></td>
+            <td class="r mono num">210.6</td>
+            <td><div class="inp"><input inputmode="decimal" value="228.9" aria-label="A105 水表本次读数"></div></td>
+            <td class="r"><span class="qty num">18.3</span> <span class="muted">吨</span></td>
+            <td class="r amt num">¥91.50</td>
+            <td><span class="tag n">手动录入</span></td>
+          </tr>
+          <tr class="warnrow">
+            <td><b class="strong num">A105</b><div class="sub2">林晚晴</div></td>
+            <td><span class="mtype elec"><i class="ph ph-lightning"></i>电</span></td>
+            <td class="r mono num">908</td>
+            <td>
+              <div class="inp"><input inputmode="decimal" value="1043" aria-label="A105 电表本次读数"></div>
+              <div class="vwarn"><i class="ph ph-warning"></i>本期低于上期，请核对</div>
+            </td>
+            <td class="r"><span class="qty num">135</span> <span class="muted">度</span></td>
+            <td class="r amt num">¥202.50</td>
+            <td><span class="tag n">手动录入</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card sumline">
+    <span class="sl">本月水电合计</span>
+    <span class="sm">已录 6 项，待录 2 项，A104 录入后自动并入</span>
+    <span class="sv num">¥1,116.00</span>
+  </div>
+</section>
+  <!-- FRAGMENT:bills · 方向三 Terracotta Slate 账单（hifi 底座） -->
+<section id="pg-bills" class="pg">
+  <style>
+    #pg-bills .mono { font-size:12.5px; }
+    #pg-bills .toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:14px; }
+    #pg-bills .period { display:flex; align-items:center; gap:8px; }
+    #pg-bills .period > span { font-size:12.5px; color:var(--sub); }
+    #pg-bills .period .inp { width:148px; cursor:pointer; }
+    #pg-bills .period .inp:hover { border-color:rgba(15,23,42,.24); }
+    #pg-bills .sub2 { font-size:12px; color:var(--faint); margin-top:2px; }
+    #pg-bills .card + .card { margin-top:14px; }
+    #pg-bills .seg a:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+    #pg-bills .seg a:active { opacity:.75; }
+    #pg-bills .tbl td.mono { letter-spacing:-.01em; }
+    #pg-bills .tbl .ops button:hover { text-decoration:underline; }
+    #pg-bills .tbl .ops button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; border-radius:4px; }
+    #pg-bills .tbl .ops button:active { opacity:.55; }
+    #pg-bills .sumline { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px 10px; padding:14px 20px; }
+    #pg-bills .sumline .sl { font-size:13px; color:var(--sub); }
+    #pg-bills .sumline .sv { font-family:'JetBrains Mono',monospace; font-size:20px; font-weight:600; letter-spacing:-.02em; color:var(--ink); }
+    #pg-bills .sumline .sv.bad { font-size:15px; letter-spacing:0; color:var(--bad); }
+    #pg-bills .sumline .sdot { color:var(--faint); }
+  </style>
+
+  <div class="tt-head">
+    <div><h2>账单</h2><div class="sub">9 月账期 · 应收 ¥12,586.50，已收 ¥11,386.50</div></div>
+    <div class="acts">
+      <button class="btn ghost"><i class="ph ph-download-simple"></i>导出 Excel</button>
+      <button class="btn primary"><i class="ph ph-magic-wand"></i>生成 9 月账单</button>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <div class="seg">
+      <a class="on" tabindex="0">全部<span class="n">5</span></a>
+      <a tabindex="0">待收<span class="n">3</span></a>
+      <a tabindex="0">逾期<span class="n">1</span></a>
+      <a tabindex="0">已收<span class="n">2</span></a>
+      <a tabindex="0">已退<span class="n">1</span></a>
+    </div>
+    <div class="period">
+      <span>账期</span>
+      <div class="inp"><i class="ph ph-calendar-blank"></i><span class="mono num">2026-09</span><i class="ph ph-caret-down" style="margin-left:auto; color:var(--faint)"></i></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-receipt"></i>账单明细</div>
+    <table class="tbl">
+      <thead>
+        <tr><th>账单号</th><th>房源</th><th>租客</th><th>类型</th><th>账期</th><th class="r">应收</th><th class="r">已收</th><th>状态</th><th class="r">操作</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="mono num">ZD20260901001</td>
+          <td><b class="strong num">A101</b></td>
+          <td>陈嘉禾<div class="sub2">应缴日 8 月 20 日</div></td>
+          <td>9 月租金+水电</td>
+          <td class="mono num">2026-09</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥2,580.00</td>
+          <td class="r num muted">¥0.00</td>
+          <td><span class="tag r">逾期</span></td>
+          <td class="r ops"><button onclick="openDrawer()">收款</button><button>凭据</button></td>
+        </tr>
+        <tr>
+          <td class="mono num">ZD20260901002</td>
+          <td><b class="strong num">A103</b></td>
+          <td>周雨桐<div class="sub2">今天到期</div></td>
+          <td>9 月租金</td>
+          <td class="mono num">2026-09</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥1,950.00</td>
+          <td class="r num muted">¥0.00</td>
+          <td><span class="tag n">待收</span></td>
+          <td class="r ops"><button onclick="openDrawer()">收款</button></td>
+        </tr>
+        <tr>
+          <td class="mono num">ZD20260901003</td>
+          <td><b class="strong num">A102</b></td>
+          <td><span class="muted">空置期</span><div class="sub2">8 月水费 14 吨</div></td>
+          <td>空置期水费</td>
+          <td class="mono num">2026-09</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥313.50</td>
+          <td class="r num muted">¥0.00</td>
+          <td><span class="tag n">待收</span></td>
+          <td class="r ops"><button onclick="openDrawer()">收款</button></td>
+        </tr>
+        <tr>
+          <td class="mono num">ZD20260801004</td>
+          <td><b class="strong num">A104</b></td>
+          <td>刘一鸣</td>
+          <td>8 月租金</td>
+          <td class="mono num">2026-08</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥2,150.00</td>
+          <td class="r num">¥2,150.00</td>
+          <td><span class="tag g">已收</span></td>
+          <td class="r ops"><button>收据</button></td>
+        </tr>
+        <tr>
+          <td class="mono num">ZD20260801005</td>
+          <td><b class="strong num">B102</b></td>
+          <td>郑楠</td>
+          <td>8 月租金</td>
+          <td class="mono num">2026-08</td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥1,880.00</td>
+          <td class="r num">¥1,880.00</td>
+          <td><span class="tag g">已收</span></td>
+          <td class="r ops"><button>收据</button></td>
+        </tr>
+        <tr>
+          <td class="mono num">ZD20260901007</td>
+          <td><b class="strong num">B101</b></td>
+          <td><span class="muted">已退租</span><div class="sub2">9 月 10 日办结</div></td>
+          <td>押金退还</td>
+          <td class="mono num">2026-09</td>
+          <td class="r num" style="font-weight:600; color:var(--bad)">-¥743.00</td>
+          <td class="r num">¥743.00</td>
+          <td><span class="tag g">已付</span></td>
+          <td class="r ops"><button>凭证</button></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card sumline">
+    <span class="sl">待收合计</span>
+    <span class="sv num">¥4,843.50</span>
+    <span class="sdot" aria-hidden="true">·</span>
+    <span class="sl">逾期</span>
+    <span class="sv bad num">¥2,380.00</span>
+  </div>
+</section>
+  <section id="pg-repairs" class="pg">
+  <style>
+    #pg-repairs .mono { font-family: 'JetBrains Mono',monospace; font-size: 12.5px; }
+  </style>
+
+  <div class="tt-head">
+    <div><h2>报修工单</h2><div class="sub">处理中 1 · 本月办结 1</div></div>
+    <div class="acts"><button class="btn primary"><i class="ph ph-plus"></i>报修登记</button></div>
+  </div>
+
+  <div class="seg" style="margin-bottom:14px;">
+    <a class="on">全部<span class="n">2</span></a>
+    <a>处理中<span class="n">1</span></a>
+    <a>已完成<span class="n">1</span></a>
+    <a>已取消<span class="n">0</span></a>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-wrench"></i>工单明细</div>
+    <table class="tbl">
+      <thead>
+        <tr><th>工单号</th><th>房源</th><th>问题</th><th>报修人</th><th class="r">费用</th><th>承担方</th><th>状态</th><th class="r">操作</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="mono">WX20260901001</td>
+          <td><b class="strong">B101</b></td>
+          <td>热水器漏水</td>
+          <td><b class="strong">张伟</b><div class="muted" style="font-size:12px">师傅</div></td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥800.00</td>
+          <td>房东承担</td>
+          <td><span class="tag w">处理中</span></td>
+          <td class="r ops"><button>完工</button><button>换我处理</button></td>
+        </tr>
+        <tr>
+          <td class="mono">WX20260802003</td>
+          <td><b class="strong">A104</b></td>
+          <td>门锁更换</td>
+          <td><b class="strong">刘一鸣</b><div class="muted" style="font-size:12px">租客</div></td>
+          <td class="r num" style="font-weight:600; color:var(--ink)">¥120.00</td>
+          <td>租客承担</td>
+          <td><span class="tag g">已完成</span></td>
+          <td class="r ops"><button>详情</button></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card" style="padding-top:6px; padding-bottom:8px;">
+    <div class="cluster">已取消 视图的空状态示意</div>
+    <div class="empty">
+      <i class="ph ph-tray"></i>
+      <div class="t">没有已取消的工单</div>
+      <p>切换上方状态筛选后，已取消的工单会显示在这里。</p>
+    </div>
+  </div>
+</section>
+  <!-- FRAGMENT:portal · 方向三 Terracotta Slate 租客门户 -->
+<section id="pg-portal" class="pg">
+  <style>
+    #pg-portal button:focus-visible, #pg-portal a:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+    #pg-portal .portal-top { border-radius:14px; border:1px solid var(--line); box-shadow:var(--shadow-card); margin-bottom:16px; }
+    #pg-portal .portal-top .brand span { color:var(--acc); }
+    #pg-portal .portal-top .who i { font-size:20px; color:var(--acc); }
+    #pg-portal .portal-strip { margin:0 0 18px; }
+    #pg-portal .portal-strip .ps { display:flex; align-items:center; justify-content:center; gap:7px; border:none; }
+    #pg-portal .portal-strip .ps i { font-size:16px; }
+    #pg-portal .ct .more { background:none; border:none; padding:0; }
+    #pg-portal .portal-bill { grid-column:1 / -1; }
+    #pg-portal .bill-row { display:flex; align-items:center; gap:12px; padding:13px 2px; border-bottom:1px solid var(--line-soft); }
+    #pg-portal .bill-row:last-child { border-bottom:none; }
+    #pg-portal .b-who { flex:1; min-width:0; }
+    #pg-portal .b-who b { display:block; font-size:14px; font-weight:600; color:var(--ink); }
+    #pg-portal .b-who span { display:flex; align-items:center; gap:4px; font-size:12px; color:var(--faint); margin-top:3px; }
+    #pg-portal .b-who .due-tx { color:var(--warn); font-weight:600; }
+    #pg-portal .b-who .due-tx i { font-size:13px; }
+    #pg-portal .b-right { display:flex; align-items:center; gap:10px; flex-shrink:0; }
+    #pg-portal .b-amt { font-size:16px; font-weight:700; color:var(--ink); }
+    #pg-portal .pay-cta { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; height:48px; margin:12px 0; border:none; border-radius:12px; background:var(--acc); color:#fff; font-size:15px; font-weight:700; cursor:pointer; box-shadow:0 6px 16px rgba(194,65,12,.28); transition:background .2s, transform .12s; }
+    #pg-portal .pay-cta i { font-size:17px; }
+    #pg-portal .pay-cta:hover { background:var(--acc-hover); }
+    #pg-portal .pay-cta:active { transform:scale(.985); }
+    #pg-portal .txbtn { display:inline-flex; align-items:center; gap:4px; }
+    #pg-portal .ct-no { display:flex; align-items:center; gap:10px; background:var(--line-soft); border-radius:10px; padding:9px 12px; margin-bottom:8px; }
+    #pg-portal .ct-no .mono { font-size:13.5px; font-weight:600; }
+    #pg-portal .ct-no .tag { margin-left:auto; }
+    #pg-portal .kv { display:flex; align-items:center; justify-content:space-between; padding:9px 2px; border-bottom:1px dashed var(--line-soft); font-size:13px; }
+    #pg-portal .kv span { color:var(--sub); }
+    #pg-portal .kv b { font-weight:600; color:var(--ink); }
+    #pg-portal .kv.last { border-bottom:none; }
+    #pg-portal .c-ops { display:flex; gap:18px; padding-top:12px; }
+    #pg-portal .rp-row { display:flex; align-items:center; gap:12px; padding:4px 2px 0; }
+    #pg-portal .rp-row .tag { flex-shrink:0; }
+    #pg-portal .rp-add { width:100%; justify-content:center; margin-top:14px; }
+    #pg-portal .foot-tx { font-size:12px; color:var(--faint); text-align:center; margin-top:18px; }
+  </style>
+
+  <div class="portal-top">
+    <div class="brand">平房租房 · <span>租客端</span></div>
+    <div class="who"><i class="ph ph-user-circle"></i>你好，周雨桐 · A103</div>
+  </div>
+
+  <div class="portal-strip">
+    <button class="ps"><i class="ph ph-credit-card"></i>缴租</button>
+    <button class="ps"><i class="ph ph-wrench"></i>报修</button>
+    <button class="ps"><i class="ph ph-file-text"></i>我的合同</button>
+    <button class="ps"><i class="ph ph-receipt"></i>电子收据</button>
+  </div>
+
+  <div class="grid2">
+    <div class="card portal-bill">
+      <div class="ct"><i class="ph ph-wallet"></i>我的账单<button class="more">账单历史</button></div>
+      <div class="bill-row">
+        <div class="b-who">
+          <b>9 月租金 · A103</b>
+          <span class="due-tx"><i class="ph ph-clock"></i>今天到期</span>
+        </div>
+        <div class="b-right"><span class="b-amt num">¥1,950.00</span><span class="tag w">待缴</span></div>
+      </div>
+      <button class="pay-cta"><i class="ph ph-credit-card"></i>在线缴费（微信/支付宝）</button>
+      <div class="bill-row">
+        <div class="b-who">
+          <b>8 月租金 · A103</b>
+          <span>账期 2026-08 · 电子收据已开具</span>
+        </div>
+        <div class="b-right"><span class="b-amt num">¥1,950.00</span><span class="tag g">已缴</span><button class="txbtn">查看收据</button></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="ct"><i class="ph ph-file-text"></i>我的合同</div>
+      <div class="ct-no"><span class="mono">HT20260901003</span><span class="tag g">履约中</span></div>
+      <div class="kv"><span>房源</span><b>A103 · 南一排</b></div>
+      <div class="kv"><span>租期</span><b class="num">2026-09-01 至 2027-09-30</b></div>
+      <div class="kv last"><span>月付租金</span><b class="num">¥1,950.00</b></div>
+      <div class="c-ops">
+        <button class="txbtn"><i class="ph ph-download-simple"></i>下载合同</button>
+        <button class="txbtn"><i class="ph ph-chat-circle-dots"></i>续约咨询</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="ct"><i class="ph ph-wrench"></i>我的报修<button class="more">全部记录</button></div>
+      <div class="rp-row">
+        <div class="b-who">
+          <b>热水器滴水</b>
+          <span>8 月 20 日报修 · 师傅 张伟</span>
+        </div>
+        <span class="tag g">已完成</span>
+      </div>
+      <button class="btn ghost rp-add"><i class="ph ph-plus"></i>提交报修</button>
+    </div>
+  </div>
+
+  <p class="foot-tx">租客门户为 V1.1 规划界面，房东端审批动作不变</p>
+</section>
+  <!-- FRAGMENT:mobile · 方向三 Terracotta Slate 移动端 PWA -->
+<section id="pg-mobile" class="pg">
+  <style>
+    #pg-mobile button:focus-visible, #pg-mobile a:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+    #pg-mobile .phones { display:flex; gap:28px; overflow-x:auto; padding:6px 2px 14px; }
+    #pg-mobile .m-shot { display:flex; flex-direction:column; gap:12px; flex-shrink:0; }
+    #pg-mobile .m-cap { font-size:12px; color:var(--sub); text-align:center; }
+    #pg-mobile .m-cap b { color:var(--ink); font-weight:600; }
+    #pg-mobile .pbody h3 { margin-top:4px; }
+    #pg-mobile .psub { margin-bottom:12px; }
+    #pg-mobile .du-label { font-size:11px; font-weight:600; color:var(--sub); letter-spacing:.08em; }
+    #pg-mobile .bignum { margin-top:4px; line-height:1.15; }
+    #pg-mobile .bignum.acc { color:var(--acc); }
+    #pg-mobile .du-sub { font-size:11.5px; color:var(--faint); margin-top:6px; }
+    #pg-mobile .list-card { padding:3px 12px; }
+    #pg-mobile .due-row { display:flex; align-items:center; gap:10px; width:100%; padding:11px 2px; background:none; border:none; border-bottom:1px solid var(--line-soft); text-align:left; cursor:pointer; transition:background .15s; }
+    #pg-mobile .due-row:last-child { border-bottom:none; }
+    #pg-mobile .due-row:hover { background:#FAFBFC; }
+    #pg-mobile .dr-who { flex:1; min-width:0; }
+    #pg-mobile .dr-who b { display:block; font-size:13px; font-weight:600; color:var(--ink); }
+    #pg-mobile .dr-who span { display:block; font-size:11px; color:var(--faint); margin-top:2px; }
+    #pg-mobile .dr-right { text-align:right; }
+    #pg-mobile .dr-right .num { display:block; font-size:13.5px; font-weight:700; color:var(--ink); }
+    #pg-mobile .dr-right .st { display:block; font-size:10.5px; font-weight:600; margin-top:1px; }
+    #pg-mobile .st.bad { color:var(--bad); }
+    #pg-mobile .st.warn { color:var(--warn); }
+    #pg-mobile .due-row > i { font-size:13px; color:var(--faint); flex-shrink:0; }
+    #pg-mobile .pbtn { width:100%; margin-top:12px; gap:7px; border:none; cursor:pointer; transition:background .2s, transform .12s; }
+    #pg-mobile .pbtn i { font-size:16px; }
+    #pg-mobile .pbtn:hover { background:var(--acc-hover); }
+    #pg-mobile .pbtn:active { transform:scale(.98); }
+    #pg-mobile .ptabs a { cursor:pointer; }
+    #pg-mobile .ptabs a:hover { color:var(--ink-2); }
+    #pg-mobile .ptabs a:focus-visible { outline:2px solid var(--acc); outline-offset:-2px; }
+    #pg-mobile .inp.big { margin-top:10px; }
+    #pg-mobile .inp.big input::placeholder { color:var(--faint); font-size:14px; font-weight:500; }
+    #pg-mobile .mt-prev { font-size:11.5px; color:var(--sub); margin-top:7px; }
+    #pg-mobile .auto-note { display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--sub); margin:2px 2px 10px; }
+    #pg-mobile .auto-note i { color:#0E7490; font-size:14px; flex-shrink:0; }
+    #pg-mobile .sec-label { font-size:11.5px; font-weight:600; color:var(--sub); margin:2px 2px 8px; }
+    #pg-mobile .pay-grid { display:flex; gap:8px; }
+    #pg-mobile .paym { flex:1; display:flex; flex-direction:column; align-items:center; gap:5px; padding:11px 0 9px; background:#fff; border:1.5px solid var(--line); border-radius:12px; font-size:12.5px; font-weight:600; color:var(--ink-2); cursor:pointer; transition:border-color .15s, background .15s, color .15s; }
+    #pg-mobile .paym i { font-size:19px; }
+    #pg-mobile .paym:hover { border-color:var(--faint); }
+    #pg-mobile .paym.on { border-color:var(--acc); background:var(--acc-soft); color:var(--acc); }
+    #pg-mobile .recv-hero { text-align:center; padding:16px 14px 14px; }
+    #pg-mobile .recv-hero .du-sub { margin-top:8px; }
+  </style>
+
+  <div class="tt-head">
+    <div><h2>移动端</h2><div class="sub">移动端为 PWA 形态，与桌面共用同一套数据与设计令牌</div></div>
+  </div>
+
+  <div class="phones">
+    <div class="m-shot">
+      <div class="phone">
+        <div class="screen">
+          <div class="notch"><i></i></div>
+          <div class="pbody">
+            <h3>早上好，于海</h3>
+            <div class="psub">9 月 12 日 · 3 笔款要收</div>
+            <div class="pcard">
+              <div class="du-label">今日待收</div>
+              <div class="bignum num">¥4,643.50</div>
+              <div class="du-sub">3 笔待收 · 含 1 笔逾期</div>
+            </div>
+            <div class="pcard list-card">
+              <button class="due-row">
+                <span class="dr-who"><b>A101 陈嘉禾</b><span>9 月租金</span></span>
+                <span class="dr-right"><span class="num">¥2,380.00</span><span class="st bad">逾期</span></span>
+                <i class="ph ph-caret-right"></i>
+              </button>
+              <button class="due-row">
+                <span class="dr-who"><b>A103 周雨桐</b><span>9 月租金</span></span>
+                <span class="dr-right"><span class="num">¥1,950.00</span><span class="st warn">今天</span></span>
+                <i class="ph ph-caret-right"></i>
+              </button>
+              <button class="due-row">
+                <span class="dr-who"><b>A102</b><span>水费</span></span>
+                <span class="dr-right"><span class="num">¥313.50</span></span>
+                <i class="ph ph-caret-right"></i>
+              </button>
+            </div>
+            <button class="pbtn"><i class="ph ph-hand-coins"></i>一键批量收款</button>
+          </div>
+          <div class="ptabs">
+            <a class="on"><i class="ph ph-squares-four"></i>工作台</a>
+            <a><i class="ph ph-grid-nine"></i>房态</a>
+            <a><i class="ph ph-receipt"></i>账单</a>
+            <a><i class="ph ph-user"></i>我的</a>
+          </div>
+        </div>
+      </div>
+      <div class="m-cap"><b>今日待办</b> · 逾期与到期款项一目了然</div>
+    </div>
+
+    <div class="m-shot">
+      <div class="phone">
+        <div class="screen">
+          <div class="notch"><i></i></div>
+          <div class="pbody">
+            <h3>抄表 · 南一排</h3>
+            <div class="psub">9 月账期 · 智能表 3 间已自动上报</div>
+            <div class="pcard">
+              <div class="du-label">A104 水表</div>
+              <div class="inp big"><input inputmode="decimal" placeholder="输入本次读数" aria-label="A104 水表本次读数"></div>
+              <div class="mt-prev">上期 45.0 吨</div>
+            </div>
+            <div class="pcard">
+              <div class="du-label">A104 电表</div>
+              <div class="inp big"><input inputmode="decimal" placeholder="输入本次读数" aria-label="A104 电表本次读数"></div>
+              <div class="mt-prev">上期 1580 度</div>
+            </div>
+            <div class="auto-note"><i class="ph ph-lightning"></i>A101 / A103 等 3 间已由智能表自动上报</div>
+            <button class="pbtn"><i class="ph ph-floppy-disk"></i>保存并生成账单</button>
+          </div>
+          <div class="ptabs">
+            <a><i class="ph ph-squares-four"></i>工作台</a>
+            <a class="on"><i class="ph ph-clipboard-text"></i>抄表</a>
+            <a><i class="ph ph-receipt"></i>账单</a>
+            <a><i class="ph ph-user"></i>我的</a>
+          </div>
+        </div>
+      </div>
+      <div class="m-cap"><b>抄表录入</b> · 仅 A104 需手工补录读数</div>
+    </div>
+
+    <div class="m-shot">
+      <div class="phone">
+        <div class="screen">
+          <div class="notch"><i></i></div>
+          <div class="pbody">
+            <h3>登记收款</h3>
+            <div class="psub">A101 陈嘉禾 · 9 月租金</div>
+            <div class="pcard recv-hero">
+              <div class="du-label">本次收款</div>
+              <div class="bignum acc num">¥2,380.00</div>
+              <div class="du-sub num">应收 ¥2,380.00，已收 ¥0.00，待收 ¥2,380.00</div>
+            </div>
+            <div class="sec-label">收款方式</div>
+            <div class="pay-grid">
+              <button class="paym on"><i class="ph ph-chats-circle"></i>微信</button>
+              <button class="paym"><i class="ph ph-currency-circle-dollar"></i>支付宝</button>
+              <button class="paym"><i class="ph ph-money"></i>现金</button>
+            </div>
+            <button class="pbtn"><i class="ph ph-check-circle"></i>确认收款 ¥2,380.00</button>
+          </div>
+          <div class="ptabs">
+            <a><i class="ph ph-squares-four"></i>工作台</a>
+            <a><i class="ph ph-grid-nine"></i>房态</a>
+            <a class="on"><i class="ph ph-receipt"></i>账单</a>
+            <a><i class="ph ph-user"></i>我的</a>
+          </div>
+        </div>
+      </div>
+      <div class="m-cap"><b>收款确认</b> · 选定方式后一键登记到账</div>
+    </div>
+  </div>
+</section>
+  <!-- FRAGMENT:settings · 方向三 Terracotta Slate 系统设置（融合方向 4 智能设备管理） -->
+<section id="pg-settings" class="pg">
+  <style>
+    #pg-settings .mono { font-size:12.5px; }
+    #pg-settings .sub2 { font-size:12px; color:var(--faint); margin-top:2px; }
+    #pg-settings .segbar { margin-bottom:16px; }
+    #pg-settings .card + .card { margin-top:14px; }
+    #pg-settings .seg a:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+    #pg-settings .seg a:active { opacity:.75; }
+    #pg-settings .tbl .ops button:hover { text-decoration:underline; }
+    #pg-settings .tbl .ops button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; border-radius:4px; }
+    #pg-settings .tbl .ops button:active { opacity:.55; }
+    #pg-settings .field .inp:hover { border-color:rgba(15,23,42,.24); }
+    #pg-settings .unit { font-size:12px; color:var(--faint); white-space:nowrap; }
+    #pg-settings .factions { display:flex; justify-content:flex-end; }
+    #pg-settings .note { margin-top:12px; display:flex; align-items:flex-start; gap:8px; background:var(--acc-soft); border-radius:10px; padding:10px 14px; font-size:12.5px; color:var(--acc); }
+    #pg-settings .note .ph { font-size:14px; margin-top:1px; }
+    #pg-settings .type .tag { display:inline-flex; align-items:center; gap:4px; }
+    #pg-settings .type .tag .ph { font-size:12px; }
+    #pg-settings .devst .auto-badge { margin-top:6px; }
+    #pg-settings .devst .sub2 { margin-top:5px; }
+  </style>
+
+  <div class="tt-head">
+    <div><h2>系统设置</h2><div class="sub">仅管理员可见</div></div>
+  </div>
+
+  <div class="segbar">
+    <div class="seg">
+      <a class="on" tabindex="0">用户与角色</a>
+      <a tabindex="0">业务参数</a>
+      <a tabindex="0">智能设备</a>
+      <a tabindex="0">操作日志</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-users"></i>用户与角色<button class="btn ghost sm" style="margin-left:auto"><i class="ph ph-plus"></i>新增用户</button></div>
+    <table class="tbl">
+      <thead>
+        <tr><th>用户</th><th>角色</th><th>状态</th><th>最近登录</th><th class="r">操作</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b class="strong">于海</b><div class="sub2 mono">admin</div></td>
+          <td><span class="tag g">管理员</span></td>
+          <td><span class="tag g">启用</span></td>
+          <td class="mono num">09-12 08:41</td>
+          <td class="r ops"><button>编辑</button><button>重置密码</button></td>
+        </tr>
+        <tr>
+          <td><b class="strong">王小鱼</b><div class="sub2 mono">xiaowang</div></td>
+          <td><span class="tag n">房管员</span></td>
+          <td><span class="tag g">启用</span></td>
+          <td class="mono num">09-11 19:02</td>
+          <td class="r ops"><button>编辑</button><button>重置密码</button></td>
+        </tr>
+        <tr>
+          <td><b class="strong">陈嘉禾</b><div class="sub2 mono">test03</div></td>
+          <td><span class="tag n">房管员</span></td>
+          <td><span class="tag n">停用</span></td>
+          <td class="mono num">08-30 11:20</td>
+          <td class="r ops"><button>编辑</button><button>重置密码</button></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="note"><i class="ph ph-info"></i><span>新建成用户的初始密码只显示一次，首次登录会强制修改</span></div>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-sliders-horizontal"></i>业务参数</div>
+    <div class="grid3">
+      <div class="field">
+        <label class="fl" for="h3-company">公司名称</label>
+        <div class="inp"><input id="h3-company" value="平房租房工作室"></div>
+      </div>
+      <div class="field">
+        <label class="fl" for="h3-remind">到期提醒天数</label>
+        <div class="inp"><input id="h3-remind" class="num" inputmode="numeric" value="30"><span class="unit">天</span></div>
+      </div>
+      <div class="field">
+        <label class="fl" for="h3-grace">逾期宽限天数</label>
+        <div class="inp"><input id="h3-grace" class="num" inputmode="numeric" value="0"><span class="unit">天</span></div>
+      </div>
+    </div>
+    <div class="factions"><button class="btn primary"><i class="ph ph-floppy-disk"></i>保存参数</button></div>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-cpu"></i>智能设备<button class="btn ghost sm" style="margin-left:auto"><i class="ph ph-plus"></i>绑定设备</button></div>
+    <table class="tbl">
+      <thead>
+        <tr><th>设备</th><th>类型</th><th>绑定房间</th><th>状态</th><th class="r">操作</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b class="strong mono">EM-3021</b><div class="sub2">单相智能电表</div></td>
+          <td class="type"><span class="tag b"><i class="ph ph-lightning"></i>电表</span></td>
+          <td><b class="strong num">A101</b></td>
+          <td class="devst"><span class="tag g">在线</span><div><span class="auto-badge"><i class="ph ph-broadcast"></i>今日 08:00 上报</span></div></td>
+          <td class="r ops"></td>
+        </tr>
+        <tr>
+          <td><b class="strong mono">WM-1177</b><div class="sub2">光电直读水表</div></td>
+          <td class="type"><span class="tag b"><i class="ph ph-drop"></i>水表</span></td>
+          <td><b class="strong num">A103</b></td>
+          <td class="devst"><span class="tag g">在线</span><div><span class="auto-badge"><i class="ph ph-broadcast"></i>今日 08:00 上报</span></div></td>
+          <td class="r ops"></td>
+        </tr>
+        <tr>
+          <td><b class="strong mono">EM-3022</b><div class="sub2">单相智能电表</div></td>
+          <td class="type"><span class="tag b"><i class="ph ph-lightning"></i>电表</span></td>
+          <td><b class="strong num">A105</b></td>
+          <td class="devst"><span class="tag r">离线</span><div class="sub2">最后上报 3 天前</div></td>
+          <td class="r ops"><button>重连</button></td>
+        </tr>
+        <tr>
+          <td><b class="strong mono">LOCK-88</b><div class="sub2">蓝牙智能门锁</div></td>
+          <td class="type"><span class="tag b"><i class="ph ph-lock-key"></i>门锁</span></td>
+          <td><b class="strong num">B102</b></td>
+          <td class="devst"><span class="tag g">在线</span></td>
+          <td class="r ops"><button>开锁记录</button></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-clock-counter-clockwise"></i>操作日志</div>
+    <table class="tbl">
+      <thead>
+        <tr><th>时间</th><th>操作人</th><th>模块</th><th>动作</th><th>IP</th></tr>
+      </thead>
+      <tbody>
+        <tr><td class="mono num">09-12 08:41</td><td>于海</td><td>系统</td><td>修改参数</td><td class="mono">192.168.31.19</td></tr>
+        <tr><td class="mono num">09-11 18:20</td><td>于海</td><td>收款</td><td>登记收款</td><td class="mono">192.168.31.19</td></tr>
+        <tr><td class="mono num">09-11 10:03</td><td>王小鱼</td><td>合同</td><td>新签合同</td><td class="mono">192.168.31.45</td></tr>
+        <tr><td class="mono num">09-10 09:02</td><td>于海</td><td>退租</td><td>退租结算</td><td class="mono">192.168.31.19</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+  </main>
+</div>
+
+<div class="scrim" id="scrim" onclick="closeDrawer()"></div>
+<aside class="drawer" id="drawer">
+  <div class="dh">登记收款 · A101 陈嘉禾 9 月租金<button class="x" onclick="closeDrawer()"><i class="ph ph-x"></i></button></div>
+  <div class="db">
+    <div class="field"><span class="fl">本次收款</span><div class="inp big"><span>¥</span>2,380.00</div></div>
+    <div class="field"><span class="fl">收款方式</span><div class="inp"><i class="ph ph-credit-card"></i>微信<i class="ph ph-caret-down" style="margin-left:auto"></i></div></div>
+    <div class="field"><span class="fl">收款日期</span><div class="inp num">2026-09-12</div></div>
+    <div class="field"><span class="fl">备注</span><div class="inp" style="color:var(--faint)">选填</div></div>
+    <div class="field"><span class="fl">应收余额</span><div class="inp num">应收 ¥2,380.00，已收 ¥0.00，待收 <b style="color:var(--bad)">¥2,380.00</b></div></div>
+  </div>
+  <div class="df"><button class="btn ghost" onclick="closeDrawer()">取消</button><button class="btn primary">确认收款</button></div>
+</aside>
+
+<script>
+  const PAGES = ['workbench','ledger','reports','board','rooms','tenants','leases','wizard','meters','bills','repairs','portal','mobile','settings']
+  function go(key) {
+    document.querySelectorAll('.pg').forEach((p) => p.classList.remove('on'))
+    const target = document.getElementById('pg-' + key)
+    if (target) target.classList.add('on')
+    document.querySelectorAll('.side a').forEach((a) => a.classList.toggle('on', a.dataset.go === key))
+    window.scrollTo({ top: 0 })
+  }
+  document.querySelectorAll('.side a').forEach((a) => a.addEventListener('click', () => go(a.dataset.go)))
+  function openDrawer() { document.getElementById('drawer').classList.add('open'); document.getElementById('scrim').classList.add('open') }
+  function closeDrawer() { document.getElementById('drawer').classList.remove('open'); document.getElementById('scrim').classList.remove('open') }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer() })
+  // 单页出图模式：#only=key（供 headless 截图逐页出 PNG）
+  const only = (location.hash.match(/only=([a-z]+)/) || [])[1]
+  if (only && PAGES.includes(only)) {
+    document.body.classList.add('only')
+    go(only)
+  }
+</script>
+</body>
+</html>

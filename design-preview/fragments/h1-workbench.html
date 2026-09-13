@@ -1,0 +1,153 @@
+<!-- FRAGMENT:workbench · 方向三 Terracotta Slate 工作台（待办泳道 + 账本时间线） -->
+<section id="pg-workbench" class="pg">
+  <style>
+    #pg-workbench .grid2.lane { margin-top: 22px; grid-template-columns: 1.55fr 1fr; align-items: start; }
+    #pg-workbench .lane .actcell { white-space: nowrap; }
+    #pg-workbench .statline { display: flex; align-items: baseline; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid var(--line-soft); }
+    #pg-workbench .statline:last-of-type { border-bottom: none; }
+    #pg-workbench .statline .l { font-size: 12.5px; color: var(--sub); }
+    #pg-workbench .statline .v { font-family: 'JetBrains Mono',monospace; font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+    #pg-workbench .allrow { margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; }
+    #pg-workbench .txbtn { border-radius: 4px; }
+    #pg-workbench .txbtn:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+    #pg-workbench .txbtn:active { opacity: .6; }
+    #pg-workbench .tcard { margin-top: 14px; }
+    #pg-workbench .ledger { margin-top: 2px; }
+    #pg-workbench .litem { margin: 0 -10px; padding: 12px 10px; border-radius: 10px; transition: background .15s; }
+    #pg-workbench .litem:hover { background: #FAFBFC; }
+    #pg-workbench .litem .who { min-width: 0; }
+    #pg-workbench .litem .who .tag { margin-left: 8px; }
+    #pg-workbench .litem .amt { min-width: 96px; text-align: right; flex-shrink: 0; }
+    #pg-workbench .litem .act { min-width: 74px; text-align: right; flex-shrink: 0; }
+    #pg-workbench .litem .act .btn { white-space: nowrap; }
+    @media (max-width: 900px) { #pg-workbench .grid2.lane { grid-template-columns: 1fr; } }
+    @media (prefers-reduced-motion: reduce) { #pg-workbench .litem { transition: none; } }
+  </style>
+
+  <div class="tt-head">
+    <div><h2>工作台</h2><div class="sub">早上好，于海 · 今天有 3 笔款要收</div></div>
+    <div class="acts"><button class="btn ghost">导出月报</button><button class="btn primary"><i class="ph ph-plus"></i>登记收款</button></div>
+  </div>
+
+  <div class="kpirow">
+    <div class="k"><div class="l"><i class="ph ph-receipt"></i>本月应收</div><div class="v num">¥12,586.50</div><div class="d">5 张账单</div></div>
+    <div class="k"><div class="l"><i class="ph ph-check-circle"></i>已收</div><div class="v num">¥11,386.50</div><div class="d"><span class="up">+7.8%</span> 环比上月</div></div>
+    <div class="k"><div class="l"><i class="ph ph-house-line"></i>在租</div><div class="v num">7<small> / 9 间</small></div><div class="d">入住率 77.8%</div></div>
+    <div class="k"><div class="l"><i class="ph ph-warning-circle"></i>逾期</div><div class="v num" style="color:var(--bad)">1<small> 笔</small></div><div class="d"><span class="dn">23 天</span> · A101</div></div>
+  </div>
+
+  <div class="grid2 lane">
+    <div class="card">
+      <div class="ct"><i class="ph ph-list-checks"></i>今天要处理<span class="more num">9 月 12 日 周六</span></div>
+      <div class="cluster">逾期</div>
+      <table class="tbl">
+        <tbody>
+          <tr>
+            <td><b class="strong">A101 · 陈嘉禾</b><div class="muted" style="font-size:12px">9 月租金，应缴日 8 月 20 日</div></td>
+            <td><span class="tag r">逾期 23 天</span></td>
+            <td class="r num" style="font-weight:600">+2,380.00</td>
+            <td class="r actcell"><button class="btn primary sm">去收款</button></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="cluster">本周到期</div>
+      <table class="tbl">
+        <tbody>
+          <tr>
+            <td><b class="strong">A103 · 周雨桐</b><div class="muted" style="font-size:12px">9 月租金，今天到期</div></td>
+            <td><span class="tag n">待收</span></td>
+            <td class="r num" style="font-weight:600">+1,950.00</td>
+            <td class="r actcell"><button class="btn soft sm">去收款</button></td>
+          </tr>
+          <tr>
+            <td><b class="strong">A102 · 空置期</b><div class="muted" style="font-size:12px">8 月水费 14 吨</div></td>
+            <td><span class="tag n">待收</span></td>
+            <td class="r num" style="font-weight:600">+313.50</td>
+            <td class="r actcell"><button class="btn soft sm">去收款</button></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="cluster">已办结</div>
+      <table class="tbl">
+        <tbody>
+          <tr>
+            <td><b class="strong">B101 · 押金退还</b><div class="muted" style="font-size:12px">退租结算，9 月 10 日办结</div></td>
+            <td><span class="tag n">已付</span></td>
+            <td class="r num" style="font-weight:600; color:var(--bad)">-743.00</td>
+            <td class="r ops"><button>凭证</button></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="ct"><i class="ph ph-wallet"></i>九月的账</div>
+      <div class="statline"><span class="l">应收</span><span class="v num">¥12,586.50</span></div>
+      <div class="statline"><span class="l">已收</span><span class="v num" style="color:var(--ok)">¥11,386.50</span></div>
+      <div class="statline"><span class="l">回收率</span><span class="v num">90.5%</span></div>
+      <div class="statline"><span class="l">待收</span><span class="v num" style="color:var(--warn)">¥1,200.00</span></div>
+      <div class="allrow"><button class="txbtn" onclick="go('ledger')">查看全部流水 →</button></div>
+    </div>
+  </div>
+
+  <div class="card tcard">
+    <div class="ct"><i class="ph ph-hand-coins"></i>账本时间线<span class="more">最近 30 天</span></div>
+    <div class="ledger">
+      <div class="cluster">今天</div>
+      <div class="litem due">
+        <div class="who"><b>A103 周雨桐 · 9 月租金</b><span>账单 ZD20260901002，今天到期</span></div>
+        <span class="amt num pending">+1,950.00</span>
+        <span class="act"><button class="btn soft sm">去收款</button></span>
+      </div>
+      <div class="cluster">昨天</div>
+      <div class="litem out">
+        <div class="who"><b>B101 押金退还</b><span>退租结算办结，已付款</span></div>
+        <span class="amt num out">-743.00</span>
+        <span class="act"><button class="txbtn">凭证</button></span>
+      </div>
+      <div class="cluster">本周</div>
+      <div class="litem due">
+        <div class="who"><b>A101 陈嘉禾 · 9 月租金<span class="tag r">逾期 23 天</span></b><span>应缴日 8 月 20 日</span></div>
+        <span class="amt num pending">+2,380.00</span>
+        <span class="act"><button class="btn soft sm">去收款</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who"><b>A102 空置期水费</b><span>8 月水 14 吨，微信收款</span></div>
+        <span class="amt num in">+313.50</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="cluster">九月初</div>
+      <div class="litem in">
+        <div class="who"><b>A104 刘一鸣 · 8 月租金</b><span>账单 ZD20260801004，微信</span></div>
+        <span class="amt num in">+2,150.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who"><b>B102 郑楠 · 8 月租金</b><span>账单 ZD20260801005，支付宝</span></div>
+        <span class="amt num in">+1,880.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="cluster">八月下旬</div>
+      <div class="litem in">
+        <div class="who"><b>A105 林晚晴 · 8 月租金</b><span>银行转账到账</span></div>
+        <span class="amt num in">+2,380.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who"><b>A101 陈嘉禾 · 7 月水电</b><span>抄表结算，微信</span></div>
+        <span class="amt num in">+486.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem out">
+        <div class="who"><b>B101 维修支出</b><span>热水器维修，房东承担</span></div>
+        <span class="amt num out">-800.00</span>
+        <span class="act"><button class="txbtn">凭证</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who"><b>A106 苏航 · 8 月租金</b><span>现金收讫</span></div>
+        <span class="amt num in">+1,760.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+    </div>
+  </div>
+</section>

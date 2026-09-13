@@ -1,0 +1,215 @@
+<!-- FRAGMENT:ledger · 方向三 Terracotta Slate 收款流水（记账效率流） -->
+<section id="pg-ledger" class="pg">
+  <style>
+    #pg-ledger .mono { font-family: 'JetBrains Mono',monospace; font-size: 12px; }
+    #pg-ledger .topbar { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; }
+    #pg-ledger .topbar > .seg { flex-shrink: 0; }
+    #pg-ledger .sums { flex: 1; min-width: 0; }
+    #pg-ledger .sums .card { padding: 12px 16px 11px; }
+    #pg-ledger .sums .sl { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--sub); }
+    #pg-ledger .sums .sl .ph { font-size: 14px; color: var(--faint); }
+    #pg-ledger .sums .sv { font-family: 'JetBrains Mono',monospace; font-size: 21px; font-weight: 600; letter-spacing: -.02em; margin-top: 5px; }
+    #pg-ledger .filterbar { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+    #pg-ledger .filterbar .fnote { font-size: 12px; color: var(--faint); }
+    #pg-ledger .seg a:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+    #pg-ledger .seg a:active { opacity: .75; }
+    #pg-ledger .txbtn { border-radius: 4px; }
+    #pg-ledger .txbtn:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+    #pg-ledger .txbtn:active { opacity: .6; }
+    #pg-ledger .ledger { margin-top: 4px; }
+    #pg-ledger .litem { margin: 0 -10px; padding: 11px 10px; border-radius: 10px; transition: background .15s; }
+    #pg-ledger .litem:hover { background: #FAFBFC; }
+    #pg-ledger .litem .who { flex: 1; min-width: 0; }
+    #pg-ledger .litem .who span { display: block; margin-top: 3px; font-family: 'JetBrains Mono',monospace; font-size: 11px; color: var(--sub); letter-spacing: -.01em; }
+    #pg-ledger .litem .who .tag { margin-left: 8px; }
+    #pg-ledger .litem .date { flex-shrink: 0; width: 44px; text-align: right; font-family: 'JetBrains Mono',monospace; font-size: 12px; color: var(--sub); }
+    #pg-ledger .litem .amt { flex-shrink: 0; width: 104px; text-align: right; }
+    #pg-ledger .litem .act { flex-shrink: 0; width: 62px; text-align: right; opacity: 0; transition: opacity .15s; }
+    #pg-ledger .litem:hover .act, #pg-ledger .litem:focus-within .act { opacity: 1; }
+    #pg-ledger .demo { margin-top: 14px; padding-top: 6px; padding-bottom: 10px; }
+    #pg-ledger .demo .cluster { padding: 8px 0 0; }
+    #pg-ledger .demo .empty .ph { color: var(--faint); }
+    @media (max-width: 900px) { #pg-ledger .topbar { flex-direction: column; align-items: stretch; } #pg-ledger .litem .date { display: none; } }
+    @media (prefers-reduced-motion: reduce) { #pg-ledger .litem, #pg-ledger .litem .act { transition: none; } }
+  </style>
+
+  <div class="tt-head">
+    <div><h2>收款流水</h2><div class="sub">每一笔进出的钱都在这里，可导出对账</div></div>
+    <div class="acts"><button class="btn ghost"><i class="ph ph-download-simple"></i>导出对账单</button></div>
+  </div>
+
+  <div class="topbar">
+    <div class="seg" aria-label="账期月份">
+      <a class="on num" tabindex="0">2026-09</a>
+      <a class="num" tabindex="0">2026-08</a>
+      <a class="num" tabindex="0">2026-07</a>
+    </div>
+    <div class="grid3 sums">
+      <div class="card">
+        <div class="sl"><i class="ph ph-trend-up"></i>收入</div>
+        <div class="sv num" style="color:var(--ok)">¥11,386.50</div>
+      </div>
+      <div class="card">
+        <div class="sl"><i class="ph ph-trend-down"></i>支出</div>
+        <div class="sv num" style="color:var(--bad)">¥1,543.00</div>
+      </div>
+      <div class="card">
+        <div class="sl"><i class="ph ph-scales"></i>净额</div>
+        <div class="sv num">¥9,843.50</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="filterbar">
+    <div class="seg" aria-label="流水类型筛选">
+      <a class="on" tabindex="0">全部</a>
+      <a tabindex="0">收入</a>
+      <a tabindex="0">支出</a>
+      <a tabindex="0">待收</a>
+    </div>
+    <span class="fnote">按账单日期倒序，含待收与支出凭证</span>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ph ph-receipt"></i>流水明细<span class="more num">共 14 条</span></div>
+    <div class="ledger">
+      <div class="cluster">2026-09</div>
+      <div class="litem due">
+        <div class="who">
+          <b>A103 周雨桐 · 9 月租金</b>
+          <span>ZD20260901002 · 今天到期</span>
+        </div>
+        <span class="date num">09-12</span>
+        <span class="amt num pending">+1,950.00</span>
+        <span class="act"><button class="txbtn">去收款</button></span>
+      </div>
+      <div class="litem due">
+        <div class="who">
+          <b>A101 陈嘉禾 · 9 月租金<span class="tag r">逾期 23 天</span></b>
+          <span>ZD20260901001 · 应缴 08-20</span>
+        </div>
+        <span class="date num">09-12</span>
+        <span class="amt num pending">+2,380.00</span>
+        <span class="act"><button class="txbtn">去收款</button></span>
+      </div>
+      <div class="litem out">
+        <div class="who">
+          <b>B101 押金退还</b>
+          <span>TJ20260911006 · 退租结算</span>
+        </div>
+        <span class="date num">09-11</span>
+        <span class="amt num out">-743.00</span>
+        <span class="act"><button class="txbtn">凭证</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>A102 空置期水费</b>
+          <span>ZD20260901003 · 8 月水 14 吨</span>
+        </div>
+        <span class="date num">09-08</span>
+        <span class="amt num in">+313.50</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>A104 刘一鸣 · 8 月租金</b>
+          <span>ZD20260801004 · 微信</span>
+        </div>
+        <span class="date num">09-02</span>
+        <span class="amt num in">+2,150.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>B102 郑楠 · 8 月租金</b>
+          <span>ZD20260801005 · 支付宝</span>
+        </div>
+        <span class="date num">09-01</span>
+        <span class="amt num in">+1,880.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="cluster">2026-08</div>
+      <div class="litem in">
+        <div class="who">
+          <b>A105 林晚晴 · 8 月租金</b>
+          <span>ZD20260801006 · 银行转账</span>
+        </div>
+        <span class="date num">08-31</span>
+        <span class="amt num in">+2,380.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>A101 陈嘉禾 · 7 月水电</b>
+          <span>ZD20260801009 · 抄表结算</span>
+        </div>
+        <span class="date num">08-28</span>
+        <span class="amt num in">+486.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem out">
+        <div class="who">
+          <b>B101 维修支出</b>
+          <span>WX20260825011 · 房东承担</span>
+        </div>
+        <span class="date num">08-25</span>
+        <span class="amt num out">-800.00</span>
+        <span class="act"><button class="txbtn">凭证</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>B103 何静 · 8 月租金</b>
+          <span>ZD20260801008 · 微信</span>
+        </div>
+        <span class="date num">08-21</span>
+        <span class="amt num in">+1,920.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>A106 苏航 · 8 月租金</b>
+          <span>ZD20260801007 · 现金</span>
+        </div>
+        <span class="date num">08-20</span>
+        <span class="amt num in">+1,760.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>A103 周雨桐 · 押金</b>
+          <span>YJ20260815001 · 银行转账</span>
+        </div>
+        <span class="date num">08-15</span>
+        <span class="amt num in">+2,000.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>A101 陈嘉禾 · 押金</b>
+          <span>YJ20260810002 · 现金</span>
+        </div>
+        <span class="date num">08-10</span>
+        <span class="amt num in">+2,380.00</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+      <div class="litem in">
+        <div class="who">
+          <b>A105 林晚晴 · 7 月电费</b>
+          <span>ZD20260805003 · 抄表 259 度</span>
+        </div>
+        <span class="date num">08-05</span>
+        <span class="amt num in">+388.50</span>
+        <span class="act"><button class="txbtn">收据</button></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card demo">
+    <div class="cluster">空状态示意 · 切换到无数据的月份时显示</div>
+    <div class="empty">
+      <i class="ph ph-tray"></i>
+      <div class="t">2026-07 还没有登记过收付</div>
+      <p>选定月份没有流水时会显示这个状态，登记收款后即可在此对账。</p>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,99 @@
+<!-- FRAGMENT:portal · 方向三 Terracotta Slate 租客门户 -->
+<section id="pg-portal" class="pg">
+  <style>
+    #pg-portal button:focus-visible, #pg-portal a:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+    #pg-portal .portal-top { border-radius:14px; border:1px solid var(--line); box-shadow:var(--shadow-card); margin-bottom:16px; }
+    #pg-portal .portal-top .brand span { color:var(--acc); }
+    #pg-portal .portal-top .who i { font-size:20px; color:var(--acc); }
+    #pg-portal .portal-strip { margin:0 0 18px; }
+    #pg-portal .portal-strip .ps { display:flex; align-items:center; justify-content:center; gap:7px; border:none; }
+    #pg-portal .portal-strip .ps i { font-size:16px; }
+    #pg-portal .ct .more { background:none; border:none; padding:0; }
+    #pg-portal .portal-bill { grid-column:1 / -1; }
+    #pg-portal .bill-row { display:flex; align-items:center; gap:12px; padding:13px 2px; border-bottom:1px solid var(--line-soft); }
+    #pg-portal .bill-row:last-child { border-bottom:none; }
+    #pg-portal .b-who { flex:1; min-width:0; }
+    #pg-portal .b-who b { display:block; font-size:14px; font-weight:600; color:var(--ink); }
+    #pg-portal .b-who span { display:flex; align-items:center; gap:4px; font-size:12px; color:var(--faint); margin-top:3px; }
+    #pg-portal .b-who .due-tx { color:var(--warn); font-weight:600; }
+    #pg-portal .b-who .due-tx i { font-size:13px; }
+    #pg-portal .b-right { display:flex; align-items:center; gap:10px; flex-shrink:0; }
+    #pg-portal .b-amt { font-size:16px; font-weight:700; color:var(--ink); }
+    #pg-portal .pay-cta { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; height:48px; margin:12px 0; border:none; border-radius:12px; background:var(--acc); color:#fff; font-size:15px; font-weight:700; cursor:pointer; box-shadow:0 6px 16px rgba(194,65,12,.28); transition:background .2s, transform .12s; }
+    #pg-portal .pay-cta i { font-size:17px; }
+    #pg-portal .pay-cta:hover { background:var(--acc-hover); }
+    #pg-portal .pay-cta:active { transform:scale(.985); }
+    #pg-portal .txbtn { display:inline-flex; align-items:center; gap:4px; }
+    #pg-portal .ct-no { display:flex; align-items:center; gap:10px; background:var(--line-soft); border-radius:10px; padding:9px 12px; margin-bottom:8px; }
+    #pg-portal .ct-no .mono { font-size:13.5px; font-weight:600; }
+    #pg-portal .ct-no .tag { margin-left:auto; }
+    #pg-portal .kv { display:flex; align-items:center; justify-content:space-between; padding:9px 2px; border-bottom:1px dashed var(--line-soft); font-size:13px; }
+    #pg-portal .kv span { color:var(--sub); }
+    #pg-portal .kv b { font-weight:600; color:var(--ink); }
+    #pg-portal .kv.last { border-bottom:none; }
+    #pg-portal .c-ops { display:flex; gap:18px; padding-top:12px; }
+    #pg-portal .rp-row { display:flex; align-items:center; gap:12px; padding:4px 2px 0; }
+    #pg-portal .rp-row .tag { flex-shrink:0; }
+    #pg-portal .rp-add { width:100%; justify-content:center; margin-top:14px; }
+    #pg-portal .foot-tx { font-size:12px; color:var(--faint); text-align:center; margin-top:18px; }
+  </style>
+
+  <div class="portal-top">
+    <div class="brand">平房租房 · <span>租客端</span></div>
+    <div class="who"><i class="ph ph-user-circle"></i>你好，周雨桐 · A103</div>
+  </div>
+
+  <div class="portal-strip">
+    <button class="ps"><i class="ph ph-credit-card"></i>缴租</button>
+    <button class="ps"><i class="ph ph-wrench"></i>报修</button>
+    <button class="ps"><i class="ph ph-file-text"></i>我的合同</button>
+    <button class="ps"><i class="ph ph-receipt"></i>电子收据</button>
+  </div>
+
+  <div class="grid2">
+    <div class="card portal-bill">
+      <div class="ct"><i class="ph ph-wallet"></i>我的账单<button class="more">账单历史</button></div>
+      <div class="bill-row">
+        <div class="b-who">
+          <b>9 月租金 · A103</b>
+          <span class="due-tx"><i class="ph ph-clock"></i>今天到期</span>
+        </div>
+        <div class="b-right"><span class="b-amt num">¥1,950.00</span><span class="tag w">待缴</span></div>
+      </div>
+      <button class="pay-cta"><i class="ph ph-credit-card"></i>在线缴费（微信/支付宝）</button>
+      <div class="bill-row">
+        <div class="b-who">
+          <b>8 月租金 · A103</b>
+          <span>账期 2026-08 · 电子收据已开具</span>
+        </div>
+        <div class="b-right"><span class="b-amt num">¥1,950.00</span><span class="tag g">已缴</span><button class="txbtn">查看收据</button></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="ct"><i class="ph ph-file-text"></i>我的合同</div>
+      <div class="ct-no"><span class="mono">HT20260901003</span><span class="tag g">履约中</span></div>
+      <div class="kv"><span>房源</span><b>A103 · 南一排</b></div>
+      <div class="kv"><span>租期</span><b class="num">2026-09-01 至 2027-09-30</b></div>
+      <div class="kv last"><span>月付租金</span><b class="num">¥1,950.00</b></div>
+      <div class="c-ops">
+        <button class="txbtn"><i class="ph ph-download-simple"></i>下载合同</button>
+        <button class="txbtn"><i class="ph ph-chat-circle-dots"></i>续约咨询</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="ct"><i class="ph ph-wrench"></i>我的报修<button class="more">全部记录</button></div>
+      <div class="rp-row">
+        <div class="b-who">
+          <b>热水器滴水</b>
+          <span>8 月 20 日报修 · 师傅 张伟</span>
+        </div>
+        <span class="tag g">已完成</span>
+      </div>
+      <button class="btn ghost rp-add"><i class="ph ph-plus"></i>提交报修</button>
+    </div>
+  </div>
+
+  <p class="foot-tx">租客门户为 V1.1 规划界面，房东端审批动作不变</p>
+</section>
