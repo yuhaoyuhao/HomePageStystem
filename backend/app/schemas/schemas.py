@@ -145,7 +145,8 @@ class BillCreateIn(BaseModel):
     # 手工插一张会挡住自动出账并算错租金基数；deposit 由签约与退租结算流程生成）
     type: str = Field(pattern=bill_kind.MANUAL_PATTERN)
     period: Optional[str] = Field(default=None, pattern=PERIOD_PATTERN)
-    amount_due: Decimal
+    # DECIMAL(10,2) 的硬上限；超出会在 MySQL 层炸成 500，这里前置拦截
+    amount_due: Decimal = Field(le=Decimal("99999999.99"))
     due_date: date
     remark: Optional[str] = None
 
@@ -160,17 +161,17 @@ class PayIn(BaseModel):
     amount: Decimal
     pay_method: str = Field(pattern="^(cash|wechat|alipay|bank)$")
     paid_at: Optional[datetime] = None
-    idempotency_key: Optional[str] = None
+    idempotency_key: Optional[str] = Field(default=None, max_length=64)
     remark: Optional[str] = None
 
 
 class RefundIn(BaseModel):
     """押金退还登记。"""
 
-    amount: Optional[Decimal] = Field(default=None, gt=0)
+    amount: Optional[Decimal] = Field(default=None, gt=0, le=Decimal("99999999.99"))
     pay_method: str = Field(default="cash", pattern="^(cash|wechat|alipay|bank)$")
     paid_at: Optional[datetime] = None
-    idempotency_key: Optional[str] = None
+    idempotency_key: Optional[str] = Field(default=None, max_length=64)
     remark: Optional[str] = None
 
 

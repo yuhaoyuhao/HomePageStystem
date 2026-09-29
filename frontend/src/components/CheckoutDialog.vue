@@ -35,7 +35,12 @@
         <template #extra>
           <div class="settle-card">
             <div class="settle-row"><span>押金</span><b class="num">{{ money(result.deposit) }}</b></div>
-            <div class="settle-row"><span>欠缴账单合计</span><b class="num">- {{ money(result.unpaid_total) }}</b></div>
+            <div class="settle-row">
+              <span>{{ result.unpaid_total >= 0 ? '欠缴账单合计' : '多缴合计' }}</span>
+              <b class="num" :style="result.unpaid_total < 0 ? 'color:var(--ok)' : ''">
+                {{ result.unpaid_total >= 0 ? '- ' + money(result.unpaid_total) : money(Math.abs(result.unpaid_total)) }}
+              </b>
+            </div>
             <div class="settle-row"><span>赔偿扣款</span><b class="num">- {{ money(result.compensation) }}</b></div>
             <div class="settle-divider"></div>
             <div class="settle-row total">
@@ -45,6 +50,12 @@
             <div class="text-12 text-muted mt-8">
               当期租金按日折算：{{ result.occupied_days }} 天 = {{ money(result.prorated_rent) }}
               <template v-if="result.bills_created?.length">，已生成账单 {{ result.bills_created.length }} 笔</template>
+            </div>
+            <div v-if="result.overpaid > 0" class="text-12 mt-8" style="color:var(--success)">
+              多缴 ¥{{ Math.abs(result.overpaid).toFixed(2) }}，已并入押金退还
+            </div>
+            <div v-if="result.note" class="text-12 mt-8" style="color:var(--warning)">
+              {{ result.note }}
             </div>
           </div>
           <el-button type="primary" @click="visible = false">完成</el-button>

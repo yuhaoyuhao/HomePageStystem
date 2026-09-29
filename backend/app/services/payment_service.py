@@ -98,6 +98,12 @@ def register_payment(
 
     remaining = Decimal(bill.amount_due) - Decimal(bill.amount_received)
     if remaining <= 0:
+        # 并发窗口：拿行锁前对方可能刚好入账（我们的快照里还没有那笔流水）。
+        # 带幂等键的请求做一次当前读重查——命中就按幂等重放返回，而不是误报「已结清」
+        if idempotency_key:
+            fresh = _idempotent_hit(db, idempotency_key, bill_id)
+            if fresh is not None:
+                return db.get(Bill, bill_id), fresh, True
         raise AppError(400, rules["settled"], BILL_SETTLED)
 
     final_amount = q2(amount) if amount is not None else q2(remaining)

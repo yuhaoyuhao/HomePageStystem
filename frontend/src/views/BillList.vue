@@ -270,6 +270,8 @@ const openRefund = (row) => {
   refundTarget.value = row
   refundForm.amount = +(row.amount_due - row.amount_received).toFixed(2)
   refundForm.pay_method = 'cash'
+  // 与收款抽屉同防：幂等键在弹窗打开时生成，重复提交只入一笔
+  refundForm.idempotency_key = `refund-${row.id}-${Date.now()}`
   refundVisible.value = true
 }
 const submitRefund = async () => {

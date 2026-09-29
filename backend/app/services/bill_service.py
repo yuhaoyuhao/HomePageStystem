@@ -470,9 +470,21 @@ def checkout_settlement(
     # 1. 退租抄表快照
     final = Charges()
     for mtype, value in (("water", water_reading), ("electric", electric_reading)):
-        if value is None:
+        if value is not None:
+            final.set(mtype, _record_final_reading(db, lease, checkout, mtype, value, operator_id))
             continue
-        final.set(mtype, _record_final_reading(db, lease, checkout, mtype, value, operator_id))
+        # 请求没带读数：回退当月已录读数的金额——不回退的话公平值按 0 算，
+        # 已收的当月水电会被当成「全额多缴」退掉，租客白用水电
+        recorded = (
+            db.query(func.coalesce(func.sum(MeterReading.amount), 0))
+            .filter(
+                MeterReading.room_id == lease.room_id,
+                MeterReading.meter_type == mtype,
+                MeterReading.billing_month == period,
+            )
+            .scalar()
+        )
+        final.set(mtype, q2(recorded))
 
     # 2. 当期租金与固定费用按住满天数折算（与出账同一个 prorate 口径）
     occupied_days, days_in_month = occupied_days_in(period, lease.start_date, checkout)
@@ -496,7 +508,12 @@ def checkout_settlement(
             continue
         charges = Charges.of(bill)
         fair = Charges.of(bill)
-        fair.set("water", final.get("water")).set("electric", final.get("electric")).set("fixed", final.get("fixed"))
+        if kept_carrier:
+            # 公平值已由前一张保留单全额承载：后续保留单的水电/固定费折 0，
+            # 其已收金额转 overpaid——否则同一份用量按承载单数量重复计费
+            fair.set("water", 0).set("electric", 0).set("fixed", 0)
+        else:
+            fair.set("water", final.get("water")).set("electric", final.get("electric")).set("fixed", final.get("fixed"))
         old_total = charges.total()
         target = fair.total()
         charges.adjust_total_to(target).apply_to(bill, floor=bill.amount_received)

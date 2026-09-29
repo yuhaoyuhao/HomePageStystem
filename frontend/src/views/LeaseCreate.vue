@@ -107,7 +107,7 @@
           <el-col :span="12"><el-form-item label="租期结束" required><el-date-picker v-model="form.end_date" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col>
         </el-row>
         <el-row>
-          <el-col :span="12"><el-form-item label="月租(元)" required><el-input-number v-model="form.rent_price" :min="0" :precision="0" :step="50" style="width:100%" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="月租(元)" required><el-input-number v-model="form.rent_price" :min="1" :precision="0" :step="50" style="width:100%" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="押金(元)"><el-input-number v-model="form.deposit" :min="0" :precision="0" :step="100" style="width:100%" /></el-form-item></el-col>
         </el-row>
         <el-row>
@@ -200,7 +200,9 @@ const newTenant = reactive({ name: '', gender: 1, phone: '', id_card_no: '', occ
 const fixedFees = ref([])
 
 const pickedRoom = computed(() => vacantRooms.value.find((r) => r.id === form.room_id) || null)
-const pickedTenant = computed(() => tenantOptions.value.find((t) => t.id === form.tenant_id) || null)
+// 选中快照独立保存：搜索重拉列表后原租客不在新结果里也不丢黑名单警示与强制签约入口
+const pickedSnapshot = ref(null)
+const pickedTenant = computed(() => tenantOptions.value.find((t) => t.id === form.tenant_id) || (pickedSnapshot.value?.id === form.tenant_id ? pickedSnapshot.value : null))
 
 const loadVacantRooms = async () => {
   if (!selectedCourtyard.value) return
@@ -238,6 +240,7 @@ const pickTenant = (t) => {
     const where = t.current_lease.room_no ? `（${t.current_lease.courtyard_name || ''}·${t.current_lease.room_no}）` : ''
     return ElMessage.warning(`${t.name} 已有生效中的合同${where}，不能重复签约`)
   }
+  pickedSnapshot.value = t
   form.tenant_id = t.id
 }
 
