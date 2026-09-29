@@ -7,7 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import engine
 
-CHECK_KEYS = {"bill_due", "received_sum", "amount_bounds", "room_status", "deposit_refund"}
+CHECK_KEYS = {"bill_due", "received_sum", "amount_bounds", "room_status", "deposit_refund", 'meter_without_bill', 'terminated_unpaid'}
 
 
 def test_invariants_green_on_clean_data(client, admin, base_data):

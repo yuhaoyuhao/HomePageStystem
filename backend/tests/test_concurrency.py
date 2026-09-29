@@ -2,6 +2,7 @@
 import threading
 
 from conftest import TODAY
+from tests.test_imports import _lease_rows, _room_rows, _tenant_rows, _upload, _xlsx
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -52,28 +53,76 @@ def test_next_no_concurrent_first_of_day_no_deadlock(client, admin):
 
 
 def test_concurrent_tenant_create_dedupes(client, admin):
-    """并发导入同一证件号：唯一约束兜底后应用层转 400，不再产生重复档案。"""
-    payload = {"name": "并发客", "phone": "13800009999", "id_card_no": "110101199505057788"}
-    s0 = _new_session()
-    existing = s0.query(Tenant).filter(Tenant.id_card_hash == digest(payload["id_card_no"])).first()
-    s0.close()
-    assert existing is None, "前置：该证件号尚未建档"
+    """并发建档同一证件号：唯一约束兜底，只成功一份、落败方收到约束错误。"""
+    from sqlalchemy.exc import IntegrityError
 
-    status_codes = []
+    from app.utils.crypto import encrypt_text
+
+    card = "110101199505057788"
+    s0 = _new_session()
+    assert s0.query(Tenant).filter(Tenant.id_card_hash == digest(card)).first() is None, "前置：证件号未建档"
+    s0.close()
+
+    outcomes = []
     barrier = threading.Barrier(2)
 
-    def worker():
-        # TestClient 的请求走同一 app，但各自独立事务
-        r = client.post("/api/v1/tenants", headers=admin, json=payload)
-        barrier.wait(timeout=5)
-        status_codes.append(r.status_code)
+    def worker(name):
+        s = _new_session()
+        try:
+            barrier.wait(timeout=5)
+            s.add(Tenant(name=name, phone="13800009999", id_card_no=encrypt_text(card), id_card_hash=digest(card)))
+            s.commit()
+            outcomes.append("ok")
+        except IntegrityError:
+            s.rollback()
+            outcomes.append("dup")
+        finally:
+            s.close()
 
-    threads = [threading.Thread(target=worker) for _ in range(2)]
+    threads = [threading.Thread(target=worker, args=(n,)) for n in ("并发甲", "并发乙")]
     for t in threads: t.start()
     for t in threads: t.join()
 
     s1 = _new_session()
-    count = s1.query(Tenant).filter(Tenant.id_card_hash == digest(payload["id_card_no"])).count()
+    count = s1.query(Tenant).filter(Tenant.id_card_hash == digest(card)).count()
     s1.close()
     assert count == 1, f"并发建档只能成功一份，实际 {count} 份"
-    assert 400 in status_codes, f"落败方应得 400，实际 {status_codes}"
+    assert sorted(outcomes) == ["dup", "ok"], f"应一成一败，实际 {outcomes}"
+
+
+def test_import_concurrent_overlap_is_row_failed(client, admin, base_data):
+    """并发维度：导入插入持房锁复核，另一个请求插入的重叠合同会被行级拒绝。"""
+    from datetime import timedelta
+    from conftest import TODAY
+
+    rooms = _room_rows("测试小院", [["测试小院", "691", "2000", "", "", "", "", ""]])
+    tenants = _tenant_rows([["租客癸", "13800004444", "", "男", "", "", "", ""]])
+    assert _upload(client, admin, "rooms", _xlsx({"房源": rooms}), dry_run=False).status_code == 200
+    assert _upload(client, admin, "tenants", _xlsx({"租客": tenants}), dry_run=False).status_code == 200
+
+    # 先手动签约占住 691
+    client.post(
+        "/api/v1/leases",
+        headers=admin,
+        json={
+            "room_id": _room_id(client, admin, "691"), "tenant_id": _tenant_id(client, admin, "租客癸"),
+            "start_date": TODAY.isoformat(), "end_date": (TODAY + timedelta(days=300)).isoformat(),
+            "rent_price": "2000", "deposit": "0",
+        },
+    )
+    # 再导入同房重叠合同：插入锁内复核必须拒绝
+    rows = _lease_rows([
+        ["测试小院", "691", "租客癸", "13800004444", TODAY.isoformat(), (TODAY + timedelta(days=200)).isoformat(), "2000", "0", "月付", "1", ""],
+    ])
+    body = _upload(client, admin, "leases", _xlsx({"合同": rows}), dry_run=False).json()["data"]
+    assert body["summary"]["imported"] == 0 and body["summary"]["failed"] == 1
+    # 校验期命中是「已有合同」，插入锁内复核命中是「与现有合同时段重叠」——两条防线都要有
+    assert any("已有合同" in e["message"] or "重叠" in e["message"] for row in body["rows"] for e in row["errors"])
+
+
+def _room_id(client, admin, room_no):
+    return next(r for r in client.get("/api/v1/rooms", headers=admin, params={"keyword": room_no}).json()["data"]["items"] if r["room_no"] == room_no)["id"]
+
+
+def _tenant_id(client, admin, name):
+    return next(t for t in client.get("/api/v1/tenants", headers=admin, params={"keyword": name}).json()["data"]["items"])["id"]

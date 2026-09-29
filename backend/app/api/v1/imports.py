@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from ...core.database import get_db
 from ...core.deps import require_admin
 from ...core.response import ok
+from ...domain.enums import LIVE_LEASE_STATUSES
 from ...models.models import Lease, Room, Tenant
 from ...utils.crypto import digest, encrypt_text
 from ...utils.timez import today
@@ -161,10 +162,33 @@ def import_leases(file: UploadFile = File(...), dry_run: bool = Form(False), req
     rows = import_service.read_rows(file.file, "leases")
     valid, failed = import_service.validate_leases(db, rows)
     touched_rooms = []
+    race_failed = []
     today_ = today()
     if not dry_run:
         def insert(items):
             for item in items:
+                # 行锁 + 复核：校验阶段只查了 DB，行间重叠已拦；这里是并发维度——
+                # 另一个请求（导入或手动签约）可能在我们校验后提交了重叠合同。
+                # 锁定房/客行（先房后客，与 create_lease 同序）后在锁内复核。
+                db.query(Room).filter(Room.id == item["room_id"]).with_for_update().first()
+                db.query(Tenant).filter(Tenant.id == item["tenant_id"]).with_for_update().first()
+                room_overlap = db.query(Lease).filter(
+                    Lease.room_id == item["room_id"],
+                    Lease.status.in_(LIVE_LEASE_STATUSES),
+                    Lease.start_date <= item["end"], Lease.end_date >= item["start"],
+                ).first()
+                tenant_overlap = db.query(Lease).filter(
+                    Lease.tenant_id == item["tenant_id"],
+                    Lease.status.in_(LIVE_LEASE_STATUSES),
+                    Lease.start_date <= item["end"], Lease.end_date >= item["start"],
+                ).first()
+                if room_overlap or tenant_overlap:
+                    race_failed.append({
+                        "row": item["row"], "status": "failed",
+                        "name": f"{item['start']} 至 {item['end']}",
+                        "errors": [{"field": "房间号", "message": f"与现有合同时段重叠（{(room_overlap or tenant_overlap).lease_no}，并发导入期间产生）"}],
+                    })
+                    continue
                 lease = Lease(
                     lease_no=next_no(db, "HT"),
                     room_id=item["room_id"], tenant_id=item["tenant_id"],
@@ -189,7 +213,8 @@ def import_leases(file: UploadFile = File(...), dry_run: bool = Form(False), req
         valid, failed = _commit_with_row_level_fallback(db, rows, import_service.validate_leases, run_import)
     results = ([{"row": v["row"], "status": "imported" if not dry_run else "valid",
                  "name": f"{v['start']} 至 {v['end']}", "errors": []} for v in valid]
-               + [{"row": f["row"], "status": "failed", "name": f["name"], "errors": f["errors"]} for f in failed])
+               + [{"row": f["row"], "status": "failed", "name": f["name"], "errors": f["errors"]} for f in failed]
+               + race_failed)
     results.sort(key=lambda r: r["row"])
     if not dry_run:
         log_op(db, user.id, "数据导入", "批量导入合同",

@@ -159,6 +159,7 @@ class Bill(Base):
     __table_args__ = (
         Index("idx_bill_status_due", "status", "due_date"),
         Index("idx_bill_period", "period"),
+        Index("idx_bill_type", "type"),
         # 抄表同步 / 锁定判定 / 退租重算都按 (房间, 账期, 类型) 定位账单
         Index("idx_bill_room_period_type", "room_id", "period", "type"),
         # 金额非负是数据库层兜底；已收 ≤ 应收这类跨字段关系涉及作废/部分收款口径，
@@ -210,7 +211,11 @@ class Bill(Base):
 
 class MeterReading(Base):
     __tablename__ = "meter_reading"
-    __table_args__ = (UniqueConstraint("room_id", "meter_type", "billing_month", name="uk_room_type_month"),)
+    __table_args__ = (
+        UniqueConstraint("room_id", "meter_type", "billing_month", name="uk_room_type_month"),
+        # 抄表历史按账期筛；唯一索引左前缀是 room_id 用不上
+        Index("idx_meter_billing_month", "billing_month"),
+    )
 
     id = Column(PK, primary_key=True, autoincrement=True)
     room_id = Column(BigInteger, ForeignKey("room.id"), nullable=False, index=True)
@@ -259,7 +264,10 @@ class RepairOrder(Base):
     """报修工单：登记 → 处理中 → 已完成，维修费用计入成本报表。"""
 
     __tablename__ = "repair_order"
-    __table_args__ = (Index("idx_repair_status_created", "status", "created_at"),)
+    __table_args__ = (
+        Index("idx_repair_status_created", "status", "created_at"),
+        Index("idx_repair_category", "category"),
+    )
 
     id = Column(PK, primary_key=True, autoincrement=True)
     order_no = Column(String(32), unique=True, nullable=False, comment="工单编号")
@@ -305,6 +313,7 @@ class OperationLog(Base):
         Index("idx_log_user_time", "user_id", "created_at"),
         # 系统设置页按模块筛日志；没有它就是全表扫
         Index("idx_log_module_time", "module", "created_at"),
+        Index("idx_log_created_at", "created_at"),
     )
 
     id = Column(PK, primary_key=True, autoincrement=True)

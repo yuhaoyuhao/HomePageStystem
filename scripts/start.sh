@@ -80,12 +80,16 @@ case "$CMD" in
     FILE="backups/rental_$(date +%Y%m%d_%H%M%S).sql.gz"
     # --single-transaction：不锁表，备份期间系统照常可用。
     # 先写 .part 临时文件、校验通过再改名：半截文件留在 backups/ 会被异地同步当真备份推走
-    $COMPOSE exec -T mysql sh -c 'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --databases rental_system' \
-      | gzip > "$FILE.part"
-    # 空文件说明备份其实失败了，别让它顶掉好备份
-    if [ ! -s "$FILE.part" ] || [ "$(gzip -dc "$FILE.part" | head -c 100 | wc -c)" -lt 10 ]; then
+    if ! $COMPOSE exec -T mysql sh -c 'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --databases rental_system' \
+      | gzip > "$FILE.part"; then
       rm -f "$FILE.part"
-      echo "[错误] 备份失败(输出为空),请检查 MySQL 是否在运行" >&2
+      echo "[错误] 数据库备份失败(mysqldump 中断),请检查 MySQL 是否在运行" >&2
+      exit 1
+    fi
+    # 完整性校验：空文件与截断文件都不能当备份用
+    if [ ! -s "$FILE.part" ] || ! gzip -t "$FILE.part" 2>/dev/null; then
+      rm -f "$FILE.part"
+      echo "[错误] 备份失败(输出为空或截断),请检查 MySQL 是否在运行" >&2
       exit 1
     fi
     mv "$FILE.part" "$FILE"
@@ -100,7 +104,7 @@ case "$CMD" in
       if [ -s "$UFILE.part" ] && gzip -t "$UFILE.part" 2>/dev/null; then
         mv "$UFILE.part" "$UFILE"
         echo "[完成] 已备份上传文件到 $UFILE ($(du -h "$UFILE" | cut -f1))"
-      else
+      elif [ -n "$UFILE" ]; then
         rm -f "$UFILE.part"
         echo "[警告] uploads 备份失败或为空,跳过" >&2
       fi
@@ -109,6 +113,8 @@ case "$CMD" in
     fi
 
     find backups -name 'rental_*_*.gz' -type f ! -name '*.part' -mtime "+${BACKUP_KEEP_DAYS}" -delete 2>/dev/null || true
+    # 崩溃残留的半截 .part 一并清掉（保留 1 天，便于排查当时为何失败）
+    find backups -name 'rental_*.part' -type f -mtime +1 -delete 2>/dev/null || true
     echo "[完成] 备份保留最近 ${BACKUP_KEEP_DAYS} 天"
     # 异地同步：本机磁盘坏了备份也就一起没了。失败只告警——本机那份已经落地，
     # 不该因为网络问题让整个备份任务算失败（退出码保持 0，别让 cron 告警误报）。

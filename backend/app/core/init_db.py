@@ -1,6 +1,8 @@
 import logging
 import os
 
+from sqlalchemy import text
+
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -23,7 +25,17 @@ def init_db():
 
     多 worker 下每个进程都会执行一次，所以插入要能容忍「别人抢先建好了」。
     """
-    Base.metadata.create_all(bind=engine)
+    # 多 worker 同时首启空库时，create_all 的 checkfirst DESCRIBE 会撞并发 DDL
+    #（1684 definition is being modified）直接崩。MySQL 命名锁串行化：抢到锁的建表，
+    # 没抢到的等锁释放后再走一遍 checkfirst（此时表已齐，秒过）。
+    with engine.connect() as conn:
+        got = conn.execute(text("SELECT GET_LOCK('rental_init_db', 60)")).scalar()
+        if got != 1:
+            raise RuntimeError("等待建表锁超时（60 秒），可能有其他实例正在初始化")
+        try:
+            Base.metadata.create_all(bind=engine)
+        finally:
+            conn.execute(text("SELECT RELEASE_LOCK('rental_init_db')"))
     db: Session = SessionLocal()
     try:
         if db.query(SysUser).count() == 0:

@@ -21,7 +21,7 @@ from sqlalchemy import and_, case, func, or_
 from ..domain import bill_kind
 from ..domain.charges import Charges, q2
 from ..domain.occupancy import MANUAL_STATUSES, derive
-from ..models.models import Bill, Lease, OperationLog, PaymentRecord, Room
+from ..models.models import Bill, Lease, MeterReading, OperationLog, PaymentRecord, Room
 from ..utils.timez import now, today
 from .audit import log_op
 
@@ -107,6 +107,57 @@ def _check_deposit_refund(db, limit: int) -> tuple[int, list[str]]:
     return len(bad), [f"合同 {r[0]} 押金实收 {q2(r[1])} < 退款实收 {q2(r[2])}" for r in bad[:limit]]
 
 
+def _check_meter_without_bill(db, limit: int) -> tuple[int, list[str]]:
+    """6) 抄表有金额但当月没有任何承载账单——水电已经用了，账单却没生成（漏收）。"""
+    rows = (
+        db.query(
+            MeterReading.room_id,
+            MeterReading.billing_month,
+            func.coalesce(func.sum(MeterReading.amount), 0),
+        )
+        .filter(MeterReading.amount > 0)
+        .group_by(MeterReading.room_id, MeterReading.billing_month)
+        .all()
+    )
+    violations, samples = 0, []
+    for room_id, month, amount in rows:
+        carried = (
+            db.query(Bill.id)
+            .filter(
+                Bill.room_id == room_id,
+                Bill.period == month,
+                Bill.type.in_(bill_kind.UTILITY_CARRIER_CODES),
+                Bill.status != "voided",
+            )
+            .first()
+        )
+        if carried is not None:
+            continue
+        violations += 1
+        if len(samples) < limit:
+            room_no = db.query(Room.room_no).filter(Room.id == room_id).scalar() or room_id
+            samples.append(f"房间 {room_no} {month} 抄表水电 {q2(amount)} 元没有承载账单")
+    return violations, samples
+
+
+def _check_terminated_with_unpaid(db, limit: int) -> tuple[int, list[str]]:
+    """7) 已退租合同在退租账期之后还有未收账单——退租时该作废的没作废，会被当欠款追缴。"""
+    rows = (
+        db.query(Lease.lease_no, Lease.checkout_date, Bill.bill_no, Bill.period)
+        .join(Bill, Bill.lease_id == Lease.id)
+        .filter(
+            Lease.status == "terminated",
+            Lease.checkout_date.isnot(None),
+            Bill.status.in_(["unpaid", "partial"]),
+            Bill.period.isnot(None),
+            func.substr(Bill.period, 1, 7) > func.substr(Lease.checkout_date, 1, 7),
+        )
+        .all()
+    )
+    samples = [f"合同 {r[0]}（退租 {str(r[1])[:10]}）账期 {r[3]} 的 {r[2]} 仍未收" for r in rows[:limit]]
+    return len(rows), samples
+
+
 # 顺序即返回顺序；key 稳定不变，前端与告警按它识别
 CHECK_FUNCTIONS = (
     ("bill_due", "应收金额 = 费用行项目之和", _check_bill_due),
@@ -114,6 +165,8 @@ CHECK_FUNCTIONS = (
     ("amount_bounds", "金额非负且已收不超过应收", _check_amount_bounds),
     ("room_status", "房态与合同派生一致", _check_room_status),
     ("deposit_refund", "押金退款不超过押金实收", _check_deposit_refund),
+    ("meter_without_bill", "抄表水电都有承载账单", _check_meter_without_bill),
+    ("terminated_unpaid", "已退租合同无残留未收账单", _check_terminated_with_unpaid),
 )
 
 

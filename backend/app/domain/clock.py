@@ -32,7 +32,14 @@ class FrozenClock:
 
     def __init__(self, at: date | datetime | None = None):
         base = at or timez.system_now()
-        self._now = base if isinstance(base, datetime) else datetime.combine(base, datetime.min.time())
+        if isinstance(base, datetime):
+            if base.tzinfo is not None:
+                # tz-aware 输入归一化到业务时区：直接 .date() 取的是原时区的日期，
+                # UTC 的「昨天 23:00」会被当成昨天，而业务时区（+8）已经是今天
+                base = base.astimezone(timez.tz())
+            self._now = base
+        else:
+            self._now = datetime.combine(base, datetime.min.time())
 
     def today(self) -> date:
         return self._now.date()

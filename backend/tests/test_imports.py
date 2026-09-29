@@ -268,7 +268,6 @@ def test_import_blank_rows_do_not_consume_quota(client, admin, base_data):
 
 def test_import_rejects_overlapping_leases_within_file(client, admin, base_data):
     """文件内两行重叠合同（同房不同客 / 同客不同房）必须行级报错，不能全部入库。"""
-    from datetime import timedelta
     rooms = _room_rows("测试小院", [["测试小院", "601", "2000", "", "", "", "", ""], ["测试小院", "602", "2000", "", "", "", "", ""]])
     tenants = _tenant_rows([["租客丙", "13855556666", "", "男", "", "", "", ""], ["租客丁", "13877778888", "", "女", "", "", "", ""]])
     assert _upload(client, admin, "rooms", _xlsx({"房源": rooms}), dry_run=False).status_code == 200
