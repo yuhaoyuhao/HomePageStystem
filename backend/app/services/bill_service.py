@@ -512,6 +512,49 @@ def checkout_settlement(
             bill.remark = ((bill.remark or "") + f"；退租折算调整：应收{old_total}→{bill.amount_due}").lstrip("；")
         kept_carrier = True
 
+    # 2.5 周期账单（季/半年/年付）截断：覆盖月超出退租账期的部分不再追缴、不再算已收。
+    # 周期单的 period（出账月）在退租账期之前，后面「只处理 period > 退租账期」的
+    # 作废与归集逻辑都够不着它——住 2.5 个月被追缴 3 个月、预交的半个月凭空消失，都出在这里。
+    for bill in db.query(Bill).filter(
+        Bill.lease_id == lease.id,
+        Bill.type == "rent",
+        Bill.status != "voided",
+    ).all():
+        detail = bill.detail if isinstance(bill.detail, dict) else {}
+        cycle_end = str(detail.get("cycle_end") or "")
+        if not cycle_end or str(bill.period) > period:
+            continue
+        # 周期单按整月计费到 cycle_end 月末；退租日在覆盖期之内（含 cycle_end 月中间）
+        # 就要截断。只用「cycle_end <= 退租账期」做月级比较，会漏掉退租日落在
+        # 周期末月中间的情况（9/15 退租、周期覆盖到 9/30，9 月下半月不该收）。
+        cy, cm = int(cycle_end[:4]), int(cycle_end[5:7])
+        cycle_coverage_end = date(cy, cm, calendar.monthrange(cy, cm)[1])
+        if cycle_coverage_end <= checkout:
+            continue
+        # 截断目标：从出账月逐月算到退租月（退租月按天折算，与出账同一 prorate 口径）
+        target = Decimal("0")
+        month_cursor = str(bill.period)
+        while month_cursor <= period:
+            m_occ, m_days = occupied_days_in(month_cursor, lease.start_date, checkout)
+            target = q2(target + prorate(lease.rent_price, m_occ, m_days))
+            month_cursor = month_add(month_cursor, 1)
+        old_total = Charges.of(bill).total()
+        received = q2(bill.amount_received)
+        # 这里刻意不用 floor：预收了退租后月份的租金时，应收要降到截断值以下，
+        # 差额作为租客多缴并入押金退还（用 floor 会把多收的钱继续挂在应收上）
+        Charges.of(bill).adjust_total_to(target).apply_to(bill)
+        if received > target:
+            overpaid = q2(overpaid + received - target)
+        if received >= bill.amount_due:
+            bill.status = "paid"
+            bill.paid_at = bill.paid_at or checkout
+        elif received > 0:
+            bill.status = "partial"
+        else:
+            bill.status = "unpaid"
+        if bill.amount_due != old_total:
+            bill.remark = ((bill.remark or "") + f"；退租截断：应收{old_total}→{bill.amount_due}（只覆盖到退租账期）").lstrip("；")
+
     settle = Charges.single("rent", prorated)
     for key in ("water", "electric", "fixed"):
         settle.set(key, final.get(key))
@@ -646,6 +689,7 @@ def checkout_settlement(
                 f"未来账期还有预收款项 {prepaid_future}，不自动退还，请人工处理" if prepaid_future > 0 else "",
                 "多收的租金不自动退款，已在欠缴合计中体现为负欠款" if float(unpaid_total) < 0 else "",
             )
+            if n
         ),
     }
 

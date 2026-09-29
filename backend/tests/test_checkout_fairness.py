@@ -91,6 +91,21 @@ def _prev_and_cur_period():
     return prev_first.strftime("%Y-%m"), TODAY.strftime("%Y-%m")
 
 
+def _cycle_target_to_checkout(lease, checkout):
+    """年付周期单截断后的应收：从出账月逐月 prorate 到退租日（与 service 同口径）。"""
+    start = date.fromisoformat(lease["start_date"])
+    total = 0.0
+    cursor = start.strftime("%Y-%m")
+    cur_period = checkout.strftime("%Y-%m")
+    while cursor <= cur_period:
+        occ, dim = occupied_days_in(cursor, start, checkout)
+        total = round(total + float(prorate(1000, occ, dim)), 2)
+        y, m = int(cursor[:4]), int(cursor[5:7])
+        ny, nm = divmod(y * 12 + m, 12)
+        cursor = f"{ny:04d}-{nm + 1:02d}"
+    return total
+
+
 def test_checkout_prorates_partially_paid_rent_bill(client, admin, base_data):
     """交了一部分租再退租：应收按天折算，多缴部分随押金退还，而不是按整月追缴。"""
     lease = _lease(client, admin, base_data)
@@ -168,10 +183,13 @@ def test_checkout_keeps_partially_paid_utility_bill(client, admin, base_data):
     util_after = client.get(f"/api/v1/bills/{utility['id']}", headers=admin).json()["data"]
     assert util_after["status"] != "voided"
     assert util_after["amount_due"] == max(float(prorated_fixed), 20.0)
-    # 周期租金单已覆盖当月租金 → 租金不再重复收；固定费多退少补随押金结算。
-    # 断言用动态公式：已收 20 与按天折算值的差额，多缴则退、少缴则从押金扣
+    # 周期租金单已覆盖当月租金 → 租金不再重复收；固定费多退少补随押金结算
     assert settlement["unpaid_total"] == round(max(float(prorated_fixed) - 20.0, 0.0), 2)
-    assert settlement["refund"] == round(1000.0 + 20.0 - float(prorated_fixed), 2)
+    # 年付周期单被截断到退租日：预付的未住月份转 overpaid 随押金退还
+    cycle = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "rent")
+    cycle_overpaid = round(cycle["amount_received"] - _cycle_target_to_checkout(lease, TODAY), 2)
+    assert settlement["overpaid"] == cycle_overpaid
+    assert settlement["refund"] == round(1000.0 - settlement["unpaid_total"] + cycle_overpaid, 2)
 
 
 def test_checkout_adjusts_fully_paid_utility_bill(client, admin, base_data):
@@ -205,9 +223,12 @@ def test_checkout_adjusts_fully_paid_utility_bill(client, admin, base_data):
 
     occupied, days_in_month = occupied_days_in(cur_period, start, TODAY)
     prorated_fixed = prorate(50, occupied, days_in_month)
-    assert settlement["overpaid"] == round(50.0 - float(prorated_fixed), 2)
+    # 年付周期单截断的预付未住月份 + 当月固定费多缴，全部并入 overpaid
+    cycle = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "rent")
+    cycle_overpaid = round(cycle["amount_received"] - _cycle_target_to_checkout(lease, TODAY), 2)
+    assert settlement["overpaid"] == round(cycle_overpaid + 50.0 - float(prorated_fixed), 2)
     assert settlement["unpaid_total"] == 0.0, "当月费用已收清，不能再生成结算单重复收"
-    assert settlement["refund"] == round(1000.0 + 50.0 - float(prorated_fixed), 2)
+    assert settlement["refund"] == round(1000.0 + cycle_overpaid + 50.0 - float(prorated_fixed), 2)
 
 
 def test_checkout_does_not_double_count_unpaid_compensation_bill(client, admin, base_data):
@@ -241,3 +262,70 @@ def test_checkout_does_not_double_count_unpaid_compensation_bill(client, admin, 
     assert "赔偿账单" in settlement["note"]
     comp_bill = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "compensation")
     assert comp_bill["status"] != "voided"
+
+
+def test_checkout_truncates_unpaid_cycle_bill(client, admin, base_data):
+    """季付合同周期中段退租：未收周期单截断到退租账期，不再按整周期追缴。"""
+    lease = _lease(client, admin, base_data, cycle="quarterly", start_days_ago=90, pay_deposit=True)
+    # 手动造一张季付周期单：出账月=7 月，覆盖 7-9 月，未收
+    from app.models.models import Bill
+    from app.domain.charges import Charges
+    from app.utils.seq import next_no
+    from app.core.database import SessionLocal
+    # 直接通过 API 造数据不可行（generate 按今天算），改用 service 层
+    db = SessionLocal()
+    try:
+        from app.models.models import Lease as LeaseModel
+        lm = db.get(LeaseModel, lease["id"])
+        bill = Bill(
+            bill_no=next_no(db, "ZD"), lease_id=lm.id, room_id=lm.room_id, type="rent",
+            period="2026-07", amount_received=0, due_date=date(2026, 7, 1), status="unpaid",
+        )
+        Charges.single("rent", 3000).set_meta(cycle_months=3, cycle_end="2026-09").apply_to(bill)
+        db.add(bill)
+        db.commit()
+    finally:
+        db.close()
+
+    settlement = client.post(
+        f"/api/v1/leases/{lease['id']}/checkout", headers=admin,
+        json={"compensation": "0", "checkout_date": "2026-09-15"},
+    ).json()["data"]
+
+    assert settlement["unpaid_total"] == 2500.0, "7、8 月整月 + 9 月折算 500，共 2500"
+    assert settlement["refund"] == round(1000.0 - 2500.0, 2)
+
+
+def test_checkout_truncates_paid_cycle_bill(client, admin, base_data):
+    """预收的周期单中段退租：覆盖退租后月份的已收租金转 overpaid 随押金退还。"""
+    lease = _lease(client, admin, base_data, cycle="quarterly", start_days_ago=90, pay_deposit=True)
+    from app.models.models import Bill
+    from app.domain.charges import Charges
+    from app.utils.seq import next_no
+    from app.core.database import SessionLocal
+    db = SessionLocal()
+    try:
+        from app.models.models import Lease as LeaseModel
+        lm = db.get(LeaseModel, lease["id"])
+        bill = Bill(
+            bill_no=next_no(db, "ZD"), lease_id=lm.id, room_id=lm.room_id, type="rent",
+            period="2026-07", amount_received=3000, due_date=date(2026, 7, 1), status="paid",
+            paid_at=date(2026, 7, 1),
+        )
+        Charges.single("rent", 3000).set_meta(cycle_months=3, cycle_end="2026-09").apply_to(bill)
+        db.add(bill)
+        db.commit()
+    finally:
+        db.close()
+
+    settlement = client.post(
+        f"/api/v1/leases/{lease['id']}/checkout", headers=admin,
+        json={"compensation": "0", "checkout_date": "2026-09-15"},
+    ).json()["data"]
+
+    assert settlement["overpaid"] == 500.0, "预收的 9 月下半月 500 转多缴"
+    assert settlement["unpaid_total"] == 0.0
+    assert settlement["refund"] == 1500.0, "押金 1000 + 多缴 500"
+    bills = bills_of(client, admin, lease["id"])
+    cycle = next(b for b in bills if b["type"] == "rent" and b["period"] == "2026-07")
+    assert cycle["status"] == "paid" and cycle["amount_due"] == 2500.0
