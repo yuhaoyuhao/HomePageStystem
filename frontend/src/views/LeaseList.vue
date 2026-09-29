@@ -25,12 +25,14 @@
       </el-tab-pane>
     </el-tabs>
 
-    <el-table :data="items" v-loading="loading" stripe>
+    <LoadFailed :error="error" description="合同列表加载失败，请检查网络后重试" @retry="load" />
+
+    <el-table v-if="!error" :data="items" v-loading="loading" stripe :empty-text="query.status ? '该状态下暂无合同' : '暂无合同'">
       <el-table-column prop="lease_no" label="合同编号" width="150" />
       <el-table-column label="房间" min-width="140">
         <template #default="{ row }">
           <span class="fw-600">{{ row.room_no }}</span>
-          <span class="text-12 text-muted" style="margin-left:6px">{{ row.courtyard_name }}</span>
+          <span class="text-12 text-muted inline-sub">{{ row.courtyard_name }}</span>
         </template>
       </el-table-column>
       <el-table-column label="租客" min-width="130">
@@ -55,7 +57,7 @@
       </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }">
-          <el-tag :type="LEASE_STATUS[row.status]?.type" effect="light">{{ LEASE_STATUS[row.status]?.label }}</el-tag>
+          <StatusTag :map="LEASE_STATUS" :status="row.status" />
         </template>
       </el-table-column>
       <el-table-column label="操作" width="230" fixed="right">
@@ -86,6 +88,8 @@ import { useListPage } from '../composables/useListPage'
 import { useMetaStore } from '../stores/meta'
 import CheckoutDialog from '../components/CheckoutDialog.vue'
 import RenewDialog from '../components/RenewDialog.vue'
+import StatusTag from '../components/StatusTag.vue'
+import LoadFailed from '../components/LoadFailed.vue'
 
 const route = useRoute()
 const meta = useMetaStore()

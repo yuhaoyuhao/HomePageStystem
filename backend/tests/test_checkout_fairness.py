@@ -115,8 +115,10 @@ def test_checkout_prorates_partially_paid_rent_bill(client, admin, base_data):
     cur_after = client.get(f"/api/v1/bills/{cur_bill['id']}", headers=admin).json()["data"]
     assert cur_after["status"] != "voided", "部分收款的租金单不能作废，已收的钱会蒸发"
     assert cur_after["amount_due"] == max(float(prorated), 500.0), "应收调到折算公平值，且不低于已收"
-    overpaid = max(500.0 - float(prorated), 0.0)
-    unpaid = max(float(prorated) - 500.0, 0.0)
+    # 服务端按 Decimal 算完 round 到分，本地浮点直接 == 会撞尾巴
+    # （733.33 - 500.0 == 233.33000000000004），两边都 round 再比
+    overpaid = round(max(500.0 - float(prorated), 0.0), 2)
+    unpaid = round(max(float(prorated) - 500.0, 0.0), 2)
     assert settlement["overpaid"] == overpaid
     assert settlement["unpaid_total"] == unpaid
     assert settlement["refund"] == round(1000.0 - unpaid + overpaid, 2)
@@ -125,9 +127,11 @@ def test_checkout_prorates_partially_paid_rent_bill(client, admin, base_data):
 def test_checkout_keeps_partially_paid_utility_bill(client, admin, base_data):
     """部分收款的水电/固定费单不作废：折算后多缴的固定费并入押金退还。
 
-    季付合同在周期起始月已收整季租金，退租月不再重复收折算租金。
+    用年付而非季付：起租日固定在 65 天前，距当月恒差 2~3 个月，季付时每月 1~4 号
+    跑，当月恰好是周期起始月（delta%3==0），会另生成一张当月租金单，断言的
+    「周期单已覆盖当月租金」不成立；年付 delta%12 恒不为 0，任何日期跑结论一致。
     """
-    lease = _lease(client, admin, base_data, cycle="quarterly", fixed=[{"name": "网络", "amount": 50}])
+    lease = _lease(client, admin, base_data, cycle="yearly", fixed=[{"name": "网络", "amount": 50}])
     cur_period = TODAY.strftime("%Y-%m")
 
     # 起始月到上个月逐月出账并结清（起始月是周期租金单，之前月份是水电/固定费单）；
@@ -164,14 +168,16 @@ def test_checkout_keeps_partially_paid_utility_bill(client, admin, base_data):
     util_after = client.get(f"/api/v1/bills/{utility['id']}", headers=admin).json()["data"]
     assert util_after["status"] != "voided"
     assert util_after["amount_due"] == max(float(prorated_fixed), 20.0)
-    # 周期租金单已覆盖当月租金 → 欠缴只有 0，固定费多缴随押金退还
-    assert settlement["unpaid_total"] == 0.0
-    assert settlement["refund"] == round(1000.0 + max(20.0 - float(prorated_fixed), 0.0), 2)
+    # 周期租金单已覆盖当月租金 → 租金不再重复收；固定费多退少补随押金结算。
+    # 断言用动态公式：已收 20 与按天折算值的差额，多缴则退、少缴则从押金扣
+    assert settlement["unpaid_total"] == round(max(float(prorated_fixed) - 20.0, 0.0), 2)
+    assert settlement["refund"] == round(1000.0 + 20.0 - float(prorated_fixed), 2)
 
 
 def test_checkout_adjusts_fully_paid_utility_bill(client, admin, base_data):
     """已全额收清的当月水电/固定费单：折算后多缴的部分随押金退还，不再重复收费。"""
-    lease = _lease(client, admin, base_data, cycle="quarterly", fixed=[{"name": "网络", "amount": 50}])
+    # 年付：理由同上一个用例——季付在每月 1~4 号跑时当月是周期起始月，断言会随日期翻脸
+    lease = _lease(client, admin, base_data, cycle="yearly", fixed=[{"name": "网络", "amount": 50}])
     cur_period = TODAY.strftime("%Y-%m")
 
     start = date.fromisoformat(lease["start_date"])

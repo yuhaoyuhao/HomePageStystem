@@ -38,7 +38,7 @@
         <div v-if="detailRows.length" class="detail-box">
           <div class="detail-title">费用明细</div>
           <div v-for="d in detailRows" :key="d.label" class="detail-row">
-            <span class="dot" :style="{ background: d.color }"></span>
+            <StateDot :color="d.color" />
             <span class="k">{{ d.label }}</span>
             <span class="v num">{{ money(d.value) }}</span>
           </div>
@@ -75,6 +75,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getBill, payBill, createReceipt } from '../api'
 import ReceiptShareDialog from './ReceiptShareDialog.vue'
+import StateDot from './StateDot.vue'
 import { money, PAY_METHOD, SEMANTIC } from '../utils/format'
 
 const props = defineProps({ billId: { type: Number, default: null } })
@@ -161,7 +162,7 @@ const submit = async () => {
   padding: 12px 0 10px;
 }
 .due-label { font-size:var(--fs-xs); color: var(--text-secondary); }
-.due-value { font-size: 30px; font-weight: 700; color: var(--danger); line-height: 1.35; }
+.due-value { font-size: var(--fs-kpi); font-weight: 700; color: var(--danger); line-height: 1.35; }
 
 .amounts {
   display: grid;

@@ -31,7 +31,7 @@
         <div class="stats">
           <template v-if="cyStats(c.id).total">
             <i v-for="s in cyStats(c.id).lines" :key="s.label">
-              <span class="dot" :style="{ background: s.color }"></span>{{ s.label }} {{ s.count }}
+              <StateDot :color="s.color" />{{ s.label }} {{ s.count }}
             </i>
           </template>
           <i v-else class="muted">暂无房间</i>
@@ -54,13 +54,15 @@
         </div>
         <el-button type="primary" @click="openRoomDialog()"><el-icon><Plus /></el-icon>&nbsp;新增房间</el-button>
       </div>
-      <el-table :data="rooms" v-loading="loading" stripe>
+      <LoadFailed :error="loadError" description="房间列表加载失败，请检查网络后重试" @retry="loadRooms" />
+
+      <el-table v-if="!loadError" :data="rooms" v-loading="loading" stripe :empty-text="current ? '该院落下暂无房间，点击右上角新增' : '请先选择或新增院落'">
         <el-table-column prop="room_no" label="房间号" width="90">
           <template #default="{ row }"><span class="fw-600">{{ row.room_no }}</span></template>
         </el-table-column>
         <el-table-column label="状态" width="96">
           <template #default="{ row }">
-            <el-tag :type="ROOM_STATUS[row.status]?.type" effect="light" size="small">{{ ROOM_STATUS[row.status]?.label }}</el-tag>
+            <StatusTag :map="ROOM_STATUS" :status="row.status" size="small" />
           </template>
         </el-table-column>
         <el-table-column label="月租" width="100" align="right">
@@ -69,11 +71,11 @@
         <el-table-column label="面积" width="80" align="right">
           <template #default="{ row }"><span class="num">{{ row.area ? row.area + 'm²' : '—' }}</span></template>
         </el-table-column>
-        <el-table-column label="在租租客" min-width="130">
+        <el-table-column label="在租租客" min-width="200">
           <template #default="{ row }">
             <template v-if="row.current_lease">
               {{ row.current_lease.tenant_name }}
-              <el-tag v-if="row.current_lease.expired" type="danger" size="small" effect="light" style="margin-left:6px">
+              <el-tag v-if="row.current_lease.expired" type="danger" size="small" effect="light" class="inline-sub">
                 {{ row.current_lease.end_date }} 已到期
               </el-tag>
               <span v-else class="text-12 text-muted num">（{{ row.current_lease.end_date }} 到期）</span>
@@ -81,30 +83,34 @@
             <span v-else class="text-muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="设施" min-width="160">
+        <el-table-column label="设施" min-width="150">
           <template #default="{ row }">
             <el-tag v-for="f in (row.facilities || []).slice(0, 3)" :key="f" size="small" effect="plain" style="margin-right:4px">{{ f }}</el-tag>
             <span v-if="(row.facilities || []).length > 3" class="text-12 text-muted">+{{ row.facilities.length - 3 }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="190" fixed="right">
+        <!-- 170px = 最大字号档下「详情+编辑+删除」的实际占位(160px) + 10px 余量。
+             不再给多余空白，操作列跟着内容长度走。 -->
+        <el-table-column label="操作" width="170" fixed="right">
           <template #default="{ row }">
-            <el-button text type="primary" size="small" @click="$router.push(`/rooms/${row.id}`)">详情</el-button>
-            <el-button text size="small" @click="openRoomDialog(row)">编辑</el-button>
-            <el-dropdown v-if="['rented','booked'].includes(row.status) === false" trigger="click" @command="(cmd) => onRoomMore(cmd, row)">
-              <el-button text size="small" style="margin-left:6px">
-                <el-icon><MoreFilled /></el-icon>
-              </el-button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item v-if="row.status !== 'repairing'" command="repairing">标记维修中</el-dropdown-item>
-                  <el-dropdown-item v-if="row.status !== 'vacant'" command="vacant">恢复空置</el-dropdown-item>
-                  <el-dropdown-item v-if="row.status !== 'disabled'" command="disabled">停用</el-dropdown-item>
-                  <el-dropdown-item v-if="isAdmin" command="delete" divided>删除</el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
-            <el-button v-else-if="isAdmin" text type="danger" size="small" @click="removeRoom(row)">删除</el-button>
+            <div class="row-actions">
+              <el-button text type="primary" size="small" @click="$router.push(`/rooms/${row.id}`)">详情</el-button>
+              <el-button text size="small" @click="openRoomDialog(row)">编辑</el-button>
+              <el-dropdown v-if="['rented','booked'].includes(row.status) === false" trigger="click" @command="(cmd) => onRoomMore(cmd, row)">
+                <el-button text size="small">
+                  <el-icon><MoreFilled /></el-icon>
+                </el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-if="row.status !== 'repairing'" command="repairing">标记维修中</el-dropdown-item>
+                    <el-dropdown-item v-if="row.status !== 'vacant'" command="vacant">恢复空置</el-dropdown-item>
+                    <el-dropdown-item v-if="row.status !== 'disabled'" command="disabled">停用</el-dropdown-item>
+                    <el-dropdown-item v-if="isAdmin" command="delete" divided>删除</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <el-button v-else-if="isAdmin" text type="danger" size="small" @click="removeRoom(row)">删除</el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -172,6 +178,9 @@ import { createCourtyard, updateCourtyard, deleteCourtyard, listRooms, createRoo
 import { money, ROOM_STATUS } from '../utils/format'
 import { useUserStore } from '../stores/user'
 import { useMetaStore } from '../stores/meta'
+import LoadFailed from '../components/LoadFailed.vue'
+import StatusTag from '../components/StatusTag.vue'
+import StateDot from '../components/StateDot.vue'
 
 const userStore = useUserStore()
 const isAdmin = computed(() => userStore.isAdmin)
@@ -182,6 +191,7 @@ const courtyards = computed(() => meta.courtyards)
 const roomsAll = ref([])
 const currentCourtyard = ref(null)
 const loading = ref(false)
+const loadError = ref(null)
 const saving = ref(false)
 
 const current = computed(() => courtyards.value.find((c) => c.id === currentCourtyard.value))
@@ -220,9 +230,13 @@ const loadCourtyards = async () => {
 // 一次拉全量房间：院落卡的统计与当前列表共用同一份数据，省掉按院落的重复请求
 const loadRooms = async () => {
   loading.value = true
+  loadError.value = null
   try {
     const data = await listRooms({ page_size: 200 })
     roomsAll.value = data.items
+  } catch (e) {
+    // 失败要进失败态给重试入口，否则表格空白、用户以为没有房间
+    loadError.value = e
   } finally {
     loading.value = false
   }
@@ -299,14 +313,14 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.page-head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 16px; }
-.page-head .title { font-size: 18px; font-weight: 700; }
-.page-head .sub { color: var(--text-muted); font-size: 13px; margin-top: 4px; }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: var(--sp-2); }
+.page-head .title { font-size: var(--fs-title); font-weight: 700; }
+.page-head .sub { color: var(--text-muted); font-size: var(--fs-xs); margin-top: 4px; }
 
 /* 单行横向滚动：卡片永不换行，放不下时左右滑（细滚动条 + scroll-snap 平滑吸附） */
 .cy-grid {
   display: flex;
-  gap: 12px;
+  gap: var(--sp-2);
   margin-bottom: 14px;
   overflow-x: auto;
   scroll-behavior: smooth;
@@ -316,9 +330,9 @@ onMounted(async () => {
 }
 .cy-grid::-webkit-scrollbar { height: 6px; }
 .cy-grid::-webkit-scrollbar-track { background: transparent; }
-.cy-grid::-webkit-scrollbar-thumb { background: #d7dee7; border-radius: 999px; }
-.cy-grid::-webkit-scrollbar-thumb:hover { background: #c0cbd8; }
-.cy-grid { scrollbar-width: thin; scrollbar-color: #d7dee7 transparent; }
+.cy-grid::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 999px; }
+.cy-grid::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
+.cy-grid { scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
 
 .cy-card {
   position: relative;
@@ -329,39 +343,41 @@ onMounted(async () => {
   background: var(--card);
   border-radius: 14px;
   border: 2px solid transparent;
-  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.06);
-  padding: 14px 16px;
+  box-shadow: var(--shadow-card);
+  padding: var(--sp-2);
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
-.cy-card:hover { border-color: var(--primary-light); box-shadow: 0 4px 14px rgba(79, 70, 229, 0.1); }
-.cy-card.active { border-color: var(--primary); background: linear-gradient(180deg, #fbfbff, #f5f6ff); }
+.cy-card:hover { border-color: var(--primary-light); box-shadow: var(--shadow-hover); }
+/* 选中态用浅主色底而非写死的浅紫渐变：暗色模式下自动跟随 */
+.cy-card.active { border-color: var(--primary); background: var(--primary-light); }
 .cy-card .row1 { display: flex; align-items: center; gap: 8px; }
-.cy-card .name { font-size: 15px; font-weight: 700; color: var(--text-title); }
-.cy-card .badge { margin-left: auto; font-size: 12px; color: var(--primary); background: var(--primary-light); border-radius: 999px; padding: 2px 10px; font-weight: 600; }
-.cy-card.active .badge { background: var(--primary); color: #fff; }
-.cy-card .addr { color: var(--text-muted); font-size: 13px; margin-top: 4px; }
-.cy-card .price { color: var(--text-body); font-size: 13px; margin-top: 8px; }
+.cy-card .name { font-size: var(--fs-sm); font-weight: 700; color: var(--text-title); }
+.cy-card .badge { margin-left: auto; font-size: var(--fs-2xs); color: var(--primary); background: var(--primary-light); border-radius: 999px; padding: 2px 10px; font-weight: 600; }
+.cy-card.active .badge { background: var(--primary); color: var(--on-primary); }
+.cy-card .addr { color: var(--text-muted); font-size: var(--fs-xs); margin-top: 4px; }
+.cy-card .price { color: var(--text-body); font-size: var(--fs-xs); margin-top: 8px; }
 .cy-card .price b { font-weight: 600; }
-.cy-card .stats { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: 12px; color: var(--text-muted); }
+.cy-card .stats { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: var(--fs-2xs); color: var(--text-muted); }
 .cy-card .stats i { font-style: normal; display: inline-flex; align-items: center; gap: 4px; }
 .cy-card .stats .muted { opacity: 0.75; }
-.cy-card .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.cy-card :deep(.state-dot) { width: 7px; height: 7px; }
 
 .cy-ops { position: absolute; top: 10px; right: 12px; display: none; gap: 4px; }
 .cy-card:hover .cy-ops, .cy-card.active .cy-ops { display: flex; }
 .cy-ops button {
-  width: 26px; height: 26px; border-radius: 8px; border: none; background: #f1f4f8;
-  color: var(--text-muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 13px;
+  width: 26px; height: 26px; border-radius: 8px; border: none; background: var(--fill);
+  color: var(--text-muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: var(--fs-xs);
 }
 .cy-ops button:hover { background: var(--primary-light); color: var(--primary); }
-.cy-ops button.del:hover { color: var(--danger); background: #fee2e2; }
+/* 删除的悬停底用 danger 混色，而不是写死浅红（暗色模式下浅红会刺眼） */
+.cy-ops button.del:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
 
 .cy-add {
   flex: 0 0 280px;
   display: flex; align-items: center; justify-content: center; min-height: 104px;
   border-style: dashed; border-width: 2px; border-color: var(--border);
-  box-shadow: none; color: var(--text-muted); font-size: 14px;
+  box-shadow: none; color: var(--text-muted); font-size: var(--fs-xs);
 }
 .cy-add:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-light); }
 

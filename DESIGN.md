@@ -19,23 +19,73 @@
 
 ## 2. 调色板与语义角色
 
+> 下表是 `frontend/src/styles/index.css` 里**真实存在**的变量名。
+> 早期版本此表沿用了 Stripe 样例的墨蓝灰命名(`ink` / `canvas` / `hairline` 一类),
+> 那些变量在本项目里一个都没有,照着写会静默失效——已按真实变量名校正。
+
+### 品牌色
+
 | Token | 值 | 角色 |
 |---|---|---|
-| `--primary` | `#4F46E5` | 品牌主色:主按钮、选中态、链接、KPI 强调 |
-| `--primary-press` | `#3F38C2` | 主按钮按压态 |
-| `--primary-soft` | `#EEF2FF` | 选中底、软徽标底、头像底 |
-| `--ink` | `#0D253D` | 标题文字(近黑墨蓝) |
-| `--ink-secondary` | `#334155` | 正文 |
-| `--ink-mute` | `#64748B` | 次要说明、表头 |
-| `--canvas` | `#FFFFFF` | 卡片表面 |
-| `--canvas-soft` | `#F6F9FC` | 页面底色 |
-| `--hairline` | `#E3E8EE` | 发丝分隔线、表格边 |
+| `--primary` | `#4F46E5` | 品牌主色：主按钮、选中态、链接、KPI 强调 |
+| `--primary-hover` | `#6366F1` | 主色悬停态（按压态没有单独变量，EP 用 `--el-color-primary-dark-2`） |
+| `--primary-light` | `#EEF2FF` | **浅底**：选中底、软徽标底、头像底 |
+| `--primary-soft` | `#C7D2FE` | **深一档**：需要与 `--primary-light` 拉开层次时用 |
+| `--brand-gradient` | `linear-gradient(135deg,#6366F1,#8B5CF6)` | 仅用于 logo、头像等标识性元素 |
+
+> ⚠️ `--primary-light` 与 `--primary-soft` 只差一档、极易记混：
+> **浅底用 `--primary-light`，需要更实的一档用 `--primary-soft`。**
+
+### 语义色
+
+| Token | 值 | 角色 |
+|---|---|---|
 | `--success` | `#10B981` | 在租、已收 |
 | `--warning` | `#F59E0B` | 维修、临期 |
 | `--danger` | `#EF4444` | 逾期、欠款 |
 | `--info` | `#3B82F6` | 已预订 |
+| `--neutral` | `#94A3B8` | 空置、中性 |
 
-金额永远用 `font-variant-numeric: tabular-nums`(工具类 `.num`)。
+> 暗色主题下这五个**不翻转**，仍靠 `--text-*` 的对比度保证可读。
+
+### 文字（墨蓝灰阶，禁用纯黑/纯灰）
+
+| Token | 值 | 角色 |
+|---|---|---|
+| `--text-title` | `#0F172A` | 标题文字（近黑墨蓝） |
+| `--text-body` | `#334155` | 正文 |
+| `--text-secondary` | `#475569` | 次要正文、表单 label |
+| `--text-muted` | `#64748B` | 说明文字、表头 |
+
+### 表面与分隔线
+
+| Token | 值 | 角色 |
+|---|---|---|
+| `--bg` | `#F6F7FB` | 页面底色 |
+| `--card` | `#FFFFFF` | 卡片表面 |
+| `--line` | `#EDF0F5` | 布局级分隔线（侧栏右边、卡片边框） |
+| `--line-soft` | `#EEF1F6` | 组件内细线（表格边、弹窗头尾分隔） |
+| `--fill` | `#F4F5F9` | chip / 浅底 / **表格行 hover** |
+| `--fill-hover` | `#F2F3F7` | 更浅一档的悬停底（弹窗关闭按钮等） |
+| `--table-header` | `#F8FAFC` | 表头底 |
+| `--footer-bg` | `#FCFCFE` | 弹窗/抽屉底部操作条 |
+| `--border` | `#E2E8F0` | 边框（比 `--line` 略实） |
+
+### 其他
+
+| Token | 值 | 角色 |
+|---|---|---|
+| `--radius` | `12px` | 卡片圆角 |
+| `--shadow-card` / `--shadow-hover` | 见 `index.css` | 卡片静置 / hover 投影 |
+| `--header-bg` | `rgba(255,255,255,.85)` | 顶栏毛玻璃底 |
+| `--menu-text` / `--menu-icon` / `--group-label` | 见 `index.css` | 侧栏菜单文字、图标、分组标题 |
+| `--chart-axis` / `--chart-split` | 见 `index.css` | 图表轴线与分割线 |
+
+金额永远用 `font-variant-numeric: tabular-nums`（工具类 `.num`，或直接用 `<Money>` 组件）。
+
+> ECharts 画在 canvas 上，认不了 `var()`。图表颜色一律走
+> `src/utils/echarts.js` 的 `chartTokens()`，它在主题切换时重绘——
+> 不要在图表配置里写死十六进制。
 
 ## 3. 排版规则(适老四档)
 
@@ -57,14 +107,36 @@
 
 | 组件 | 样式 |
 |---|---|
-| 主按钮 | 胶囊形(`border-radius: 999px`),主色底白字,按压 `--primary-press`,高度随字号档 32/40px |
+| 主按钮 | 胶囊形(`border-radius: 999px`),主色底白字,悬停 `--primary-hover`,高度随字号档 32/40px |
 | 次按钮 | 白底主色字、发丝边框,同胶囊 |
 | 输入框 | `--el-border-radius-base: 8px`,焦点环 `--primary` 1.5px |
-| 表格 | 表头 `--ink-mute` 12.5px 级、行分隔 `--hairline`、金额列右对齐 `.num`、行 hover `--canvas-soft` |
-| 卡片 | 白底、圆角 12px、阴影 `0 1px 3px rgba(16,24,40,.06)`,hover 上浮 3px |
+| 表格 | 表头 `--text-muted` + `--table-header` 底、行分隔 `--line-soft`、金额列右对齐 `.num`、行 hover `--fill` |
+| 卡片 | `--card` 底、圆角 `--radius`、阴影 `--shadow-card`,hover 上浮 3px |
 | 弹窗/抽屉 | 圆角 16px,标题带 4px 主色竖条 |
-| 状态标签 | 软底胶囊(`--primary-soft` 类 12% 语义色底),不用深色实底(逾期除外) |
+| 状态标签 | 软底胶囊(`--primary-light` 类语义色底),不用深色实底(逾期除外) |
 | 房态条 | 5px 状态色顶条 + 剩余天数微进度条(≤30 天琥珀、≤15 天红) |
+
+### 4.1 本地组件(写页面时优先用,别重写)
+
+`frontend/src/components/` 下这三个是**语义收口件**,统一了「颜色 + 文字」双编码与金额排版。
+新页面直接用,不要在模板里手写 `el-tag :type` / `span.dot` / `span.num`:
+
+| 组件 | 用途 | 例子 |
+|---|---|---|
+| `<StatusTag>` | 状态标签,内部查 `utils/format.js` 的状态映射表 | `<StatusTag :map="BILL_STATUS" status="overdue" size="small" strong />` |
+| `<StateDot>` | 状态圆点,颜色 + 紧邻文字 | `<StateDot :color="SEMANTIC.warning" />` |
+| `<Money>` | 金额,内部强制 `.num` 等宽,`tone` 决定语义色 | `<Money :value="row.amount_due" strong />` |
+
+用法要点:
+
+- `<StatusTag>` 的 `map` 传 `BILL_STATUS` / `LEASE_STATUS` / `REPAIR_STATUS` / `ROOM_STATUS`,
+  `status` 传 code;`strong` 用于逾期等需要实底强调的场景。
+- `<StateDot>` 的 `color` 传 CSS 变量引用(如 `SEMANTIC.warning`)或 `ROOM_STATUS[x].color`。
+- `<Money>` 的 `tone` 取 `default` / `ok` / `bad` / `muted`;`short` 走 `moneyShort`(万位缩写)。
+- 三个组件都靠 CSS 变量上色,暗色模式与四档字号自动跟随。
+
+> 中文标签一律由后端 `/api/v1/meta/enums` 覆盖(`format.js` 的 `applyEnums`),
+> 组件只负责表现,不要在前端另建一份中文枚举表。
 
 ## 5. 布局原则
 
@@ -100,7 +172,10 @@
 给 AI 生成新页面的标准指令模板:
 
 > 请先阅读项目根目录 `DESIGN.md` 与 `frontend/src/styles/index.css` 的令牌定义。
-> 新页面必须:使用既有令牌(`--fs-*` 字号档、`--canvas-soft` 背景、`.num` 金额);
-> 复用 `.page-card` / `.page-header` / `StatusTag` 等既有组件与工具类;
-> 金额右对齐等宽;状态用「色 + 文字」双编码;包含加载骨架与失败重试态;
-> 适配四档字号与暗色模式(颜色一律走 CSS 变量,禁止硬编码十六进制)。
+> 新页面必须:使用既有令牌(`--fs-*` 字号档、`--bg` 背景、`--text-*` 文字、`--line`/`--line-soft` 分隔);
+> 复用 `.page-card` / `.page-header` / `--sp-*` 间距工具类,以及
+> `<StatusTag>` / `<StateDot>` / `<Money>` 三个本地组件(见 §4.1);
+> 金额右对齐等宽(用 `<Money>`);状态用「色 + 文字」双编码(用 `<StatusTag>`);
+> 包含加载骨架与失败重试态;适配四档字号与暗色模式
+> (颜色一律走 CSS 变量,**禁止在 `.vue` 文件里写裸十六进制色值**——
+> `npm run check-tokens` 会在构建前拦截)。

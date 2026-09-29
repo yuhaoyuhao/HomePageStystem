@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends
 from ..core.deps import sync_state
 from .v1 import (
     auth,
+    imports,
     bills,
     courtyards,
     dashboard,
@@ -26,6 +27,7 @@ api_router.include_router(receipts.router)
 api_router.include_router(system.user_router)
 api_router.include_router(system.log_router)
 api_router.include_router(system.config_router)
+api_router.include_router(system.check_router)
 api_router.include_router(system.upload_router)
 
 # 业务路由统一挂上状态机推进：以前只有 3 个接口调用它，直接打开房态看板会看到过期状态。
@@ -40,6 +42,7 @@ business = [
     dashboard.router,
     repairs.router,
     reports.router,
+    imports.router,
 ]
 for r in business:
     api_router.include_router(r, dependencies=[Depends(sync_state)])

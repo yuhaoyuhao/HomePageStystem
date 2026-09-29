@@ -80,32 +80,65 @@ onMounted(async () => {
 
 <style scoped>
 /* 收据页刻意不跟随暗色模式：它是发给租客的凭据（在微信里打开、可能会打印），
-   应该像纸一样恒为浅色。因此这里用固定色值而不是主题令牌，配色自洽、对比度达标。 */
-.receipt-page { min-height: 100dvh; background: #F6F9FC; padding-bottom: 32px; }
-.state { text-align: center; padding: 120px 24px; color: #64748B; font-size: 16px; }
-.state-ico { font-size: 40px; margin-bottom: 10px; }
-.hero { background: linear-gradient(135deg, #4F46E5, #6D28D9); color: #fff; text-align: center; padding: 34px 20px 58px; }
-.hero-name { font-size: 17px; opacity: .92; letter-spacing: 1px; }
-.hero-type { font-size: 13px; opacity: .75; margin-top: 8px; letter-spacing: 4px; }
-.card { width: min(420px, calc(100% - 32px)); margin: -38px auto 0; background: #fff; border-radius: 16px; box-shadow: 0 10px 32px rgba(13, 37, 61, .10); padding: 22px 20px; }
-.amount-hero { text-align: center; padding-bottom: 16px; border-bottom: 1px dashed #E3E8EE; position: relative; }
-.amount-label { font-size: 13px; color: #64748B; }
-.amount-value { font-size: 44px; font-weight: 300; letter-spacing: -1px; color: #0D253D; margin-top: 4px; font-variant-numeric: tabular-nums; }
-.amount-rest { margin-top: 2px; font-size: 13.5px; color: #DC2626; }
-.status-tag { position: absolute; right: 0; top: 0; font-size: 12.5px; padding: 3px 10px; border-radius: 999px; }
-.status-tag.ok { color: #059669; background: rgba(16, 185, 129, .12); }
-.status-tag.warn { color: #B45309; background: rgba(245, 158, 11, .14); }
+   应该像纸一样恒为浅色。所以**颜色**不走主题令牌，而是用下面这套页面私有调色板，
+   集中定义一次，换品牌色时只改 --rc-brand 一处即可。
+   但**字号**仍然接主题的 --fs-* 四档：字体大小不是「纸张身份」的一部分，
+   适老字号对看收据的老人同样有效。 */
+.receipt-page {
+  --rc-bg: #f6f9fc;
+  --rc-card: #ffffff;
+  --rc-ink: #0d253d;        /* 正文/标题墨蓝 */
+  --rc-sub: #64748b;        /* 次要说明 */
+  --rc-faint: #94a3b8;      /* 页脚 */
+  --rc-line: #e3e8ee;       /* 虚线分隔 */
+  --rc-row-line: #f6f8fb;   /* 明细行分隔 */
+  --rc-brand: #4f46e5;      /* = --primary，换品牌只改这里 */
+  --rc-brand-2: #6d28d9;    /* hero 渐变第二色 */
+  --rc-on-brand: #ffffff;
+  --rc-ok: #059669;
+  --rc-warn: #b45309;
+  --rc-danger: #dc2626;
+  --rc-shadow: 0 10px 32px rgba(13, 37, 61, .10);
+  --rc-ok-bg: rgba(16, 185, 129, .12);
+  --rc-warn-bg: rgba(245, 158, 11, .14);
+  /* 收据主金额随字号档一起放大，保持原有 44px 基准（大字档 30 + 14） */
+  --rc-amount: calc(var(--fs-kpi) + 14px);
+
+  min-height: 100dvh;
+  background: var(--rc-bg);
+  padding-bottom: var(--sp-4);
+}
+.state { text-align: center; padding: 120px 24px; color: var(--rc-sub); font-size: var(--fs-md); }
+.state-ico { font-size: calc(var(--fs-kpi) + 10px); margin-bottom: 10px; }
+.hero {
+  background: linear-gradient(135deg, var(--rc-brand), var(--rc-brand-2));
+  color: var(--rc-on-brand); text-align: center; padding: 34px 20px 58px;
+}
+.hero-name { font-size: var(--fs-md); opacity: .92; letter-spacing: 1px; }
+.hero-type { font-size: var(--fs-2xs); opacity: .75; margin-top: 8px; letter-spacing: 4px; }
+.card {
+  width: min(420px, calc(100% - 32px)); margin: -38px auto 0;
+  background: var(--rc-card); border-radius: 16px;
+  box-shadow: var(--rc-shadow); padding: 22px 20px;
+}
+.amount-hero { text-align: center; padding-bottom: var(--sp-2); border-bottom: 1px dashed var(--rc-line); position: relative; }
+.amount-label { font-size: var(--fs-2xs); color: var(--rc-sub); }
+.amount-value { font-size: var(--rc-amount); font-weight: 300; letter-spacing: -1px; color: var(--rc-ink); margin-top: 4px; }
+.amount-rest { margin-top: 2px; font-size: var(--fs-xs); color: var(--rc-danger); }
+.status-tag { position: absolute; right: 0; top: 0; font-size: var(--fs-2xs); padding: 3px 10px; border-radius: 999px; }
+.status-tag.ok { color: var(--rc-ok); background: var(--rc-ok-bg); }
+.status-tag.warn { color: var(--rc-warn); background: var(--rc-warn-bg); }
 .rows { padding: 8px 0 4px; }
-.row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 15px; border-bottom: 1px solid #F6F8FB; }
+.row { display: flex; justify-content: space-between; gap: var(--sp-2); padding: 8px 0; font-size: var(--fs-sm); border-bottom: 1px solid var(--rc-row-line); }
 .row:last-child { border-bottom: none; }
-.k { color: #64748B; flex-shrink: 0; }
-.v { color: #0D253D; text-align: right; word-break: break-all; }
-.pay-list { border-top: 1px dashed #E3E8EE; padding-top: 12px; }
-.pay-title { font-size: 13px; color: #64748B; margin-bottom: 6px; }
-.pay-row { display: flex; align-items: baseline; gap: 10px; padding: 6px 0; font-size: 14px; }
-.pay-amount { font-weight: 600; color: #059669; }
-.pay-meta { color: #64748B; font-size: 12.5px; flex: 1; }
-.pay-no { color: #94A3B8; font-size: 12px; }
-.foot { border-top: 1px dashed #E3E8EE; margin-top: 8px; padding-top: 12px; text-align: center; color: #94A3B8; font-size: 12px; line-height: 1.8; }
-.hint { text-align: center; color: #94A3B8; font-size: 12.5px; margin-top: 14px; }
+.k { color: var(--rc-sub); flex-shrink: 0; }
+.v { color: var(--rc-ink); text-align: right; word-break: break-all; }
+.pay-list { border-top: 1px dashed var(--rc-line); padding-top: var(--sp-2); }
+.pay-title { font-size: var(--fs-2xs); color: var(--rc-sub); margin-bottom: 6px; }
+.pay-row { display: flex; align-items: baseline; gap: 10px; padding: 6px 0; font-size: var(--fs-xs); }
+.pay-amount { font-weight: 600; color: var(--rc-ok); }
+.pay-meta { color: var(--rc-sub); font-size: var(--fs-2xs); flex: 1; }
+.pay-no { color: var(--rc-faint); font-size: var(--fs-2xs); }
+.foot { border-top: 1px dashed var(--rc-line); margin-top: 8px; padding-top: var(--sp-2); text-align: center; color: var(--rc-faint); font-size: var(--fs-2xs); line-height: 1.8; }
+.hint { text-align: center; color: var(--rc-faint); font-size: var(--fs-2xs); margin-top: 14px; }
 </style>

@@ -10,10 +10,14 @@
     <title>平房租房管理系统</title>
     <script>
       // 首屏防闪烁：绘制前应用主题与字号档（跟随默认，用户切换后记住选择）
+      // theme-color 的两份字面量与 src/utils/theme.js 的 THEME_COLOR 保持一致（此处无法 import）
       try {
         var t = localStorage.getItem('theme')
         if (t === 'dark' || (!t && matchMedia('(prefers-color-scheme: dark)').matches)) {
           document.documentElement.classList.add('dark')
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#171b26')
+        } else {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#4f46e5')
         }
         var fs = localStorage.getItem('font')
         if (fs === 'sm') document.documentElement.classList.add('font-sm')

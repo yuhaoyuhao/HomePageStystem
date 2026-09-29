@@ -1,5 +1,6 @@
 from sqlalchemy import (
     DECIMAL,
+    CheckConstraint,
     Column,
     Date,
     DateTime,
@@ -59,7 +60,11 @@ class Courtyard(Base):
 
 class Room(Base):
     __tablename__ = "room"
-    __table_args__ = (UniqueConstraint("courtyard_id", "room_no", name="uk_courtyard_room"),)
+    __table_args__ = (
+        UniqueConstraint("courtyard_id", "room_no", name="uk_courtyard_room"),
+        # 数据库层兜底：定价不能为负（应用层校验之外的最后防线，防绕过接口直连改库）
+        CheckConstraint("rent_price >= 0", name="ck_room_rent_nonneg"),
+    )
 
     id = Column(PK, primary_key=True, autoincrement=True)
     courtyard_id = Column(BigInteger, ForeignKey("courtyard.id"), nullable=False, index=True)
@@ -105,7 +110,13 @@ class Tenant(Base):
 
 class Lease(Base):
     __tablename__ = "lease"
-    __table_args__ = (Index("idx_lease_status_end", "status", "end_date"),)
+    __table_args__ = (
+        Index("idx_lease_status_end", "status", "end_date"),
+        # 合同期限与金额的 schema 约束（迁移 0006 会先校验存量数据再加）
+        CheckConstraint("end_date > start_date", name="ck_lease_end_after_start"),
+        CheckConstraint("deposit >= 0", name="ck_lease_deposit_nonneg"),
+        CheckConstraint("rent_price >= 0", name="ck_lease_rent_nonneg"),
+    )
 
     id = Column(PK, primary_key=True, autoincrement=True)
     lease_no = Column(String(32), unique=True, nullable=False, comment="合同编号")
@@ -148,6 +159,10 @@ class Bill(Base):
         Index("idx_bill_period", "period"),
         # 抄表同步 / 锁定判定 / 退租重算都按 (房间, 账期, 类型) 定位账单
         Index("idx_bill_room_period_type", "room_id", "period", "type"),
+        # 金额非负是数据库层兜底；已收 ≤ 应收这类跨字段关系涉及作废/部分收款口径，
+        # 放在 services/invariants.py 的自检里报告，不进 schema 约束
+        CheckConstraint("amount_due >= 0", name="ck_bill_amount_due_nonneg"),
+        CheckConstraint("amount_received >= 0", name="ck_bill_amount_received_nonneg"),
     )
 
     id = Column(PK, primary_key=True, autoincrement=True)

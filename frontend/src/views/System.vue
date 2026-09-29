@@ -19,8 +19,8 @@
           <el-table-column label="状态" min-width="150">
             <template #default="{ row }">
               <el-tag :type="row.status === 1 ? 'success' : 'danger'" effect="light">{{ row.status === 1 ? '启用' : '停用' }}</el-tag>
-              <el-tag v-if="row.locked" type="warning" effect="light" style="margin-left:6px">已锁定</el-tag>
-              <el-tag v-if="row.must_change_password" type="info" effect="light" style="margin-left:6px">待改密</el-tag>
+              <el-tag v-if="row.locked" type="warning" effect="light" class="inline-sub">已锁定</el-tag>
+              <el-tag v-if="row.must_change_password" type="info" effect="light" class="inline-sub">待改密</el-tag>
             </template>
           </el-table-column>
           <el-table-column label="最近登录" min-width="170">

@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     AES_KEY: str = "rental-aes-key-please-change-in-production"
     UPLOAD_DIR: str = "uploads"
     UPLOAD_MAX_MB: int = 10
+    # Excel 导入的独立上限：导入要把整个文件解压解析一遍，比图片上传重得多，
+    # 且 xlsx 是 zip，体积小也能解出巨量内容（见 import_service 的护栏）
+    IMPORT_MAX_MB: int = 2
     # 合同扫描件的免头下载链接有效期：<img>/<a> 带不了 Authorization 头，
     # 改用短期签名 URL，避免把长效 access token 拼进查询参数（会落进访问日志与浏览器历史）
     FILE_SIGN_TTL_SECONDS: int = 600

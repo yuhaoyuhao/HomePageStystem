@@ -42,5 +42,5 @@ const preview = () => window.open(link.value, '_blank')
 </script>
 
 <style scoped>
-.share-tip { font-size: 13px; color: var(--text-secondary, #64748B); margin: 0 0 12px; line-height: 1.6; }
+.share-tip { font-size: var(--fs-2xs); color: var(--text-secondary); margin: 0 0 12px; line-height: 1.6; }
 </style>

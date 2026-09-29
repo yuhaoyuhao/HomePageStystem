@@ -28,6 +28,7 @@ from ...models.models import OperationLog, SysConfig, SysUser
 from ...schemas.schemas import ConfigUpdateIn, ResetPasswordIn, SignFileIn, UserCreateIn, UserUpdateIn
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
+from ...services.invariants import alert_once, run_checks
 
 router = APIRouter(tags=["系统管理"])
 
@@ -223,6 +224,19 @@ def update_config(body: ConfigUpdateIn, request: Request, db: Session = Depends(
     log_op(db, user.id, "系统", "修改参数", body.items, ip=client_ip(request))
     db.commit()
     return ok()
+
+
+# ---------------- 数据不变量自检 ----------------
+check_router = APIRouter(prefix="/system", tags=["系统自检"])
+
+
+@check_router.get("/invariants")
+def check_invariants(request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
+    """账务与房态不变量自检：只报告不修数，发现违规每天记一条操作日志告警。"""
+    result = run_checks(db)
+    if not result["ok"]:
+        alert_once(db, user.id, result, ip=client_ip(request))
+    return ok(result)
 
 
 # ---------------- 文件上传与受控下载 ----------------

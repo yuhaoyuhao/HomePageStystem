@@ -1,14 +1,19 @@
 <template>
   <div>
-    <el-empty v-if="loadFailed" description="房态数据加载失败，请检查网络后重试">
-      <el-button type="primary" @click="load">重新加载</el-button>
-    </el-empty>
-    <template v-else>
+    <LoadFailed :error="loadFailed" description="房态数据加载失败，请检查网络后重试" @retry="load" />
+
+    <!-- 首屏骨架：看板是房管员最常开的页面，不能等接口回来才见内容 -->
+    <template v-if="loading">
+      <div class="page-card mb-16"><el-skeleton animated :rows="1" /></div>
+      <div class="page-card"><el-skeleton animated :rows="6" /></div>
+    </template>
+
+    <template v-else-if="!loadFailed">
     <!-- 状态统计条 -->
     <div class="page-card mb-16 board-toolbar">
       <div class="status-chips">
         <div v-for="s in statusChips" :key="s.key" class="status-chip" :class="{ active: filterStatus === s.key }" @click="toggleFilter(s.key)">
-          <span class="dot" :style="{ background: s.color }"></span>
+          <StateDot :color="s.color" />
           <span>{{ s.label }}</span>
           <b class="num">{{ total[s.key] || 0 }}</b>
         </div>
@@ -28,14 +33,14 @@
           在租 {{ cy.status_count.rented }} · 空置 {{ cy.status_count.vacant }} · 共 {{ cy.rooms.length }} 间
         </span>
       </div>
-      <el-row :gutter="14">
+      <el-row v-if="filteredRooms(cy).length" :gutter="14">
         <el-col v-for="room in filteredRooms(cy)" :key="room.id" :xs="12" :sm="8" :md="6" :lg="4" :xl="3" style="margin-bottom:14px">
           <div class="room-card" @click="$router.push(`/rooms/${room.id}`)">
             <div class="room-strip" :style="{ background: ROOM_STATUS[room.status]?.color }"></div>
             <div class="room-body">
               <div class="flex-between">
                 <span class="room-no">{{ room.room_no }}</span>
-                <el-tag :type="ROOM_STATUS[room.status]?.type" size="small" effect="light">{{ ROOM_STATUS[room.status]?.label }}</el-tag>
+                <StatusTag :map="ROOM_STATUS" :status="room.status" size="small" />
               </div>
               <div class="mt-8">
                 <span class="room-price num">{{ money(room.rent_price, 0) }}</span>
@@ -79,6 +84,10 @@
           </div>
         </el-col>
       </el-row>
+      <!-- 筛选后为空 与 院落本身没房 是两种语义，文案要分开 -->
+      <div v-if="!filteredRooms(cy).length" class="board-empty">
+        {{ filterStatus ? `该状态下没有房间（共 ${cy.rooms.length} 间）` : '该院落下还没有房间' }}
+      </div>
     </div>
     </template>
   </div>
@@ -89,6 +98,9 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getRoomBoard } from '../api'
 import { money, daysBetween, todayStr, ROOM_STATUS, SEMANTIC } from '../utils/format'
+import StatusTag from '../components/StatusTag.vue'
+import StateDot from '../components/StateDot.vue'
+import LoadFailed from '../components/LoadFailed.vue'
 
 const router = useRouter()
 const courtyards = ref([])
@@ -120,7 +132,9 @@ const expiryColor = (room) => {
 
 // 加载失败进入错误态（重试按钮），而不是静默空白
 const loadFailed = ref(false)
+const loading = ref(false)
 const load = async () => {
+  loading.value = true
   try {
     const data = await getRoomBoard()
     courtyards.value = data.courtyards
@@ -128,6 +142,8 @@ const load = async () => {
     loadFailed.value = false
   } catch (e) {
     loadFailed.value = true
+  } finally {
+    loading.value = false
   }
 }
 onMounted(load)
@@ -154,6 +170,7 @@ onMounted(load)
 .courtyard-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .cy-name { font-size:var(--fs-md); font-weight: 700; color: var(--text-title); }
 .room-lease { min-height: 38px; position: relative; }
+.board-empty { color: var(--text-muted); font-size: var(--fs-sm); padding: var(--sp-3) 0; text-align: center; }
 
 /* 到期未退租：房间仍占用，但必须被一眼看见 */
 .expired-hint {

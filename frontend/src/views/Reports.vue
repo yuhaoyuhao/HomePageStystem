@@ -19,7 +19,9 @@
     </div>
 
     <!-- 收入统计 -->
-    <div v-show="tab === 'income'">
+    <LoadFailed :error="loadError" description="报表数据加载失败，请检查网络后重试" @retry="loadAll" />
+
+    <div v-show="tab === 'income' && !loadError">
       <el-row :gutter="16" class="mb-16">
         <el-col v-for="card in incomeCards" :key="card.label" :xs="12" :sm="8" :md="4">
           <div class="income-card" :style="{ '--accent': card.color }">
@@ -50,7 +52,7 @@
     </div>
 
     <!-- 入住率 -->
-    <div v-show="tab === 'occupancy'">
+    <div v-show="tab === 'occupancy' && !loadError">
       <div ref="occupancyChartRef" style="height: 320px"></div>
       <el-table :data="occupancy.rows" size="small" stripe class="mt-16">
         <el-table-column prop="month" label="月份" width="100" />
@@ -65,19 +67,19 @@
     </div>
 
     <!-- 空置分析 -->
-    <div v-show="tab === 'vacancy'">
+    <div v-show="tab === 'vacancy' && !loadError">
       <el-alert type="info" :closable="false" class="mb-16"
         :title="`统计窗口：最近 ${months} 个月（共 ${vacancy.window_days} 天），空置损失 = 空置天数 × 月租 ÷ 30`" />
       <el-table :data="vacancy.rows" size="small" stripe v-loading="loading">
         <el-table-column label="房间" min-width="130">
           <template #default="{ row }">
             <span class="fw-600">{{ row.room_no }}</span>
-            <span class="text-12 text-muted" style="margin-left:6px">{{ row.courtyard_name }}</span>
+            <span class="text-12 text-muted inline-sub">{{ row.courtyard_name }}</span>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="90">
           <template #default="{ row }">
-            <el-tag :type="ROOM_STATUS[row.status]?.type" effect="light" size="small">{{ ROOM_STATUS[row.status]?.label }}</el-tag>
+            <StatusTag :map="ROOM_STATUS" :status="row.status" size="small" />
           </template>
         </el-table-column>
         <el-table-column label="月租" min-width="90" align="right">
@@ -102,7 +104,7 @@
       </el-table>
     </div>
     <!-- 维修成本 -->
-    <div v-show="tab === 'cost'">
+    <div v-show="tab === 'cost' && !loadError">
       <el-row :gutter="16" class="mb-16">
         <el-col :xs="24" :sm="8">
           <div class="income-card" :style="{ '--accent': SEMANTIC.danger }">
@@ -141,7 +143,7 @@
     </div>
 
     <!-- 押金台账 -->
-    <div v-show="tab === 'deposit'">
+    <div v-show="tab === 'deposit' && !loadError">
       <el-alert
         type="info"
         :closable="false"
@@ -186,7 +188,7 @@
         <el-table-column label="房间 / 租客" min-width="160">
           <template #default="{ row }">
             <span class="fw-600">{{ row.room_no }}</span>
-            <span class="text-12 text-muted" style="margin-left:6px">{{ row.courtyard_name }} · {{ row.tenant_name }}</span>
+            <span class="text-12 text-muted inline-sub">{{ row.courtyard_name }} · {{ row.tenant_name }}</span>
           </template>
         </el-table-column>
         <el-table-column label="金额" align="right" min-width="110">
@@ -197,7 +199,7 @@
         </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <el-tag :type="BILL_STATUS[row.status]?.type" size="small" effect="light">{{ BILL_STATUS[row.status]?.label }}</el-tag>
+            <StatusTag :map="BILL_STATUS" :status="row.status" size="small" />
           </template>
         </el-table-column>
         <el-table-column prop="due_date" label="日期" min-width="110">
@@ -213,11 +215,14 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getIncomeReport, getOccupancyReport, getVacancyReport, getCostReport, getDepositReport, exportIncomeReport } from '../api'
 import { money, BILL_STATUS, ROOM_STATUS, SEMANTIC } from '../utils/format'
 import echarts from '../utils/echarts'
+import StatusTag from '../components/StatusTag.vue'
+import LoadFailed from '../components/LoadFailed.vue'
 import { chartTokens, baseTooltip, axisX, axisY, legend, emptyChartOption, bindThemeChange, withAlpha } from '../utils/echarts'
 
 const tab = ref('income')
 const months = ref(12)
 const loading = ref(false)
+const loadError = ref(null)
 const income = ref({ rows: [], total: {} })
 const occupancy = ref({ rows: [] })
 const vacancy = ref({ rows: [], window_days: 0 })
@@ -330,6 +335,7 @@ const renderCost = () => {
 const loadedTabs = new Set()
 const loadTab = async (name) => {
   loading.value = true
+  loadError.value = null
   try {
     if (name === 'income') {
       income.value = await getIncomeReport({ months: months.value })
@@ -354,6 +360,9 @@ const loadTab = async (name) => {
     if (name === 'income') chart1?.resize()
     if (name === 'occupancy') chart2?.resize()
     if (name === 'cost') chart3?.resize()
+  } catch (e) {
+    // 报表失败要能就地重试，否则只剩一个空白页，用户不知道是网络还是没数据
+    loadError.value = e
   } finally { loading.value = false }
 }
 

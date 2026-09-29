@@ -30,6 +30,7 @@ from ...services.payment_service import register_payment
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
 from ...services.lease_lifecycle import sync_lease_status
+from ...utils.excel import safe_excel_text
 from ...utils.timez import today
 
 router = APIRouter(prefix="/bills", tags=["账单"])
@@ -332,12 +333,14 @@ def export_bills(
         lease = b.lease
         tenant = lease.tenant if lease else None
         eff = _effective_status(b, limit)
+        # 院落/房间/租客/备注是自由文本（导入还能让外部 Excel 的内容直接进库），
+        # 以 = 开头会被 openpyxl 写成公式、打开文件即执行——统一过 safe_excel_text
         ws.append(
             [
-                b.bill_no,
-                room.courtyard.name if room and room.courtyard else "",
-                room.room_no if room else "",
-                tenant.name if tenant else "",
+                safe_excel_text(b.bill_no),
+                safe_excel_text(room.courtyard.name if room and room.courtyard else ""),
+                safe_excel_text(room.room_no if room else ""),
+                safe_excel_text(tenant.name if tenant else ""),
                 bill_kind.label_of(b),
                 b.period or "",
                 float(b.amount_due),
@@ -345,7 +348,7 @@ def export_bills(
                 BILL_STATUS_LABELS.get(eff, eff),
                 str(b.due_date),
                 str(b.paid_at) if b.paid_at else "",
-                b.remark or "",
+                safe_excel_text(b.remark or ""),
             ]
         )
     buf = io.BytesIO()

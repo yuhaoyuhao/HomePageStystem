@@ -10,10 +10,18 @@
 换实例用 TEST_DATABASE_URL 指定：
     TEST_DATABASE_URL=mysql+pymysql://root:pass@127.0.0.1:3306/rental_test ../.venv/bin/python -m pytest tests/
 
+指定业务日期跑全量，用来揪日期脆弱的用例（金额折算/账期边界类）：
+    TEST_TODAY=2026-09-30 ../.venv/bin/python -m pytest tests/
+
+同一个测试库一次只允许一个 pytest 进程（文件锁）：并发跑会交错 drop/create 表，
+报出和真实改动无关的「table already exists」假 ERROR。要并行就指定不同的库。
+
 不碰数据库的规则单测（tests/test_billing_rules.py）不需要 MySQL 在跑，可以单独执行。
 """
+import fcntl
 import os
 import sys
+import tempfile
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -45,7 +53,11 @@ ADMIN_INIT_PASSWORD = "admin123"
 ADMIN_PASSWORD = "Admin#Test2026"
 STAFF_PASSWORD = "Staff#Test2026"
 
-TODAY = system_now().date()
+# TEST_TODAY 指定业务日期时，TODAY 与业务时钟都停在那一天——被测代码算折算、
+# 账期、逾期用的都是同一个「今天」，只有 JWT/直链签名走真实时间（core/security）。
+_TODAY_ENV = os.getenv("TEST_TODAY")
+FROZEN_TODAY = date.fromisoformat(_TODAY_ENV) if _TODAY_ENV else None
+TODAY = FROZEN_TODAY if FROZEN_TODAY is not None else system_now().date()
 PREV_MONTH = TODAY.replace(day=1) - timedelta(days=1)
 PREV_MONTH_STR = PREV_MONTH.strftime("%Y-%m")
 CUR_MONTH_STR = TODAY.strftime("%Y-%m")
@@ -92,11 +104,75 @@ def _ensure_database() -> None:
         ) from None
 
 
+def _acquire_db_lock():
+    """同一测试库同一时刻只放一个 pytest 进程进来，返回释放锁的回调。
+
+    并发跑同一个库会交错执行 drop_all/create_all，报出「table already exists」
+    这种和真实改动毫无关系的 ERROR——错误指向库竞争，比真失败还难查。
+    """
+    url = make_url(os.environ["DATABASE_URL"])
+    lock_path = Path(tempfile.gettempdir()) / (
+        f"homepage-system-test-{url.host}-{url.port}-{url.database}.lock"
+    )
+    fh = open(lock_path, "w")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        raise RuntimeError(
+            f"测试库 `{url.database}`（{url.host}:{url.port}）已被另一个 pytest 进程占用，"
+            f"并发跑同一个库会互相删表、报出假 ERROR。\n"
+            f"等那个进程结束再跑，或给这次跑指定另一个库：\n"
+            f"    TEST_DATABASE_URL=mysql+pymysql://user:pass@host:port/{url.database}_2 "
+            f"../.venv/bin/python -m pytest tests/"
+        ) from None
+    fh.write(str(os.getpid()))
+    fh.flush()
+
+    def release() -> None:
+        fcntl.flock(fh, fcntl.LOCK_UN)
+        fh.close()
+
+    return release
+
+
+def _rebuild_database() -> None:
+    """session 开始把测试库整个删掉重建，抹掉上一轮中断可能留下的表和约束。"""
+    url = make_url(os.environ["DATABASE_URL"])
+    name = url.database
+    server_url = URL.create(
+        url.drivername,
+        username=url.username,
+        password=url.password,
+        host=url.host,
+        port=url.port,
+        query=url.query,
+    )
+    engine.dispose()  # 先断池里的旧连接，否则占着导致 DROP 失败
+    server = create_engine(server_url, pool_pre_ping=True)
+    try:
+        with server.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS `{name}`"))
+            conn.execute(text(f"CREATE DATABASE `{name}` DEFAULT CHARACTER SET utf8mb4"))
+            conn.commit()
+    except SQLAlchemyError as exc:
+        raise RuntimeError(
+            f"重建测试库 `{name}` 失败（账号需要有建库/删库权限）：{getattr(exc, 'orig', exc)}"
+        ) from None
+    finally:
+        server.dispose()
+
+
 @pytest.fixture(scope="session")
 def database():
     """只有真正用到库的测试才会触发建库——规则单测不需要 MySQL 在跑。"""
     _ensure_database()
-    return os.environ["DATABASE_URL"]
+    release_lock = _acquire_db_lock()
+    try:
+        _rebuild_database()
+        yield os.environ["DATABASE_URL"]
+    finally:
+        release_lock()
 
 
 @contextmanager
@@ -113,13 +189,20 @@ def travel_to(when):
         clock_module.use(previous)
 
 
+def _reset_clock() -> None:
+    """回到真实时钟；指定了 TEST_TODAY 就重拨回冻结的那一天。"""
+    clock_module.reset()
+    if FROZEN_TODAY is not None:
+        clock_module.use(FrozenClock(FROZEN_TODAY))
+
+
 @pytest.fixture()
 def client(database):
-    clock_module.reset()
+    _reset_clock()
     Base.metadata.drop_all(bind=engine)
     with TestClient(app) as c:  # lifespan 里会 create_all + 建初始管理员
         yield c
-    clock_module.reset()
+    _reset_clock()
     Base.metadata.drop_all(bind=engine)
 
 

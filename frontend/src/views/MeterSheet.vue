@@ -16,13 +16,15 @@
       </div>
     </div>
 
+    <LoadFailed :error="loadError" description="抄表数据加载失败，请检查网络后重试" @retry="load" />
+
     <!-- 桌面表格 -->
-    <div class="meter-table-wrap">
+    <div v-if="!loadError" class="meter-table-wrap">
       <el-table v-if="!loading" :data="rows" v-loading="loading" stripe>
         <el-table-column label="房间" min-width="120" fixed="left">
           <template #default="{ row }">
             <span class="fw-600">{{ row.room_no }}</span>
-            <span class="text-12 text-muted" style="margin-left:6px">{{ row.tenant_name }}</span>
+            <span class="text-12 text-muted inline-sub">{{ row.tenant_name }}</span>
           </template>
         </el-table-column>
 
@@ -82,7 +84,7 @@
     </div>
 
     <!-- 移动端按房间分卡（<768px，方便现场抄表） -->
-    <div class="meter-cards">
+    <div v-if="!loadError" class="meter-cards">
       <el-skeleton v-if="loading" animated :rows="4" />
       <div v-for="row in rows" v-else :key="row.room_id" class="meter-card">
         <div class="flex-between">
@@ -133,6 +135,7 @@ import { ElMessage } from 'element-plus'
 import { getMeterSheet, batchMeter } from '../api'
 import { money, periodStr } from '../utils/format'
 import { useMetaStore } from '../stores/meta'
+import LoadFailed from '../components/LoadFailed.vue'
 
 const meta = useMetaStore()
 const courtyards = computed(() => meta.courtyards)
@@ -140,6 +143,7 @@ const courtyardId = ref(null)
 const period = ref(periodStr())
 const rows = ref([])
 const loading = ref(false)
+const loadError = ref(null)
 const saving = ref(false)
 
 const calcUsage = (cell) => {
@@ -181,10 +185,14 @@ const onMeterEnter = (e) => {
 
 const load = async () => {
   loading.value = true
+  loadError.value = null
   try {
     const data = await getMeterSheet({ period: period.value, courtyard_id: courtyardId.value || undefined })
     rows.value = data
     rows.value.forEach((row) => { bindEdit(row.water); bindEdit(row.electric) })
+  } catch (e) {
+    // 抄表是现场作业，网络抖动后必须能就地重试，不能让整个表空掉
+    loadError.value = e
   } finally { loading.value = false }
 }
 
@@ -217,9 +225,17 @@ onMounted(async () => {
 .meter-cell { display: flex; align-items: center; gap: 10px; justify-content: center; flex-wrap: wrap; }
 .usage { font-size:var(--fs-xs); color: var(--success); font-weight: 600; }
 
-/* 大输入目标：现场抄表可快速聚焦 */
-.meter-input { width: 140px; }
-.meter-input :deep(.el-input__inner) { font-size:var(--fs-md); }
+/* 大输入目标：现场抄表是全站最高频的触控动作，站着单手操作
+   —— DESIGN.md §8 要求抄表输入目标 ≥44px 高，这里用 EP 自己的高度变量驱动，
+   避免只改 .el-input__inner 被 wrapper 的 padding 抵消掉。
+   .meter-input 落在 el-input-number 根节点上，--el-input-height 对内部 wrapper 生效。 */
+.meter-input {
+  width: 140px;
+  --el-input-height: 44px;
+  --el-input-lg: 44px;
+}
+.meter-input :deep(.el-input__wrapper) { min-height: 44px; }
+.meter-input :deep(.el-input__inner) { font-size: var(--fs-md); font-weight: 600; }
 
 /* 移动端卡片视图 */
 .meter-cards { display: none; }

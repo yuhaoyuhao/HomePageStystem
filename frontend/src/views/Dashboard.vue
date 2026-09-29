@@ -1,5 +1,18 @@
 <template>
   <div>
+    <!-- 数据一致性告警：不变量自检发现账务/房态被破坏时置顶提示（修复前别做资金操作） -->
+    <el-alert
+      v-if="ready && stats.integrity && !stats.integrity.ok"
+      type="error"
+      :closable="false"
+      show-icon
+      class="mb-16"
+      title="数据一致性检查未通过"
+    >
+      <div class="text-13">以下不变量被破坏，修复前请勿做收款、退租等资金操作，并联系管理员核查：</div>
+      <div v-for="(label, i) in stats.integrity.broken" :key="i" class="text-13">· {{ label }}</div>
+    </el-alert>
+
     <!-- KPI 卡片行（首屏骨架屏；列数随字号档自适应，见 index.css 的 .kpi-grid） -->
     <div class="kpi-grid mb-16">
       <template v-if="stats.loadError">
@@ -15,7 +28,7 @@
         </div>
       </template>
       <template v-else>
-        <div v-for="card in kpiCards" :key="card.label" class="kpi-card" :style="{ '--accent': card.accent }" @click="card.to && $router.push(card.to)">
+        <div v-for="card in kpiCards" :key="card.label" class="kpi-card" :class="{ 'is-alert': card.alert }" :style="{ '--accent': card.accent }" @click="card.to && $router.push(card.to)">
           <div>
             <div class="kpi-value-row">
               <span class="kpi-value num">{{ card.value }}</span>
@@ -41,7 +54,7 @@
         <div class="page-card">
           <div class="flex-between mb-16">
             <div>
-              <div class="fw-600" style="font-size:var(--fs-md);color:var(--text-title)">近 12 个月收入趋势</div>
+              <div class="section-title">近 12 个月收入趋势</div>
               <div class="text-12 text-muted">按收款流水统计（租金 / 水电 / 其他）</div>
             </div>
             <el-radio-group v-model="trendMode" size="small">
@@ -55,7 +68,7 @@
       </el-col>
       <el-col :md="8" :sm="24" class="mb-16">
         <div class="page-card">
-          <div class="fw-600 mb-16" style="font-size:var(--fs-md);color:var(--text-title)">房间状态分布</div>
+          <div class="section-title mb-16">房间状态分布</div>
           <div v-if="ready" ref="roomRef" class="chart" style="height: 300px"></div>
           <el-skeleton v-else animated style="height: 300px" />
         </div>
@@ -67,8 +80,8 @@
       <el-col :md="12" :sm="24" class="mb-16">
         <div class="page-card">
           <div class="flex-between mb-16">
-            <div class="fw-600" style="font-size:var(--fs-md);color:var(--text-title)">
-              <span class="dot" style="background: var(--warning)"></span>90 天内到期合同
+            <div class="section-title">
+              <StateDot color="var(--warning)" />90 天内到期合同
             </div>
             <el-button text type="primary" @click="$router.push('/leases')">全部合同</el-button>
           </div>
@@ -76,7 +89,7 @@
             <el-table-column label="房间" min-width="110">
               <template #default="{ row }">
                 <span class="fw-600">{{ row.room_no }}</span>
-                <span class="text-12 text-muted" style="margin-left:6px">{{ row.courtyard_name }}</span>
+                <span class="text-12 text-muted inline-sub">{{ row.courtyard_name }}</span>
               </template>
             </el-table-column>
             <el-table-column prop="tenant_name" label="租客" min-width="70" />
@@ -97,8 +110,8 @@
       <el-col :md="12" :sm="24" class="mb-16">
         <div class="page-card">
           <div class="flex-between mb-16">
-            <div class="fw-600" style="font-size:var(--fs-md);color:var(--text-title)">
-              <span class="dot" style="background: var(--danger)"></span>逾期账单
+            <div class="section-title">
+              <StateDot color="var(--danger)" />逾期账单
               <el-tag v-if="ready && stats.kpi" size="small" type="danger" effect="light" style="margin-left:8px">
                 共 {{ money(stats.kpi.overdue_amount) }}
               </el-tag>
@@ -109,7 +122,7 @@
             <el-table-column label="房间 / 租客" min-width="130">
               <template #default="{ row }">
                 <span class="fw-600">{{ row.room_no }}</span>
-                <span class="text-12 text-muted" style="margin-left:6px">{{ row.tenant_name }}</span>
+                <span class="text-12 text-muted inline-sub">{{ row.tenant_name }}</span>
               </template>
             </el-table-column>
             <el-table-column label="类型" width="70">
@@ -134,8 +147,8 @@
       <el-col :span="24" class="mb-16">
         <div class="page-card">
           <div class="flex-between mb-16">
-            <div class="fw-600" style="font-size:var(--fs-md);color:var(--text-title)">
-              <span class="dot" style="background: var(--warning)"></span>未处理报修
+            <div class="section-title">
+              <StateDot color="var(--warning)" />未处理报修
             </div>
             <el-button text type="primary" @click="$router.push('/repairs')">全部工单</el-button>
           </div>
@@ -146,13 +159,13 @@
             <el-table-column label="房间" min-width="120">
               <template #default="{ row }">
                 <span class="fw-600">{{ row.room_no }}</span>
-                <span class="text-12 text-muted" style="margin-left:6px">{{ row.courtyard_name }}</span>
+                <span class="text-12 text-muted inline-sub">{{ row.courtyard_name }}</span>
               </template>
             </el-table-column>
             <el-table-column prop="title" label="问题" min-width="200" show-overflow-tooltip />
             <el-table-column label="状态" width="90">
               <template #default="{ row }">
-                <el-tag :type="REPAIR_STATUS[row.status]?.type" size="small" effect="light">{{ REPAIR_STATUS[row.status]?.label }}</el-tag>
+                <StatusTag :map="REPAIR_STATUS" :status="row.status" size="small" />
               </template>
             </el-table-column>
             <el-table-column label="登记" width="110">
@@ -167,14 +180,14 @@
     <el-row :gutter="16">
       <el-col :md="12" :sm="24" class="mb-16">
         <div class="page-card">
-          <div class="fw-600 mb-16" style="font-size:var(--fs-md);color:var(--text-title)">近 6 个月应收 vs 实收</div>
+          <div class="section-title mb-16">近 6 个月应收 vs 实收</div>
           <div v-if="ready" ref="dueRef" class="chart" style="height: 240px"></div>
           <el-skeleton v-else animated style="height: 240px" />
         </div>
       </el-col>
       <el-col :md="12" :sm="24" class="mb-16">
         <div class="page-card">
-          <div class="fw-600 mb-16" style="font-size:var(--fs-md);color:var(--text-title)">最近收款</div>
+          <div class="section-title mb-16">最近收款</div>
           <template v-if="ready">
             <div v-if="!stats.recent_payments?.length" class="text-muted text-13">暂无收款记录</div>
             <div v-for="p in stats.recent_payments" :key="p.id" class="pay-row">
@@ -205,6 +218,8 @@ import { Top, Bottom, Wallet, Money, DataLine, HomeFilled, AlarmClock, WarningFi
 import { getDashboardStats } from '../api'
 import { money, moneyShort, BILL_TYPE, PAY_METHOD, REPAIR_STATUS, ROOM_STATUS, SEMANTIC } from '../utils/format'
 import echarts from '../utils/echarts'
+import StatusTag from '../components/StatusTag.vue'
+import StateDot from '../components/StateDot.vue'
 import { chartTokens, baseTooltip, axisX, axisY, legend, emptyChartOption, bindThemeChange, withAlpha } from '../utils/echarts'
 
 const stats = reactive({})
@@ -259,15 +274,17 @@ const kpiCards = computed(() => {
       sub: k.expired_pending ? `另有 ${k.expired_pending} 份已到期未退租` : '需跟进续约/退租',
       icon: markRaw(AlarmClock),
       accent: k.expired_pending ? SEMANTIC.danger : SEMANTIC.warning,
+      alert: !!k.expired_pending,
       to: '/leases?expiring=30',
     },
-    { label: '逾期欠款', value: moneyShort(k.overdue_amount), sub: `${k.overdue_count ?? 0} 笔待催缴`, icon: markRaw(WarningFilled), accent: SEMANTIC.danger, to: '/bills?status=overdue' },
+    { label: '逾期欠款', value: moneyShort(k.overdue_amount), sub: `${k.overdue_count ?? 0} 笔待催缴`, icon: markRaw(WarningFilled), accent: SEMANTIC.danger, alert: (k.overdue_count ?? 0) > 0, to: '/bills?status=overdue' },
     {
       label: '未处理报修',
       value: k.repair_open ?? '—',
       sub: `今年维修支出 ${moneyShort(k.repair_year_cost)}`,
       icon: markRaw(Tools),
       accent: k.repair_open ? SEMANTIC.warning : SEMANTIC.muted,
+      alert: !!k.repair_open,
       to: '/repairs?status=open',
     },
     {
@@ -276,6 +293,7 @@ const kpiCards = computed(() => {
       sub: k.deposit_refund_pending > 0 ? '退租已结算，钱还没退给租客' : '没有待退押金',
       icon: markRaw(Wallet),
       accent: k.deposit_refund_pending > 0 ? SEMANTIC.danger : SEMANTIC.muted,
+      alert: k.deposit_refund_pending > 0,
       to: '/bills?status=refund',
     },
   ]

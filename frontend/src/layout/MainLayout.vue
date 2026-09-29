@@ -149,6 +149,7 @@ import { useUserStore } from '../stores/user'
 import { useAppStore } from '../stores/app'
 import { changePassword, listRepairs } from '../api'
 import { useMetaStore } from '../stores/meta'
+import { applyThemeColor } from '../utils/theme'
 
 const route = useRoute()
 const router = useRouter()
@@ -164,6 +165,8 @@ const toggleTheme = () => {
   const dark = document.documentElement.classList.toggle('dark')
   isDark.value = dark
   localStorage.setItem('theme', dark ? 'dark' : 'light')
+  // 系统状态栏/地址栏不吃 CSS，必须单独同步，否则切了暗色系统栏还是浅色品牌色
+  applyThemeColor(dark)
   window.dispatchEvent(new CustomEvent('app:theme'))
 }
 
@@ -271,9 +274,9 @@ const submitPassword = async () => {
   flex-shrink: 0;
   border-radius: 10px;
   display: flex; align-items: center; justify-content: center;
-  color: #fff;
+  color: var(--on-primary);
   background: var(--brand-gradient);
-  box-shadow: 0 4px 10px rgba(99, 102, 241, 0.35);
+  box-shadow: var(--shadow-logo);
 }
 .logo-text {
   color: var(--text-title);
@@ -388,17 +391,18 @@ const submitPassword = async () => {
 }
 .font-toggle:hover { background: var(--fill); color: var(--primary); }
 .font-glyph { font-weight: 600; line-height: 1; }
-.font-glyph.tier-sm { font-size: 13px; }
-.font-glyph.tier-lg { font-size: 16px; }
-.font-glyph.tier-xl { font-size: 19px; }
-.font-glyph.tier-max { font-size: 22px; }
+/* 这个按钮的"字"就是当前档位的预览，所以必须跟着 --fs-* 走 */
+.font-glyph.tier-sm { font-size: var(--fs-xs); }
+.font-glyph.tier-lg { font-size: var(--fs-md); }
+.font-glyph.tier-xl { font-size: calc(var(--fs-md) + 3px); }
+.font-glyph.tier-max { font-size: calc(var(--fs-md) + 6px); }
 .date-chip {
   display: inline-flex; align-items: center; gap: 6px;
   color: var(--text-secondary); font-size:var(--fs-xs);
   background: var(--fill); padding: 5px 12px; border-radius: 999px;
 }
 .user-chip { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; outline: none; }
-.user-avatar { background: var(--brand-gradient); color: #fff; font-weight: 600; }
+.user-avatar { background: var(--brand-gradient); color: var(--on-primary); font-weight: 600; }
 .user-name { font-size:var(--fs-sm); color: var(--text-title); font-weight: 600; }
 
 .main { padding: 18px 20px; overflow-y: auto; background: var(--bg); }

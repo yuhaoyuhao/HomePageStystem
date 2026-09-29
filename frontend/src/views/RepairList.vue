@@ -44,7 +44,7 @@
           <el-table-column label="房间 / 租客" min-width="150">
             <template #default="{ row }">
               <span class="fw-600">{{ row.room_no }}</span>
-              <span class="text-12 text-muted" style="margin-left:6px">{{ row.courtyard_name }}</span>
+              <span class="text-12 text-muted inline-sub">{{ row.courtyard_name }}</span>
               <div v-if="row.reporter" class="text-12 text-muted">报修：{{ row.reporter }}</div>
             </template>
           </el-table-column>
@@ -70,9 +70,7 @@
           </el-table-column>
           <el-table-column label="状态" width="95">
             <template #default="{ row }">
-              <el-tag :type="REPAIR_STATUS[row.status]?.type" size="small" effect="light">
-                {{ REPAIR_STATUS[row.status]?.label }}
-              </el-tag>
+              <StatusTag :map="REPAIR_STATUS" :status="row.status" size="small" />
             </template>
           </el-table-column>
           <el-table-column label="登记时间" min-width="120">
@@ -94,7 +92,7 @@
         <div v-for="row in items" v-else :key="row.id" class="repair-card" @click="openHandle(row)">
           <div class="flex-between">
             <span class="fw-600">{{ row.room_no }} <span class="text-12 text-muted">{{ row.courtyard_name }}</span></span>
-            <el-tag :type="REPAIR_STATUS[row.status]?.type" size="small" effect="light">{{ REPAIR_STATUS[row.status]?.label }}</el-tag>
+            <StatusTag :map="REPAIR_STATUS" :status="row.status" size="small" />
           </div>
           <div class="mt-8">{{ row.title }}</div>
           <div class="flex-between mt-8">
@@ -211,6 +209,7 @@ import { money, REPAIR_CATEGORY, REPAIR_STATUS } from '../utils/format'
 import { useListPage } from '../composables/useListPage'
 import { useUserStore } from '../stores/user'
 import { useMetaStore } from '../stores/meta'
+import StatusTag from '../components/StatusTag.vue'
 
 const userStore = useUserStore()
 const isAdmin = computed(() => userStore.isAdmin)

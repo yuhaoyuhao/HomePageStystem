@@ -10,12 +10,19 @@ from ...domain import bill_kind, overdue
 from ...models.models import Bill, Lease, PaymentRecord, RepairOrder, Room
 from ...services.bill_service import overdue_aging, overdue_cutoff, split_payment
 from ...core.response import ok
+from ...services.invariants import run_checks
 from ...services.settings import reminder_days
 from ...utils.timez import today
 
 router = APIRouter(prefix="/dashboard", tags=["工作台"])
 
 OPEN_REPAIR_STATUSES = ["pending", "processing"]
+
+
+def _integrity(db: Session) -> dict:
+    """数据一致性结论（不带样本）：工作台每次加载都跑，输出保持小。"""
+    result = run_checks(db, sample_limit=0)
+    return {"ok": result["ok"], "broken": [c["label"] for c in result["checks"] if not c["ok"]]}
 
 
 def _last_months(n: int, anchor: date | None = None) -> list[str]:
@@ -174,6 +181,9 @@ def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
 
     return ok(
         {
+            # 数据一致性：与管理员的 /system/invariants 同一套检查，这里只要结论
+            # （前端据此置顶红条——账目对不上时先别做资金操作）
+            "integrity": _integrity(db),
             "kpi": {
                 "month_due": month_due,
                 "month_received": month_received,

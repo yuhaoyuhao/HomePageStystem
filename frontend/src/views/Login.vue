@@ -59,13 +59,26 @@ const submit = async () => {
 
 <style scoped>
 /* 登录页刻意不走主题令牌：它是品牌页，深色渐变底 + 白卡片自成一套，
-   在明暗两种系统主题下都长这样。DESIGN.md 禁止的是业务页面里的大面积渐变。 */
+   在明暗两种系统主题下都长这样。DESIGN.md 禁止的是业务页面里的大面积渐变。
+   配色因此是页面私有的固定调色板（--lg-*），不走主题令牌；
+   字号仍然接 --fs-* 四档。 */
 .login-page {
+  --lg-grad-1: #1e1b4b;
+  --lg-grad-2: #312e81;
+  --lg-grad-3: #4f46e5;      /* = --primary，换品牌时与 --lg-brand 一起改 */
+  --lg-brand: #4f46e5;
+  --lg-brand-2: #8b5cf6;
+  --lg-on-brand: #ffffff;
+  --lg-deco: #ffffff;        /* 背景装饰圆 */
+  --lg-card-bg: rgba(255, 255, 255, 0.97);
+  --lg-card-shadow: 0 24px 60px rgba(15, 23, 42, 0.45);
+  --lg-icon-shadow: 0 10px 24px rgba(79, 70, 229, 0.4);
+
   height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #1e1b4b 0%, #312e81 45%, #4f46e5 100%);
+  background: linear-gradient(135deg, var(--lg-grad-1) 0%, var(--lg-grad-2) 45%, var(--lg-grad-3) 100%);
   position: relative;
   overflow: hidden;
 }
@@ -74,7 +87,7 @@ const submit = async () => {
   border-radius: 50%;
   filter: blur(2px);
   opacity: 0.14;
-  background: #fff;
+  background: var(--lg-deco);
 }
 .deco-1 { width: 420px; height: 420px; top: -140px; left: -120px; }
 .deco-2 { width: 300px; height: 300px; bottom: -100px; right: -60px; }
@@ -82,10 +95,10 @@ const submit = async () => {
 
 .login-card {
   width: 400px;
-  background: rgba(255, 255, 255, 0.97);
+  background: var(--lg-card-bg);
   border-radius: 20px;
   padding: 42px 38px 30px;
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.45);
+  box-shadow: var(--lg-card-shadow);
   z-index: 1;
 }
 .brand { text-align: center; margin-bottom: 26px; }
@@ -94,11 +107,11 @@ const submit = async () => {
   margin: 0 auto 14px;
   border-radius: 18px;
   display: flex; align-items: center; justify-content: center;
-  color: #fff;
-  background: linear-gradient(135deg, #4f46e5, #8b5cf6);
-  box-shadow: 0 10px 24px rgba(79, 70, 229, 0.4);
+  color: var(--lg-on-brand);
+  background: linear-gradient(135deg, var(--lg-brand), var(--lg-brand-2));
+  box-shadow: var(--lg-icon-shadow);
 }
-.brand h1 { font-size: 20px; color: var(--text-title); margin: 0 0 6px; letter-spacing: 1px; }
+.brand h1 { font-size: var(--fs-title); color: var(--text-title); margin: 0 0 6px; letter-spacing: 1px; }
 .brand p { margin: 0; color: var(--text-muted); font-size:var(--fs-sm); }
 
 .login-btn { width: 100%; margin-top: 6px; font-size:var(--fs-md); letter-spacing: 6px; }

@@ -12,6 +12,7 @@ from conftest import (
     bills_of,
     deposit_bill_of,
     pay_off,
+    travel_to,
 )
 
 
@@ -104,55 +105,63 @@ def test_pay_idempotency_key_returns_same_payment(client, admin, base_data):
 
 
 def test_refund_is_admin_only_and_staff_gets_403(client, admin, base_data):
-    staff = _staff_headers(client, admin)
-    lease = _signed_lease(client, admin, base_data)
+    # 待退押金 = 押金 − 当月按天折算的已住租金，月底会趋近 0（9/22 只剩 266.67，
+    # 硬编码「退一半 300」每月 22 号起必红）。固定到每月 5 号跑：折算约 161，
+    # 待退约 839，退 300 恒成立，与运行日期无关。
+    with travel_to(TODAY.replace(day=5)):
+        staff = _staff_headers(client, admin)
+        lease = _signed_lease(client, admin, base_data)
 
-    # 收款是房管员的日常业务：允许
-    deposit = deposit_bill_of(client, admin, lease["id"])
-    assert client.post(
-        f"/api/v1/bills/{deposit['id']}/pay", headers=staff, json={"amount": "1000", "pay_method": "cash"}
-    ).status_code == 200
+        # 收款是房管员的日常业务：允许
+        deposit = deposit_bill_of(client, admin, lease["id"])
+        assert client.post(
+            f"/api/v1/bills/{deposit['id']}/pay", headers=staff, json={"amount": "1000", "pay_method": "cash"}
+        ).status_code == 200
 
-    # 生成退款单需要先退租（结算会产生 deposit_refund 账单）
-    settlement = client.post(
-        f"/api/v1/leases/{lease['id']}/checkout", headers=admin, json={"compensation": "0"}
-    ).json()["data"]
-    assert settlement["refund_bill_pending"] is True
-    refund_bill = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "deposit_refund")
+        # 生成退款单需要先退租（结算会产生 deposit_refund 账单）
+        settlement = client.post(
+            f"/api/v1/leases/{lease['id']}/checkout", headers=admin, json={"compensation": "0"}
+        ).json()["data"]
+        assert settlement["refund_bill_pending"] is True
+        refund_bill = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "deposit_refund")
 
-    # 退款是钱出，仅管理员：房管员 403
-    r = client.post(f"/api/v1/bills/{refund_bill['id']}/refund", headers=staff, json={"pay_method": "cash"})
-    assert r.status_code == 403 and r.json()["error"] == "admin_required"
+        # 退款是钱出，仅管理员：房管员 403
+        r = client.post(f"/api/v1/bills/{refund_bill['id']}/refund", headers=staff, json={"pay_method": "cash"})
+        assert r.status_code == 403 and r.json()["error"] == "admin_required"
 
-    # 管理员退一半，再退剩余
-    r = client.post(
-        f"/api/v1/bills/{refund_bill['id']}/refund", headers=admin, json={"amount": "300", "pay_method": "cash"}
-    )
-    assert r.status_code == 200, r.text
-    assert r.json()["data"]["bill"]["status"] == "partial"
-    r = client.post(f"/api/v1/bills/{refund_bill['id']}/refund", headers=admin, json={"pay_method": "cash"})
-    assert r.status_code == 200, "amount 缺省按待退金额全额退还"
-    bill = r.json()["data"]["bill"]
-    assert bill["status"] == "paid" and bill["amount_received"] == bill["amount_due"]
+        # 管理员退一半，再退剩余
+        r = client.post(
+            f"/api/v1/bills/{refund_bill['id']}/refund", headers=admin, json={"amount": "300", "pay_method": "cash"}
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["data"]["bill"]["status"] == "partial"
+        r = client.post(f"/api/v1/bills/{refund_bill['id']}/refund", headers=admin, json={"pay_method": "cash"})
+        assert r.status_code == 200, "amount 缺省按待退金额全额退还"
+        bill = r.json()["data"]["bill"]
+        assert bill["status"] == "paid" and bill["amount_received"] == bill["amount_due"]
 
 
 def test_refund_idempotency_and_direction_rules(client, admin, base_data):
-    lease = _signed_lease(client, admin, base_data)
-    deposit = deposit_bill_of(client, admin, lease["id"])
+    # 待退押金 = 押金 − 当月按天折算已住租金：月末折算追平押金时待退为 0，
+    # 结算不再生成 deposit_refund 单，下面的 next() 必炸。固定到每月 5 号跑，
+    # 折算约 161、待退约 839 恒大于 0，与运行日期无关。
+    with travel_to(TODAY.replace(day=5)):
+        lease = _signed_lease(client, admin, base_data)
+        deposit = deposit_bill_of(client, admin, lease["id"])
 
-    # 退款单才能登记退款：押金单不行
-    r = client.post(f"/api/v1/bills/{deposit['id']}/refund", headers=admin, json={"pay_method": "cash"})
-    assert r.status_code == 400 and r.json()["error"] == "not_a_refund_bill"
+        # 退款单才能登记退款：押金单不行
+        r = client.post(f"/api/v1/bills/{deposit['id']}/refund", headers=admin, json={"pay_method": "cash"})
+        assert r.status_code == 400 and r.json()["error"] == "not_a_refund_bill"
 
-    client.post(f"/api/v1/bills/{deposit['id']}/pay", headers=admin, json={"amount": "1000", "pay_method": "cash"})
-    client.post(f"/api/v1/leases/{lease['id']}/checkout", headers=admin, json={"compensation": "0"})
-    refund_bill = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "deposit_refund")
+        client.post(f"/api/v1/bills/{deposit['id']}/pay", headers=admin, json={"amount": "1000", "pay_method": "cash"})
+        client.post(f"/api/v1/leases/{lease['id']}/checkout", headers=admin, json={"compensation": "0"})
+        refund_bill = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "deposit_refund")
 
-    payload = {"pay_method": "cash", "idempotency_key": "idem-refund-001"}
-    first = client.post(f"/api/v1/bills/{refund_bill['id']}/refund", headers=admin, json=payload).json()["data"]
-    assert "duplicated" not in first
-    second = client.post(f"/api/v1/bills/{refund_bill['id']}/refund", headers=admin, json=payload).json()["data"]
-    assert second["duplicated"] is True and second["payment"]["id"] == first["payment"]["id"]
+        payload = {"pay_method": "cash", "idempotency_key": "idem-refund-001"}
+        first = client.post(f"/api/v1/bills/{refund_bill['id']}/refund", headers=admin, json=payload).json()["data"]
+        assert "duplicated" not in first
+        second = client.post(f"/api/v1/bills/{refund_bill['id']}/refund", headers=admin, json=payload).json()["data"]
+        assert second["duplicated"] is True and second["payment"]["id"] == first["payment"]["id"]
 
 
 def test_void_rules_and_permission(client, admin, base_data):

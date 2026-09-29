@@ -52,7 +52,7 @@
         <el-table-column label="房间 / 租客" min-width="160">
           <template #default="{ row }">
             <span class="fw-600">{{ row.room_no }}</span>
-            <span class="text-12 text-muted" style="margin-left:6px">{{ row.tenant_name }}</span>
+            <span class="text-12 text-muted inline-sub">{{ row.tenant_name }}</span>
           </template>
         </el-table-column>
         <el-table-column label="类型" width="100">
@@ -63,29 +63,29 @@
         <el-table-column prop="period" label="账期" width="92">
           <template #default="{ row }"><span class="num">{{ row.period }}</span></template>
         </el-table-column>
-        <el-table-column label="租金" min-width="130" align="right">
+        <el-table-column label="租金" width="120" align="right">
           <template #default="{ row }">
-            <span class="num">{{ money(rentOf(row)) }}</span>
+            <Money :value="rentOf(row)" />
           </template>
         </el-table-column>
-        <el-table-column label="水费" min-width="105" align="right">
+        <el-table-column label="水费" width="100" align="right">
           <template #default="{ row }">
-            <span v-if="row.detail?.water" class="num">{{ money(row.detail.water) }}</span>
+            <Money v-if="row.detail?.water" :value="row.detail.water" />
             <span v-else class="text-muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="电费" min-width="105" align="right">
+        <el-table-column label="电费" width="100" align="right">
           <template #default="{ row }">
-            <span v-if="row.detail?.electric" class="num">{{ money(row.detail.electric) }}</span>
+            <Money v-if="row.detail?.electric" :value="row.detail.electric" />
             <span v-else class="text-muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="应收" min-width="120" align="right">
-          <template #default="{ row }"><span class="num fw-600">{{ money(row.amount_due) }}</span></template>
+        <el-table-column label="应收" width="115" align="right">
+          <template #default="{ row }"><Money :value="row.amount_due" strong /></template>
         </el-table-column>
-        <el-table-column label="已收" min-width="120" align="right">
+        <el-table-column label="已收" width="115" align="right">
           <template #default="{ row }">
-            <span class="num" :style="{ color: row.amount_received > 0 ? 'var(--success)' : 'var(--text-muted)' }">{{ money(row.amount_received) }}</span>
+            <Money :value="row.amount_received" :tone="row.amount_received > 0 ? 'ok' : 'muted'" />
           </template>
         </el-table-column>
         <el-table-column prop="due_date" label="应缴日" min-width="140">
@@ -93,9 +93,7 @@
         </el-table-column>
         <el-table-column label="状态" width="95">
           <template #default="{ row }">
-            <el-tag :type="BILL_STATUS[row.effective_status]?.type" :effect="row.effective_status === 'overdue' ? 'dark' : 'light'" size="small">
-              {{ BILL_STATUS[row.effective_status]?.label }}
-            </el-tag>
+            <StatusTag :map="BILL_STATUS" :status="row.effective_status" size="small" :strong="row.effective_status === 'overdue'" />
           </template>
         </el-table-column>
         <el-table-column label="操作" width="260" fixed="right">
@@ -119,14 +117,12 @@
       <div v-for="row in items" v-else :key="row.id" class="bill-card">
         <div class="flex-between">
           <span class="fw-600">{{ row.room_no }} <span class="text-12 text-muted">{{ row.tenant_name }}</span></span>
-          <el-tag :type="BILL_STATUS[row.effective_status]?.type" :effect="row.effective_status === 'overdue' ? 'dark' : 'light'" size="small">
-            {{ BILL_STATUS[row.effective_status]?.label }}
-          </el-tag>
+          <StatusTag :map="BILL_STATUS" :status="row.effective_status" size="small" :strong="row.effective_status === 'overdue'" />
         </div>
         <div class="bill-card-amounts">
-          <div class="cell"><span class="k">应收</span><span class="v num">{{ money(row.amount_due) }}</span></div>
-          <div class="cell"><span class="k">已收</span><span class="v num ok">{{ money(row.amount_received) }}</span></div>
-          <div class="cell"><span class="k">待收</span><span class="v num bad">{{ money(row.amount_due - row.amount_received) }}</span></div>
+          <div class="cell"><span class="k">应收</span><Money :value="row.amount_due" strong /></div>
+          <div class="cell"><span class="k">已收</span><Money :value="row.amount_received" tone="ok" strong /></div>
+          <div class="cell"><span class="k">待收</span><Money :value="row.amount_due - row.amount_received" tone="bad" strong /></div>
         </div>
         <div class="flex-between">
           <span class="text-12 text-muted num">{{ row.period }} · 应缴 {{ row.due_date }}</span>
@@ -216,6 +212,8 @@ import { useUserStore } from '../stores/user'
 import { useMetaStore } from '../stores/meta'
 import PaymentDrawer from '../components/PaymentDrawer.vue'
 import ReceiptShareDialog from '../components/ReceiptShareDialog.vue'
+import StatusTag from '../components/StatusTag.vue'
+import Money from '../components/Money.vue'
 import { createReceipt } from '../api'
 
 const route = useRoute()
@@ -345,7 +343,12 @@ onMounted(() => meta.ensure())
 
 <style scoped>
 .filter-bar { flex-wrap: wrap; }
-.page-header { flex-wrap: wrap; gap: 10px; }
+.page-header { flex-wrap: wrap; gap: var(--sp-1); }
+
+/* 账单表 11 列，窄容器下金额不能被挤压换行：
+   金额列已改为固定 width（见模板），这里再兜一层横向滚动，
+   宁可滚动也不要让「应收/已收」折行——折行等于金额读错。 */
+.bill-table-wrap { overflow-x: auto; }
 
 /* Tab 徽标 */
 .tab-count {
@@ -386,7 +389,4 @@ onMounted(() => meta.ensure())
   gap: 2px;
 }
 .bill-card-amounts .k { font-size:var(--fs-2xs); color: var(--text-muted); }
-.bill-card-amounts .v { font-size:var(--fs-md); font-weight: 600; color: var(--text-title); }
-.bill-card-amounts .v.ok { color: var(--success); }
-.bill-card-amounts .v.bad { color: var(--danger); }
 </style>

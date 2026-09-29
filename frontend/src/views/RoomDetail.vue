@@ -13,7 +13,7 @@
         <div style="flex:1">
           <div class="flex gap-12" style="margin-bottom:8px">
             <span style="font-size:var(--fs-title);font-weight:700;color:var(--text-title)">{{ detail.room.courtyard_name }} · {{ detail.room.room_no }}</span>
-            <el-tag :type="ROOM_STATUS[detail.room.status]?.type" effect="light">{{ ROOM_STATUS[detail.room.status]?.label }}</el-tag>
+            <StatusTag :map="ROOM_STATUS" :status="detail.room.status" />
           </div>
           <div class="flex gap-16 text-13 text-secondary" style="flex-wrap:wrap">
             <span>月租 <b class="num" style="color:var(--primary)">{{ money(detail.room.rent_price, 0) }}</b></span>
@@ -23,7 +23,7 @@
           </div>
           <div class="mt-8">
             <el-tag v-for="f in detail.room.facilities" :key="f" size="small" effect="plain" style="margin-right:6px">{{ f }}</el-tag>
-            <span v-if="detail.room.remark" class="text-12 text-muted" style="margin-left:6px">{{ detail.room.remark }}</span>
+            <span v-if="detail.room.remark" class="text-12 text-muted inline-sub">{{ detail.room.remark }}</span>
           </div>
         </div>
         <div class="flex" style="gap:8px">
@@ -49,7 +49,7 @@
           </el-table-column>
           <el-table-column label="状态" width="100">
             <template #default="{ row }">
-              <el-tag :type="LEASE_STATUS[row.status]?.type" effect="light" size="small">{{ LEASE_STATUS[row.status]?.label }}</el-tag>
+              <StatusTag :map="LEASE_STATUS" :status="row.status" size="small" />
             </template>
           </el-table-column>
           <el-table-column label="操作" width="80">
@@ -88,7 +88,7 @@
           </el-table-column>
           <el-table-column label="状态" width="90">
             <template #default="{ row }">
-              <el-tag :type="BILL_STATUS[row.status]?.type" effect="light" size="small">{{ BILL_STATUS[row.status]?.label }}</el-tag>
+              <StatusTag :map="BILL_STATUS" :status="row.status" size="small" />
             </template>
           </el-table-column>
           <el-table-column prop="due_date" label="应缴日" width="105" />
@@ -129,6 +129,7 @@
 import { onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { getRoomDetail } from '../api'
+import StatusTag from '../components/StatusTag.vue'
 import { money, ROOM_STATUS, LEASE_STATUS, BILL_STATUS, billTypeLabelOf } from '../utils/format'
 
 const route = useRoute()
@@ -156,7 +157,7 @@ onMounted(load)
   width: 84px; height: 84px;
   border-radius: 16px;
   display: flex; align-items: center; justify-content: center;
-  color: #fff; font-size: 20px; font-weight: 800;
+  color: var(--on-primary); font-size: calc(var(--fs-md) + 4px); font-weight: 800;
   flex-shrink: 0;
   opacity: 0.92;
 }

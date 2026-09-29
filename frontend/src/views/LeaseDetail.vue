@@ -10,7 +10,7 @@
         <div>
           <div class="flex gap-12" style="margin-bottom:8px">
             <span style="font-size:var(--fs-title);font-weight:700;color:var(--text-title)">{{ lease.courtyard_name }} · {{ lease.room_no }}</span>
-            <el-tag :type="LEASE_STATUS[lease.status]?.type" effect="light">{{ LEASE_STATUS[lease.status]?.label }}</el-tag>
+            <StatusTag :map="LEASE_STATUS" :status="lease.status" />
             <span class="text-12 text-muted num">{{ lease.lease_no }}</span>
           </div>
           <div class="flex gap-16 text-13 text-secondary" style="flex-wrap:wrap">
@@ -57,7 +57,7 @@
     <!-- 账单 -->
     <div class="page-card">
       <div class="flex-between mb-16">
-        <span class="fw-600" style="font-size:var(--fs-md)">账单记录</span>
+        <span class="section-title">账单记录</span>
         <el-button type="primary" size="small" plain @click="manualVisible = true"><el-icon><Plus /></el-icon>&nbsp;添加杂费</el-button>
       </div>
       <el-table :data="lease.bills" stripe>
@@ -90,7 +90,7 @@
         <el-table-column prop="due_date" label="应缴日" width="105" />
         <el-table-column label="状态" width="95">
           <template #default="{ row }">
-            <el-tag :type="BILL_STATUS[row.status]?.type" effect="light" size="small">{{ BILL_STATUS[row.status]?.label }}</el-tag>
+            <StatusTag :map="BILL_STATUS" :status="row.status" size="small" />
           </template>
         </el-table-column>
         <el-table-column prop="remark" label="备注" min-width="120" show-overflow-tooltip />
@@ -104,7 +104,7 @@
 
     <!-- 合同扫描件 -->
     <div v-if="lease.contract_files?.length" class="page-card mt-16">
-      <div class="fw-600 mb-16" style="font-size:var(--fs-md)">合同扫描件</div>
+      <div class="section-title mb-16">合同扫描件</div>
       <div class="file-list">
         <a
           v-for="(url, i) in lease.contract_files"
@@ -126,7 +126,7 @@
 
     <!-- 租客信息 -->
     <div class="page-card mt-16" v-if="lease.tenant">
-      <div class="fw-600 mb-16" style="font-size:var(--fs-md)">租客信息</div>
+      <div class="section-title mb-16">租客信息</div>
       <el-descriptions :column="3" border>
         <el-descriptions-item label="姓名">{{ lease.tenant.name }}</el-descriptions-item>
         <el-descriptions-item label="电话">{{ lease.tenant.phone }}</el-descriptions-item>
@@ -177,6 +177,7 @@ import { ElMessage } from 'element-plus'
 import { getLease, createBill, signFileUrl } from '../api'
 import { money, MANUAL_BILL_TYPE, BILL_STATUS, LEASE_STATUS, PAY_CYCLE, todayStr, billTypeLabelOf } from '../utils/format'
 import CheckoutDialog from '../components/CheckoutDialog.vue'
+import StatusTag from '../components/StatusTag.vue'
 import RenewDialog from '../components/RenewDialog.vue'
 import PaymentDrawer from '../components/PaymentDrawer.vue'
 

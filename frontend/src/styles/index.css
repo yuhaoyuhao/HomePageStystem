@@ -30,6 +30,7 @@
   --fill: #f4f5f9;        /* chip / 浅底 */
   --fill-hover: #f2f3f7;
   --table-header: #f8fafc;
+  --table-row-hover: #f1f5f9;  /* 表格行 hover：比 --fill 更实一档，白底大表里才有视线锚点 */
   --footer-bg: #fcfcfe;
 
   /* 侧边菜单 */
@@ -42,8 +43,27 @@
   --chart-split: #f1f5f9;
 
   --radius: 12px;
+  /* 主色上的前景色（徽标/按钮上的文字）。主色不随暗色翻转，所以这个也不翻 */
+  --on-primary: #ffffff;
+  /* 滚动条：全局与局部自定义滚动条共用，避免各处写死十六进制 */
+  --scrollbar-thumb: #cbd5e1;
+  --scrollbar-thumb-hover: #94a3b8;
+  /* 间距收敛到 8pt 网格：卡片内 16、区块间 24，同类卡片呼吸感才会一致。
+     不要再写 13px / 9px / 14px 这类零散值。 */
+  --sp-1: 8px;
+  --sp-2: 16px;
+  --sp-3: 24px;
+  --sp-4: 32px;
   --shadow-card: 0 1px 3px rgba(16, 24, 40, 0.06), 0 1px 2px rgba(16, 24, 40, 0.04);
   --shadow-hover: 0 8px 24px rgba(79, 70, 229, 0.12);
+  /* 遮罩与浮层阴影：DESIGN.md §6 规定的值，提到这里是为了让「层级」也走令牌，
+     否则每个 .vue 都会抄一份 rgba(2,6,23,…) */
+  --overlay-bg: rgba(2, 6, 23, 0.55);
+  --shadow-dialog: 0 24px 64px rgba(2, 6, 23, 0.32);
+  --shadow-drawer: -16px 0 48px rgba(2, 6, 23, 0.28);
+  --shadow-messagebox: 0 24px 64px rgba(2, 6, 23, 0.3);
+  /* logo / 品牌标识块的发光投影 */
+  --shadow-logo: 0 4px 10px rgba(99, 102, 241, 0.35);
 
   /* 顶栏毛玻璃底 */
   --header-bg: rgba(255, 255, 255, 0.85);
@@ -125,6 +145,7 @@ html.dark {
   --fill: #1c2230;
   --fill-hover: #212838;
   --table-header: #1a2130;
+  --table-row-hover: #202736;
   --footer-bg: #141824;
 
   --menu-text: #a8b3c7;
@@ -136,6 +157,9 @@ html.dark {
 
   --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.25);
   --shadow-hover: 0 8px 24px rgba(99, 102, 241, 0.2);
+
+  --scrollbar-thumb: #333d52;
+  --scrollbar-thumb-hover: #46536e;
 
   --header-bg: rgba(23, 27, 38, 0.82);
 }
@@ -230,18 +254,21 @@ body {
 .el-table {
   --el-table-header-bg-color: var(--table-header);
   --el-table-header-text-color: var(--text-muted);
-  --el-table-row-hover-bg-color: var(--fill);
+  --el-table-row-hover-bg-color: var(--table-row-hover);
   --el-table-border-color: var(--line-soft);
   --el-table-tr-bg-color: var(--card);
 }
+/* 大表格扫行时需要明确锚点：底色变化要平滑可见，不要瞬跳
+   （EP 未提供过渡变量，直接给单元格加 transition） */
+.el-table .el-table__body tr > td.el-table__cell { transition: background-color 0.15s ease; }
 .el-table th.el-table__cell { font-weight: 600; font-size: var(--fs-xs); }
 
 /* ===== 弹窗精修 ===== */
-.el-overlay { background: rgba(2, 6, 23, 0.55); backdrop-filter: blur(2px); }
+.el-overlay { background: var(--overlay-bg); backdrop-filter: blur(2px); }
 
 .el-dialog {
   border-radius: 16px;
-  box-shadow: 0 24px 64px rgba(2, 6, 23, 0.32);
+  box-shadow: var(--shadow-dialog);
   overflow: hidden;
 }
 .el-dialog__header {
@@ -263,7 +290,7 @@ body {
   width: 4px;
   height: 15px;
   border-radius: 2px;
-  background: linear-gradient(180deg, #6366f1, #8b5cf6);
+  background: var(--brand-gradient);
   margin-right: 10px;
 }
 .el-dialog__headerbtn {
@@ -275,7 +302,7 @@ body {
   transition: background 0.15s ease;
 }
 .el-dialog__headerbtn:hover { background: var(--fill-hover); }
-.el-dialog__close { color: var(--menu-icon); font-size: 15px; }
+.el-dialog__close { color: var(--menu-icon); font-size: var(--fs-xs); }
 
 .el-dialog__body { padding: 22px 24px; max-height: calc(86vh - 150px); overflow-y: auto; }
 .el-dialog__footer { padding: 13px 24px 17px; border-top: 1px solid var(--line-soft); background: var(--footer-bg); }
@@ -295,7 +322,7 @@ body {
 }
 
 /* 抽屉精修 */
-.el-drawer { border-radius: 16px 0 0 16px; box-shadow: -16px 0 48px rgba(2, 6, 23, 0.28); }
+.el-drawer { border-radius: 16px 0 0 16px; box-shadow: var(--shadow-drawer); }
 @media (max-width: 480px) {
   .el-drawer { width: 100% !important; border-radius: 0; }
 }
@@ -314,14 +341,16 @@ body {
 .el-message-box {
   border-radius: 14px;
   padding: 18px 20px;
-  box-shadow: 0 24px 64px rgba(2, 6, 23, 0.3);
+  box-shadow: var(--shadow-messagebox);
 }
 .el-message-box__title { font-weight: 600; color: var(--text-title); }
 
 /* ===== KPI 卡片 ===== */
-/* KPI 网格：列数随字号档自适应（默认大字 3 列 / 标准 6 列 / 特大 3 列） */
-.kpi-grid { display: grid; gap: 16px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-html.font-sm .kpi-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+/* KPI 网格：工作台固定 8 张卡，列数按「能整除 8」来选，否则末行必然留白。
+   默认(大字)/标准 4 列 → 整齐两行；特大 3 列；最大 2 列 → 四行。 */
+.kpi-grid { display: grid; gap: var(--sp-2); grid-template-columns: repeat(4, minmax(0, 1fr)); }
+html.font-sm .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+html.font-xl .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 html.font-max .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (max-width: 992px) {
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -346,6 +375,14 @@ html.font-max .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .kpi-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-hover); }
 .kpi-card:active { transform: translateY(-1px) scale(0.99); }
+/* 有待处理事项的卡：加一圈语义色描边。
+   8 张卡权重相同时，房管员不知道先点哪个；把「欠款/报修/待退押金/已到期未退租」
+   这类需要动手的挑出来，首屏扫一眼就知道该先处理什么。
+   颜色只用语义色（--accent 来自卡片自身的 accent），不新增色相。 */
+.kpi-card.is-alert {
+  border-color: var(--accent, var(--danger));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent, var(--danger)) 32%, transparent), var(--shadow-card);
+}
 .kpi-card::before {
   content: '';
   position: absolute;
@@ -358,8 +395,8 @@ html.font-max .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   flex-shrink: 0;
   border-radius: 10px;
   display: flex; align-items: center; justify-content: center;
-  font-size: 20px;
-  color: #fff;
+  font-size: 20px; /* token-ok: 42px 方块内的图标，非文字 */
+  color: var(--on-primary);
   background: var(--accent, var(--primary));
   opacity: 0.92;
 }
@@ -448,11 +485,9 @@ html.font-max .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 /* ===== 滚动条 ===== */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
-::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
 ::-webkit-scrollbar-track { background: transparent; }
-html.dark ::-webkit-scrollbar-thumb { background: #333d52; }
-html.dark ::-webkit-scrollbar-thumb:hover { background: #46536e; }
 
 /* ===== 组件细节统一精修 ===== */
 .el-tag { border-radius: 6px; font-weight: 500; border: none; padding: 0 9px; font-size: var(--fs-xs); }
@@ -480,6 +515,57 @@ html.dark ::-webkit-scrollbar-thumb:hover { background: #46536e; }
   .page-header .flex { flex-wrap: wrap; }
   .page-card { padding: 16px 14px; }
 }
+
+/* ===== 列表操作列 =====
+   表格里的行内操作（详情/编辑/删除…）必须永远排成一行。
+   原因：Element Plus 的 text 按钮相邻默认有 margin-left:12px，
+   叠加四档字号放大后很容易把最后一个按钮挤到第二行——行高不齐、扫行费劲。
+   这里显式收口，不依赖 EP 默认值。
+   用法：<el-table-column width="170"><div class="row-actions">…</div></…>
+
+   宽度怎么定：padding 归零后，列宽只由「按钮文字 + gap」决定，
+   所以 gap 可以放大到有呼吸感（12px）而不会撑破列宽——上一版 gap 只有 6px，
+   三个按钮挤在一起像一串字。170px 恰好容纳最大字号档的「详情+编辑+删除」。 */
+.row-actions {
+  display: flex;
+  align-items: center;
+  /* gap 取代 EP 的 margin-left:12px：间距由一个数统一控制，各按钮间隔绝对均匀 */
+  gap: 12px;
+  /* 关键：不加这行，按钮数一多就会折行 */
+  white-space: nowrap;
+}
+/* EP 的 text 按钮虽然声明了 padding-left/right:0，但 .el-button--small{padding:5px 11px}
+   出现在样式表更靠后的位置且特异性相同，会把那个 0 覆盖掉——
+   于是「详情/编辑/删除」每个实际宽 52px，三个 + 间距 + 单元格内边距 ≈ 204px，
+   正好撑破 190px 的操作列，最后一个按钮折行。
+   这里用 (0,2,0) 的特异性压回 0（也就是恢复 EP 对 text 按钮的原始意图），
+   按钮之间的呼吸全部交给上面的 gap。 */
+.row-actions .el-button {
+  margin-left: 0 !important;
+  padding: 0;
+  height: auto;
+  line-height: 1.5;
+}
+/* 状态下拉是 el-dropdown 包裹的，给它也留出 flex 位 */
+.row-actions > .el-dropdown { display: inline-flex; align-items: center; }
+
+/* ===== 区块标题 =====
+   卡片内部的区块小标题（图表、列表、待办的上方标题）。
+   以前每处都写一遍 style="font-size:var(--fs-md);color:var(--text-title)"，
+   Dashboard 一页就有 7 处，改字号档时得逐处改——抽出来后只此一处定义。 */
+.section-title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text-title);
+  line-height: 1.4;
+}
+/* 带前置状态点的区块标题：圆点与文字之间给一点呼吸，不要贴死 */
+.section-title .state-dot { margin-right: 8px; }
+
+/* 表格单元格里「主信息 + 灰色次信息」的行内配对（如 A101  张伟）。
+   这个模式全站重复了 14 次，每次都手写 style="margin-left:6px"，
+   改间距要逐处改、也容易在复制粘贴时漏掉。收敛成一处。 */
+.inline-sub { margin-left: var(--sp-1); }
 
 /* ===== 工具类 ===== */
 .flex { display: flex; align-items: center; }

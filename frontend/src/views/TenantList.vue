@@ -17,11 +17,14 @@
       </div>
     </div>
 
-    <el-table :data="items" v-loading="loading" stripe>
+    <LoadFailed :error="error" description="租客列表加载失败，请检查网络后重试" @retry="load" />
+
+    <el-table v-if="!error" :data="items" v-loading="loading" stripe
+      :empty-text="query.keyword || query.in_rent ? '没有符合条件的租客' : '暂无租客'">
       <el-table-column label="姓名" width="100">
         <template #default="{ row }">
           <span class="fw-600">{{ row.name }}</span>
-          <el-tag v-if="row.is_blacklist" type="danger" size="small" effect="dark" style="margin-left:6px">黑名单</el-tag>
+          <el-tag v-if="row.is_blacklist" type="danger" size="small" effect="dark" class="inline-sub">黑名单</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="性别" width="60">
@@ -111,6 +114,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { listTenants, getTenant, createTenant, updateTenant, deleteTenant, setBlacklist } from '../api'
 import { useListPage } from '../composables/useListPage'
+import LoadFailed from '../components/LoadFailed.vue'
 import { useUserStore } from '../stores/user'
 
 const userStore = useUserStore()

@@ -334,9 +334,9 @@ onMounted(async () => {
 }
 .pick-tenant:hover { border-color: var(--primary-hover); }
 .pick-tenant.selected { border-color: var(--primary); background: var(--primary-light); }
-.pick-tenant.disabled { opacity: 0.6; cursor: not-allowed; background: #fafbfc; }
+.pick-tenant.disabled { opacity: 0.6; cursor: not-allowed; background: var(--fill); }
 .pick-tenant.disabled:hover { border-color: var(--border); }
-.t-avatar { background: var(--brand-gradient); color: #fff; font-weight: 600; }
+.t-avatar { background: var(--brand-gradient); color: var(--on-primary); font-weight: 600; }
 
 .wizard-footer { margin-top: 20px; display: flex; justify-content: flex-end; gap: 10px; }
 
