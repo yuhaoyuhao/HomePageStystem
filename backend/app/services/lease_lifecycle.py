@@ -31,15 +31,26 @@ def _advance(db: Session, today_: date, expiring_days: int) -> None:
         lease.status = "active"
         touched.add(lease.room_id)
 
-    # 2. 自然到期 → 已到期。房间不自动释放：合同到期不等于人已搬走，
+    # 2. 自然到期：有「次日接续」的续约合同就收口为 terminated（checkout=原结束日），
+    #    否则落 expired（到期待退租）。房间不自动释放：合同到期不等于人已搬走，
     #    必须走退租结算（抄表、押金、按日折算）才释放，否则会出现「房间空置但仍有人住」的错账。
-    expiring_now = db.query(Lease.room_id).filter(
+    expiring_now = db.query(Lease).filter(
         Lease.status.in_(["active", "expiring"]), Lease.end_date < today_
     ).all()
-    touched.update(r[0] for r in expiring_now)
-    db.query(Lease).filter(
-        Lease.status.in_(["active", "expiring"]), Lease.end_date < today_
-    ).update({"status": "expired"}, synchronize_session=False)
+    for lease in expiring_now:
+        successor = db.query(Lease).filter(
+            Lease.room_id == lease.room_id,
+            Lease.tenant_id == lease.tenant_id,
+            Lease.start_date == lease.end_date + timedelta(days=1),
+            Lease.status.in_(["pending", "active", "expiring"]),
+        ).first()
+        if successor is not None:
+            lease.status = "terminated"
+            lease.checkout_date = lease.end_date
+            lease.remark = ((lease.remark or "") + f"；已由 {successor.lease_no} 续约接续").lstrip("；")
+        else:
+            lease.status = "expired"
+        touched.add(lease.room_id)
 
     # 3. 履行中 → 即将到期（提前 N 天，N 取系统参数）
     db.query(Lease).filter(

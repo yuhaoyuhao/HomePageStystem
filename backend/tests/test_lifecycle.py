@@ -195,3 +195,117 @@ def test_sync_marker_is_not_a_business_setting(client, admin):
     assert "last_lease_sync" not in config
     r = client.put("/api/v1/config", headers=admin, json={"items": {"last_lease_sync": "1970-01-01"}})
     assert r.status_code == 400
+
+
+def test_pending_lease_can_be_cancelled(client, admin, base_data):
+    """误签的待生效合同可取消：押金单作废/退款、房间释放；这是此前的功能死路。"""
+    from datetime import timedelta
+    from conftest import TODAY
+
+    lease = client.post(
+        "/api/v1/leases",
+        headers=admin,
+        json={
+            "room_id": base_data["room2"], "tenant_id": base_data["tenant_id"],
+            "start_date": (TODAY + timedelta(days=5)).isoformat(),
+            "end_date": (TODAY + timedelta(days=370)).isoformat(),
+            "rent_price": "1000", "deposit": "1000",
+        },
+    ).json()["data"]
+    assert lease["status"] == "pending"
+
+    r = client.post(f"/api/v1/leases/{lease['id']}/cancel", headers=admin)
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["status"] == "terminated"
+
+    bills = client.get("/api/v1/bills", headers=admin, params={"lease_id": lease["id"]}).json()["data"]["items"]
+    assert all(b["status"] == "voided" for b in bills if b["type"] == "deposit"), "未收押金单应作废"
+    room = next(rm for rm in client.get("/api/v1/rooms", headers=admin).json()["data"]["items"] if rm["id"] == base_data["room2"])
+    assert room["status"] == "vacant", "取消后房间应释放"
+
+    # 已生效合同不能走取消
+    active = client.post(
+        "/api/v1/leases",
+        headers=admin,
+        json={
+            "room_id": base_data["room2"], "tenant_id": base_data["tenant_id"],
+            "start_date": TODAY.isoformat(), "end_date": (TODAY + timedelta(days=300)).isoformat(),
+            "rent_price": "1000", "deposit": "0",
+        },
+    ).json()["data"]
+    r = client.post(f"/api/v1/leases/{active['id']}/cancel", headers=admin)
+    assert r.status_code == 400 and r.json()["error"] == "lease_not_pending"
+
+
+def test_pending_lease_cancel_with_prepaid_deposit(client, admin, base_data):
+    """已预收押金的待生效合同：取消时生成全额退款单，钱走正常退款流程。"""
+    from datetime import timedelta
+    from conftest import TODAY, bills_of, pay_off
+
+    lease = client.post(
+        "/api/v1/leases",
+        headers=admin,
+        json={
+            "room_id": base_data["room2"], "tenant_id": base_data["tenant_id"],
+            "start_date": (TODAY + timedelta(days=5)).isoformat(),
+            "end_date": (TODAY + timedelta(days=370)).isoformat(),
+            "rent_price": "1000", "deposit": "800",
+        },
+    ).json()["data"]
+    deposit = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "deposit")
+    pay_off(client, admin, deposit["id"], "800")
+
+    r = client.post(f"/api/v1/leases/{lease['id']}/cancel", headers=admin)
+    assert r.status_code == 200, r.text
+    bills = bills_of(client, admin, lease["id"])
+    refund = next(b for b in bills if b["type"] == "deposit_refund")
+    assert refund["amount_due"] == 800.0 and refund["status"] == "unpaid", "应生成 800 元退款单"
+
+
+def test_renew_is_idempotent(client, admin, base_data):
+    """同一合同不能连续续约出多份并行新约（此前的双押金/双租金 bug）。"""
+    from datetime import timedelta
+    from conftest import TODAY
+
+    lease = client.post(
+        "/api/v1/leases",
+        headers=admin,
+        json={
+            "room_id": base_data["room2"], "tenant_id": base_data["tenant_id"],
+            "start_date": TODAY.isoformat(), "end_date": (TODAY + timedelta(days=30)).isoformat(),
+            "rent_price": "1000", "deposit": "0",
+        },
+    ).json()["data"]
+
+    body = {"end_date": (lease["end_date"] and (TODAY + timedelta(days=400))).isoformat()}
+    first = client.post(f"/api/v1/leases/{lease['id']}/renew", headers=admin, json=body)
+    assert first.status_code == 200, first.text
+    second = client.post(f"/api/v1/leases/{lease['id']}/renew", headers=admin, json=body)
+    assert second.status_code == 400 and second.json()["error"] == "renew_duplicate"
+
+
+def test_renewed_lease_closes_out_on_expiry(client, admin, base_data):
+    """到期前续约：原合同到期次日应收口为 terminated，而不是挂在「到期待退租」。"""
+    from datetime import timedelta
+    from conftest import TODAY, travel_to
+
+    lease = client.post(
+        "/api/v1/leases",
+        headers=admin,
+        json={
+            "room_id": base_data["room2"], "tenant_id": base_data["tenant_id"],
+            "start_date": TODAY.isoformat(), "end_date": (TODAY + timedelta(days=30)).isoformat(),
+            "rent_price": "1000", "deposit": "0",
+        },
+    ).json()["data"]
+    r = client.post(
+        f"/api/v1/leases/{lease['id']}/renew", headers=admin,
+        json={"end_date": (TODAY + timedelta(days=400)).isoformat()},
+    )
+    assert r.status_code == 200, r.text
+
+    with travel_to(TODAY + timedelta(days=40)):
+        client.get("/api/v1/leases", headers=admin)  # 触发状态机推进
+        renewed = client.get(f"/api/v1/leases/{lease['id']}", headers=admin).json()["data"]
+        assert renewed["status"] == "terminated", "有接续合同的到期合同应收口"
+        assert renewed["checkout_date"] == lease["end_date"]

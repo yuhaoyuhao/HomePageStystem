@@ -13,6 +13,8 @@ from ...core.errors import (
     TENANT_LEASE_OVERLAP,
     LEASE_TERMINATED_NO_RENEW,
     RENEW_DATE_INVALID,
+    LEASE_NOT_PENDING,
+    RENEW_DUPLICATE,
     ROOM_NOT_FOUND,
     ROOM_NOT_RENTABLE,
     TENANT_BLACKLISTED,
@@ -23,11 +25,15 @@ from ...core.errors import (
 from ...core.deps import get_clock, get_current_user
 from ...domain import bill_kind
 from ...domain.clock import Clock
+from decimal import Decimal
+
+from ...domain.charges import Charges, q2
 from ...models.models import Bill, Lease, Room, Tenant
 from ...schemas.schemas import CheckoutIn, LeaseCreateIn, RenewIn
 from ...services.bill_service import (
     CYCLE_LABELS,
     checkout_settlement,
+    create_bill,
     create_deposit_bill,
     deposit_held,
     fixed_fee_total,
@@ -311,6 +317,16 @@ def renew_lease(lease_id: int, body: RenewIn, request: Request, db: Session = De
         raise AppError(400, "续约结束日期必须晚于原合同结束日期", RENEW_DATE_INVALID)
 
     start_date = lease.end_date + timedelta(days=1)
+    # 续约幂等：同房同客已存在「起租日 = 原合同结束次日」的接续合同时拒绝，
+    # 否则连点两次续约会出两份并行新约，到期日双双转 active 后同账期双份租金
+    successor = db.query(Lease).filter(
+        Lease.room_id == lease.room_id,
+        Lease.tenant_id == lease.tenant_id,
+        Lease.start_date == start_date,
+        Lease.status.in_(("pending", "active", "expiring", "expired")),
+    ).first()
+    if successor is not None:
+        raise AppError(400, f"该合同已续约（{successor.lease_no}），不能重复操作", RENEW_DUPLICATE)
     today_ = today()
     fixed = _fixed_fees(body.fixed_fees) if body.fixed_fees is not None else (lease.fixed_fees or [])
     new_lease = Lease(
@@ -348,6 +364,43 @@ def renew_lease(lease_id: int, body: RenewIn, request: Request, db: Session = De
     )
     db.commit()
     return ok(_serialize(new_lease))
+
+
+@router.post("/{lease_id}/cancel")
+def cancel_lease(lease_id: int, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    """取消未生效的合同（误签/选错房）：作废押金单、终止合同、释放房间。
+
+    已预收押金的，生成全额退款单走正常退款流程——钱不能凭空消失。
+    已生效/已到期的合同不能「取消」，请走退租结算。
+    """
+    lease = db.get(Lease, lease_id)
+    if lease is None:
+        raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
+    if lease.status != "pending":
+        raise AppError(400, "只有未生效的合同可以取消，已生效的请走退租结算", LEASE_NOT_PENDING)
+
+    deposit_received = Decimal("0")
+    for bill in db.query(Bill).filter(Bill.lease_id == lease.id, Bill.type == "deposit", Bill.status != "voided").all():
+        if q2(bill.amount_received) > 0:
+            deposit_received = q2(deposit_received + bill.amount_received)
+        else:
+            bill.status = "voided"
+            bill.remark = ((bill.remark or "") + "；合同取消作废").lstrip("；")
+    if deposit_received > 0:
+        create_bill(
+            db, lease, "deposit_refund", lease.start_date.strftime("%Y-%m"),
+            Charges.single("deposit_refund", deposit_received), today(),
+            remark=f"合同取消退还：实收押金 {deposit_received}",
+        )
+    lease.status = "terminated"
+    lease.checkout_date = lease.start_date
+    lease.remark = ((lease.remark or "") + "；合同取消（未生效）").lstrip("；")
+    sync_rooms(db, [lease.room_id])
+    db.commit()
+    db.refresh(lease)
+    log_op(db, user.id, "合同", "取消合同", {"lease_no": lease.lease_no, "refund": float(deposit_received)}, ip=client_ip(request))
+    db.commit()
+    return ok(_serialize(lease))
 
 
 @router.post("/{lease_id}/checkout")
