@@ -19,9 +19,11 @@ def next_no(db, prefix: str) -> str:
     day = today().strftime("%Y%m%d")
     key = f"{prefix}{day}"
 
+    # 两个分支都必须显式设 LAST_INSERT_ID：INSERT 分支不设的话，
+    # 读到的是这条连接上一次 INSERT（比如别的表）留下的陈旧自增值，单号会撞车
     db.execute(
         text(
-            "INSERT INTO sys_sequence (`key`, last_no) VALUES (:key, 1) "
+            "INSERT INTO sys_sequence (`key`, last_no) VALUES (:key, LAST_INSERT_ID(1)) "
             "ON DUPLICATE KEY UPDATE last_no = LAST_INSERT_ID(last_no + 1)"
         ),
         {"key": key},

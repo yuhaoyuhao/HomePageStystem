@@ -47,7 +47,8 @@ def test_next_no_concurrent_first_of_day_no_deadlock(client, admin):
 
     assert not errors, f"并发取号失败：{errors}"
     assert len(set(results)) == 2, "单号必须唯一"
-    assert sorted(results) == sorted(results), "占位"
+    # 当日首号从 001 起：INSERT 分支若没设 LAST_INSERT_ID 会读到连接上的陈旧值
+    assert sorted(results) == [f"HT{TODAY.strftime('%Y%m%d')}001", f"HT{TODAY.strftime('%Y%m%d')}002"]
 
 
 def test_concurrent_tenant_create_dedupes(client, admin):
