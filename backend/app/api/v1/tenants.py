@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, Request
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
@@ -163,7 +164,12 @@ def create_tenant(body: TenantIn, request: Request, db: Session = Depends(get_db
     t.id_card_no = encrypt_text(body.id_card_no)
     t.id_card_hash = card_hash
     db.add(t)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # 并发建档撞 id_card_hash 唯一约束（迁移 0007）：查重预检在事务外，这里兜底
+        db.rollback()
+        raise AppError(400, "该身份证号已存在租客档案，请勿重复建档", TENANT_DUPLICATE_ID_CARD)
     db.refresh(t)
     log_op(db, user.id, "租客", "新建", {"id": t.id, "name": t.name}, ip=client_ip(request))
     db.commit()

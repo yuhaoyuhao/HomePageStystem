@@ -182,6 +182,11 @@ def create_lease(body: LeaseCreateIn, request: Request, db: Session = Depends(ge
         db.rollback()
         raise AppError(400, "该租客在黑名单中，如确认出租请勾选“强制签约”", TENANT_BLACKLISTED)
 
+    # 行锁串行化同房/同客的并发签约：把 check-then-insert 变成临界区，杜绝并发双订。
+    # 固定先房后客的加锁顺序，避免交叉加锁死锁。
+    db.query(Room).filter(Room.id == room.id).with_for_update().first()
+    db.query(Tenant).filter(Tenant.id == tenant.id).with_for_update().first()
+
     overlap = (
         db.query(Lease)
         .filter(

@@ -90,6 +90,7 @@ class Room(Base):
 
 class Tenant(Base):
     __tablename__ = "tenant"
+    __table_args__ = (Index("uk_tenant_id_card", "id_card_hash", unique=True),)
 
     id = Column(PK, primary_key=True, autoincrement=True)
     name = Column(String(50), nullable=False)
@@ -97,7 +98,8 @@ class Tenant(Base):
     phone = Column(String(20), nullable=False, index=True)
     id_card_no = Column(Text, comment="身份证号 AES 加密存储")
     # 加密带随机 IV 无法比较，另存 HMAC 摘要用于查重（不可逆，不能反推证件号）
-    id_card_hash = Column(String(64), index=True, comment="身份证号 HMAC-SHA256 摘要，用于查重")
+    # 唯一索引兜底并发建档/并发导入的查重击穿（迁移 0007，命名见 __table_args__）
+    id_card_hash = Column(String(64), comment="身份证号 HMAC-SHA256 摘要，用于查重")
     emergency_contact = Column(String(100), comment="紧急联系人")
     occupation = Column(String(50))
     source = Column(String(50), comment="来源渠道")
