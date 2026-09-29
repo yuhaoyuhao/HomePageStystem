@@ -112,16 +112,26 @@ def read_rows(file, kind: str, max_rows: int = 500) -> list[dict]:
     if max_col > MAX_COLUMNS:
         raise ImportFileError(f"「{name}」表列数异常（{max_col} 列，最多 {MAX_COLUMNS} 列），请使用系统下载的模板填写")
 
+    # 表头必须与模板一致：按列位置取值，列序被打乱会产生错位数据且无任何告警
+    header_row = next(ws.iter_rows(min_row=1, max_row=1, values_only=True), None)
+    if header_row is not None:
+        expected = [h for h, _, _ in columns]
+        actual = [str(h).strip() if h is not None else "" for h in header_row[: len(expected)]]
+        if actual != expected:
+            raise ImportFileError(f"「{name}」表头与模板不一致（实际：{'、'.join(actual or ['空'])}），请使用系统下载的模板填写")
+
     rows = []
+    non_empty = 0
     for idx, raw in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
-        if idx > max_rows + 1:
-            raise ImportFileError(f"单表最多导入 {max_rows} 行，请分批处理")
         # 实际行宽与声明的 dimension 可能不一致，按真实单元格数再挡一次
         if len(raw) > MAX_COLUMNS:
             raise ImportFileError(f"「{name}」第 {idx} 行列数异常（{len(raw)} 列，最多 {MAX_COLUMNS} 列），请使用系统下载的模板填写")
         values = {key: raw[pos] for pos, (_, key, _) in enumerate(columns) if pos < len(raw)}
         if all(v is None or str(v).strip() == "" for v in values.values()):
-            continue
+            continue  # 整行空白直接跳过，不占行数配额
+        non_empty += 1
+        if non_empty > max_rows:
+            raise ImportFileError(f"单表最多导入 {max_rows} 行，请分批处理")
         rows.append({"row": idx, "values": values})
     wb.close()
     return rows
@@ -130,6 +140,15 @@ def read_rows(file, kind: str, max_rows: int = 500) -> list[dict]:
 def txt(values, key) -> str:
     v = values.get(key)
     return str(v).strip() if v is not None and str(v).strip() != "" else ""
+
+
+def txt_checked(values, key, field: str, errors: list, max_len: int) -> str:
+    """读取 + 长度校验：超长是行级错误，不做静默截断（截断是无告知的数据丢失）。"""
+    out = txt(values, key)
+    if len(out) > max_len:
+        errors.append({"field": field, "message": f"超过最大长度 {max_len} 字"})
+        return out
+    return out
 
 
 def dec(values, key, field: str, errors: list, required: bool = False, gt_zero: bool = False):
@@ -148,6 +167,9 @@ def dec(values, key, field: str, errors: list, required: bool = False, gt_zero: 
         return None
     if value < 0:
         errors.append({"field": field, "message": "不能为负数"})
+        return None
+    if value > Decimal("99999999.99"):
+        errors.append({"field": field, "message": "超出金额上限（99999999.99）"})
         return None
     return value
 
@@ -178,7 +200,8 @@ def validate_rooms(db, rows: list[dict]) -> tuple[list[dict], list[dict]]:
     for item in rows:
         values, row_no, errors = item["values"], item["row"], []
         courtyard_name = txt(values, "courtyard")
-        room_no = txt(values, "room_no")
+        room_no = txt_checked(values, "room_no", "房间号", errors, 30)
+        remark_text = txt_checked(values, "remark", "备注", errors, 500)
         rent = dec(values, "rent", "月租(元/月)", errors, required=True, gt_zero=True)
         area = dec(values, "area", "面积(m²)", errors)
         water = dec(values, "water", "水价(元/吨)", errors)
@@ -210,7 +233,7 @@ def validate_rooms(db, rows: list[dict]) -> tuple[list[dict], list[dict]]:
         valid.append({
             "row": row_no, "courtyard_id": courtyard.id, "room_no": room_no, "rent": rent,
             "area": area, "water": water, "electric": electric,
-            "facilities": facilities, "remark": txt(values, "remark") or None,
+            "facilities": facilities, "remark": remark_text or None,
         })
     return valid, failed
 
@@ -219,9 +242,13 @@ def validate_tenants(db, rows: list[dict]) -> tuple[list[dict], list[dict]]:
     valid, failed, seen = [], [], set()
     for item in rows:
         values, row_no, errors = item["values"], item["row"], []
-        name = txt(values, "name")
+        name = txt_checked(values, "name", "姓名", errors, 50)
         phone = txt(values, "phone")
         id_card = txt(values, "id_card")
+        emergency_text = txt_checked(values, "emergency", "紧急联系人", errors, 100)
+        occupation_text = txt_checked(values, "occupation", "职业", errors, 50)
+        source_text = txt_checked(values, "source", "来源", errors, 50)
+        remark_text = txt_checked(values, "remark", "备注", errors, 500)
 
         if not name:
             errors.append({"field": "姓名", "message": "必填"})
@@ -248,22 +275,23 @@ def validate_tenants(db, rows: list[dict]) -> tuple[list[dict], list[dict]]:
             "row": row_no, "name": name, "phone": phone,
             "id_card": id_card or None,
             "gender": 2 if gender_txt == "女" else 1,
-            "emergency": txt(values, "emergency") or None,
-            "occupation": txt(values, "occupation") or None,
-            "source": txt(values, "source") or None,
-            "remark": txt(values, "remark") or None,
+            "emergency": emergency_text or None,
+            "occupation": occupation_text or None,
+            "source": source_text or None,
+            "remark": remark_text or None,
         })
     return valid, failed
 
 
 def validate_leases(db, rows: list[dict]) -> tuple[list[dict], list[dict]]:
     valid, failed, seen = [], [], set()
+    accepted: list[tuple[int, int, date, date]] = []
     today_ = today()
     for item in rows:
         values, row_no, errors = item["values"], item["row"], []
         courtyard_name = txt(values, "courtyard")
-        room_no = txt(values, "room_no")
-        tenant_name = txt(values, "tenant_name")
+        room_no = txt_checked(values, "room_no", "房间号", errors, 30)
+        tenant_name = txt_checked(values, "tenant_name", "租客姓名", errors, 50)
         tenant_phone = txt(values, "tenant_phone")
         start = parse_date_cell(values, "start", "开始日期", errors, required=True)
         end = parse_date_cell(values, "end", "结束日期", errors, required=True)
@@ -286,6 +314,9 @@ def validate_leases(db, rows: list[dict]) -> tuple[list[dict], list[dict]]:
             except (ValueError, TypeError):
                 errors.append({"field": "缴租日(1-28)", "message": f"「{pay_day_txt}」应为 1-28 的整数"})
 
+        if tenant_name and not tenant_phone:
+            errors.append({"field": "租客电话", "message": "必填（与姓名一起用于匹配租客）"})
+
         room = tenant = None
         if courtyard_name and room_no:
             room = (
@@ -295,6 +326,8 @@ def validate_leases(db, rows: list[dict]) -> tuple[list[dict], list[dict]]:
             )
             if room is None:
                 errors.append({"field": "房间号", "message": f"房源「{courtyard_name} · {room_no}」不存在，请先导入房源"})
+            elif room.status not in ("vacant", "booked"):
+                errors.append({"field": "房间号", "message": f"房间当前状态不可出租（{room.status}）"})
         if tenant_name and tenant_phone:
             tenant = (
                 db.query(Tenant)
@@ -303,6 +336,8 @@ def validate_leases(db, rows: list[dict]) -> tuple[list[dict], list[dict]]:
             )
             if tenant is None:
                 errors.append({"field": "租客姓名", "message": f"租客「{tenant_name} / {tenant_phone}」不存在，请先导入租客"})
+            elif tenant.is_blacklist:
+                errors.append({"field": "租客姓名", "message": "该租客在黑名单中，请先解除黑名单或改用页面签约（可强制）"})
         elif not tenant_name:
             errors.append({"field": "租客姓名", "message": "必填"})
 
@@ -312,6 +347,15 @@ def validate_leases(db, rows: list[dict]) -> tuple[list[dict], list[dict]]:
                 errors.append({"field": "房间号", "message": "文件内重复出现"})
             else:
                 seen.add(key)
+            # 文件内行间重叠：校验阶段所有行都还没入库，只查 DB 看不见彼此——
+            # 两行引用同一房间/同一租客且时段重叠时必须在这里拦下
+            for taken_room, taken_tenant, taken_start, taken_end in accepted:
+                if taken_room == room.id and taken_start <= end and taken_end >= start:
+                    errors.append({"field": "房间号", "message": "与文件内另一行的时间段重叠"})
+                    break
+                if taken_tenant == tenant.id and taken_start <= end and taken_end >= start:
+                    errors.append({"field": "租客姓名", "message": "与文件内另一行的时间段重叠"})
+                    break
             room_overlap = (
                 db.query(Lease)
                 .filter(Lease.room_id == room.id, Lease.status.in_(LIVE_LEASE_STATUSES),
@@ -329,13 +373,18 @@ def validate_leases(db, rows: list[dict]) -> tuple[list[dict], list[dict]]:
             if tenant_overlap:
                 errors.append({"field": "租客姓名", "message": f"该租客已有生效中的合同（{tenant_overlap.lease_no}）"})
 
+        sign_date = None
+        if not errors and txt(values, "sign_date"):
+            sign_date = parse_date_cell(values, "sign_date", "签约日期", errors)
         if errors:
             failed.append({"row": row_no, "name": f"{room_no or ''} {tenant_name or ''}".strip(), "errors": errors})
             continue
+        # 通过全部校验的行登记进 accepted，供后续行做文件内重叠判定
+        accepted.append((room.id, tenant.id, start, end))
         valid.append({
             "row": row_no, "room_id": room.id, "tenant_id": tenant.id,
             "start": start, "end": end, "rent": rent, "deposit": deposit or Decimal("0"),
             "cycle": cycle or "monthly", "pay_day": pay_day,
-            "sign_date": parse_date_cell(values, "sign_date", "签约日期", errors) or today_,
+            "sign_date": sign_date or today_,
         })
     return valid, failed

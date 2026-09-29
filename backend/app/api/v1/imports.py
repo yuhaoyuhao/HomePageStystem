@@ -4,6 +4,7 @@
 入库有效行、跳过失败行。合同导入会像手动签约一样生成押金账单并同步房态。
 """
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from sqlalchemy.exc import IntegrityError
 from openpyxl import Workbook
 from sqlalchemy.orm import Session
 
@@ -77,6 +78,25 @@ def download_template(user=Depends(require_admin)):
     )
 
 
+def _commit_with_row_level_fallback(db, rows, validate_fn, insert_fn):
+    """首跑提交；撞唯一约束（并发导入同一文件等）时回滚重新校验。
+
+    第二遍校验能看到对方已提交的数据，冲突行自然转为行级错误——
+    兑现「重复导入不会产生脏数据，冲突按行报出」的承诺，而不是 500。
+    """
+    valid, failed = validate_fn(db, rows)
+    try:
+        insert_fn(valid)
+        db.commit()
+        return valid, failed
+    except IntegrityError:
+        db.rollback()
+        valid, failed = validate_fn(db, rows)
+        insert_fn(valid)
+        db.commit()
+        return valid, failed
+
+
 def _report(total: int, results: list[dict], rows_log: list[dict]) -> dict:
     imported = sum(1 for r in results if r["status"] == "imported")
     failed = sum(1 for r in results if r["status"] == "failed")
@@ -90,14 +110,15 @@ def import_rooms(file: UploadFile = File(...), dry_run: bool = Form(False), requ
     rows = import_service.read_rows(file.file, "rooms")
     valid, failed = import_service.validate_rooms(db, rows)
     if not dry_run:
-        for item in valid:
-            db.add(Room(
-                courtyard_id=item["courtyard_id"], room_no=item["room_no"],
-                rent_price=item["rent"], area=item["area"],
-                water_price=item["water"], electric_price=item["electric"],
-                facilities=item["facilities"], remark=item["remark"], status="vacant",
-            ))
-        db.commit()
+        def insert(items):
+            for item in items:
+                db.add(Room(
+                    courtyard_id=item["courtyard_id"], room_no=item["room_no"],
+                    rent_price=item["rent"], area=item["area"],
+                    water_price=item["water"], electric_price=item["electric"],
+                    facilities=item["facilities"], remark=item["remark"], status="vacant",
+                ))
+        valid, failed = _commit_with_row_level_fallback(db, rows, import_service.validate_rooms, insert)
     results = ([{"row": v["row"], "status": "imported" if not dry_run else "valid", "name": v["room_no"], "errors": []} for v in valid]
                + [{"row": f["row"], "status": "failed", "name": f["name"], "errors": f["errors"]} for f in failed])
     results.sort(key=lambda r: r["row"])
@@ -114,15 +135,16 @@ def import_tenants(file: UploadFile = File(...), dry_run: bool = Form(False), re
     rows = import_service.read_rows(file.file, "tenants")
     valid, failed = import_service.validate_tenants(db, rows)
     if not dry_run:
-        for item in valid:
-            db.add(Tenant(
-                name=item["name"], phone=item["phone"] or None,
-                id_card_no=encrypt_text(item["id_card"]) if item["id_card"] else None,
-                id_card_hash=digest(item["id_card"]) if item["id_card"] else None,
-                gender=item["gender"], emergency_contact=item["emergency"],
-                occupation=item["occupation"], source=item["source"], remark=item["remark"],
-            ))
-        db.commit()
+        def insert(items):
+            for item in items:
+                db.add(Tenant(
+                    name=item["name"], phone=item["phone"] or None,
+                    id_card_no=encrypt_text(item["id_card"]) if item["id_card"] else None,
+                    id_card_hash=digest(item["id_card"]) if item["id_card"] else None,
+                    gender=item["gender"], emergency_contact=item["emergency"],
+                    occupation=item["occupation"], source=item["source"], remark=item["remark"],
+                ))
+        valid, failed = _commit_with_row_level_fallback(db, rows, import_service.validate_tenants, insert)
     results = ([{"row": v["row"], "status": "imported" if not dry_run else "valid", "name": v["name"], "errors": []} for v in valid]
                + [{"row": f["row"], "status": "failed", "name": f["name"], "errors": f["errors"]} for f in failed])
     results.sort(key=lambda r: r["row"])
@@ -141,24 +163,30 @@ def import_leases(file: UploadFile = File(...), dry_run: bool = Form(False), req
     touched_rooms = []
     today_ = today()
     if not dry_run:
-        for item in valid:
-            lease = Lease(
-                lease_no=next_no(db, "HT"),
-                room_id=item["room_id"], tenant_id=item["tenant_id"],
-                start_date=item["start"], end_date=item["end"],
-                rent_price=item["rent"], deposit=item["deposit"],
-                payment_cycle=item["cycle"], payment_day=item["pay_day"],
-                sign_date=item["sign_date"],
-                status="active" if item["start"] <= today_ else "pending",
-            )
-            db.add(lease)
-            db.flush()
-            create_deposit_bill(db, lease)
-            if item["room_id"] not in touched_rooms:
-                touched_rooms.append(item["room_id"])
-        if touched_rooms:
-            sync_rooms(db, touched_rooms)
-        db.commit()
+        def insert(items):
+            for item in items:
+                lease = Lease(
+                    lease_no=next_no(db, "HT"),
+                    room_id=item["room_id"], tenant_id=item["tenant_id"],
+                    start_date=item["start"], end_date=item["end"],
+                    rent_price=item["rent"], deposit=item["deposit"],
+                    payment_cycle=item["cycle"], payment_day=item["pay_day"],
+                    sign_date=item["sign_date"],
+                    status=("expired" if item["end"] < today_ else "active" if item["start"] <= today_ else "pending"),
+                )
+                db.add(lease)
+                db.flush()
+                deposit_bill = create_deposit_bill(db, lease)
+                # 历史合同的押金账单 due_date 用导入日，避免立即落入逾期统计
+                if deposit_bill is not None and item["start"] < today_:
+                    deposit_bill.due_date = today_
+                if item["room_id"] not in touched_rooms:
+                    touched_rooms.append(item["room_id"])
+        def run_import(items):
+            insert(items)
+            if touched_rooms:
+                sync_rooms(db, touched_rooms)
+        valid, failed = _commit_with_row_level_fallback(db, rows, import_service.validate_leases, run_import)
     results = ([{"row": v["row"], "status": "imported" if not dry_run else "valid",
                  "name": f"{v['start']} 至 {v['end']}", "errors": []} for v in valid]
                + [{"row": f["row"], "status": "failed", "name": f["name"], "errors": f["errors"]} for f in failed])

@@ -89,3 +89,18 @@ export const listLogModules = () => request.get('/logs/modules')
 export const getConfig = () => request.get('/config')
 export const updateConfig = (data) => request.put('/config', data)
 export const uploadFile = (formData) => request.post('/uploads', formData)
+
+// ---------- 数据导入（仅管理员） ----------
+export const downloadImportTemplate = () => request.get('/imports/template', { responseType: 'blob' })
+export const importPreview = (kind, file) => {
+  const fd = new FormData()
+  fd.append('file', file)
+  fd.append('dry_run', 'true')
+  return request.post(`/imports/${kind}`, fd, { headers: { 'Content-Type': 'multipart/form-data' } })
+}
+export const importCommit = (kind, file) => {
+  const fd = new FormData()
+  fd.append('file', file)
+  fd.append('dry_run', 'false')
+  return request.post(`/imports/${kind}`, fd, { headers: { 'Content-Type': 'multipart/form-data' } })
+}

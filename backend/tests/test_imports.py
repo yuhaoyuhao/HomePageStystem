@@ -249,3 +249,118 @@ def test_import_rejects_too_many_rows(client, admin):
     r = _upload(client, admin, "rooms", _xlsx({"房源": _room_rows("测试小院", body)}), dry_run=True)
     assert r.status_code == 400
     assert "最多导入 500 行" in r.json()["message"]
+
+
+def test_import_header_must_match_template(client, admin, base_data):
+    """表头与模板不一致（列被打乱）直接 400，不产生错位数据。"""
+    rows = [["房间号", "院落名称", "月租(元/月)", "面积(m²)", "水价(元/吨)", "电价(元/度)", "设施(用、分隔)", "备注"],
+            ["901", "测试小院", "1000", "", "", "", "", ""]]
+    r = _upload(client, admin, "rooms", _xlsx({"房源": rows}), dry_run=True)
+    assert r.status_code == 400 and "表头与模板不一致" in r.json()["message"]
+
+
+def test_import_blank_rows_do_not_consume_quota(client, admin, base_data):
+    """整行空白不占 500 行配额（此前先计数后跳空，520 空行 + 1 有效行会被拒）。"""
+    rows = _room_rows("测试小院", [["测试小院", "801", "1000", "", "", "", "", ""]] + [[] for _ in range(520)])
+    r = _upload(client, admin, "rooms", _xlsx({"房源": rows}), dry_run=True)
+    assert r.status_code == 200 and r.json()["data"]["summary"]["total"] == 1
+
+
+def test_import_rejects_overlapping_leases_within_file(client, admin, base_data):
+    """文件内两行重叠合同（同房不同客 / 同客不同房）必须行级报错，不能全部入库。"""
+    from datetime import timedelta
+    rooms = _room_rows("测试小院", [["测试小院", "601", "2000", "", "", "", "", ""], ["测试小院", "602", "2000", "", "", "", "", ""]])
+    tenants = _tenant_rows([["租客丙", "13855556666", "", "男", "", "", "", ""], ["租客丁", "13877778888", "", "女", "", "", "", ""]])
+    assert _upload(client, admin, "rooms", _xlsx({"房源": rooms}), dry_run=False).status_code == 200
+    assert _upload(client, admin, "tenants", _xlsx({"租客": tenants}), dry_run=False).status_code == 200
+
+    rows = _lease_rows([
+        ["测试小院", "601", "租客丙", "13855556666", "2026-01-01", "2026-12-31", "2000", "0", "月付", "1", ""],
+        ["测试小院", "601", "租客丁", "13877778888", "2026-06-01", "2027-05-31", "2000", "0", "月付", "1", ""],
+        ["测试小院", "602", "租客丙", "13855556666", "2026-03-01", "2027-02-28", "2000", "0", "月付", "1", ""],
+    ])
+    body = _upload(client, admin, "leases", _xlsx({"合同": rows}), dry_run=False).json()["data"]
+    assert body["summary"]["imported"] == 1 and body["summary"]["failed"] == 2
+    reasons = {e["message"] for row in body["rows"] for e in row["errors"]}
+    assert any("与文件内另一行的时间段重叠" in m for m in reasons)
+
+
+def test_import_rejects_disabled_room_and_blacklisted_tenant(client, admin, base_data):
+    """导入与手工签约同口径：停用房、黑名单租客行级报错。"""
+    rooms = _room_rows("测试小院", [["测试小院", "611", "2000", "", "", "", "", ""]])
+    tenants = _tenant_rows([["租客戊", "13899990000", "", "男", "", "", "", ""], ["租客己", "13812341234", "", "女", "", "", "", ""]])
+    assert _upload(client, admin, "rooms", _xlsx({"房源": rooms}), dry_run=False).status_code == 200
+    assert _upload(client, admin, "tenants", _xlsx({"租客": tenants}), dry_run=False).status_code == 200
+    room_id = next(r for r in client.get("/api/v1/rooms", headers=admin, params={"keyword": "611"}).json()["data"]["items"] if r["room_no"] == "611")["id"]
+    assert client.put(f"/api/v1/rooms/{room_id}/status", headers=admin, json={"status": "disabled"}).status_code == 200
+    tenant_wu = next(t for t in client.get("/api/v1/tenants", headers=admin, params={"keyword": "租客己"}).json()["data"]["items"])
+    assert client.put(f"/api/v1/tenants/{tenant_wu['id']}/blacklist", headers=admin, json={"is_blacklist": True}).status_code == 200
+
+    rows = _lease_rows([
+        ["测试小院", "611", "租客戊", "13855556666", "2026-01-01", "2026-12-31", "2000", "0", "月付", "1", ""],
+        ["测试小院", "611", "租客己", "13812341234", "2026-01-01", "2026-12-31", "2000", "0", "月付", "1", ""],
+    ])
+    body = _upload(client, admin, "leases", _xlsx({"合同": rows}), dry_run=False).json()["data"]
+    assert body["summary"]["imported"] == 0 and body["summary"]["failed"] == 2
+    reasons = {e["message"] for row in body["rows"] for e in row["errors"]}
+    assert any("不可出租" in m for m in reasons) and any("黑名单" in m for m in reasons)
+
+
+def test_import_lease_missing_phone_is_row_error_not_500(client, admin, base_data):
+    """姓名有值电话为空：行级「必填」，不能 500。"""
+    rooms = _room_rows("测试小院", [["测试小院", "621", "2000", "", "", "", "", ""]])
+    tenants = _tenant_rows([["租客庚", "13800001111", "", "男", "", "", "", ""]])
+    assert _upload(client, admin, "rooms", _xlsx({"房源": rooms}), dry_run=False).status_code == 200
+    assert _upload(client, admin, "tenants", _xlsx({"租客": tenants}), dry_run=False).status_code == 200
+    rows = _lease_rows([["测试小院", "621", "租客庚", "", "2026-01-01", "2026-12-31", "2000", "0", "月付", "1", ""]])
+    r = _upload(client, admin, "leases", _xlsx({"合同": rows}), dry_run=False)
+    assert r.status_code == 200, r.text
+    body = r.json()["data"]
+    assert body["summary"]["failed"] == 1
+    assert any("必填" in e["message"] for row in body["rows"] for e in row["errors"])
+
+
+def test_import_oversized_fields_are_row_errors(client, admin, base_data):
+    """超长字段（备注 600 字）/金额超界：行级报错，不再 500。"""
+    rows = _room_rows("测试小院", [
+        ["测试小院", "631", "1000", "", "", "", "", "长" * 600],
+        ["测试小院", "632", "123456789", "", "", "", "", ""],
+    ])
+    body = _upload(client, admin, "rooms", _xlsx({"房源": rows}), dry_run=True).json()["data"]
+    assert body["summary"]["failed"] == 2
+    reasons = {e["message"] for row in body["rows"] for e in row["errors"]}
+    assert any("上限" in m for m in reasons)
+
+
+def test_import_past_lease_starts_expired_and_deposit_due_today(client, admin, base_data):
+    """历史合同（end 已过）导入即 expired，押金账单 due_date 用导入日，不当逾期噪音。"""
+    from datetime import timedelta
+    rooms = _room_rows("测试小院", [["测试小院", "641", "2000", "", "", "", "", ""]])
+    tenants = _tenant_rows([["租客辛", "13800002222", "", "男", "", "", "", ""]])
+    assert _upload(client, admin, "rooms", _xlsx({"房源": rooms}), dry_run=False).status_code == 200
+    assert _upload(client, admin, "tenants", _xlsx({"租客": tenants}), dry_run=False).status_code == 200
+    rows = _lease_rows([
+        ["测试小院", "641", "租客辛", "13800002222",
+         (TODAY - timedelta(days=100)).isoformat(), (TODAY - timedelta(days=1)).isoformat(),
+         "2000", "2000", "月付", "1", ""],
+    ])
+    body = _upload(client, admin, "leases", _xlsx({"合同": rows}), dry_run=False).json()["data"]
+    assert body["summary"]["imported"] == 1
+    leases = client.get("/api/v1/leases", headers=admin, params={"status": "expired"}).json()["data"]["items"]
+    imported = next(l for l in leases if l["room_no"] == "641")
+    assert imported["status"] == "expired"
+    bills = client.get("/api/v1/bills", headers=admin, params={"lease_id": imported["id"]}).json()["data"]["items"]
+    deposit = next(b for b in bills if b["type"] == "deposit")
+    assert deposit["due_date"] == TODAY.isoformat()
+
+
+def test_import_invalid_sign_date_is_row_error(client, admin, base_data):
+    """签约日期非法：行级报错，不再被 or today 静默顶替。"""
+    rooms = _room_rows("测试小院", [["测试小院", "651", "2000", "", "", "", "", ""]])
+    tenants = _tenant_rows([["租客壬", "13800003333", "", "男", "", "", "", ""]])
+    assert _upload(client, admin, "rooms", _xlsx({"房源": rooms}), dry_run=False).status_code == 200
+    assert _upload(client, admin, "tenants", _xlsx({"租客": tenants}), dry_run=False).status_code == 200
+    rows = _lease_rows([["测试小院", "651", "租客壬", "13800003333", "2026-01-01", "2026-12-31", "2000", "0", "月付", "1", "not-a-date"]])
+    body = _upload(client, admin, "leases", _xlsx({"合同": rows}), dry_run=False).json()["data"]
+    assert body["summary"]["failed"] == 1
+    assert any("不是有效日期" in e["message"] for row in body["rows"] for e in row["errors"])

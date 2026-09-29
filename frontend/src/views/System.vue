@@ -88,6 +88,56 @@
           <el-pagination v-model:current-page="logQuery.page" :page-size="logQuery.page_size" :total="logTotal" layout="prev, pager, next" @current-change="loadLogs" />
         </div>
       </el-tab-pane>
+
+      <el-tab-pane label="数据导入" name="imports" v-if="userStore.isAdmin">
+        <el-alert type="info" :closable="false" show-icon class="mb-16"
+          title="先下载模板填写，按 房源 → 租客 → 合同 顺序导入；预览确认无误后再正式导入，失败行会给出原因" />
+        <el-button class="mb-16" @click="downloadTemplate"><el-icon><Download /></el-icon>&nbsp;下载导入模板</el-button>
+
+        <el-row :gutter="14">
+          <el-col v-for="cfg in importKinds" :key="cfg.kind" :xs="24" :md="8" style="margin-bottom:14px">
+            <div class="page-card">
+              <div class="fw-600 mb-8">{{ cfg.title }}</div>
+              <div class="text-12 text-muted mb-12">{{ cfg.desc }}</div>
+              <input :ref="el => (fileInputs[cfg.kind] = el)" type="file" accept=".xlsx" style="display:none" @change="e => onFilePicked(cfg.kind, e)" />
+              <div class="flex gap-8">
+                <el-button size="small" @click="fileInputs[cfg.kind].click()">选择文件</el-button>
+                <el-button size="small" type="primary" :disabled="!picked[cfg.kind]" :loading="busy[cfg.kind]" @click="doPreview(cfg.kind)">
+                  预览校验
+                </el-button>
+              </div>
+              <div v-if="picked[cfg.kind]" class="text-12 mt-8 num">{{ picked[cfg.kind].name }}</div>
+
+              <!-- 预览/结果报告 -->
+              <div v-if="reports[cfg.kind]" class="mt-12">
+                <div class="mb-8">
+                  <el-tag :type="reports[cfg.kind].summary.failed ? 'warning' : 'success'" size="small">
+                    {{ reports[cfg.kind].label }}：成功 {{ reports[cfg.kind].summary.imported }} / 失败 {{ reports[cfg.kind].summary.failed }} / 共 {{ reports[cfg.kind].summary.total }}
+                  </el-tag>
+                </div>
+                <el-table v-if="failedRows(cfg.kind).length" :data="failedRows(cfg.kind)" size="small" max-height="260">
+                  <el-table-column prop="row" label="行号" width="60" />
+                  <el-table-column prop="name" label="内容" min-width="90" />
+                  <el-table-column label="原因" min-width="180">
+                    <template #default="{ row }">
+                      <div v-for="(e, i) in row.errors" :key="i" class="text-12" style="color:var(--danger)">
+                        {{ e.field }}：{{ e.message }}
+                      </div>
+                    </template>
+                  </el-table-column>
+                </el-table>
+                <el-button
+                  v-if="reports[cfg.kind].label === '预览校验' && reports[cfg.kind].summary.imported > 0"
+                  type="primary" size="small" class="mt-8" :loading="busy[cfg.kind]"
+                  @click="doCommit(cfg.kind)"
+                >
+                  确认导入 {{ reports[cfg.kind].summary.imported }} 行
+                </el-button>
+              </div>
+            </div>
+          </el-col>
+        </el-row>
+      </el-tab-pane>
     </el-tabs>
 
     <!-- 用户弹窗 -->
@@ -117,12 +167,63 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { listUsers, createUser, updateUser, resetUserPassword, unlockUser, deleteUser, listLogs, listLogModules, getConfig, updateConfig } from '../api'
+import { listUsers, createUser, updateUser, resetUserPassword, unlockUser, deleteUser, listLogs, listLogModules, getConfig, updateConfig, downloadImportTemplate, importPreview, importCommit } from '../api'
 import { useListPage } from '../composables/useListPage'
 import { useMetaStore } from '../stores/meta'
+import { useUserStore } from '../stores/user'
 
 const meta = useMetaStore()
+const userStore = useUserStore()
 const tab = ref('users')
+
+// ---------------- 数据导入（仅管理员） ----------------
+const importKinds = [
+  { kind: 'rooms', title: '① 导入房源', desc: '按院落名称匹配，找不到会报错；院内房间号查重' },
+  { kind: 'tenants', title: '② 导入租客', desc: '证件号做格式与查重校验，系统内加密存储' },
+  { kind: 'leases', title: '③ 导入合同', desc: '需先导入房源与租客；生成押金账单并同步房态' },
+]
+const fileInputs = reactive({})
+const picked = reactive({})
+const busy = reactive({})
+const reports = reactive({})
+
+const failedRows = (kind) => (reports[kind]?.rows || []).filter((r) => r.status === 'failed')
+
+const downloadTemplate = async () => {
+  const blob = await downloadImportTemplate()
+  const url = URL.createObjectURL(new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = '导入模板.xlsx'
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+const onFilePicked = (kind, e) => {
+  const file = e.target.files?.[0]
+  picked[kind] = file || null
+  reports[kind] = null
+  e.target.value = ''
+}
+
+const runImport = async (kind, mode) => {
+  busy[kind] = true
+  try {
+    const data = mode === 'preview' ? await importPreview(kind, picked[kind]) : await importCommit(kind, picked[kind])
+    reports[kind] = {
+      ...data,
+      label: mode === 'preview' ? '预览校验' : '导入完成',
+    }
+    if (mode === 'commit') {
+      ElMessage.success(`导入完成：成功 ${data.summary.imported} 行，失败 ${data.summary.failed} 行`)
+      picked[kind] = null
+    }
+  } finally {
+    busy[kind] = false
+  }
+}
+const doPreview = (kind) => runImport(kind, 'preview')
+const doCommit = (kind) => runImport(kind, 'commit')
 const users = ref([])
 const userVisible = ref(false)
 const userForm = reactive({ id: null, username: '', real_name: '', password: '', phone: '', role: 'staff' })
@@ -235,4 +336,8 @@ onMounted(async () => {
 /* 表格单元格一律单行显示,放不下时表格横向滚动,不再折行;详情(JSON)列例外 */
 :deep(.el-table .cell) { white-space: nowrap; }
 :deep(.el-table .wrap .cell) { white-space: normal; word-break: break-all; }
+</style>
+
+<style scoped>
+.mb-8 { margin-bottom: 8px; }
 </style>
