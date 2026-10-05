@@ -27,16 +27,24 @@ const routes = [
   { path: '/:pathMatch(.*)*', redirect: '/dashboard' },
 ]
 
-const router = createRouter({ history: createWebHistory(), routes })
+const router = createRouter({
+  history: createWebHistory(), routes,
+  scrollBehavior: (to, from, savedPosition) => savedPosition || (to.path !== from.path ? { left: 0, top: 0 } : undefined),
+})
 
-router.beforeEach((to) => {
+/** 登录守卫。单独导出是为了能直接测它——注册进 router 之后就只能靠真导航间接覆盖。 */
+export const authGuard = (to) => {
   if (to.path.startsWith('/receipt/')) return true // 收据页免登录(租客打开分享链接)
   // 登录态只从 store 读，不再自己解 localStorage（那份状态归 stores/user.js 持有）
   const user = useUserStore()
-  if (to.name !== 'login' && !user.isLoggedIn) return { name: 'login' }
+  // 带上来源：未登录直接深链访问时，重新登录后能回到原来那一页，
+  // 而不是一律丢到工作台（正在填的表单、筛选条件全丢）
+  if (to.name !== 'login' && !user.isLoggedIn) return { name: 'login', query: { redirect: to.fullPath } }
   if (to.name === 'login' && user.isLoggedIn) return { name: 'dashboard' }
   if (to.meta.adminOnly && !user.isAdmin) return { name: 'dashboard' }
-  document.title = to.meta.title ? `${to.meta.title} · 平房租房管理系统` : '平房租房管理系统'
-})
+  document.title = to.meta.title ? `${to.meta.title} · 院落经营台` : '院落经营台'
+}
+
+router.beforeEach(authGuard)
 
 export default router

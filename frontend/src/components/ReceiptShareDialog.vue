@@ -1,19 +1,20 @@
 <template>
-  <el-dialog v-model="visible" title="收据已生成" width="440px">
-    <p class="share-tip">复制链接通过微信发给对方,打开就是免登录收据页,截图即可存档。</p>
-    <el-input :model-value="link" readonly>
-      <template #append><el-button @click="copy">复制链接</el-button></template>
-    </el-input>
+  <DialogPanel v-model="visible" title="收据已生成" description="复制链接发给租客，打开即可查看免登录收据。" width="28rem">
+    <div class="share-field">
+      <UInput :model-value="link" readonly aria-label="收据链接" />
+      <UButton color="primary" variant="outline" @click="copy">复制链接</UButton>
+    </div>
     <template #footer>
-      <el-button @click="preview">预览效果</el-button>
-      <el-button type="primary" @click="visible = false">完成</el-button>
+      <UButton color="neutral" variant="outline" @click="preview">预览效果</UButton>
+      <UButton color="primary" @click="visible = false">完成</UButton>
     </template>
-  </el-dialog>
+  </DialogPanel>
 </template>
 
 <script setup>
 import { computed } from 'vue'
-import { ElMessage } from 'element-plus'
+import DialogPanel from './ui/DialogPanel.vue'
+import { notify } from '../services/feedback'
 
 const props = defineProps({ modelValue: Boolean, code: String })
 const emit = defineEmits(['update:modelValue'])
@@ -36,11 +37,16 @@ const copy = async () => {
     document.execCommand('copy')
     ta.remove()
   }
-  ElMessage.success('链接已复制')
+  notify.success('链接已复制')
 }
 const preview = () => window.open(link.value, '_blank')
 </script>
 
 <style scoped>
-.share-tip { font-size: var(--fs-2xs); color: var(--text-secondary); margin: 0 0 12px; line-height: 1.6; }
+.share-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-1); }
+.share-field :deep(input) { min-width: 0; text-overflow: ellipsis; }
+@media (max-width: 430px) {
+  .share-field { grid-template-columns: 1fr; }
+  .share-field :deep(button) { width: 100%; }
+}
 </style>

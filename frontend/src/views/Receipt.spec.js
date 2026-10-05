@@ -1,0 +1,92 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { nuxtUIStubs } from '../test/nuxtUIStubs'
+
+const apiMocks = vi.hoisted(() => ({ getPublicReceipt: vi.fn() }))
+const routeMock = vi.hoisted(() => ({ params: { code: 'receipt-1' } }))
+
+vi.mock('../api', () => apiMocks)
+vi.mock('vue-router', () => ({ useRoute: () => routeMock }))
+
+const { default: Receipt } = await import('./Receipt.vue')
+
+const refundReceipt = (statusCode, amountReceived, remaining, payments = []) => ({
+  company_name: '东院公寓',
+  generated_at: '2026-09-30 10:00',
+  is_payment_receipt: false,
+  bill: {
+    bill_no: 'TK20260930001',
+    type_label: '押金退还',
+    direction: 'out',
+    is_refund: true,
+    period: '2026-09',
+    courtyard_name: '东院',
+    room_no: '101',
+    tenant_name: '张三',
+    amount_due: 800,
+    amount_received: amountReceived,
+    remaining,
+    status_code: statusCode,
+    status: statusCode === 'paid' ? '已退' : '部分已退',
+    due_date: '2026-09-30',
+  },
+  payments,
+})
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  routeMock.params.code = 'receipt-1'
+})
+
+describe('Receipt 退款凭证', () => {
+  it('已退退款凭证显示已退金额和退款记录，不显示收款记录', async () => {
+    apiMocks.getPublicReceipt.mockResolvedValue(refundReceipt(
+      'paid',
+      800,
+      0,
+      [{ amount: 800, method: '现金', paid_at: '2026-09-30 10:01', voucher_no: 'TK1', direction: 'out' }],
+    ))
+    const wrapper = mount(Receipt, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+
+    const text = wrapper.text()
+    expect(text).toContain('退款账单凭证')
+    expect(text).toContain('已退金额')
+    expect(text).toContain('已退')
+    expect(text).toContain('退款记录')
+    expect(text).toContain('TK1')
+    expect(text).not.toContain('收款记录')
+  })
+
+  it('部分退款显示部分已退与待退金额', async () => {
+    apiMocks.getPublicReceipt.mockResolvedValue(refundReceipt(
+      'partial',
+      300,
+      500,
+      [{ amount: 300, method: '微信', paid_at: '2026-09-30 10:01', voucher_no: 'TK2', direction: 'out' }],
+    ))
+    const wrapper = mount(Receipt, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+
+    const text = wrapper.text()
+    expect(text).toContain('部分已退')
+    expect(text).toContain('待退')
+    expect(text).toContain('退款记录')
+    expect(text).not.toContain('收款记录')
+  })
+})
+
+describe('Receipt 月中退租多缴', () => {
+  it('已收 > 应收的收款凭证显示待收 0 与多缴说明，不再写「应退结余」', async () => {
+    const data = refundReceipt('paid', 1000, -642.86)
+    Object.assign(data.bill, { bill_no: 'ZD1', type_label: '租金', direction: 'in', is_refund: false, amount_due: 357.14, status: '已收' })
+    apiMocks.getPublicReceipt.mockResolvedValue(data)
+    const wrapper = mount(Receipt, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    const text = wrapper.find('.receipt-balance').text()
+    expect(text).toContain('剩余待收 ¥0.00')
+    expect(text).toContain('多缴 ¥642.86，已随押金退还/抵扣欠款')
+    expect(text).not.toContain('应退结余')
+    expect(text).not.toContain('−')
+  })
+})

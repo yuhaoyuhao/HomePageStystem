@@ -1,12 +1,22 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   addDays,
+  normalizePeriod,
   addMonths,
   applyEnums,
+  manualPayMethodItems,
+  MANUAL_PAY_METHOD_CODES,
+  PAY_METHOD,
   billTypeLabelOf,
+  CHARGE_LABEL,
+  configValueOf,
   daysBetween,
   money,
-  moneyShort,
+  billRemaining,
+  billOverpaid,
+  overpaidNote,
+  rateText,
+  isLongKpiText,
   BILL_TYPE,
   LEASE_STATUS,
   MANUAL_BILL_TYPE,
@@ -48,7 +58,7 @@ describe('金额', () => {
   it('money', () => {
     expect(money(1234.5)).toBe('¥1,234.50')
     expect(money(0)).toBe('¥0.00')
-    expect(money(1200, 0)).toBe('¥1,200')
+    expect(money(1200)).toBe('¥1,200.00')
   })
 
   it('空值显示占位符而不是 ¥NaN', () => {
@@ -57,10 +67,67 @@ describe('金额', () => {
     expect(money('')).toBe('—')
   })
 
-  it('moneyShort 万元', () => {
-    expect(moneyShort(12345)).toBe('¥1.2万')
-    expect(moneyShort(9999)).toBe('¥9,999')
-    expect(moneyShort(null)).toBe('—')
+  // 回归：房间详情页写过 `money(x ?? '—')` 这种兜底链，'—' 漏过空值判断、
+  // Number('—') = NaN，页面上真的显示过「水价 ¥NaN/吨」。现在转不出有限数字
+  // 一律当无数据。
+  it('非数字输入（兜底占位符、脏数据）也显示占位符', () => {
+    expect(money('—')).toBe('—')
+    expect(money('abc')).toBe('—')
+    expect(money(NaN)).toBe('—')
+  })
+
+  it('图表回调传入数据索引也始终显示两位小数', () => {
+    for (let dataIndex = 0; dataIndex < 12; dataIndex++) {
+      expect(money(11362.900000000001, dataIndex)).toBe('¥11,362.90')
+    }
+    expect(money('0.1')).toBe('¥0.10')
+    // 规则变化（U-32）：负数统一为「−¥」，不再是 ¥-
+    expect(money(-1200.5)).toBe('−¥1,200.50')
+  })
+
+  it('U-32：负数统一 −¥ 格式，负零与舍入为 0 的极小负数不带符号', () => {
+    expect(money(-642.86)).toBe('−¥642.86')
+    expect(money('-642.86')).toBe('−¥642.86')
+    expect(money(-0)).toBe('¥0.00')
+    expect(money(-0.001)).toBe('¥0.00')
+    expect(money(-0.004)).toBe('¥0.00')
+    expect(money(-0.01)).toBe('−¥0.01')
+    expect(money(-1166.67)).toBe('−¥1,166.67')
+    expect(money(-100041059.94)).toBe('−¥100,041,059.94')
+  })
+
+  it('U-32：空白串、布尔、数组、对象都不是金额，显示 —', () => {
+    for (const value of ['  ', '\t', true, false, [], [5], {}, Infinity, -Infinity, '¥1', '1,234.50']) {
+      expect(money(value)).toBe('—')
+    }
+    expect(money(' 12.5 ')).toBe('¥12.50')
+  })
+})
+
+describe('账单余额与多缴', () => {
+  const bill = (overrides = {}) => ({ amount_due: 1000, amount_received: 0, status: 'unpaid', is_refund: false, ...overrides })
+
+  it('待收不为负，作废为 0，按分计算无浮点噪声', () => {
+    expect(billRemaining(bill({ amount_received: 400.1 }))).toBe(599.9)
+    expect(billRemaining(bill({ amount_due: 357.14, amount_received: 1000, status: 'paid' }))).toBe(0)
+    expect(billRemaining(bill({ status: 'voided' }))).toBe(0)
+    expect(billRemaining(bill({ amount_due: 0.3, amount_received: 0.1 }))).toBe(0.2)
+  })
+
+  it('月中退租后已收 > 应收：优先取 detail.overpaid_out，没有就按差额', () => {
+    expect(billOverpaid(bill({ amount_due: 357.14, amount_received: 1000, status: 'paid', detail: { overpaid_out: 642.86 } }))).toBe(642.86)
+    expect(billOverpaid(bill({ amount_due: 357.14, amount_received: 1000, status: 'paid' }))).toBe(642.86)
+    expect(billOverpaid(bill({ amount_received: 1000, status: 'paid' }))).toBe(0)
+    expect(billOverpaid(bill({ amount_received: 300, status: 'partial' }))).toBe(0)
+  })
+
+  it('退款单、作废单不算多缴', () => {
+    expect(billOverpaid(bill({ is_refund: true, amount_due: 100, amount_received: 200 }))).toBe(0)
+    expect(billOverpaid(bill({ status: 'voided', amount_due: 100, amount_received: 200 }))).toBe(0)
+  })
+
+  it('多缴说明文案', () => {
+    expect(overpaidNote(642.86)).toBe('多缴 ¥642.86，已随押金退还/抵扣欠款')
   })
 })
 
@@ -68,7 +135,6 @@ describe('账单类型标签', () => {
   it('随明细变化', () => {
     expect(billTypeLabelOf({ type: 'rent', detail: { rent: 1000 } })).toBe('租金')
     expect(billTypeLabelOf({ type: 'rent', detail: { rent: 1000, water: 90 } })).toBe('租金+水电')
-    expect(billTypeLabelOf({ type: 'rent', detail: { rent: 3000, cycle_months: 3 } })).toBe('周期租金')
   })
 
   it('无明细时退回类型名', () => {
@@ -92,16 +158,14 @@ describe('applyEnums', () => {
   })
 
   it('后端新增的枚举值会出现，带兜底样式', () => {
-    // 改造前：后端加一个值，前端字典查不到就显示原始 code
     applyEnums({ room_status: { reserved_by_gov: '政府征用' } })
     expect(ROOM_STATUS.reserved_by_gov.label).toBe('政府征用')
     expect(ROOM_STATUS.reserved_by_gov.type).toBe('info')
   })
 
   it('纯文本表直接替换', () => {
-    applyEnums({ pay_cycle: { monthly: '按月付', quarterly: '按季付' } })
+    applyEnums({ pay_cycle: { monthly: '按月付' } })
     expect(PAY_CYCLE.monthly).toBe('按月付')
-    expect(PAY_CYCLE.quarterly).toBe('按季付')
   })
 
   it('账单类型与手工白名单都由后端定义', () => {
@@ -124,5 +188,72 @@ describe('applyEnums', () => {
     applyEnums(null)
     applyEnums({})
     expect(LEASE_STATUS.active.label).toBe(before)
+  })
+})
+
+describe('normalizePeriod（Safari 无 month 输入框时的账期规范化）', () => {
+  it.each([
+    ['2026-09', '2026-09'], ['2026-9', '2026-09'], ['2026/9', '2026-09'], ['2026.09', '2026-09'],
+    ['202609', '2026-09'], ['2026年9月', '2026-09'], [' 2026 / 12 ', '2026-12'], ['', ''], [null, ''],
+  ])('%s → %s', (input, expected) => {
+    expect(normalizePeriod(input)).toBe(expected)
+  })
+
+  it.each(['2026-13', '2026-0', '26-09', '九月', '2026-09-01'])('无法识别的 %s 返回 null', (input) => {
+    expect(normalizePeriod(input)).toBeNull()
+  })
+})
+
+describe('手工收款方式', () => {
+  it('后端未下发 manual_pay_methods 时排除押金抵扣；下发后以后端为准', () => {
+    MANUAL_PAY_METHOD_CODES.splice(0)
+    expect(manualPayMethodItems().map((item) => item.value)).not.toContain('deposit')
+    expect(PAY_METHOD.deposit).toBe('押金抵扣')
+    applyEnums({ pay_method: { cash: '现金', bank: '银行转账', deposit: '押金抵扣' }, manual_pay_methods: ['cash', 'bank'] })
+    expect(manualPayMethodItems()).toEqual([{ value: 'cash', label: '现金' }, { value: 'bank', label: '银行转账' }])
+    MANUAL_PAY_METHOD_CODES.splice(0)
+  })
+})
+
+describe('行项目标签与配置取值', () => {
+  beforeEach(() => { for (const key of Object.keys(CHARGE_LABEL)) delete CHARGE_LABEL[key] })
+
+  it('applyEnums 合并行项目标签（字典或列表）', () => {
+    applyEnums({ charge_labels: { deposit: '押金', electric_deposit: '电费押金' } })
+    expect(CHARGE_LABEL.electric_deposit).toBe('电费押金')
+    applyEnums({ charge_items: [{ code: 'water', label: '水费' }] })
+    expect(CHARGE_LABEL.water).toBe('水费')
+  })
+
+  it('configValueOf 兼容 { value } 与直接字符串，空值返回 null', () => {
+    expect(configValueOf({ a: { value: '300', remark: '' } }, 'a')).toBe('300')
+    expect(configValueOf({ a: '15' }, 'a')).toBe('15')
+    expect(configValueOf({ a: { value: '' } }, 'a')).toBeNull()
+    expect(configValueOf({}, 'a')).toBeNull()
+    expect(configValueOf(null, 'a')).toBeNull()
+  })
+})
+
+describe('比率与 KPI 长度', () => {
+  it('U-29：回收率两位小数向下截断，不足 100 不进位到 100', () => {
+    expect(rateText(99.98)).toBe('99.98%')
+    expect(rateText(99.999)).toBe('99.99%')
+    expect(rateText(99.9999)).toBe('99.99%')
+    expect(rateText(100)).toBe('100.00%')
+    expect(rateText(0)).toBe('0.00%')
+    expect(rateText(57.3)).toBe('57.30%')
+    expect(rateText('83.33')).toBe('83.33%')
+  })
+
+  it('比率缺失显示 —', () => {
+    for (const value of [null, undefined, '', true, NaN]) expect(rateText(value)).toBe('—')
+  })
+
+  it('U-34：13 个字符以上算长 KPI', () => {
+    expect(isLongKpiText('¥100,041,059.94')).toBe(true)
+    expect(isLongKpiText('¥10,000,000.00')).toBe(true)
+    expect(isLongKpiText('¥9,999,999.99')).toBe(true)
+    expect(isLongKpiText('¥999,999.99')).toBe(false)
+    expect(isLongKpiText(null)).toBe(false)
   })
 })

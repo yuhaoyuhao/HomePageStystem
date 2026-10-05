@@ -1,29 +1,32 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
+import { nuxtUIStubs } from '../test/nuxtUIStubs'
 
 // 资金组件（收款/退租结算）是钱进钱出的最后一道闸，值得打破「只测纯逻辑」的约定。
-// Element Plus 组件不真渲染：全局注册一个把所有插槽平铺出来的最小替身，
-// 让断言能摸到正文与 footer 里的按钮，又完全绕开 Teleport 与样式。
-const SlotAll = (name) =>
-  defineComponent({
-    name,
-    inheritAttrs: false,
-    setup(_, { slots, attrs }) {
-      return () => h('div', attrs, Object.values(slots).map((s) => s?.()))
-    },
-  })
-
-const ButtonStub = defineComponent({
-  name: 'ElButtonStub',
-  setup(_, { slots, attrs }) {
-    return () => h('button', attrs, slots.default?.())
+// UI 组件只渲染插槽，断言聚焦业务状态、金额和请求归属。
+const messages = { success: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() }
+const ChargeBreakdownStub = defineComponent({
+  name: 'ChargeBreakdownStub',
+  props: { lines: { type: Array, default: () => [] } },
+  setup(props) {
+    return () => h('div', props.lines.map((line) => h('div', `${line.label}${money(line.value)}`)))
   },
 })
-
-const messages = { success: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() }
-
-vi.mock('element-plus', () => ({ ElMessage: messages }))
+const AmountValueStub = defineComponent({
+  name: 'AmountValueStub',
+  props: { value: { type: [Number, String], default: null } },
+  setup(props) {
+    return () => h('span', props.value === null || props.value === undefined ? '—' : money(props.value))
+  },
+})
+const LoadStateStub = defineComponent({
+  name: 'LoadStateStub',
+  props: { error: { default: null }, errorDescription: { type: String, default: '' } },
+  setup(props) {
+    return () => h('div', { role: 'alert' }, props.errorDescription)
+  },
+})
 
 const apiMocks = vi.hoisted(() => ({
   getBill: vi.fn(),
@@ -33,6 +36,9 @@ const apiMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../api', () => apiMocks)
+vi.mock('../services/feedback', () => ({ notify: messages }))
+// CheckoutDialog 从 meta 取金额上限
+vi.mock('../stores/meta', () => ({ useMetaStore: () => ({ limits: { moneyMax: 99999999.99 } }) }))
 
 const { default: PaymentDrawer } = await import('./PaymentDrawer.vue')
 const { default: CheckoutDialog } = await import('./CheckoutDialog.vue')
@@ -40,23 +46,13 @@ const { money } = await import('../utils/format')
 
 const mountOptions = {
   global: {
-    components: {
-      'el-drawer': SlotAll('ElDrawer'),
-      'el-dialog': SlotAll('ElDialog'),
-      'el-result': SlotAll('ElResult'),
-      'el-button': ButtonStub,
-      'el-form': SlotAll('ElForm'),
-      'el-form-item': SlotAll('ElFormItem'),
-      'el-alert': SlotAll('ElAlert'),
-      'el-tag': SlotAll('ElTag'),
-      'el-input': SlotAll('ElInput'),
-      'el-input-number': SlotAll('ElInputNumber'),
-      'el-radio-group': SlotAll('ElRadioGroup'),
-      'el-radio-button': SlotAll('ElRadioButton'),
-      'el-date-picker': SlotAll('ElDatePicker'),
-      'el-icon': SlotAll('ElIcon'),
+    stubs: {
+      ...nuxtUIStubs(),
+      LoadState: LoadStateStub,
+      AmountValue: AmountValueStub,
+      ChargeBreakdown: ChargeBreakdownStub,
+      ReceiptShareDialog: true,
     },
-    stubs: { ReceiptShareDialog: true },
   },
 }
 
@@ -71,6 +67,11 @@ const bill = {
   amount_due: 1500,
   amount_received: 1000,
   detail: { rent: 1200, water: 200, electric: 100 },
+  charge_lines: [
+    { code: 'rent', label: '租金', amount: 1200 },
+    { code: 'water', label: '水费', amount: 200 },
+    { code: 'electric', label: '电费', amount: 100 },
+  ],
 }
 
 beforeEach(() => {
@@ -94,6 +95,7 @@ describe('PaymentDrawer（登记收款）', () => {
     expect(text).toContain(money(1200))
     expect(text).toContain('水费')
     expect(text).toContain('电费')
+    w.vm.form.remark = '前台收款'
 
     const payBtn = w.findAll('button').find((b) => b.text() === '确认收款')
     apiMocks.payBill.mockResolvedValue({ bill, payment: { id: 9, voucher_no: 'SJ20260901001' } })
@@ -101,8 +103,8 @@ describe('PaymentDrawer（登记收款）', () => {
     await flushPromises()
 
     // 金额默认带出待收余额，幂等键按账单生成
-    expect(apiMocks.payBill).toHaveBeenCalledWith(5, expect.objectContaining({ amount: 500, pay_method: 'wechat' }))
-    expect(apiMocks.payBill.mock.calls[0][1].idempotency_key).toMatch(/^web-5-\d+$/)
+    expect(apiMocks.payBill).toHaveBeenCalledWith(5, expect.objectContaining({ amount: 500, pay_method: 'wechat', remark: '前台收款' }))
+    expect(apiMocks.payBill.mock.calls[0][1].idempotency_key).toMatch(/^web-5-[\da-f-]+$/)
   })
 
   it('收款成功后关抽屉、发 success 事件并弹出电子收据', async () => {
@@ -139,6 +141,175 @@ describe('PaymentDrawer（登记收款）', () => {
     await flushPromises()
     expect(messages.warning).toHaveBeenCalledWith('请输入收款金额')
     expect(apiMocks.payBill).not.toHaveBeenCalled()
+  })
+
+  it('重开另一账单时清除旧摘要，加载完成前不能提交', async () => {
+    const w = await open()
+    w.vm.form.remark = '上一张账单备注'
+    let finish
+    apiMocks.getBill.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    await w.setProps({ modelValue: false })
+    await w.setProps({ billId: 6, modelValue: true })
+    expect(w.text()).not.toContain('张三')
+    expect(w.findAll('button').some((button) => button.text() === '确认收款')).toBe(false)
+    finish({ ...bill, id: 6, tenant_name: '李四', amount_due: 1800 })
+    await flushPromises()
+    expect(w.text()).toContain('李四')
+    expect(w.vm.form.remark).toBe('')
+    apiMocks.payBill.mockResolvedValue({ payment: { id: 10, voucher_no: 'SJ2' } })
+    await w.findAll('button').find((button) => button.text() === '确认收款').trigger('click')
+    await flushPromises()
+    expect(apiMocks.payBill).toHaveBeenCalledWith(6, expect.objectContaining({ amount: 800 }))
+    w.unmount()
+  })
+
+  it('切换账单后丢弃旧加载响应', async () => {
+    let finishOld
+    apiMocks.getBill.mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve }))
+    const w = mount(PaymentDrawer, { ...mountOptions, props: { billId: 5, modelValue: true } })
+    apiMocks.getBill.mockResolvedValue({ ...bill, id: 6, tenant_name: '李四' })
+    await w.setProps({ billId: 6 })
+    await flushPromises()
+    finishOld(bill)
+    await flushPromises()
+    expect(w.text()).toContain('李四')
+    expect(w.text()).not.toContain('张三')
+    w.unmount()
+  })
+
+  it('提交防重，收据使用提交时的账单 ID，不关闭后来打开的账单', async () => {
+    const w = await open()
+    let finishPayment
+    apiMocks.payBill.mockImplementationOnce(() => new Promise((resolve) => { finishPayment = resolve }))
+    const button = w.findAll('button').find((item) => item.text() === '确认收款')
+    await button.trigger('click')
+    await button.trigger('click')
+    expect(apiMocks.payBill).toHaveBeenCalledTimes(1)
+    await w.setProps({ modelValue: false })
+    apiMocks.getBill.mockResolvedValue({ ...bill, id: 6, tenant_name: '李四' })
+    await w.setProps({ billId: 6, modelValue: true })
+    await flushPromises()
+    apiMocks.createReceipt.mockResolvedValue({ code: 'receipt-old' })
+    finishPayment({ payment: { id: 9, voucher_no: 'SJ1' } })
+    await flushPromises()
+    expect(apiMocks.createReceipt).toHaveBeenCalledWith(5, 9)
+    expect(w.emitted('update:modelValue')).toBeUndefined()
+    expect(w.text()).toContain('李四')
+    w.unmount()
+  })
+
+  it('已有收款流水展示备注（有值才显示），没有流水时不渲染该区块', async () => {
+    apiMocks.getBill.mockResolvedValue({ ...bill, payments: [
+      { id: 1, amount: 600, direction: 'in', pay_method: 'wechat', pay_method_label: '微信', paid_at: '2026-09-02T10:20:00', voucher_no: 'SJ1', remark: '房东代收' },
+      { id: 2, amount: 400, direction: 'in', pay_method: 'cash', pay_method_label: '现金', paid_at: '2026-09-05 08:00:00', voucher_no: 'SJ2', remark: null },
+    ] })
+    const w = mount(PaymentDrawer, { ...mountOptions, props: { billId: 5, modelValue: false } })
+    await w.setProps({ modelValue: true })
+    await flushPromises()
+    const records = w.findAll('.payment-record')
+    expect(records).toHaveLength(2)
+    expect(records[0].text()).toContain('备注：房东代收')
+    expect(records[0].text()).toContain('2026-09-02 10:20')
+    expect(records[1].text()).not.toContain('备注')
+
+    const plain = await open()
+    expect(plain.find('.payment-records').exists()).toBe(false)
+  })
+
+  it('收款方式下拉不含押金抵扣；流水里的押金抵扣照常显示标签', async () => {
+    apiMocks.getBill.mockResolvedValue({ ...bill, payments: [
+      { id: 3, amount: 200, direction: 'in', pay_method: 'deposit', paid_at: '2026-09-30 12:00:00', voucher_no: 'SJ3' },
+    ] })
+    const w = mount(PaymentDrawer, { ...mountOptions, props: { billId: 5, modelValue: false } })
+    await w.setProps({ modelValue: true })
+    await flushPromises()
+    const options = w.find('select').findAll('option').map((option) => option.attributes('value'))
+    expect(options).toEqual(expect.arrayContaining(['cash', 'wechat']))
+    expect(options).not.toContain('deposit')
+    expect(w.find('.payment-record').text()).toContain('押金抵扣')
+  })
+
+  it('提交中取消按钮不可用，不能在入账途中关掉抽屉', async () => {
+    const w = await open()
+    let finishPayment
+    apiMocks.payBill.mockImplementationOnce(() => new Promise((resolve) => { finishPayment = resolve }))
+    await w.findAll('button').find((b) => b.text() === '确认收款').trigger('click')
+    const cancel = w.findAll('button').find((b) => b.text() === '取消')
+    expect(cancel.element.disabled).toBe(true)
+    finishPayment({ payment: { id: 9, voucher_no: 'SJ1' } })
+    await flushPromises()
+  })
+
+  it('展示完整费用行，包含各项费用和负数减免', async () => {
+    apiMocks.getBill.mockResolvedValue({ ...bill, charge_lines: [
+      { code: 'other', label: '其他', amount: 100 },
+      { code: 'discount', label: '减免', amount: -30 },
+    ] })
+    const w = mount(PaymentDrawer, { ...mountOptions, props: { billId: 5, modelValue: true } })
+    await flushPromises()
+    expect(w.text()).toContain('其他')
+    expect(w.text()).toContain('减免')
+    expect(w.text()).toContain(money(-30))
+    w.unmount()
+  })
+
+  // 纯 HTTP 部署（默认形态，nginx listen 80、证书可选）里 crypto.randomUUID 不可用。
+  it('没有 crypto.randomUUID 时仍能加载出账单并提交（纯 HTTP 部署）', async () => {
+    const original = globalThis.crypto.randomUUID
+    globalThis.crypto.randomUUID = undefined
+    try {
+      apiMocks.getBill.mockResolvedValue(bill)
+      const w = mount(PaymentDrawer, { ...mountOptions, props: { billId: 5, modelValue: false } })
+      await w.setProps({ modelValue: true })
+      await flushPromises()
+
+      // 账单加载出来了，没有落到 LoadFailed 分支
+      expect(w.text()).toContain('本次待收')
+      expect(w.text()).toContain('张三')
+
+      apiMocks.payBill.mockResolvedValue({ bill, payment: { id: 9, voucher_no: 'SJ20260901001' } })
+      await w.findAll('button').find((b) => b.text() === '确认收款').trigger('click')
+      await flushPromises()
+
+      expect(apiMocks.payBill).toHaveBeenCalledTimes(1)
+      const key = apiMocks.payBill.mock.calls[0][1].idempotency_key
+      expect(key).toMatch(/^web-5-/)
+      // 兜底段不是空串：后端靠它去重，空键等于没有幂等保护
+      expect(key.length).toBeGreaterThan('web-5-'.length)
+      w.unmount()
+    } finally {
+      globalThis.crypto.randomUUID = original
+    }
+  })
+
+  it('提交失败重试沿用同一个幂等键，不重新生成', async () => {
+    const w = await open()
+    // 直接调 submit 并自己接住错误：组件里 submit 没有 catch，
+    // 经由按钮点击触发时这个 rejection 会冒到测试运行器上。
+    apiMocks.payBill.mockRejectedValueOnce(new Error('网络异常'))
+    await w.vm.submit().catch(() => {})
+    const first = apiMocks.payBill.mock.calls[0][1].idempotency_key
+
+    // 失败后抽屉仍开着（未关闭），重试要用同一个 key：后端 register_payment 靠它去重
+    apiMocks.payBill.mockResolvedValue({ bill, payment: { id: 9, voucher_no: 'SJ2' } })
+    await w.vm.submit()
+    await flushPromises()
+
+    expect(apiMocks.payBill).toHaveBeenCalledTimes(2)
+    expect(apiMocks.payBill.mock.calls[1][1].idempotency_key).toBe(first)
+    w.unmount()
+  })
+
+  it('取数失败才进加载失败态，退款单仍按原样提示', async () => {
+    apiMocks.getBill.mockResolvedValue({ ...bill, is_refund: true })
+    const w = mount(PaymentDrawer, { ...mountOptions, props: { billId: 5, modelValue: true } })
+    await flushPromises()
+    // 退款单不是取数失败，但确实是「这笔不能在这里收」：拦截原因必须可见，
+    // 否则房管员只看到「加载失败」+ 一个永远不会成功的重试
+    expect(w.text()).toContain('退款单请使用登记退款')
+    expect(w.text()).not.toContain('本次待收')
+    expect(w.findAll('button').some((b) => b.text() === '确认收款')).toBe(false)
+    w.unmount()
   })
 })
 
@@ -206,5 +377,17 @@ describe('CheckoutDialog（退租结算）', () => {
     expect(w.text()).toContain('租客需补缴')
     expect(w.text()).toContain(money(500))
     expect(messages.success).toHaveBeenCalledWith('退租结算完成')
+  })
+})
+
+describe('PaymentDrawer 月中退租多缴', () => {
+  it('已收 > 应收时待收显示 0 并说明多缴去向', async () => {
+    apiMocks.getBill.mockResolvedValue({ ...bill, amount_due: 357.14, amount_received: 1000, status: 'paid', detail: { rent: 357.14 }, charge_lines: [] })
+    const w = mount(PaymentDrawer, { ...mountOptions, props: { billId: 5, modelValue: false } })
+    await w.setProps({ modelValue: true })
+    await flushPromises()
+    expect(w.find('[data-test="overpaid-note"]').text()).toBe('多缴 ¥642.86，已随押金退还/抵扣欠款')
+    expect(w.vm.remaining ?? 0).toBe(0)
+    expect(w.text()).not.toContain('−¥642.86')
   })
 })

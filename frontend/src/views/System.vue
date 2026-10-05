@@ -1,343 +1,584 @@
 <template>
-  <div class="page-card">
-    <el-tabs v-model="tab">
-      <!-- 用户管理 -->
-      <el-tab-pane label="用户管理" name="users">
-        <div class="flex-between mb-16">
-          <span class="text-13 text-muted">管理员拥有全部权限；房管员可记账收款，不可见用户/日志/作废等敏感操作</span>
-          <el-button type="primary" @click="openUserDialog()"><el-icon><Plus /></el-icon>&nbsp;新增用户</el-button>
-        </div>
-        <el-table :data="users" stripe>
-          <el-table-column prop="username" label="登录名" min-width="120" />
-          <el-table-column prop="real_name" label="姓名" min-width="140" />
-          <el-table-column label="角色" min-width="100">
-            <template #default="{ row }">
-              <el-tag :type="row.role === 'admin' ? 'warning' : 'info'" effect="light">{{ row.role === 'admin' ? '管理员' : '房管员' }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="phone" label="电话" min-width="150" />
-          <el-table-column label="状态" min-width="150">
-            <template #default="{ row }">
-              <el-tag :type="row.status === 1 ? 'success' : 'danger'" effect="light">{{ row.status === 1 ? '启用' : '停用' }}</el-tag>
-              <el-tag v-if="row.locked" type="warning" effect="light" class="inline-sub">已锁定</el-tag>
-              <el-tag v-if="row.must_change_password" type="info" effect="light" class="inline-sub">待改密</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="最近登录" min-width="170">
-            <template #default="{ row }"><span class="num text-12">{{ (row.last_login_at || '—').replace('T', ' ').slice(0, 16) }}</span></template>
-          </el-table-column>
-          <el-table-column label="操作" min-width="280" fixed="right">
-            <template #default="{ row }">
-              <el-button text type="primary" size="small" @click="openUserDialog(row)">编辑</el-button>
-              <el-button text size="small" @click="resetPwd(row)">重置密码</el-button>
-              <el-button text size="small" :type="row.status === 1 ? 'warning' : 'success'" @click="toggleUser(row)">{{ row.status === 1 ? '停用' : '启用' }}</el-button>
-              <el-button v-if="row.locked" text type="warning" size="small" @click="unlock(row)">解除锁定</el-button>
-              <el-button text type="danger" size="small" @click="removeUser(row)">删除</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </el-tab-pane>
-
-      <!-- 业务参数 -->
-      <el-tab-pane label="业务参数" name="config">
-        <el-form label-width="140px" style="max-width:520px" v-loading="configLoading">
-          <el-form-item label="系统名称"><el-input v-model="configForm.company_name" /></el-form-item>
-          <el-form-item label="到期提前提醒(天)">
-            <el-input-number v-model="configForm.reminder_days" :min="1" :max="365" />
-            <div class="text-12 text-muted">合同剩余天数进入该窗口后标记为「即将到期」，并出现在工作台待办。</div>
-          </el-form-item>
-          <el-form-item label="逾期宽限(天)">
-            <el-input-number v-model="configForm.overdue_grace_days" :min="0" :max="90" />
-            <div class="text-12 text-muted">应缴日过后多少天才算逾期；填 0 表示当天未缴即逾期。</div>
-          </el-form-item>
-          <el-form-item>
-            <el-button type="primary" :loading="configSaving" @click="saveConfig">保存参数</el-button>
-          </el-form-item>
-        </el-form>
-      </el-tab-pane>
-
-      <!-- 操作日志 -->
-      <el-tab-pane label="操作日志" name="logs">
-        <div class="flex gap-12 mb-16">
-          <el-select v-model="logQuery.module" placeholder="全部模块" clearable style="width:140px" @change="reloadLogs">
-            <el-option v-for="m in logModules" :key="m" :label="m" :value="m" />
-          </el-select>
-          <el-date-picker v-model="logDate" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始" end-placeholder="结束" style="width:250px" @change="onLogDateChange" />
-        </div>
-        <el-empty v-if="logError" description="日志加载失败，请检查网络后重试">
-          <el-button type="primary" @click="loadLogs">重新加载</el-button>
-        </el-empty>
-        <el-table v-else :data="logs" stripe size="small" v-loading="logLoading">
-          <el-table-column label="时间" min-width="180">
-            <template #default="{ row }"><span class="num">{{ row.created_at.replace('T', ' ').slice(0, 19) }}</span></template>
-          </el-table-column>
-          <el-table-column prop="user_name" label="操作人" min-width="110" />
-          <el-table-column prop="module" label="模块" min-width="100">
-            <template #default="{ row }"><el-tag size="small" effect="plain">{{ row.module }}</el-tag></template>
-          </el-table-column>
-          <el-table-column prop="action" label="动作" min-width="120" />
-          <el-table-column label="详情" min-width="260" class-name="wrap">
-            <template #default="{ row }">
-              <span class="text-12 num" style="word-break:break-all">{{ JSON.stringify(row.detail) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="ip" label="IP" min-width="130" />
-        </el-table>
-        <div class="flex-between mt-16">
-          <span class="text-12 text-muted">共 {{ logTotal }} 条</span>
-          <el-pagination v-model:current-page="logQuery.page" :page-size="logQuery.page_size" :total="logTotal" layout="prev, pager, next" @current-change="loadLogs" />
-        </div>
-      </el-tab-pane>
-
-      <el-tab-pane label="数据导入" name="imports" v-if="userStore.isAdmin">
-        <el-alert type="info" :closable="false" show-icon class="mb-16"
-          title="先下载模板填写，按 房源 → 租客 → 合同 顺序导入；预览确认无误后再正式导入，失败行会给出原因" />
-        <el-button class="mb-16" @click="downloadTemplate"><el-icon><Download /></el-icon>&nbsp;下载导入模板</el-button>
-
-        <el-row :gutter="14">
-          <el-col v-for="cfg in importKinds" :key="cfg.kind" :xs="24" :md="8" style="margin-bottom:14px">
-            <div class="page-card">
-              <div class="fw-600 mb-8">{{ cfg.title }}</div>
-              <div class="text-12 text-muted mb-12">{{ cfg.desc }}</div>
-              <input :ref="el => (fileInputs[cfg.kind] = el)" type="file" accept=".xlsx" style="display:none" @change="e => onFilePicked(cfg.kind, e)" />
-              <div class="flex gap-8">
-                <el-button size="small" @click="fileInputs[cfg.kind].click()">选择文件</el-button>
-                <el-button size="small" type="primary" :disabled="!picked[cfg.kind]" :loading="busy[cfg.kind]" @click="doPreview(cfg.kind)">
-                  预览校验
-                </el-button>
-              </div>
-              <div v-if="picked[cfg.kind]" class="text-12 mt-8 num">{{ picked[cfg.kind].name }}</div>
-
-              <!-- 预览/结果报告 -->
-              <div v-if="reports[cfg.kind]" class="mt-12">
-                <div class="mb-8">
-                  <el-tag :type="reports[cfg.kind].summary.failed ? 'warning' : 'success'" size="small">
-                    {{ reports[cfg.kind].label }}：成功 {{ reports[cfg.kind].summary.imported }} / 失败 {{ reports[cfg.kind].summary.failed }} / 共 {{ reports[cfg.kind].summary.total }}
-                  </el-tag>
-                </div>
-                <el-table v-if="failedRows(cfg.kind).length" :data="failedRows(cfg.kind)" size="small" max-height="260">
-                  <el-table-column prop="row" label="行号" width="60" />
-                  <el-table-column prop="name" label="内容" min-width="90" />
-                  <el-table-column label="原因" min-width="180">
-                    <template #default="{ row }">
-                      <div v-for="(e, i) in row.errors" :key="i" class="text-12" style="color:var(--danger)">
-                        {{ e.field }}：{{ e.message }}
-                      </div>
-                    </template>
-                  </el-table-column>
-                </el-table>
-                <el-button
-                  v-if="reports[cfg.kind].label === '预览校验' && reports[cfg.kind].summary.imported > 0"
-                  type="primary" size="small" class="mt-8" :loading="busy[cfg.kind]"
-                  @click="doCommit(cfg.kind)"
-                >
-                  确认导入 {{ reports[cfg.kind].summary.imported }} 行
-                </el-button>
-              </div>
-            </div>
-          </el-col>
-        </el-row>
-      </el-tab-pane>
-    </el-tabs>
-
-    <!-- 用户弹窗 -->
-    <el-dialog v-model="userVisible" :title="userForm.id ? '编辑用户' : '新增用户'" width="560px">
-      <el-form :model="userForm" label-width="90px">
-        <el-form-item label="登录名" required><el-input v-model="userForm.username" :disabled="!!userForm.id" /></el-form-item>
-        <el-form-item label="姓名" required><el-input v-model="userForm.real_name" /></el-form-item>
-        <el-form-item v-if="!userForm.id" label="初始密码" required>
-          <el-input v-model="userForm.password" show-password placeholder="至少8位，用户首次登录会被要求改掉" />
-        </el-form-item>
-        <el-form-item label="电话"><el-input v-model="userForm.phone" /></el-form-item>
-        <el-form-item label="角色">
-          <el-select v-model="userForm.role" style="width:100%">
-            <el-option label="管理员" value="admin" />
-            <el-option label="房管员" value="staff" />
-          </el-select>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="userVisible = false">取消</el-button>
-        <el-button type="primary" @click="saveUser">保存</el-button>
+  <div class="system-page">
+    <PageHeader title="系统设置" description="管理账号、业务参数、日志与导入">
+      <template #actions>
+        <div class="system-head-note"><UIcon name="i-lucide-info" />退款、账单作废与证件原文查看仅管理员可操作。</div>
+        <UButton v-if="tab === 'users'" color="primary" icon="i-lucide-plus" @click="openUserDialog()">新增用户</UButton>
       </template>
-    </el-dialog>
+    </PageHeader>
+
+    <nav class="system-tabs" role="group" aria-label="系统设置分类">
+      <button v-for="item in tabs" :key="item.value" type="button" :aria-pressed="tab === item.value" :class="{ active: tab === item.value }" @click="tab = item.value">
+        <UIcon :name="item.icon" />{{ item.label }}
+      </button>
+    </nav>
+
+    <!-- 用户管理 -->
+    <template v-if="tab === 'users'">
+      <section class="page-card section-card">
+        <div class="panel-header">
+          <div><h2>用户列表</h2><p class="text-muted">共 {{ users.length }} 个用户</p></div>
+          <span class="section-hint">管理员拥有全部权限；房管员可记账收款</span>
+        </div>
+        <LoadState :error="usersError" :loading="usersLoading" :empty="!users.length" error-description="用户加载失败，请重试" empty-description="暂无用户" @retry="loadUsers" />
+        <template v-if="!usersLoading && !usersError && users.length">
+          <DataTable :rows="users" :columns="userColumns" :loading="usersLoading" empty-label="暂无用户">
+            <template #username="{ row }"><span class="num fw-600">{{ row.username }}</span></template>
+            <template #real_name="{ row }">{{ row.real_name }}</template>
+            <template #role="{ row }"><StatusBadge :map="ROLE_STATUS" :status="row.role" /></template>
+            <template #phone="{ row }"><span class="num">{{ row.phone || '—' }}</span></template>
+            <template #status="{ row }">
+              <div class="status-stack">
+                <StatusBadge :map="USER_STATUS" :status="row.status === 1 ? 'enabled' : 'disabled'" />
+                <StatusBadge v-if="row.locked" :map="USER_STATUS" status="locked" />
+                <StatusBadge v-if="row.must_change_password" :map="USER_STATUS" status="must_change_password" />
+              </div>
+            </template>
+            <template #last_login_at="{ row }"><span class="num">{{ formatDateTime(row.last_login_at) }}</span></template>
+            <template #actions="{ row }">
+              <div class="row-actions" @click.stop>
+                <UButton color="primary" variant="ghost" @click="openUserDialog(row)">编辑</UButton>
+                <UButton color="neutral" variant="ghost" @click="resetPwd(row)">重置密码</UButton>
+                <UButton v-if="row.locked" color="warning" variant="ghost" @click="unlock(row)">解除锁定</UButton>
+                <UButton v-else color="neutral" variant="ghost" @click="toggleUser(row)">{{ row.status === 1 ? '停用' : '启用' }}</UButton>
+                <UButton color="error" variant="ghost" @click="removeUser(row)">删除</UButton>
+              </div>
+            </template>
+          </DataTable>
+        </template>
+      </section>
+
+      <div class="system-bottom-grid">
+        <section class="page-card summary-card">
+          <div class="panel-header"><div><h2>业务参数</h2><p class="text-muted">设置与租赁相关的业务规则</p></div><UButton color="primary" variant="outline" @click="tab = 'config'">编辑参数</UButton></div>
+          <div class="summary-list">
+            <div><UIcon name="i-lucide-clock-3" /><span><strong>到期提前提醒</strong><small>在合同到期前提醒</small></span><b class="num">{{ configForm.reminder_days }} 天</b></div>
+            <div><UIcon name="i-lucide-calendar-days" /><span><strong>逾期宽限天数</strong><small>逾期后仍视为正常的宽限期</small></span><b class="num">{{ configForm.overdue_grace_days }} 天</b></div>
+            <div><UIcon name="i-lucide-droplets" /><span><strong>每月水费单价</strong><small>大人 / 小孩分开计价</small></span><b class="num">{{ money(configForm.water_fee_per_adult) }} / {{ money(configForm.water_fee_per_child) }}</b></div>
+            <div><UIcon name="i-lucide-zap" /><span><strong>新签电费押金默认</strong><small>签约页电费押金的默认值</small></span><b class="num">{{ money(configForm.electric_deposit_default) }}</b></div>
+          </div>
+        </section>
+        <section class="page-card summary-card">
+          <div class="panel-header"><div><h2>数据健康</h2><p class="text-muted">检查账务、房态等核心数据的一致性</p></div><StatusBadge v-if="integrity" :map="INTEGRITY_STATUS" :status="integrity.ok ? 'ok' : 'error'" /></div>
+          <LoadState v-if="integrityLoading || integrityError" :error="integrityError" :loading="integrityLoading" :empty="false" error-description="数据自检失败，请重试" @retry="runIntegrity" />
+          <div v-else-if="integrity" class="integrity-summary" :class="{ healthy: integrity.ok, broken: !integrity.ok }">
+            <UIcon :name="integrity.ok ? 'i-lucide-circle-check' : 'i-lucide-circle-alert'" />
+            <div><strong>{{ integrity.ok ? '数据状态正常' : `发现 ${integrityIssueCount} 项异常` }}</strong><span>上次自检：{{ formatDateTime(integrity.checked_at, true) }}</span><span>{{ integrity.ok ? '未发现异常数据' : '请先核对异常明细' }}</span></div>
+          </div>
+          <div v-else class="integrity-summary empty-copy">尚未运行自检</div>
+          <div class="summary-actions"><UButton color="primary" :loading="integrityLoading" @click="runIntegrity">{{ integrity ? '重新自检' : '运行自检' }}</UButton><span class="text-muted">自检只报告，不自动修改数据。</span></div>
+        </section>
+        <section class="page-card summary-card">
+          <div class="panel-header"><div><h2>账号与安全说明</h2><p class="text-muted">权限边界和操作留痕</p></div></div>
+          <ul class="security-list">
+            <li><span class="security-icon"><UIcon name="i-lucide-user-round-check" /></span><span><strong>管理员权限</strong><small>退款、账单作废与证件原文查看等敏感操作，仅管理员可用。</small></span></li>
+            <li><span class="security-icon"><UIcon name="i-lucide-shield-check" /></span><span><strong>安全访问</strong><small>建议设置高强度密码并定期更换，离职或不再使用的账号请及时停用。</small></span></li>
+            <li><span class="security-icon"><UIcon name="i-lucide-file-clock" /></span><span><strong>操作可追溯</strong><small>所有关键操作会记录到操作日志，便于审计与追溯。</small></span></li>
+          </ul>
+          <UButton color="neutral" variant="outline" @click="tab = 'logs'">查看操作日志</UButton>
+        </section>
+      </div>
+    </template>
+
+    <!-- 业务参数 -->
+    <template v-else-if="tab === 'config'">
+      <section class="page-card section-card narrow-card">
+        <div class="panel-header"><div><h2>业务参数</h2><p class="text-muted">修改后会立即同步到全站页面</p></div></div>
+        <LoadState :error="configError" :loading="configLoading" :empty="false" error-description="业务参数加载失败，请重试" @retry="loadConfig" />
+        <template v-if="!configLoading && !configError">
+          <div class="form-stack">
+            <UFormField label="系统名称"><UInput v-model="configForm.company_name" /></UFormField>
+            <UFormField label="到期提前提醒（天）" help="合同剩余天数进入该窗口后标记为“即将到期”，并出现在工作台待办。">
+              <UInputNumber v-model="configForm.reminder_days" :min="1" :max="365" :step="1" />
+            </UFormField>
+            <UFormField label="逾期宽限（天）" help="应缴日过后多少天才算逾期；填 0 表示当天未缴即逾期。">
+              <UInputNumber v-model="configForm.overdue_grace_days" :min="0" :max="90" :step="1" />
+            </UFormField>
+            <UFormField label="大人每月水费（元）" help="抄表页按人数计水费：金额 = 大人数 × 大人单价 + 小孩数 × 小孩单价。调价只影响之后新录的水费，已录记录保留当时单价。">
+              <UInputNumber v-model="configForm.water_fee_per_adult" aria-label="大人每月水费（元）" :min="MONEY_CONFIG.water_fee_per_adult.min" :max="MONEY_CONFIG.water_fee_per_adult.max" :step="1" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
+            </UFormField>
+            <UFormField label="小孩每月水费（元）" help="小孩由录入人判断，系统不按年龄自动区分。">
+              <UInputNumber v-model="configForm.water_fee_per_child" aria-label="小孩每月水费（元）" :min="MONEY_CONFIG.water_fee_per_child.min" :max="MONEY_CONFIG.water_fee_per_child.max" :step="1" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
+            </UFormField>
+            <UFormField label="新签电费押金默认（元）" help="签约页电费押金默认带出该金额，可在签约时修改；填 0 表示默认不收。">
+              <UInputNumber v-model="configForm.electric_deposit_default" aria-label="新签电费押金默认（元）" :min="MONEY_CONFIG.electric_deposit_default.min" :max="MONEY_CONFIG.electric_deposit_default.max" :step="50" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
+            </UFormField>
+          </div>
+          <div class="form-footer"><UButton color="primary" :loading="configSaving" @click="saveConfig">保存参数</UButton></div>
+        </template>
+      </section>
+
+      <section v-if="userStore.isAdmin" class="page-card section-card narrow-card backfill-card">
+        <div class="panel-header">
+          <div>
+            <h2>为在租合同补开电费押金</h2>
+            <p class="text-muted">给仍占用房间、还没有电费押金的合同各开一张待收的电费押金单（续约链只给最新那份），金额取「新签电费押金默认」。可重复执行，已开过的不会重复开。</p>
+          </div>
+          <UButton color="primary" variant="outline" icon="i-lucide-search" :loading="backfillPreviewing" :disabled="backfillRunning" @click="previewBackfill">预览</UButton>
+        </div>
+        <div v-if="backfillPreview" class="backfill-preview" role="status">
+          <p v-if="!backfillPreview.count" class="text-muted">没有需要补开电费押金的合同。</p>
+          <template v-else>
+            <p>将为 <strong class="num">{{ backfillPreview.count }}</strong> 份合同各开一张 <strong class="num">{{ money(backfillPreview.amount) }}</strong> 的电费押金单（待收，应缴日为执行当天）。</p>
+            <ul class="backfill-list">
+              <li v-for="item in backfillPreview.leases" :key="item.lease_id"><span class="num">{{ item.lease_no }}</span><span>{{ item.room_no || '—' }}</span><span>{{ item.tenant_name || '—' }}</span></li>
+            </ul>
+            <div class="form-footer"><UButton color="primary" :loading="backfillRunning" :disabled="backfillPreviewing" @click="runBackfill">确认补开</UButton></div>
+          </template>
+        </div>
+      </section>
+    </template>
+
+    <!-- 操作日志 -->
+    <template v-else-if="tab === 'logs'">
+      <section class="page-card section-card">
+        <div class="panel-header"><div><h2>操作日志</h2><p class="text-muted">所有关键操作均会记录并支持按时间范围查询</p></div></div>
+        <div class="filter-bar log-filters">
+          <UFormField label="日志模块"><USelect v-model="logModuleFilter" :items="logModuleOptions" value-key="value" @update:model-value="onLogModuleChange" /></UFormField>
+          <div class="date-range"><UFormField label="开始日期"><UInput v-model="logDateStart" type="date" @change="onLogDateChange" /></UFormField><UFormField label="结束日期"><UInput v-model="logDateEnd" type="date" @change="onLogDateChange" /></UFormField></div>
+        </div>
+        <LoadState :error="logError" :loading="logLoading" :empty="!logs.length" error-description="日志加载失败，请检查网络后重试" empty-description="暂无日志" @retry="loadLogs" />
+        <template v-if="!logLoading && !logError && logs.length">
+          <DataTable :rows="logs" :columns="logColumns" :loading="logLoading" empty-label="暂无日志">
+            <template #created_at="{ row }"><span class="num">{{ formatDateTime(row.created_at, true) }}</span></template>
+            <template #module="{ row }"><span class="module-chip">{{ row.module }}</span></template>
+            <template #detail="{ row }"><span class="log-detail num">{{ JSON.stringify(row.detail) }}</span></template>
+            <template #ip="{ row }"><span class="num">{{ row.ip || '—' }}</span></template>
+          </DataTable>
+        </template>
+        <ListPagination v-model:page="logQuery.page" v-model:page-size="logQuery.page_size" :total="logTotal" @change="loadLogs" />
+      </section>
+    </template>
+
+    <!-- 数据导入 -->
+    <template v-else-if="tab === 'imports' && userStore.isAdmin">
+      <section class="page-card section-card">
+        <div class="import-help"><UIcon name="i-lucide-info" /><span>先下载模板填写，按房源 → 租客 → 合同顺序导入；预览确认无误后再正式导入，失败行会给出原因。</span></div>
+        <UButton color="neutral" variant="outline" icon="i-lucide-download" class="template-button" @click="downloadTemplate">下载导入模板</UButton>
+        <div class="import-grid">
+          <article v-for="cfg in importKinds" :key="cfg.kind" class="import-card">
+            <div class="import-card-title">{{ cfg.title }}</div>
+            <div class="text-muted import-card-desc">{{ cfg.desc }}</div>
+            <input :ref="el => (fileInputs[cfg.kind] = el)" type="file" accept=".xlsx" :disabled="busy[cfg.kind]" class="file-input" @change="e => onFilePicked(cfg.kind, e)" />
+            <div class="actions">
+              <UButton color="neutral" variant="outline" :disabled="busy[cfg.kind]" @click="fileInputs[cfg.kind]?.click()">选择文件</UButton>
+              <UButton color="primary" :disabled="!picked[cfg.kind]" :loading="busy[cfg.kind]" @click="doPreview(cfg.kind)">预览校验</UButton>
+            </div>
+            <div v-if="picked[cfg.kind]" class="picked-file num">{{ picked[cfg.kind].name }}</div>
+            <div v-if="reports[cfg.kind]" class="import-report">
+              <div class="report-summary"><StatusBadge :map="IMPORT_STATUS" :status="reports[cfg.kind].summary.failed ? 'failed' : 'ok'" />{{ reports[cfg.kind].label }}：{{ reports[cfg.kind].label === '预览校验' ? `待导入 ${reports[cfg.kind].summary.valid}` : `成功 ${reports[cfg.kind].summary.imported}` }} / 失败 {{ reports[cfg.kind].summary.failed }} / 共 {{ reports[cfg.kind].summary.total }}</div>
+              <DataTable v-if="failedRows(cfg.kind).length" :rows="failedRows(cfg.kind)" :columns="failedColumns" empty-label="没有失败行">
+                <template #row="{ row }"><span class="num">{{ row.row }}</span></template>
+                <template #name="{ row }">{{ row.name }}</template>
+                <template #errors="{ row }"><span class="error-list">{{ row.errors.map((item) => `${item.field}：${item.message}`).join('；') }}</span></template>
+              </DataTable>
+              <UButton v-if="reports[cfg.kind].label === '预览校验' && reports[cfg.kind].summary.valid > 0" color="primary" :loading="busy[cfg.kind]" class="commit-button" @click="doCommit(cfg.kind)">确认导入 {{ reports[cfg.kind].summary.valid }} 行</UButton>
+            </div>
+          </article>
+        </div>
+      </section>
+    </template>
+
+    <!-- 数据自检 -->
+    <template v-else>
+      <section class="page-card section-card">
+        <div class="panel-header"><div><h2>数据自检</h2><p class="text-muted">检查账务、房态等核心数据的一致性，只报告不自动修改数据</p></div><UButton color="primary" icon="i-lucide-refresh-cw" :loading="integrityLoading" @click="runIntegrity">重新检查</UButton></div>
+        <LoadState :error="integrityError" :loading="integrityLoading" :empty="false" error-description="数据自检失败，请重试" @retry="runIntegrity" />
+        <template v-if="!integrityLoading && !integrityError && integrity">
+          <div class="integrity-banner" :class="integrity.ok ? 'healthy' : 'broken'"><UIcon :name="integrity.ok ? 'i-lucide-circle-check' : 'i-lucide-circle-alert'" /><div><strong>{{ integrity.ok ? '数据状态正常' : `发现 ${integrityIssueCount} 项异常` }}</strong><span>检查时间：{{ formatDateTime(integrity.checked_at, true) }}</span></div></div>
+          <div v-if="integrityIssues.length" class="integrity-issues">
+            <article v-for="issue in integrityIssues" :key="issue.key" class="integrity-issue">
+              <div class="panel-header"><h3>{{ issue.title || issue.label || issue.key }}</h3><StatusBadge :map="INTEGRITY_STATUS" status="error" :label="`${issue.violations ?? issue.samples?.length ?? 0} 项`" strong /></div>
+              <p v-if="issue.advice" class="text-muted">建议：{{ issue.advice }}</p>
+              <ul v-if="issue.samples?.length"><li v-for="(sample, index) in issue.samples" :key="index">{{ sample }}</li></ul>
+            </article>
+          </div>
+          <div v-else class="empty-copy">未发现异常数据，可以继续正常操作。</div>
+        </template>
+      </section>
+    </template>
+
+    <DialogPanel v-model="userVisible" :title="userForm.id ? '编辑用户' : '新增用户'" description="管理员创建的初始密码仅用于首次登录" :busy="userSaving" width="560px">
+      <div class="form-stack">
+        <UFormField label="登录名" required><UInput v-model="userForm.username" :disabled="!!userForm.id" /></UFormField>
+        <UFormField label="姓名" required><UInput v-model="userForm.real_name" /></UFormField>
+        <UFormField v-if="!userForm.id" label="初始密码" required><UInput v-model="userForm.password" type="password" placeholder="至少 8 位" /></UFormField>
+        <UFormField label="电话"><UInput v-model="userForm.phone" /></UFormField>
+        <UFormField label="角色"><USelect v-model="userForm.role" :items="roleOptions" value-key="value" /></UFormField>
+      </div>
+      <template #footer>
+        <UButton color="neutral" variant="outline" :disabled="userSaving" @click="userVisible = false">取消</UButton>
+        <UButton color="primary" :loading="userSaving" @click="saveUser">保存</UButton>
+      </template>
+    </DialogPanel>
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { listUsers, createUser, updateUser, resetUserPassword, unlockUser, deleteUser, listLogs, listLogModules, getConfig, updateConfig, downloadImportTemplate, importPreview, importCommit } from '../api'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { listUsers, createUser, updateUser, resetUserPassword, unlockUser, deleteUser, listLogs, listLogModules, getConfig, updateConfig, downloadImportTemplate, importPreview, importCommit, getSystemInvariants, backfillElectricDeposit } from '../api'
 import { useListPage } from '../composables/useListPage'
 import { useMetaStore } from '../stores/meta'
 import { useUserStore } from '../stores/user'
+import { notify, confirmAction, promptAction } from '../services/feedback'
+import { money } from '../utils/format'
+import PageHeader from '../components/ui/PageHeader.vue'
+import DataTable from '../components/ui/DataTable.vue'
+import DialogPanel from '../components/ui/DialogPanel.vue'
+import ListPagination from '../components/ui/ListPagination.vue'
+import LoadState from '../components/ui/LoadState.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
 
 const meta = useMetaStore()
 const userStore = useUserStore()
 const tab = ref('users')
+const tabs = [
+  { label: '用户管理', value: 'users', icon: 'i-lucide-users' },
+  { label: '业务参数', value: 'config', icon: 'i-lucide-sliders-horizontal' },
+  { label: '操作日志', value: 'logs', icon: 'i-lucide-file-clock' },
+  { label: '数据导入', value: 'imports', icon: 'i-lucide-file-up' },
+  { label: '数据自检', value: 'integrity', icon: 'i-lucide-shield-check' },
+]
+const ROLE_STATUS = { admin: { label: '管理员', type: 'primary' }, staff: { label: '房管员', type: 'info' } }
+const USER_STATUS = {
+  enabled: { label: '启用', type: 'success' }, disabled: { label: '停用', type: 'danger' },
+  locked: { label: '已锁定', type: 'warning' }, must_change_password: { label: '待改密', type: 'warning' },
+}
+const IMPORT_STATUS = { ok: { label: '正常', type: 'success' }, failed: { label: '有失败行', type: 'warning' } }
+const INTEGRITY_STATUS = { ok: { label: '正常', type: 'success' }, error: { label: '异常', type: 'danger' } }
+const roleOptions = [{ label: '管理员', value: 'admin' }, { label: '房管员', value: 'staff' }]
 
-// ---------------- 数据导入（仅管理员） ----------------
+// ---------------- 用户 ----------------
+const users = ref([])
+const usersLoading = ref(false)
+const usersError = ref(null)
+const userSaving = ref(false)
+const userVisible = ref(false)
+const userForm = reactive({ id: null, username: '', real_name: '', password: '', phone: '', role: 'staff' })
+const userColumns = [
+  { key: 'username', label: '登录名', width: '132px' }, { key: 'real_name', label: '姓名', width: '132px' },
+  { key: 'role', label: '角色', width: '112px' }, { key: 'phone', label: '手机', width: '148px' },
+  { key: 'status', label: '账号状态', width: '180px' }, { key: 'last_login_at', label: '最近登录', width: '172px' },
+  { key: 'actions', label: '操作', width: '330px', align: 'right' },
+]
+let usersRequestVersion = 0
+const loadUsers = async () => {
+  if (usersLoading.value) return
+  const version = ++usersRequestVersion
+  usersLoading.value = true
+  usersError.value = null
+  try {
+    const data = await listUsers()
+    if (version === usersRequestVersion) users.value = Array.isArray(data) ? data : data?.items || []
+  } catch (error) {
+    if (version === usersRequestVersion) usersError.value = error
+  } finally {
+    if (version === usersRequestVersion) usersLoading.value = false
+  }
+}
+const openUserDialog = (row) => {
+  if (userSaving.value) return
+  Object.assign(userForm, row ? { id: row.id, username: row.username, real_name: row.real_name, password: '', phone: row.phone || '', role: row.role } : { id: null, username: '', real_name: '', password: '', phone: '', role: 'staff' })
+  userVisible.value = true
+}
+const saveUser = async () => {
+  if (userSaving.value) return
+  if (!userForm.username || !userForm.real_name) return notify.warning('请填写登录名和姓名')
+  if (!userForm.id && userForm.password.length < 8) return notify.warning('初始密码至少 8 位')
+  userSaving.value = true
+  try {
+    if (userForm.id) await updateUser(userForm.id, { real_name: userForm.real_name, phone: userForm.phone, role: userForm.role })
+    else await createUser({ ...userForm })
+    notify.success('已保存')
+    userVisible.value = false
+    await loadUsers()
+  } finally { userSaving.value = false }
+}
+const resetPwd = async (row) => {
+  const value = await promptAction(`为「${row.real_name}」设置新密码（至少 8 位）`, { title: '重置密码', inputType: 'password' })
+  if (value === null) return
+  if (!value || value.length < 8) return notify.warning('密码至少 8 位')
+  await resetUserPassword(row.id, { new_password: value })
+  notify.success('已重置，该用户下次登录需自行修改密码')
+  await loadUsers()
+}
+const toggleUser = async (row) => { await updateUser(row.id, { status: row.status === 1 ? 0 : 1 }); notify.success('已更新'); await loadUsers() }
+const unlock = async (row) => { await unlockUser(row.id); notify.success('已解除登录锁定'); await loadUsers() }
+const removeUser = async (row) => {
+  if (!await confirmAction(`确定删除用户「${row.real_name}」吗？`, { title: '删除确认', tone: 'warning', confirmLabel: '删除' })) return
+  await deleteUser(row.id)
+  notify.success('已删除')
+  await loadUsers()
+}
+
+// ---------------- 业务参数 ----------------
+const configForm = reactive({ company_name: '', reminder_days: 30, overdue_grace_days: 0, water_fee_per_adult: null, water_fee_per_child: null, electric_deposit_default: null })
+const configLoading = ref(false)
+const configError = ref(null)
+const configSaving = ref(false)
+const loadConfig = async () => {
+  if (configLoading.value) return
+  configLoading.value = true
+  configError.value = null
+  try {
+    const cfg = await getConfig()
+    configForm.company_name = cfg.company_name?.value || ''
+    configForm.reminder_days = configInt(cfg.reminder_days?.value, 30)
+    configForm.overdue_grace_days = configInt(cfg.overdue_grace_days?.value, 0)
+    // 金额参数：后端下发字符串（"15"、"300"）；未下发时留空，保存前要求填写
+    configForm.water_fee_per_adult = configMoney(cfg.water_fee_per_adult?.value)
+    configForm.water_fee_per_child = configMoney(cfg.water_fee_per_child?.value)
+    configForm.electric_deposit_default = configMoney(cfg.electric_deposit_default?.value)
+  } catch (error) { configError.value = error }
+  finally { configLoading.value = false }
+}
+// 业务参数的合法范围与后端 services/settings.py 一致；库里存的是字符串，历史上可能已经是 "undefined"
+const CONFIG_RANGES = { reminder_days: { label: '到期提前提醒天数', min: 1, max: 365 }, overdue_grace_days: { label: '逾期宽限天数', min: 0, max: 90 } }
+const configInt = (raw, fallback) => {
+  const parsed = Number(raw)
+  return raw !== null && raw !== undefined && raw !== '' && Number.isInteger(parsed) ? parsed : fallback
+}
+// 金额参数的范围与后端约定一致（非法值后端回 400 config_value_invalid）
+const MONEY_CONFIG = {
+  water_fee_per_adult: { label: '大人每月水费', min: 0, max: 1000 },
+  water_fee_per_child: { label: '小孩每月水费', min: 0, max: 1000 },
+  electric_deposit_default: { label: '新签电费押金默认', min: 0, max: 100000 },
+}
+const configMoney = (raw) => {
+  if (raw === null || raw === undefined || raw === '') return null
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) ? parsed : null
+}
+const validateConfig = () => {
+  for (const [key, { label, min, max }] of Object.entries(CONFIG_RANGES)) {
+    const value = configForm[key]
+    if (value === null || value === undefined || value === '' || !Number.isInteger(Number(value))) return `请填写${label}（${min}-${max} 的整数）`
+    if (Number(value) < min || Number(value) > max) return `${label}需在 ${min}-${max} 之间`
+  }
+  for (const [key, { label, min, max }] of Object.entries(MONEY_CONFIG)) {
+    const value = configForm[key]
+    if (value === null || value === undefined || value === '' || !Number.isFinite(Number(value))) return `请填写${label}（${min}-${max} 元）`
+    if (Number(value) < min || Number(value) > max) return `${label}需在 ${min}-${max} 元之间`
+    if (!/^\d+(\.\d{1,2})?$/.test(String(Number(value)))) return `${label}最多两位小数`
+  }
+  return null
+}
+const saveConfig = async () => {
+  if (configSaving.value || configLoading.value || configError.value) return
+  const invalid = validateConfig()
+  if (invalid) return notify.warning(invalid)
+  configSaving.value = true
+  try {
+    await updateConfig({ items: {
+      company_name: configForm.company_name,
+      reminder_days: String(configForm.reminder_days),
+      overdue_grace_days: String(configForm.overdue_grace_days),
+      water_fee_per_adult: String(Number(configForm.water_fee_per_adult)),
+      water_fee_per_child: String(Number(configForm.water_fee_per_child)),
+      electric_deposit_default: String(Number(configForm.electric_deposit_default)),
+    } })
+    meta.setConfig(await getConfig())
+    notify.success('已保存')
+  } finally { configSaving.value = false }
+}
+
+// ---------------- 补开电费押金（仅管理员） ----------------
+// 先 dry_run 预览，再二次确认执行；执行中禁止重复提交。后端幂等，重复执行不会重复开单
+const backfillPreview = ref(null)
+const backfillPreviewing = ref(false)
+const backfillRunning = ref(false)
+const previewBackfill = async () => {
+  if (backfillPreviewing.value || backfillRunning.value) return
+  backfillPreviewing.value = true
+  try {
+    backfillPreview.value = await backfillElectricDeposit(true)
+  } catch {
+    // 请求层已提示
+  } finally {
+    backfillPreviewing.value = false
+  }
+}
+const runBackfill = async () => {
+  if (backfillRunning.value || backfillPreviewing.value || !backfillPreview.value?.count) return
+  const { count, amount } = backfillPreview.value
+  const confirmed = await confirmAction(`将为 ${count} 份在租合同各开一张 ${money(amount)} 的电费押金单（待收）。确定执行吗？`, {
+    title: '补开电费押金',
+    tone: 'warning',
+    confirmLabel: '确认补开',
+  })
+  if (!confirmed || backfillRunning.value) return
+  backfillRunning.value = true
+  try {
+    const result = await backfillElectricDeposit(false)
+    backfillPreview.value = null
+    notify.success(result?.count ? `已为 ${result.count} 份合同补开电费押金单（每份 ${money(result.amount)}）` : '没有需要补开的合同，未新开单')
+  } catch {
+    // 请求层已提示；保留预览，便于重试
+  } finally {
+    backfillRunning.value = false
+  }
+}
+
+// ---------------- 日志 ----------------
+const { items: logs, total: logTotal, loading: logLoading, error: logError, query: logQuery, load: loadLogs, reload: reloadLogs } = useListPage(listLogs, { immediate: false, module: '', start_date: '', end_date: '' })
+const logModules = ref([])
+const logModuleFilter = ref('all')
+const logDateStart = ref('')
+const logDateEnd = ref('')
+const logModuleOptions = computed(() => [{ label: '全部模块', value: 'all' }, ...logModules.value.map((module) => ({ label: module, value: module }))])
+const logColumns = [
+  { key: 'created_at', label: '时间', width: '188px' }, { key: 'user_name', label: '操作人', width: '112px' },
+  { key: 'module', label: '模块', width: '112px' }, { key: 'action', label: '动作', width: '132px' },
+  { key: 'detail', label: '详情' }, { key: 'ip', label: 'IP', width: '140px' },
+]
+const onLogModuleChange = (value) => { logQuery.module = value === 'all' ? '' : value; reloadLogs() }
+const onLogDateChange = () => { logQuery.start_date = logDateStart.value; logQuery.end_date = logDateEnd.value; reloadLogs() }
+
+// ---------------- 数据导入 ----------------
 const importKinds = [
   { kind: 'rooms', title: '① 导入房源', desc: '按院落名称匹配，找不到会报错；院内房间号查重' },
   { kind: 'tenants', title: '② 导入租客', desc: '证件号做格式与查重校验，系统内加密存储' },
-  { kind: 'leases', title: '③ 导入合同', desc: '需先导入房源与租客；生成押金账单并同步房态' },
+  { kind: 'leases', title: '③ 导入合同', desc: '需先导入房源与租客；付款周期只支持月付，不再支持固定费用；生成押金账单并同步房态' },
 ]
+const failedColumns = [{ key: 'row', label: '行号', width: '72px' }, { key: 'name', label: '内容', width: '120px' }, { key: 'errors', label: '原因' }]
 const fileInputs = reactive({})
 const picked = reactive({})
 const busy = reactive({})
 const reports = reactive({})
-
-const failedRows = (kind) => (reports[kind]?.rows || []).filter((r) => r.status === 'failed')
-
+const selectionVersions = reactive({})
+const failedRows = (kind) => (reports[kind]?.rows || []).filter((row) => row.status === 'failed')
 const downloadTemplate = async () => {
   const blob = await downloadImportTemplate()
   const url = URL.createObjectURL(new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = '导入模板.xlsx'
-  a.click()
-  URL.revokeObjectURL(url)
+  const anchor = document.createElement('a'); anchor.href = url; anchor.download = '导入模板.xlsx'; anchor.click(); URL.revokeObjectURL(url)
 }
-
-const onFilePicked = (kind, e) => {
-  const file = e.target.files?.[0]
-  picked[kind] = file || null
-  reports[kind] = null
-  e.target.value = ''
+const onFilePicked = (kind, event) => {
+  const file = event.target.files?.[0]
+  if (file && file.size > meta.limits.importMaxMb * 1024 * 1024) { notify.warning(`文件不能超过 ${meta.limits.importMaxMb}MB，请删除示例行与空白区域后重试`); event.target.value = ''; return }
+  if (file && !file.name.toLowerCase().endsWith('.xlsx')) { notify.warning('只支持 .xlsx 文件，请使用下载的导入模板'); event.target.value = ''; return }
+  picked[kind] = file || null; reports[kind] = null; selectionVersions[kind] = (selectionVersions[kind] || 0) + 1; event.target.value = ''
 }
-
 const runImport = async (kind, mode) => {
+  if (busy[kind] || !picked[kind]) return
+  const file = picked[kind]; const version = selectionVersions[kind]
+  if (mode === 'commit' && (reports[kind]?.file !== file || reports[kind]?.version !== version || reports[kind]?.label !== '预览校验')) return
   busy[kind] = true
   try {
-    const data = mode === 'preview' ? await importPreview(kind, picked[kind]) : await importCommit(kind, picked[kind])
-    reports[kind] = {
-      ...data,
-      label: mode === 'preview' ? '预览校验' : '导入完成',
-    }
-    if (mode === 'commit') {
-      ElMessage.success(`导入完成：成功 ${data.summary.imported} 行，失败 ${data.summary.failed} 行`)
-      picked[kind] = null
-    }
-  } finally {
-    busy[kind] = false
-  }
+    const data = mode === 'preview' ? await importPreview(kind, file) : await importCommit(kind, file)
+    if (picked[kind] !== file || selectionVersions[kind] !== version) return
+    reports[kind] = { ...data, file, version, label: mode === 'preview' ? '预览校验' : '导入完成' }
+    if (mode === 'commit') { notify.success(`导入完成：成功 ${data.summary.imported} 行，失败 ${data.summary.failed} 行`); picked[kind] = null }
+  } catch { /* 请求层负责显示接口错误 */ } finally { busy[kind] = false }
 }
 const doPreview = (kind) => runImport(kind, 'preview')
 const doCommit = (kind) => runImport(kind, 'commit')
-const users = ref([])
-const userVisible = ref(false)
-const userForm = reactive({ id: null, username: '', real_name: '', password: '', phone: '', role: 'staff' })
 
-const configForm = reactive({ company_name: '', reminder_days: 30, overdue_grace_days: 0 })
-const configLoading = ref(false)
-const configSaving = ref(false)
+// ---------------- 数据自检 ----------------
+const integrity = ref(null)
+const integrityLoading = ref(false)
+const integrityError = ref(null)
+const integrityIssues = computed(() => {
+  const issues = Array.isArray(integrity.value?.issues) ? integrity.value.issues : Array.isArray(integrity.value?.checks) ? integrity.value.checks : []
+  return issues.filter((issue) => issue.ok === false || (Number(issue.violations) > 0))
+})
+const integrityIssueCount = computed(() => integrityIssues.value.reduce((sum, issue) => sum + (Number(issue.violations) || 1), 0))
+const runIntegrity = async () => {
+  if (integrityLoading.value) return
+  integrityLoading.value = true; integrityError.value = null
+  try { integrity.value = await getSystemInvariants() } catch (error) { integrityError.value = error }
+  finally { integrityLoading.value = false }
+}
+watch(tab, (value) => { if (value === 'integrity' && !integrity.value && !integrityLoading.value) runIntegrity() })
 
-// 日志页与其它列表页共用同一套形态，不再自己维护一份 logs/logTotal/logLoading/logQuery
-const {
-  items: logs,
-  total: logTotal,
-  loading: logLoading,
-  error: logError,
-  query: logQuery,
-  load: loadLogs,
-  reload: reloadLogs,
-} = useListPage(listLogs, { immediate: false, module: '', start_date: '', end_date: '' })
-const logModules = ref([])
-const logDate = ref(null)
-
-const loadUsers = async () => { users.value = await listUsers() }
-
-const openUserDialog = (row) => {
-  Object.assign(userForm, row ? { id: row.id, username: row.username, real_name: row.real_name, password: '', phone: row.phone, role: row.role } : { id: null, username: '', real_name: '', password: '', phone: '', role: 'staff' })
-  userVisible.value = true
-}
-const saveUser = async () => {
-  if (!userForm.username || !userForm.real_name) return ElMessage.warning('请填写登录名和姓名')
-  if (!userForm.id && userForm.password.length < 8) return ElMessage.warning('初始密码至少 8 位')
-  if (userForm.id) {
-    await updateUser(userForm.id, { real_name: userForm.real_name, phone: userForm.phone, role: userForm.role })
-  } else {
-    await createUser({ ...userForm })
-  }
-  ElMessage.success('已保存')
-  userVisible.value = false
-  loadUsers()
-}
-const resetPwd = (row) => {
-  ElMessageBox.prompt(`为「${row.real_name}」设置新密码（至少8位）`, '重置密码', { inputType: 'password' })
-    .then(async ({ value }) => {
-      if (!value || value.length < 8) return ElMessage.warning('密码至少 8 位')
-      await resetUserPassword(row.id, { new_password: value })
-      ElMessage.success('已重置，该用户下次登录需自行修改密码')
-      loadUsers()
-    }).catch(() => {})
-}
-const toggleUser = async (row) => {
-  await updateUser(row.id, { status: row.status === 1 ? 0 : 1 })
-  ElMessage.success('已更新')
-  loadUsers()
-}
-const unlock = async (row) => {
-  await unlockUser(row.id)
-  ElMessage.success('已解除登录锁定')
-  loadUsers()
-}
-
-const removeUser = (row) => {
-  ElMessageBox.confirm(`确定删除用户「${row.real_name}」吗？`, '删除确认', { type: 'warning' })
-    .then(async () => {
-      await deleteUser(row.id)
-      ElMessage.success('已删除')
-      loadUsers()
-    }).catch(() => {})
-}
-
-const loadConfig = async () => {
-  configLoading.value = true
-  try {
-    const cfg = await getConfig()
-    configForm.company_name = cfg.company_name?.value || ''
-    configForm.reminder_days = Number(cfg.reminder_days?.value || 30)
-    configForm.overdue_grace_days = Number(cfg.overdue_grace_days?.value || 0)
-  } finally { configLoading.value = false }
-}
-const saveConfig = async () => {
-  configSaving.value = true
-  try {
-    await updateConfig({
-      items: {
-        company_name: configForm.company_name,
-        reminder_days: String(configForm.reminder_days),
-        overdue_grace_days: String(configForm.overdue_grace_days),
-      },
-    })
-    // 同步到 meta store，侧栏标题等处立刻更新，不必刷新页面
-    meta.setConfig(await getConfig())
-    ElMessage.success('已保存')
-  } finally { configSaving.value = false }
-}
-
-// 日期区间是个数组控件，拆进查询条件后再查
-const onLogDateChange = () => {
-  logQuery.start_date = logDate.value?.[0] || ''
-  logQuery.end_date = logDate.value?.[1] || ''
-  reloadLogs()
+const formatDateTime = (value, seconds = false) => {
+  if (!value) return '—'
+  const text = String(value).replace('T', ' ')
+  return text.slice(0, seconds ? 19 : 16)
 }
 
 onMounted(async () => {
-  loadUsers()
-  loadConfig()
-  loadLogs()
+  loadUsers(); loadConfig(); loadLogs(); runIntegrity()
   try { logModules.value = await listLogModules() } catch { logModules.value = [] }
 })
 </script>
 
 <style scoped>
-/* 表格单元格一律单行显示,放不下时表格横向滚动,不再折行;详情(JSON)列例外 */
-:deep(.el-table .cell) { white-space: nowrap; }
-:deep(.el-table .wrap .cell) { white-space: normal; word-break: break-all; }
-</style>
+.system-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); border-bottom: 1px solid var(--line); margin-bottom: var(--sp-2); }
+.system-tabs button { display: inline-flex; align-items: center; gap: var(--sp-05); flex-shrink: 0; border: 0; border-bottom: 2px solid transparent; background: transparent; padding: var(--sp-15) var(--sp-1); color: var(--text-muted); font-size: var(--fs-md); cursor: pointer; }
+.system-tabs button:hover, .system-tabs button.active { border-bottom-color: var(--primary); color: var(--primary); }
+.system-head-note { display: inline-flex; align-items: center; gap: var(--sp-05); border: 1px solid var(--border); border-radius: var(--radius-control, 8px); padding: var(--sp-1) var(--sp-15); color: var(--text-muted); font-size: var(--fs-xs); }
+.section-card { min-width: 0; }
+.narrow-card { max-width: 720px; }
+.backfill-card { margin-top: var(--sp-2); }
+.backfill-preview { display: grid; gap: var(--sp-1); }
+.backfill-preview p { margin: 0; }
+.backfill-list { display: grid; gap: 0; max-height: 18rem; margin: 0; padding: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-control); list-style: none; }
+.backfill-list li { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-1); padding: var(--sp-1) var(--sp-15); border-bottom: 1px solid var(--line-soft); font-size: var(--fs-sm); }
+.backfill-list li:last-child { border-bottom: 0; }
+.panel-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.panel-header h2 { margin: 0; color: var(--text-title); font-size: var(--fs-section); }
+.panel-header h3 { margin: 0; color: var(--text-title); font-size: var(--fs-md); }
+.panel-header p { margin: var(--sp-05) 0 0; font-size: var(--fs-sm); }
+.section-hint { color: var(--text-muted); font-size: var(--fs-sm); }
+.status-stack { display: flex; flex-wrap: wrap; gap: var(--sp-05); }
+.row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--sp-05); flex-wrap: wrap; }
+.empty-copy { padding: var(--sp-4) 0; color: var(--text-muted); text-align: center; }
+.system-bottom-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); margin-top: var(--sp-2); }
+.summary-card { min-width: 0; }
+.summary-list { border: 1px solid var(--line-soft); border-radius: var(--radius-control, 8px); overflow: hidden; }
+.summary-list > div { display: flex; align-items: center; gap: var(--sp-1); border-bottom: 1px solid var(--line-soft); padding: var(--sp-15); }
+.summary-list > div:last-child { border-bottom: 0; }
+.summary-list svg { color: var(--primary); }
+.summary-list span { display: grid; gap: var(--sp-05); flex: 1; }
+.summary-list strong { color: var(--text-body); font-size: var(--fs-sm); }
+.summary-list small { color: var(--text-muted); font-size: var(--fs-xs); }
+.summary-list b { color: var(--text-title); font-size: var(--fs-md); }
+.summary-actions { display: flex; align-items: center; gap: var(--sp-1); margin-top: var(--sp-2); }
+.security-list { display: grid; gap: var(--sp-15); margin: 0 0 var(--sp-2); padding: 0; list-style: none; }
+.security-list li { display: flex; align-items: flex-start; gap: var(--sp-1); }
+.security-icon { display: inline-flex; width: 32px; height: 32px; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 50%; background: var(--primary-light); color: var(--primary); }
+.security-list li > span:last-child { display: grid; gap: var(--sp-05); }
+.security-list strong { color: var(--text-body); font-size: var(--fs-sm); }
+.security-list small { color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.5; }
+.integrity-summary { display: flex; min-height: 92px; align-items: center; gap: var(--sp-1); border-radius: var(--radius-control, 8px); padding: var(--sp-2); }
+.integrity-summary.healthy, .integrity-banner.healthy { background: var(--success-soft, var(--fill)); color: var(--success); }
+.integrity-summary.broken, .integrity-banner.broken { background: var(--danger-soft, var(--fill)); color: var(--danger); }
+.integrity-summary > svg { width: 36px; height: 36px; }
+.integrity-summary div { display: grid; gap: var(--sp-05); }
+.integrity-summary strong { color: currentColor; font-size: var(--fs-title); }
+.integrity-summary span { color: var(--text-muted); font-size: var(--fs-sm); }
+.integrity-skeleton { width: 100%; height: 56px; }
+.error-line { margin-top: var(--sp-1); font-size: var(--fs-sm); }
+.form-stack { display: grid; gap: var(--sp-2); }
+.form-footer { margin-top: var(--sp-3); }
+.log-filters { display: flex; align-items: flex-end; flex-wrap: wrap; margin-bottom: var(--sp-2); }
+.log-filters > :deep(*) { min-width: 180px; }
+.date-range { display: flex; align-items: flex-end; gap: var(--sp-1); }
+.date-range :deep(input) { min-width: 156px; }
+.module-chip { display: inline-flex; border-radius: 999px; background: var(--primary-light); padding: var(--sp-05) var(--sp-1); color: var(--primary); font-size: var(--fs-xs); }
+.log-detail { display: block; max-width: 420px; overflow-wrap: anywhere; white-space: normal; }
+.import-help { display: flex; align-items: flex-start; gap: var(--sp-1); border: 1px solid var(--info-border, var(--border)); border-radius: var(--radius-control, 8px); background: var(--info-soft, var(--fill)); padding: var(--sp-15); color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.5; }
+.template-button { margin-top: var(--sp-2); }
+.import-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); margin-top: var(--sp-2); }
+.import-card { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); padding: var(--sp-2); }
+.import-card-title { color: var(--text-title); font-size: var(--fs-md); font-weight: 700; }
+.import-card-desc { min-height: 44px; margin: var(--sp-1) 0 var(--sp-2); font-size: var(--fs-sm); line-height: 1.5; }
+.file-input { display: none; }
+.picked-file { margin-top: var(--sp-1); color: var(--text-secondary); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.import-report { margin-top: var(--sp-2); border-top: 1px solid var(--line-soft); padding-top: var(--sp-15); }
+.report-summary { display: flex; align-items: center; gap: var(--sp-1); flex-wrap: wrap; color: var(--text-secondary); font-size: var(--fs-xs); }
+.commit-button { margin-top: var(--sp-1); }
+.error-list { color: var(--danger); font-size: var(--fs-xs); white-space: normal; }
+.integrity-banner { display: flex; align-items: center; gap: var(--sp-2); border-radius: var(--radius); padding: var(--sp-2); }
+.integrity-banner > svg { width: 42px; height: 42px; }
+.integrity-banner div { display: grid; gap: var(--sp-05); }
+.integrity-banner strong { font-size: var(--fs-title); }
+.integrity-banner span { color: var(--text-muted); font-size: var(--fs-sm); }
+.integrity-issues { display: grid; gap: var(--sp-1); margin-top: var(--sp-2); }
+.integrity-issue { border: 1px solid var(--danger-border, var(--line)); border-radius: var(--radius-control, 8px); padding: var(--sp-15); }
+.integrity-issue p { margin: 0 0 var(--sp-1); }
+.integrity-issue ul { margin: 0; padding-left: var(--sp-2); color: var(--text-secondary); font-size: var(--fs-sm); }
 
-<style scoped>
-.mb-8 { margin-bottom: 8px; }
+@media (max-width: 1100px) { .system-bottom-grid { grid-template-columns: 1fr; } .import-grid { grid-template-columns: 1fr; } }
+@media (max-width: 720px) { .system-head-note { display: none; } .panel-header { flex-direction: column; } .log-filters, .date-range { align-items: stretch; flex-direction: column; } .date-range { width: 100%; } .date-range :deep(input) { width: 100%; } }
 </style>

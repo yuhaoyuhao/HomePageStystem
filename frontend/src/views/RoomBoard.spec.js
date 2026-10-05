@@ -1,0 +1,106 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { nuxtUIStubs, deferred } from '../test/nuxtUIStubs'
+
+const apiMocks = vi.hoisted(() => ({ getRoomBoard: vi.fn() }))
+const routerMock = vi.hoisted(() => ({ push: vi.fn() }))
+
+vi.mock('../api', () => apiMocks)
+vi.mock('vue-router', () => ({ useRouter: () => routerMock, useRoute: () => ({ path: '/board', params: {} }) }))
+
+const board = (suffix = '') => ({
+  courtyards: [{
+    id: 1,
+    name: '槐树院',
+    address: '城南路 18 号',
+    status_count: { rented: 1, vacant: 1, booked: 0, repairing: 0, disabled: 0 },
+    rooms: [
+      { id: 1, room_no: `A101${suffix}`, rent_price: 1200, area: 28, status: 'rented', remark: '', current_lease: { id: 9, tenant_name: '陈小兰', tenant_phone: '13800001122', end_date: '2027-07-31', expired: false } },
+      { id: 2, room_no: `A102${suffix}`, rent_price: 980, area: 22, status: 'vacant', remark: '', current_lease: null },
+    ],
+  }],
+  total: { rented: 1, vacant: 1, booked: 0, repairing: 0, disabled: 0 },
+})
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  apiMocks.getRoomBoard.mockResolvedValue(board())
+})
+
+describe('RoomBoard 房态看板', () => {
+  it('空院落是成功空态，文案不是接口失败提示', async () => {
+    apiMocks.getRoomBoard.mockResolvedValue({ courtyards: [], total: {} })
+    const wrapper = mount((await import('./RoomBoard.vue')).default, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('暂无院落，请先新增院落')
+    expect(wrapper.text()).not.toContain('房态数据加载失败')
+  })
+
+  it('加载院落房间与状态统计，并保留快捷路由', async () => {
+    const wrapper = mount((await import('./RoomBoard.vue')).default, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+
+    expect(apiMocks.getRoomBoard).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('槐树院')
+    expect(wrapper.text()).toContain('A101')
+    expect(wrapper.text()).toContain('陈小兰')
+
+    wrapper.vm.rentThis(wrapper.vm.courtyards[0].rooms[1])
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/leases/create', query: { room_id: 2 } })
+    wrapper.vm.goPay(wrapper.vm.courtyards[0].rooms[0])
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/bills', query: { keyword: 'A101' } })
+  })
+
+  it('选择院落后管理房间保留 courtyard_id 上下文', async () => {
+    const wrapper = mount((await import('./RoomBoard.vue')).default, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    wrapper.vm.selectedCourtyard = '1'
+    wrapper.vm.goManageRooms()
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/rooms', query: { courtyard_id: '1' } })
+  })
+
+  it('状态与关键词筛选在客户端收敛到对应房间', async () => {
+    const wrapper = mount((await import('./RoomBoard.vue')).default, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    wrapper.vm.filterStatus = 'vacant'
+    expect(wrapper.vm.filteredRooms(wrapper.vm.courtyards[0]).map((room) => room.room_no)).toEqual(['A102'])
+    wrapper.vm.filterStatus = ''
+    wrapper.vm.keyword = '陈小兰'
+    expect(wrapper.vm.filteredRooms(wrapper.vm.courtyards[0]).map((room) => room.room_no)).toEqual(['A101'])
+  })
+
+  it('重试请求的迟到响应不会覆盖更新后的看板', async () => {
+    const first = deferred()
+    apiMocks.getRoomBoard.mockReset().mockReturnValueOnce(first.promise).mockResolvedValueOnce(board('-new'))
+    const wrapper = mount((await import('./RoomBoard.vue')).default, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    const second = wrapper.vm.load()
+    await flushPromises()
+    expect(wrapper.vm.courtyards[0].rooms[0].room_no).toBe('A101-new')
+    first.resolve(board('-old'))
+    await second
+    await flushPromises()
+    expect(wrapper.vm.courtyards[0].rooms[0].room_no).toBe('A101-new')
+  })
+})
+
+describe('RoomBoard 状态文案', () => {
+  it('非在租房间的状态文案取枚举标签（停用而不是自写的暂停出租），维修中可跳到该房间工单', async () => {
+    const { ROOM_STATUS } = await import('../utils/format')
+    apiMocks.getRoomBoard.mockResolvedValue({
+      courtyards: [{ id: 1, name: '槐树院', status_count: {}, rooms: [
+        { id: 3, room_no: 'B1', rent_price: 900, status: 'disabled', remark: '', current_lease: null },
+        { id: 4, room_no: 'B2', rent_price: 900, status: 'repairing', remark: '', current_lease: null },
+      ] }],
+      total: {},
+    })
+    const wrapper = mount((await import('./RoomBoard.vue')).default, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    const copies = wrapper.findAll('.vacant-copy').map((node) => node.text())
+    expect(copies).toEqual([ROOM_STATUS.disabled.label, ROOM_STATUS.repairing.label])
+    expect(wrapper.text()).not.toContain('暂停出租')
+    await wrapper.findAll('button').find((button) => button.text() === '查看工单').trigger('click')
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/repairs', query: { room_id: 4 } })
+  })
+})

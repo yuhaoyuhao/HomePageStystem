@@ -21,7 +21,6 @@ export const useAppStore = defineStore('app', {
   },
   getters: {
     label: (s) => LABELS[s.font],
-    epSize: (s) => (s.font === 'sm' ? 'default' : 'large'),
   },
   actions: {
     set(tier) {

@@ -13,6 +13,9 @@ export const useUserStore = defineStore('user', {
   state: () => ({
     token: localStorage.getItem(KEYS.access) || '',
     user: JSON.parse(localStorage.getItem(KEYS.user) || 'null'),
+    // 只在当前页面进程内使用。登录、登出或改密都会推进版本，
+    // 让 request.js 能识别已经过期的刷新/401 响应，避免旧会话写回新会话。
+    sessionVersion: 0,
   }),
   getters: {
     isLoggedIn: (s) => !!s.token,
@@ -22,6 +25,8 @@ export const useUserStore = defineStore('user', {
   },
   actions: {
     setAuth(token, user, refreshToken) {
+      // 登录和改密都建立一套新的令牌对；静默 refresh 走 asTokenStore.save，不能推进版本。
+      this.sessionVersion += 1
       this.token = token
       this.user = user
       localStorage.setItem(KEYS.access, token)
@@ -43,6 +48,7 @@ export const useUserStore = defineStore('user', {
       if (token) logoutApi(token).catch(() => {})
     },
     clearLocal() {
+      this.sessionVersion += 1
       this.token = ''
       this.user = null
       localStorage.removeItem(KEYS.access)
@@ -55,6 +61,7 @@ export const useUserStore = defineStore('user', {
       return {
         get: () => this.token || localStorage.getItem(KEYS.access),
         getRefresh: () => localStorage.getItem(KEYS.refresh),
+        getVersion: () => this.sessionVersion,
         save: (accessToken, user, refreshToken) => {
           this.token = accessToken
           localStorage.setItem(KEYS.access, accessToken)

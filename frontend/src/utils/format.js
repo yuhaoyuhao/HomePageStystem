@@ -1,17 +1,73 @@
 import { reactive } from 'vue'
 
 // ---------- 金额 ----------
-export const money = (v, digits = 2) => {
-  if (v === null || v === undefined || v === '') return '—'
-  return '¥' + Number(v).toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+/**
+ * 金额取数：转不出有限数字就当"无数据"（返回 null），交由调用方显示 '—'。
+ *
+ * 为什么要多这一层：调用点常写 `money(row.water_price ?? fallback ?? '—')` 这种
+ * 兜底链，而 '—' 本身是字符串。旧的 money() 只挡 null/undefined/空串，'—' 会漏过去，
+ * 走到 `Number('—')` = NaN，页面直接显示 **¥NaN**（房间详情页真出过这个问题）。
+ */
+const toAmount = (v) => {
+  // 只认数字与数字字符串：布尔、数组、对象、空白串都是「无数据」，不能显示成 ¥1.00 / ¥0.00（U-32）
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null
+  if (typeof v !== 'string' || !v.trim()) return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
 }
 
-export const moneyShort = (v) => {
-  if (v === null || v === undefined) return '—'
-  const n = Number(v)
-  if (Math.abs(n) >= 10000) return '¥' + (n / 10000).toFixed(1) + '万'
-  return '¥' + n.toLocaleString('zh-CN', { maximumFractionDigits: 0 })
+// 负号统一用 U+2212「−」放在 ¥ 前：−¥642.86（与工作台收付流水一致，U-32）
+export const MINUS = '−'
+
+export const money = (v) => {
+  const n = toAmount(v)
+  if (n === null) return '—'
+  const text = Math.abs(n).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  // 负零、舍入后为 0 的极小负数不带符号
+  const negative = n < 0 && /[1-9]/.test(text)
+  return `${negative ? MINUS : ''}¥${text}`
 }
+
+// ---------- 百分比 ----------
+/**
+ * 比率（回收率等）按后端给的两位小数显示，向下截断：不足 100 的 99.995 不能显示成 100.00%（U-29）。
+ * 缺失显示「—」。
+ */
+export const rateText = (value, digits = 2) => {
+  const n = toAmount(value)
+  if (n === null) return '—'
+  const scale = 10 ** digits
+  // 加一个极小量抵消 99.98 * 100 = 9997.999… 这类二进制误差，再向下截断
+  const floored = Math.floor(n * scale + 1e-6) / scale
+  return `${floored.toFixed(digits)}%`
+}
+
+/** KPI 金额文字是否偏长（≥13 字符，如 ¥10,000,000.00），手机上需要降一档字号（U-34） */
+export const isLongKpiText = (text) => String(text ?? '').length >= 13
+
+// ---------- 账单余额 ----------
+const cents = (v) => Math.round(Number(v || 0) * 100)
+
+/** 账单待收（退款单为待退）：不为负，已作废为 0。 */
+export const billRemaining = (bill) => {
+  if (!bill || bill.status === 'voided') return 0
+  return Math.max(0, cents(bill.amount_due) - cents(bill.amount_received)) / 100
+}
+
+/**
+ * 多缴：月中退租后账单应收改成按天折算的公平值、已收仍是整月，已收 > 应收。
+ * 差额已随押金退还单退回（或挪去抵扣欠缴），后端记在 detail.overpaid_out；
+ * 老数据没有该字段时按「已收 − 应收」兜底。退款单与作废单不算。
+ */
+export const billOverpaid = (bill) => {
+  if (!bill || bill.is_refund || bill.status === 'voided') return 0
+  const recorded = Number(bill.detail?.overpaid_out)
+  if (Number.isFinite(recorded) && recorded > 0) return cents(recorded) / 100
+  return Math.max(0, cents(bill.amount_received) - cents(bill.amount_due)) / 100
+}
+
+/** 多缴说明文案（账单列表、合同详情、房间详情共用） */
+export const overpaidNote = (amount) => `多缴 ${money(amount)}，已随押金退还/抵扣欠款`
 
 // ---------- 日期 ----------
 // 本地时区日期（不能用 toISOString：那是 UTC，每天 0-8 点会返回"昨天"）
@@ -23,6 +79,21 @@ export const todayStr = () => {
 export const periodStr = () => todayStr().slice(0, 7)
 
 export const formatDate = (d) => (d ? String(d).slice(0, 10) : '—')
+
+/**
+ * 账期规范化：Safari 桌面版不支持 <input type="month">，会退化成文本框，
+ * 用户可能输入「2026/9」「2026-9」「202609」「2026年9月」。统一规范成 YYYY-MM。
+ * 返回 '' 表示空值，返回 null 表示无法识别（调用方给中文提示）。
+ */
+export const normalizePeriod = (value) => {
+  const text = String(value ?? '').trim()
+  if (!text) return ''
+  const match = text.match(/^(\d{4})\s*(?:[-/.年]\s*)?(\d{1,2})\s*月?$/)
+  if (!match) return null
+  const month = Number(match[2])
+  if (month < 1 || month > 12) return null
+  return `${match[1]}-${pad2(month)}`
+}
 
 export const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000)
 
@@ -60,13 +131,16 @@ export const SEMANTIC = {
 // ---------- 状态映射 ----------
 // 中文标签以后端 /meta/enums 为准（applyEnums 覆盖），这里的值是首屏兜底；
 // 颜色与 Element Plus 的 type 属于前端表现，后端不管。
-// 改造前前后端各维护一份，后端加一个枚举值前端会静默显示原始 code。
+//
+// color 走 CSS 变量而不是写死十六进制：换品牌色/语义色时只改 :root 一处，
+// 这里跟着走。写死的后果是品牌色换了、状态色没换，两套色系并排出现在同一屏。
+// （本文件在 check-tokens 的整文件白名单里，正是因为它需要承载这种引用。）
 export const ROOM_STATUS = reactive({
-  vacant: { label: '空置', color: '#94a3b8', type: 'info' },
-  booked: { label: '已预订', color: '#3b82f6', type: 'primary' },
-  rented: { label: '在租', color: '#10b981', type: 'success' },
-  repairing: { label: '维修中', color: '#f59e0b', type: 'warning' },
-  disabled: { label: '停用', color: '#cbd5e1', type: 'info' },
+  vacant: { label: '空置', color: 'var(--neutral)', type: 'info' },
+  booked: { label: '已预订', color: 'var(--info)', type: 'primary' },
+  rented: { label: '在租', color: 'var(--success)', type: 'success' },
+  repairing: { label: '维修中', color: 'var(--warning)', type: 'warning' },
+  disabled: { label: '停用', color: 'var(--neutral)', type: 'info' },
 })
 
 export const LEASE_STATUS = reactive({
@@ -88,7 +162,6 @@ export const BILL_STATUS = reactive({
 
 export const BILL_TYPE = reactive({
   rent: '租金',
-  utility: '水电杂费',
   water: '水费',
   electric: '电费',
   gas: '燃气费',
@@ -126,14 +199,26 @@ export const REPAIR_STATUS = reactive({
 
 export const REPAIR_BEARER = reactive({ landlord: '房东承担', tenant: '租客承担' })
 
-// 综合账单（租金+水电合并为一条）与周期租金的类型展示
+// 综合账单（租金+水电合并为一条）的类型展示
 export const billTypeLabelOf = (row) => {
   const d = row.detail
   if (row.type === 'rent' && d && (Number(d.water) > 0 || Number(d.electric) > 0 || Number(d.gas) > 0)) {
     return '租金+水电'
   }
-  if (row.type === 'rent' && d?.cycle_months > 1) return '周期租金'
   return BILL_TYPE[row.type] || row.type
+}
+
+// 费用行项目标签（rent / water / electric / deposit / electric_deposit …），来自 /meta/enums 的 charge_labels。
+// 不设首屏兜底：账单自带的 charge_lines[].label 与 type_label 已是后端口径（电费押金单的
+// type_label 后端直接给「电费押金」），这里只作为行项目没带 label 时的补充。
+export const CHARGE_LABEL = reactive({})
+
+/** sys_config 的值：GET /config 下发 { key: { value, remark } }，兼容直接给字符串。 */
+export const configValueOf = (config, key) => {
+  const entry = config?.[key]
+  if (entry === null || entry === undefined) return null
+  const value = typeof entry === 'object' ? entry.value : entry
+  return value === null || value === undefined || value === '' ? null : value
 }
 
 export const PAY_METHOD = reactive({
@@ -141,13 +226,24 @@ export const PAY_METHOD = reactive({
   wechat: '微信',
   alipay: '支付宝',
   bank: '银行转账',
+  // 退租结算把押金核销到欠缴账单时记的流水，只做展示；手工收款/退款选不到
+  deposit: '押金抵扣',
 })
 
+// 手工收款/退款下拉可选的方式（后端 meta.manual_pay_methods 下发的 code 列表）。
+// 未下发时按「排除押金抵扣」兜底——后端会以 422 拒绝手工选 deposit。
+export const MANUAL_PAY_METHOD_CODES = reactive([])
+const SYSTEM_ONLY_PAY_METHODS = ['deposit']
+export const manualPayMethodItems = () => {
+  const codes = MANUAL_PAY_METHOD_CODES.length
+    ? MANUAL_PAY_METHOD_CODES
+    : Object.keys(PAY_METHOD).filter((code) => !SYSTEM_ONLY_PAY_METHODS.includes(code))
+  return codes.map((value) => ({ value, label: PAY_METHOD[value] || value }))
+}
+
+// 平房只有月付（D1）
 export const PAY_CYCLE = reactive({
   monthly: '月付',
-  quarterly: '季付',
-  semiyearly: '半年付',
-  yearly: '年付',
 })
 
 /**
@@ -171,14 +267,22 @@ export function applyEnums(meta) {
     }
   }
 
-  mergeStyled(ROOM_STATUS, meta.room_status, { color: '#94a3b8', type: 'info' })
+  mergeStyled(ROOM_STATUS, meta.room_status, { color: 'var(--neutral)', type: 'info' })
   mergeStyled(LEASE_STATUS, meta.lease_status, { type: 'info' })
   mergeStyled(BILL_STATUS, meta.bill_status, { type: 'info' })
   mergeStyled(REPAIR_STATUS, meta.repair_status, { type: 'info' })
   mergeLabels(PAY_METHOD, meta.pay_method)
+  if (Array.isArray(meta.manual_pay_methods)) MANUAL_PAY_METHOD_CODES.splice(0, MANUAL_PAY_METHOD_CODES.length, ...meta.manual_pay_methods)
   mergeLabels(PAY_CYCLE, meta.pay_cycle)
   mergeLabels(REPAIR_CATEGORY, meta.repair_category)
   mergeLabels(REPAIR_BEARER, meta.repair_bearer)
+  // 费用行项目标签：字典 { code: label }，或 [{ code, label }] 列表
+  const chargeSource = meta.charge_labels ?? meta.charge_items
+  if (Array.isArray(chargeSource)) {
+    for (const item of chargeSource) if (item?.code) CHARGE_LABEL[item.code] = item.label
+  } else {
+    mergeLabels(CHARGE_LABEL, chargeSource)
+  }
 
   if (Array.isArray(meta.bill_kind)) {
     for (const kind of meta.bill_kind) BILL_TYPE[kind.code] = kind.label

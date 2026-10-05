@@ -8,19 +8,22 @@
     "lint": "eslint .",
     "check-imports": "node scripts/check-imports.mjs",
     "check-tokens": "node scripts/check-tokens.mjs",
-    "build": "npm run check-imports && npm run check-tokens && npm run lint && npm run test && vite build",
+    "check-ui-stack": "node scripts/check-ui-stack.mjs",
+    "build": "npm run check-imports && npm run check-tokens && npm run check-ui-stack && npm run lint && npm run test && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@element-plus/icons-vue": "^2.3.1",
+    "@iconify-json/lucide": "1.2.138",
+    "@nuxt/ui": "4.11.3",
+    "@tailwindcss/vite": "4.3.3",
     "axios": "^1.7.9",
-    "echarts": "^5.6.0",
-    "element-plus": "^2.9.3",
+    "echarts": "6.1.0",
     "pinia": "^2.3.0",
     "vue": "^3.5.13",
-    "vue-router": "^4.5.0"
+    "vue-router": "^4.5.0",
+    "tailwindcss": "4.3.3"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -1,144 +1,77 @@
 <template>
-  <div class="receipt-page">
-    <div v-if="loading" class="state">加载中…</div>
-    <div v-else-if="error" class="state">
-      <div class="state-ico">⚠️</div>
-      <p>{{ error }}</p>
-    </div>
-    <template v-else-if="data">
-      <!-- 顶部品牌区 -->
-      <div class="hero">
-        <div class="hero-name">{{ data.company_name }}</div>
-        <div class="hero-type">{{ data.is_payment_receipt ? '收款收据' : '账单凭证' }}</div>
-      </div>
-
-      <!-- 收据主体(适合长按存图) -->
-      <div class="card">
-        <div class="amount-hero">
-          <div class="amount-label">{{ data.is_payment_receipt ? '本笔收款' : '已收金额' }}</div>
-          <div class="amount-value num">¥{{ money(data.is_payment_receipt ? paidAmount() : data.bill.amount_received) }}</div>
-          <div v-if="data.bill.remaining > 0" class="amount-rest num">待收 ¥{{ money(data.bill.remaining) }}</div>
-          <span class="status-tag" :class="data.bill.status === '已收' ? 'ok' : 'warn'">{{ data.bill.status }}</span>
-        </div>
-
-        <div class="rows">
-          <div class="row"><span class="k">房间</span><span class="v">{{ data.bill.courtyard_name }} · {{ data.bill.room_no }}</span></div>
-          <div class="row"><span class="k">租客</span><span class="v">{{ data.bill.tenant_name || '—' }}</span></div>
-          <div class="row"><span class="k">账期</span><span class="v num">{{ data.bill.period || '—' }}</span></div>
-          <div class="row"><span class="k">费用项目</span><span class="v">{{ data.bill.type_label }}</span></div>
-          <div class="row"><span class="k">应收</span><span class="v num">¥{{ money(data.bill.amount_due) }}</span></div>
-          <div class="row"><span class="k">应缴日</span><span class="v num">{{ data.bill.due_date }}</span></div>
-          <div class="row"><span class="k">账单号</span><span class="v num">{{ data.bill.bill_no }}</span></div>
-        </div>
-
-        <div v-if="data.payments.length" class="pay-list">
-          <div class="pay-title">收款记录</div>
-          <div v-for="(p, i) in data.payments" :key="i" class="pay-row">
-            <span class="num pay-amount">¥{{ money(p.amount) }}</span>
-            <span class="pay-meta">{{ p.method }} · {{ p.paid_at }}</span>
-            <span class="num pay-no">{{ p.voucher_no }}</span>
-          </div>
-        </div>
-
-        <div class="foot">
-          <div>收据由 {{ data.company_name }} 系统自动生成</div>
-          <div>生成时间 {{ data.generated_at }} · 可凭账单号向房东核实</div>
-        </div>
-      </div>
-      <div class="hint">截图即可保存发给房东 / 租客</div>
-    </template>
-  </div>
+  <main class="receipt-page">
+    <header class="receipt-toolbar"><BrandLogo :name="companyName" /><UButton color="neutral" variant="outline" icon="i-lucide-printer" :disabled="loading || !!error" @click="printReceipt">打印收据</UButton></header>
+    <LoadState v-if="loading || error" :loading="loading" :error="error" :error-description="error" @retry="load" />
+    <article v-else-if="data" class="receipt-paper">
+      <div class="receipt-caption">电子凭证</div><h1>{{ isRefund ? (data.is_payment_receipt ? '退款收据' : '退款账单凭证') : '收款收据' }}</h1>
+      <p class="receipt-number num">凭证编号 {{ data.is_payment_receipt ? data.payments?.[0]?.voucher_no : data.bill.bill_no }}</p>
+      <span class="receipt-status" :class="{ 'receipt-pending': data.bill.remaining > 0 }">{{ data.bill.status }}</span>
+      <dl class="receipt-details"><div><dt>开具日期</dt><dd>{{ data.today || data.generated_at?.slice(0,10) }}</dd></div><div><dt>租客</dt><dd>{{ data.bill.tenant_name || '—' }}</dd></div><div><dt>院落</dt><dd>{{ data.bill.courtyard_name || '—' }}</dd></div><div><dt>房间</dt><dd>{{ data.bill.room_no || '—' }}</dd></div><div><dt>账期</dt><dd>{{ data.bill.period || '—' }}</dd></div><div><dt>费用项目</dt><dd>{{ data.bill.type_label }}</dd></div><div v-if="data.payments?.length === 1"><dt>{{ isRefund ? '退款方式' : '收款方式' }}</dt><dd>{{ data.payments[0].method }}</dd></div></dl>
+      <table class="receipt-fees"><thead><tr><th>费用项目</th><th>金额（元）</th></tr></thead><tbody><tr v-for="(line,index) in data.bill.charge_lines || []" :key="line.key || index"><td>{{ line.label }}</td><td><AmountValue :value="line.amount" /></td></tr><tr v-if="!data.bill.charge_lines?.length"><td>{{ data.bill.type_label }}</td><td><AmountValue :value="data.bill.amount_due" /></td></tr></tbody><tfoot><tr><th>合计</th><th><AmountValue :value="data.bill.amount_due" /></th></tr></tfoot></table>
+      <section class="receipt-total"><span>{{ isRefund ? (data.is_payment_receipt ? '本次退款' : '已退金额') : (data.is_payment_receipt ? '本次收款' : '已收金额') }}</span><strong class="num">{{ money(paidAmount()) }}</strong></section>
+      <p class="receipt-balance num">{{ isRefund ? '已退合计' : '已收合计' }} {{ money(data.bill.amount_received) }} · <template v-if="data.bill.remaining >= 0">{{ isRefund ? '待退' : '剩余待收' }} {{ money(data.bill.remaining) }}</template><template v-else-if="isRefund">应退结余 {{ money(-data.bill.remaining) }}</template><template v-else>剩余待收 {{ money(0) }}（{{ overpaidNote(-data.bill.remaining) }}）</template></p>
+      <section v-if="data.payments?.length" class="receipt-payments"><h2>{{ isRefund ? '退款记录' : '收款记录' }}</h2><div v-for="payment in data.payments" :key="payment.voucher_no" class="receipt-payment"><span class="num">{{ money(payment.amount) }}</span><span>{{ payment.method }} · {{ payment.paid_at }}</span><span class="num">{{ payment.voucher_no }}</span></div></section>
+      <footer class="receipt-foot"><p>仅展示账务凭证信息，个人信息已脱敏。</p><p>由 {{ companyName }} 生成 · {{ data.generated_at }} · 可凭账单号向房东核实</p></footer>
+    </article>
+  </main>
 </template>
-
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { getPublicReceipt } from '../api'
+import { money, overpaidNote } from '../utils/format'
+import BrandLogo from '../components/ui/BrandLogo.vue'
+import AmountValue from '../components/ui/AmountValue.vue'
+import LoadState from '../components/ui/LoadState.vue'
 
 const route = useRoute()
 const data = ref(null)
 const loading = ref(true)
 const error = ref('')
+const isRefund = computed(() => data.value?.bill.is_refund || data.value?.bill.direction === 'out')
 
-const money = (v) => (v == null ? '0.00' : Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
+// 金额一律走 utils/format.js：这里以前自带一份，且空值显示 '0.00'（看着像确实零元）
+// 而全局是 '—'（无数据）。收据是要发给租客的凭证，两种说法不能混。
 const paidAmount = () => {
   const pays = data.value?.payments || []
   return pays.length === 1 ? pays[0].amount : data.value.bill.amount_received
 }
 
-onMounted(async () => {
+let loadVersion = 0
+const load = async () => {
+  const version = ++loadVersion
+  loading.value = true
+  error.value = ''
   try {
-    data.value = await getPublicReceipt(route.params.code)
+    const result = await getPublicReceipt(route.params.code)
+    if (version === loadVersion) data.value = result
   } catch (e) {
-    error.value = e?.response?.status === 404 || e?.message?.includes('404') ? '收据不存在或已失效' : '加载失败,请稍后重试'
+    if (version === loadVersion) error.value = e?.response?.status === 404 ? '收据不存在或已失效' : '加载失败，请稍后重试'
   } finally {
-    loading.value = false
-    document.title = '电子收据'
+    if (version === loadVersion) {
+      loading.value = false
+      document.title = '电子收据'
+    }
   }
-})
+}
+watch(() => route.params.code, load, { immediate: true })
+onBeforeUnmount(() => { ++loadVersion })
+const companyName = computed(() => data.value?.company_name && data.value.company_name !== '平房租房管理系统' ? data.value.company_name : '院落经营台')
+const printReceipt = () => window.print()
 </script>
-
 <style scoped>
-/* 收据页刻意不跟随暗色模式：它是发给租客的凭据（在微信里打开、可能会打印），
-   应该像纸一样恒为浅色。所以**颜色**不走主题令牌，而是用下面这套页面私有调色板，
-   集中定义一次，换品牌色时只改 --rc-brand 一处即可。
-   但**字号**仍然接主题的 --fs-* 四档：字体大小不是「纸张身份」的一部分，
-   适老字号对看收据的老人同样有效。 */
-.receipt-page {
-  --rc-bg: #f6f9fc;
-  --rc-card: #ffffff;
-  --rc-ink: #0d253d;        /* 正文/标题墨蓝 */
-  --rc-sub: #64748b;        /* 次要说明 */
-  --rc-faint: #94a3b8;      /* 页脚 */
-  --rc-line: #e3e8ee;       /* 虚线分隔 */
-  --rc-row-line: #f6f8fb;   /* 明细行分隔 */
-  --rc-brand: #4f46e5;      /* = --primary，换品牌只改这里 */
-  --rc-brand-2: #6d28d9;    /* hero 渐变第二色 */
-  --rc-on-brand: #ffffff;
-  --rc-ok: #059669;
-  --rc-warn: #b45309;
-  --rc-danger: #dc2626;
-  --rc-shadow: 0 10px 32px rgba(13, 37, 61, .10);
-  --rc-ok-bg: rgba(16, 185, 129, .12);
-  --rc-warn-bg: rgba(245, 158, 11, .14);
-  /* 收据主金额随字号档一起放大，保持原有 44px 基准（大字档 30 + 14） */
-  --rc-amount: calc(var(--fs-kpi) + 14px);
-
-  min-height: 100dvh;
-  background: var(--rc-bg);
-  padding-bottom: var(--sp-4);
-}
-.state { text-align: center; padding: 120px 24px; color: var(--rc-sub); font-size: var(--fs-md); }
-.state-ico { font-size: calc(var(--fs-kpi) + 10px); margin-bottom: 10px; }
-.hero {
-  background: linear-gradient(135deg, var(--rc-brand), var(--rc-brand-2));
-  color: var(--rc-on-brand); text-align: center; padding: 34px 20px 58px;
-}
-.hero-name { font-size: var(--fs-md); opacity: .92; letter-spacing: 1px; }
-.hero-type { font-size: var(--fs-2xs); opacity: .75; margin-top: 8px; letter-spacing: 4px; }
-.card {
-  width: min(420px, calc(100% - 32px)); margin: -38px auto 0;
-  background: var(--rc-card); border-radius: 16px;
-  box-shadow: var(--rc-shadow); padding: 22px 20px;
-}
-.amount-hero { text-align: center; padding-bottom: var(--sp-2); border-bottom: 1px dashed var(--rc-line); position: relative; }
-.amount-label { font-size: var(--fs-2xs); color: var(--rc-sub); }
-.amount-value { font-size: var(--rc-amount); font-weight: 300; letter-spacing: -1px; color: var(--rc-ink); margin-top: 4px; }
-.amount-rest { margin-top: 2px; font-size: var(--fs-xs); color: var(--rc-danger); }
-.status-tag { position: absolute; right: 0; top: 0; font-size: var(--fs-2xs); padding: 3px 10px; border-radius: 999px; }
-.status-tag.ok { color: var(--rc-ok); background: var(--rc-ok-bg); }
-.status-tag.warn { color: var(--rc-warn); background: var(--rc-warn-bg); }
-.rows { padding: 8px 0 4px; }
-.row { display: flex; justify-content: space-between; gap: var(--sp-2); padding: 8px 0; font-size: var(--fs-sm); border-bottom: 1px solid var(--rc-row-line); }
-.row:last-child { border-bottom: none; }
-.k { color: var(--rc-sub); flex-shrink: 0; }
-.v { color: var(--rc-ink); text-align: right; word-break: break-all; }
-.pay-list { border-top: 1px dashed var(--rc-line); padding-top: var(--sp-2); }
-.pay-title { font-size: var(--fs-2xs); color: var(--rc-sub); margin-bottom: 6px; }
-.pay-row { display: flex; align-items: baseline; gap: 10px; padding: 6px 0; font-size: var(--fs-xs); }
-.pay-amount { font-weight: 600; color: var(--rc-ok); }
-.pay-meta { color: var(--rc-sub); font-size: var(--fs-2xs); flex: 1; }
-.pay-no { color: var(--rc-faint); font-size: var(--fs-2xs); }
-.foot { border-top: 1px dashed var(--rc-line); margin-top: 8px; padding-top: var(--sp-2); text-align: center; color: var(--rc-faint); font-size: var(--fs-2xs); line-height: 1.8; }
-.hint { text-align: center; color: var(--rc-faint); font-size: var(--fs-2xs); margin-top: 14px; }
+.receipt-page { --rc-canvas: #f5f6f4; --rc-bg: #f5f6f4; --rc-card: #ffffff; --rc-ink: #172b36; --rc-sub: #5b707c; --rc-line: #e0e7e8; --rc-brand: #0b596a; --rc-success: #07865a; --primary: var(--rc-brand); --text-title: var(--rc-ink); --text-body: var(--rc-ink); --text-muted: var(--rc-sub); --card: var(--rc-card); --line: var(--rc-line); --ui-primary: var(--rc-brand); min-height: 100dvh; background: var(--rc-canvas); color: var(--rc-ink); padding-bottom: var(--sp-4); }
+:global(html.dark .receipt-page) { --rc-canvas: #10212a; }
+.receipt-toolbar { background: var(--rc-card); display: flex; align-items: center; justify-content: space-between; padding: var(--sp-15) var(--sp-4); border-bottom: 1px solid var(--rc-line); }
+.receipt-paper { position: relative; width: min(780px, calc(100% - var(--sp-4))); margin: var(--sp-4) auto var(--sp-0); background: var(--rc-card); border: 1px solid var(--rc-line); border-radius: var(--radius); padding: var(--sp-5) var(--sp-4); box-shadow: var(--shadow-card); }
+.receipt-caption, .receipt-number { text-align: center; color: var(--rc-sub); font-size: var(--fs-xs); }.receipt-caption { letter-spacing: .3em; }.receipt-paper h1 { text-align: center; font-size: calc(var(--fs-title) * 1.2); margin: var(--sp-1) var(--sp-0); }.receipt-status { display: block; text-align: right; color: var(--rc-success); font-size: var(--fs-xs); margin-top: var(--sp-15); }
+.receipt-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--sp-4); margin: var(--sp-3) var(--sp-0); }.receipt-details > div { display: grid; grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr); gap: var(--sp-1); align-items: baseline; padding: var(--sp-1) var(--sp-0); border-bottom: 1px dashed var(--rc-line); }.receipt-details dt { color: var(--rc-sub); }.receipt-details dd { min-width: 0; margin: var(--sp-0); overflow-wrap: anywhere; }
+.receipt-fees { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }.receipt-fees td, .receipt-fees th { padding: var(--sp-15) var(--sp-2); text-align: left; border-bottom: 1px solid var(--rc-line); }.receipt-fees thead, .receipt-fees tfoot { background: var(--rc-bg); }.receipt-fees td:last-child, .receipt-fees th:last-child { text-align: right; }
+.receipt-total { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); margin-top: var(--sp-3); padding: var(--sp-15) var(--sp-2); background: var(--rc-bg); border: 1px solid var(--rc-line); border-radius: var(--radius-control); font-weight: 600; }.receipt-total strong { font-size: calc(var(--fs-kpi) * 1.1); color: var(--rc-brand); line-height: 1.25; }
+.receipt-balance { margin: var(--sp-1) var(--sp-0) var(--sp-3); color: var(--rc-sub); font-size: var(--fs-xs); }.receipt-payments { border-top: 1px dashed var(--rc-line); padding-top: var(--sp-2); }.receipt-payments h2 { font-size: var(--fs-sm); margin-bottom: var(--sp-1); }
+.receipt-status.receipt-pending { color: var(--rc-sub); }
+.receipt-payment { display: grid; grid-template-columns: minmax(6rem, auto) minmax(0, 1fr) auto; align-items: baseline; gap: var(--sp-15); font-size: var(--fs-xs); padding: var(--sp-1) var(--sp-0); border-bottom: 1px solid var(--rc-line); }.receipt-payment:last-child { border-bottom: 0; }.receipt-payment > :first-child { font-weight: 600; }.receipt-payment > :last-child { text-align: right; }
+.receipt-foot { margin-top: var(--sp-3); padding-top: var(--sp-2); border-top: 1px dashed var(--rc-line); color: var(--rc-sub); font-size: var(--fs-2xs); }
+@media (max-width: 600px) { .receipt-toolbar { padding: var(--sp-15) var(--sp-2); }.receipt-toolbar .brand-lockup { font-size: var(--fs-sm); }.receipt-paper { width: calc(100% - var(--sp-3)); padding: var(--sp-3) var(--sp-2); }.receipt-details { grid-template-columns: 1fr; column-gap: 0; margin-top: var(--sp-2); }.receipt-details > div { grid-template-columns: 90px 1fr; }.receipt-total { flex-wrap: wrap; gap: var(--sp-1); }.receipt-total strong { font-size: var(--fs-kpi); }.receipt-payment { grid-template-columns: minmax(5.5rem, auto) 1fr; }.receipt-payment > :last-child { grid-column: 1 / -1; text-align: left; color: var(--rc-sub); } }
+@media print { .receipt-page { min-height: 0; background: var(--rc-card); padding: var(--sp-0); }.receipt-toolbar { display: none; }.receipt-paper { width: 100%; border: 0; padding: var(--sp-0); margin: var(--sp-0); box-shadow: none; border-radius: 0; }.receipt-payment { break-inside: avoid; } }
 </style>

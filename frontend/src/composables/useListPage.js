@@ -1,4 +1,4 @@
-import { onMounted, reactive, ref } from 'vue'
+import { getCurrentInstance, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 
 /**
  * 分页列表的统一形态。
@@ -35,6 +35,8 @@ export function useListPage(fetcher, options = {}) {
   // loaded 用于首次加载的骨架屏；error 用于失败态重试。两者分开，页面不用再自创第三种状态名
   const loaded = ref(false)
   const error = ref(null)
+  let requestId = 0
+  let disposed = false
 
   const query = reactive({ page: 1, page_size: pageSize, ...initial })
 
@@ -48,18 +50,28 @@ export function useListPage(fetcher, options = {}) {
   }
 
   const load = async () => {
+    if (disposed) return
+    const currentRequest = ++requestId
     loading.value = true
     error.value = null
     try {
       const data = normalize(await fetcher(params()))
+      if (disposed || currentRequest !== requestId) return
+      // 删除/收款后最后一页被清空：退到实际存在的最后一页再查，不停在空页上
+      const lastPage = Math.max(1, Math.ceil(data.total / (Number(query.page_size) || pageSize)))
+      if (!data.items.length && data.total > 0 && query.page > lastPage) {
+        query.page = lastPage
+        return await load()
+      }
       items.value = data.items
       total.value = data.total
       summary.value = data.summary
       loaded.value = true
     } catch (e) {
+      if (disposed || currentRequest !== requestId) return
       error.value = e
     } finally {
-      loading.value = false
+      if (!disposed && currentRequest === requestId) loading.value = false
     }
   }
 
@@ -74,7 +86,16 @@ export function useListPage(fetcher, options = {}) {
     return reload()
   }
 
-  if (immediate) onMounted(load)
+  // immediate:false 允许页面或测试在 setup 外显式调用 load；只有真正处在组件
+  // setup 中时才注册生命周期钩子，避免外部调用收到 Vue 的生命周期警告。
+  const instance = getCurrentInstance()
+  if (instance) {
+    if (immediate) onMounted(load)
+    onBeforeUnmount(() => {
+      disposed = true
+      requestId += 1
+    })
+  }
 
   return { items, total, summary, loading, loaded, error, query, load, reload, setQuery }
 }

@@ -1,0 +1,544 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { reactive } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { noopStub, nuxtUIStubs, slotStub as uiSlotStub } from '../test/nuxtUIStubs'
+
+const apiMocks = vi.hoisted(() => ({
+  getMeterSheet: vi.fn(),
+  batchMeter: vi.fn(),
+  batchWaterCharges: vi.fn(),
+  deleteWaterCharge: vi.fn(),
+}))
+const messages = vi.hoisted(() => ({
+  success: vi.fn(),
+  warning: vi.fn(),
+  error: vi.fn(),
+}))
+const feedback = vi.hoisted(() => ({ confirmAction: vi.fn(), notify: messages }))
+const meta = vi.hoisted(() => ({ courtyards: [], limits: { readingMax: 9999999999.99, moneyMax: 99999999.99, areaMax: 9999.99, importMaxMb: 2 }, ensure: vi.fn() }))
+
+vi.mock('../api', () => apiMocks)
+vi.mock('../services/feedback', () => feedback)
+const routeHolder = vi.hoisted(() => ({ value: { query: {} } }))
+vi.mock('vue-router', () => ({ onBeforeRouteLeave: vi.fn(), useRoute: () => routeHolder.value }))
+vi.mock('../stores/meta', () => ({ useMetaStore: () => meta }))
+
+const { default: MeterSheet } = await import('./MeterSheet.vue')
+
+const mountOptions = {
+  global: {
+    stubs: {
+      ...nuxtUIStubs(),
+      PageHeader: uiSlotStub('PageHeader'),
+      LoadState: uiSlotStub('LoadState'),
+      StateMarker: noopStub('StateMarker'),
+      RoomCode: noopStub('RoomCode'),
+      AmountValue: noopStub('AmountValue'),
+    },
+  },
+}
+
+// 水费格：抄表 sheet 的 v2 结构（大人、小孩分开计价，金额为数字）；无记录时 charge_id/adults/children/amount/mode 为 null
+const waterCell = (overrides = {}) => ({
+  charge_id: null, adults: null, children: null, adult_price: null, child_price: null, amount: null, mode: null,
+  default_adults: 2, default_children: 0, default_adult_price: 15, default_child_price: 5,
+  legacy_reading_id: null, legacy_amount: null, locked: false, ...overrides,
+})
+const savedWater = (overrides = {}) => waterCell({ charge_id: 501, adults: 2, children: 0, adult_price: 15, child_price: 5, amount: 30, mode: 'persons', ...overrides })
+const savedCharge = (overrides = {}) => ({ id: 900, lease_id: 11, room_id: 1, billing_month: '2026-10', adults: 2, children: 0, adult_price: 15, child_price: 5, amount: 30, mode: 'persons', locked: false, ...overrides })
+
+const sheet = () => [{
+  room_id: 1,
+  lease_id: 11,
+  room_no: '101',
+  tenant_name: '张三',
+  water: savedWater(),
+  electric: { reading: 20, previous_reading: 19, unit_price: 0.6, locked: false },
+}]
+
+const deferred = () => {
+  let resolve
+  let reject
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  routeHolder.value = reactive({ query: {} })
+  meta.ensure.mockResolvedValue()
+  feedback.confirmAction.mockResolvedValue(true)
+  apiMocks.batchMeter.mockResolvedValue({ created: 0, updated: 0, errors: [] })
+  apiMocks.batchWaterCharges.mockResolvedValue({ saved: [], errors: [] })
+})
+
+describe('MeterSheet 抄表上下文与批量保存', () => {
+  it('切换账期加载期间清空旧 rows，保存不会把旧读数写入新账期', async () => {
+    const nextSheet = deferred()
+    apiMocks.getMeterSheet
+      .mockResolvedValueOnce(sheet())
+      .mockReturnValueOnce(nextSheet.promise)
+    const wrapper = mount(MeterSheet, { ...mountOptions, attachTo: document.body })
+    await flushPromises()
+
+    wrapper.vm.rows[0].electric.edit = 21
+    wrapper.vm.period = '2099-01'
+    const changing = wrapper.vm.onContextChange()
+    await flushPromises()
+
+    expect(wrapper.vm.rows).toHaveLength(0)
+    await wrapper.vm.save()
+    expect(apiMocks.batchMeter).not.toHaveBeenCalled()
+    expect(apiMocks.batchWaterCharges).not.toHaveBeenCalled()
+
+    nextSheet.resolve(sheet())
+    await changing
+    expect(apiMocks.getMeterSheet).toHaveBeenLastCalledWith({ period: '2099-01', courtyard_id: undefined })
+  })
+
+  it('部分失败保留失败输入和具体原因，重试只提交失败项', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([
+      sheet()[0],
+      { ...sheet()[0], room_id: 2, lease_id: 12, room_no: '102' },
+    ])
+    apiMocks.batchMeter
+      .mockResolvedValueOnce({
+        created: 1,
+        updated: 0,
+        errors: [{ room_id: 1, lease_id: 11, meter_type: 'electric', error: '本次读数不能小于上次读数（19）' }],
+      })
+      .mockResolvedValueOnce({ created: 0, updated: 1, errors: [] })
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+
+    wrapper.vm.rows[0].electric.edit = 18
+    wrapper.vm.rows[1].electric.edit = 21
+    await wrapper.vm.save()
+    await flushPromises()
+
+    expect(wrapper.vm.rows[1].electric.__original).toBe(21)
+    expect(wrapper.vm.rows[0].electric.edit).toBe(18)
+    expect(wrapper.vm.rows[0].electric.error).toContain('不能小于上次读数')
+    expect(wrapper.vm.dirtyCount).toBe(1)
+
+    await wrapper.vm.save()
+    await flushPromises()
+    const retriedItems = apiMocks.batchMeter.mock.calls[1][0].items
+    expect(retriedItems).toEqual([
+      expect.objectContaining({ room_id: 1, meter_type: 'electric', reading: 18 }),
+    ])
+    expect(wrapper.vm.dirtyCount).toBe(0)
+  })
+
+  it('真实 UInputNumber 输入事件更新 dirty 值并进入保存 payload', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue(sheet())
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+
+    const electricInput = wrapper.find('input[aria-label="101本次度读数"]')
+    expect(electricInput.exists()).toBe(true)
+    await electricInput.setValue('21')
+    await flushPromises()
+
+    expect(wrapper.vm.rows[0].electric.edit).toBe(21)
+    expect(wrapper.vm.dirtyCount).toBe(1)
+    await wrapper.vm.save()
+    expect(apiMocks.batchMeter).toHaveBeenCalledWith({
+      period: wrapper.vm.loadedPeriod,
+      items: [expect.objectContaining({ room_id: 1, meter_type: 'electric', reading: 21 })],
+    })
+    // 水费没动：不发水费请求
+    expect(apiMocks.batchWaterCharges).not.toHaveBeenCalled()
+  })
+
+  it('已结算读数的真实输入框锁定，输入事件不会改变值或 dirty 状态', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([{
+      ...sheet()[0],
+      water: savedWater({ locked: true }),
+      electric: { ...sheet()[0].electric, locked: true },
+    }])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+
+    const electricInput = wrapper.find('input[aria-label="101本次度读数"]')
+    expect(electricInput.attributes('disabled')).toBeDefined()
+    // 锁定的水费只读展示，不出输入框
+    expect(wrapper.find('input[aria-label="101本月水费大人数"]').exists()).toBe(false)
+    expect(wrapper.find('.desktop-only .water-cell.locked').text()).toContain('大人 2')
+    expect(wrapper.vm.rows[0].electric.edit).toBe(20)
+    expect(wrapper.vm.saveCount).toBe(0)
+    expect(apiMocks.batchMeter).not.toHaveBeenCalled()
+  })
+
+  it('Enter 在真实输入框之间跳格，不依赖旧 Element Plus 私有 class', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue(sheet())
+    const wrapper = mount(MeterSheet, { ...mountOptions, attachTo: document.body })
+    await flushPromises()
+
+    const inputs = wrapper.findAll('input[data-meter-input]')
+    expect(inputs.length).toBeGreaterThanOrEqual(2)
+    inputs.forEach((input) => Object.defineProperty(input.element, 'offsetParent', { configurable: true, value: {} }))
+    inputs[0].element.focus()
+    inputs[0].element.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }))
+    await flushPromises()
+    expect(document.activeElement).toBe(inputs[1].element)
+    wrapper.unmount()
+  })
+})
+
+describe('MeterSheet 深链与提示', () => {
+  const twoRooms = () => [
+    sheet()[0],
+    { ...sheet()[0], room_id: 2, room_no: '102', tenant_name: '李四' },
+  ]
+
+  it('房间详情带来的 room_id 只显示该房间并可清除；courtyard_id 交给后端缩小范围', async () => {
+    routeHolder.value = reactive({ query: { room_id: '2', courtyard_id: '7' } })
+    apiMocks.getMeterSheet.mockResolvedValue(twoRooms())
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+
+    expect(apiMocks.getMeterSheet).toHaveBeenCalledWith(expect.objectContaining({ courtyard_id: 7 }))
+    expect(wrapper.vm.visibleRows.map((row) => row.room_id)).toEqual([2])
+    expect(wrapper.find('.active-filter').text()).toContain('102')
+
+    await wrapper.findAll('button').find((b) => b.text() === '显示全部房间').trigger('click')
+    expect(wrapper.vm.visibleRows).toHaveLength(2)
+    expect(wrapper.find('.active-filter').exists()).toBe(false)
+  })
+
+  it('房间本账期不在抄表范围时明确说明，而不是空表', async () => {
+    routeHolder.value = reactive({ query: { room_id: '9' } })
+    apiMocks.getMeterSheet.mockResolvedValue(twoRooms())
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    expect(wrapper.find('.active-filter').text()).toContain('没有在租合同')
+  })
+
+  it('院落下拉第一项是「全部院落」', async () => {
+    meta.courtyards = [{ id: 7, name: '南门院' }]
+    apiMocks.getMeterSheet.mockResolvedValue(sheet())
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    const select = wrapper.findAll('select').find((node) => node.attributes('aria-label') === '院落')
+    expect(select.findAll('option').map((option) => option.text())).toEqual(['全部院落', '南门院'])
+    meta.courtyards = []
+  })
+
+  it('保存遇到请求错误时不再重复弹第二条提示', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue(sheet())
+    apiMocks.batchMeter.mockRejectedValueOnce(Object.assign(new Error('Request failed with status code 400'), { isAxiosError: true, __notified: true }))
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    wrapper.vm.rows[0].electric.edit = 21
+    await wrapper.vm.save()
+    await flushPromises()
+    expect(messages.error).not.toHaveBeenCalled()
+    expect(wrapper.vm.dirtyCount).toBe(1)
+
+    apiMocks.batchMeter.mockRejectedValueOnce(new TypeError('boom'))
+    await wrapper.vm.save()
+    expect(messages.error).toHaveBeenCalledWith('抄表保存失败，请稍后重试')
+  })
+})
+
+describe('MeterSheet 同月两段（月中换租）', () => {
+  const segments = () => [
+    { ...sheet()[0], lease_id: 11, tenant_name: '老租客', segment_start: '2026-09-01',
+      water: savedWater({ locked: true }), electric: { reading: 300, previous_reading: 200, unit_price: 1, locked: true } },
+    { ...sheet()[0], lease_id: 12, tenant_name: '新租客', segment_start: '2026-09-11',
+      water: savedWater({ charge_id: 502 }), electric: { reading: null, previous_reading: 300, unit_price: 1, locked: false } },
+  ]
+
+  it('同一房间两行用起止日区分，保存按行带上本段 lease_id', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue(segments())
+    apiMocks.batchMeter.mockResolvedValue({ created: 1, updated: 0, errors: [] })
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    const tags = wrapper.findAll('.desktop-only .segment-tag').map((node) => node.text())
+    expect(tags).toEqual(['至 9/10', '9/11 起'])
+
+    wrapper.vm.rows[1].electric.edit = 340
+    await wrapper.vm.save()
+    await flushPromises()
+    expect(apiMocks.batchMeter).toHaveBeenCalledWith({
+      period: wrapper.vm.loadedPeriod,
+      items: [{ room_id: 1, lease_id: 12, meter_type: 'electric', reading: 340, billing_month: wrapper.vm.loadedPeriod }],
+    })
+    expect(wrapper.vm.rows[1].electric.__original).toBe(340)
+    expect(wrapper.vm.rows[0].electric.__original).toBe(300)
+  })
+
+  it('后端错误带 lease_id 时只标记对应那一段', async () => {
+    const rows = segments()
+    rows[0].electric.locked = false
+    apiMocks.getMeterSheet.mockResolvedValue(rows)
+    apiMocks.batchMeter.mockResolvedValue({ created: 0, updated: 1, errors: [{ room_id: 1, lease_id: 12, meter_type: 'electric', error: '101 的本次读数不能大于 2026-10（2026-10-05）的电表读数（400）' }] })
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    wrapper.vm.rows[0].electric.edit = 310
+    wrapper.vm.rows[1].electric.edit = 450
+    await wrapper.vm.save()
+    await flushPromises()
+    expect(wrapper.vm.rows[0].electric.error).toBeNull()
+    expect(wrapper.vm.rows[0].electric.__original).toBe(310)
+    expect(wrapper.vm.rows[1].electric.error).toContain('不能大于')
+    expect(wrapper.vm.dirtyCount).toBe(1)
+  })
+
+  it('错误没带 lease_id 又分不清是哪段时，两段都保留为未保存', async () => {
+    const rows = segments()
+    rows[0].electric.locked = false
+    apiMocks.getMeterSheet.mockResolvedValue(rows)
+    apiMocks.batchMeter.mockResolvedValue({ created: 0, updated: 1, errors: [{ room_id: 1, meter_type: 'electric', error: '读数锁定' }] })
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    wrapper.vm.rows[0].electric.edit = 310
+    wrapper.vm.rows[1].electric.edit = 350
+    await wrapper.vm.save()
+    await flushPromises()
+    expect(wrapper.vm.dirtyCount).toBe(2)
+    expect(messages.warning).toHaveBeenCalledWith(expect.stringContaining('2 项失败'))
+  })
+})
+
+describe('MeterSheet 水费按大人、小孩计', () => {
+  const freshRow = (overrides = {}) => ({ ...sheet()[0], water: waterCell(), ...overrides })
+
+  it('无记录时按合同大人/小孩数预填，单价取当前配置，金额定点预览，标记为预填未保存', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([freshRow({ water: waterCell({ default_adults: 3, default_children: 1, default_adult_price: 15.1, default_child_price: 5.2 }) })])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    const cell = wrapper.vm.rows[0].water
+    expect(cell.editAdults).toBe(3)
+    expect(cell.editChildren).toBe(1)
+    expect(wrapper.vm.waterPreview(cell)).toBe(50.5)
+    expect(wrapper.vm.waterPriceText(cell)).toBe('¥15.10 / ¥5.20')
+    expect(wrapper.vm.pendingWaterCount).toBe(1)
+    expect(wrapper.vm.dirtyCount).toBe(0)
+    expect(wrapper.vm.saveCount).toBe(1)
+    // 提示收进状态列（不再挂在输入框下面把一行撑成两三行）
+    expect(wrapper.find('.desktop-only .meter-status').text()).toContain('预填 · 未保存')
+    expect(wrapper.find('.meter-save-bar').text()).toContain('1 条水费按入住人数预填，尚未保存')
+  })
+
+  it('小孩缺省按 0，且为 0 时输入框弱化显示', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([freshRow({ water: waterCell({ default_children: null }) })])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    expect(wrapper.vm.rows[0].water.editChildren).toBe(0)
+    const childInput = wrapper.find('.desktop-only input[aria-label="101本月水费小孩数"]')
+    expect(childInput.exists()).toBe(true)
+    expect(wrapper.findAll('.desktop-only .headcount-input')[1].classes()).toContain('muted')
+  })
+
+  it('保存本页把预填水费一并提交到 water-charges/batch，电费仍走 meter-readings/batch 且绝不带水表项', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([freshRow()])
+    apiMocks.batchWaterCharges.mockResolvedValue({ saved: [savedCharge()], errors: [] })
+    apiMocks.batchMeter.mockResolvedValue({ created: 1, updated: 0, errors: [] })
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    wrapper.vm.rows[0].electric.edit = 21
+    await wrapper.vm.save()
+    await flushPromises()
+
+    expect(apiMocks.batchWaterCharges).toHaveBeenCalledWith({ period: wrapper.vm.loadedPeriod, items: [{ lease_id: 11, adults: 2, children: 0 }] })
+    expect(apiMocks.batchMeter).toHaveBeenCalledWith({
+      period: wrapper.vm.loadedPeriod,
+      items: [expect.objectContaining({ meter_type: 'electric', reading: 21 })],
+    })
+    expect(apiMocks.batchMeter.mock.calls[0][0].items.every((item) => item.meter_type === 'electric')).toBe(true)
+    const cell = wrapper.vm.rows[0].water
+    expect(cell.charge_id).toBe(900)
+    expect(wrapper.vm.saveCount).toBe(0)
+    expect(messages.success).toHaveBeenCalledWith('抄表完成：已保存 2 项')
+  })
+
+  it('真实输入框改大人、小孩数：实时定点预览并提交 adults + children', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([freshRow({ water: savedWater({ adult_price: 12, child_price: 4, amount: 24 }) })])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    await wrapper.find('.desktop-only input[aria-label="101本月水费大人数"]').setValue('3')
+    await wrapper.find('.desktop-only input[aria-label="101本月水费小孩数"]').setValue('2')
+    await flushPromises()
+    // 已有记录按快照单价算：3×12 + 2×4
+    expect(wrapper.vm.waterPreview(wrapper.vm.rows[0].water)).toBe(44)
+    expect(wrapper.find('.desktop-only .meter-status').text()).toContain('未保存')
+    await wrapper.vm.save()
+    expect(apiMocks.batchWaterCharges).toHaveBeenCalledWith({ period: wrapper.vm.loadedPeriod, items: [{ lease_id: 11, adults: 3, children: 2 }] })
+  })
+
+  it('切换「按金额」直接填金额提交 amount', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([freshRow()])
+    apiMocks.batchWaterCharges.mockResolvedValue({ saved: [savedCharge({ id: 901, adults: null, children: null, adult_price: null, child_price: null, amount: 8, mode: 'amount' })], errors: [] })
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+
+    const amountButton = wrapper.findAll('.desktop-only .water-mode').find((node) => node.attributes('aria-label') === '按金额')
+    await amountButton.trigger('click')
+    const input = wrapper.find('input[aria-label="101本月水费金额（元）"]')
+    expect(input.exists()).toBe(true)
+    await input.setValue('8')
+    await flushPromises()
+    expect(wrapper.vm.waterPreview(wrapper.vm.rows[0].water)).toBe(8)
+    expect(wrapper.vm.dirtyCount).toBe(1)
+
+    await wrapper.vm.save()
+    await flushPromises()
+    expect(apiMocks.batchWaterCharges).toHaveBeenCalledWith({ period: wrapper.vm.loadedPeriod, items: [{ lease_id: 11, amount: 8 }] })
+    expect(wrapper.vm.rows[0].water.mode).toBe('amount')
+    expect(wrapper.vm.rows[0].water.editMode).toBe('amount')
+  })
+
+  it('已有记录按 mode 显示：按金额记录直接显示金额，未改动不提交', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([freshRow({ water: savedWater({ mode: 'amount', adults: null, children: null, adult_price: null, child_price: null, amount: 8 }) })])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    const cell = wrapper.vm.rows[0].water
+    expect(cell.editMode).toBe('amount')
+    expect(cell.editAmount).toBe(8)
+    expect(wrapper.vm.waterPreview(cell)).toBe(8)
+    expect(wrapper.vm.waterPriceText(cell)).toBe('按金额')
+    expect(wrapper.vm.saveCount).toBe(0)
+  })
+
+  it('旧账期有历史水表读数时只读展示「历史水表」，不预填也不提交', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([freshRow({ water: waterCell({ legacy_reading_id: 77, legacy_amount: 18.5 }) })])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    const cell = wrapper.vm.rows[0].water
+    expect(wrapper.vm.saveCount).toBe(0)
+    expect(wrapper.vm.waterPreview(cell)).toBe(18.5)
+    const text = wrapper.find('.desktop-only .water-cell').text()
+    expect(text).toContain('历史水表 ¥18.50')
+    expect(text).toContain('以前按水表计')
+    expect(wrapper.find('input[aria-label="101本月水费大人数"]').exists()).toBe(false)
+  })
+
+  it('水费错误按 lease_id 标记到对应行，电费结果照常落地', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([
+      freshRow(),
+      freshRow({ room_id: 2, lease_id: 12, room_no: '102' }),
+    ])
+    apiMocks.batchWaterCharges.mockResolvedValue({
+      saved: [savedCharge({ id: 910 })],
+      errors: [{ lease_id: 12, code: 'water_charge_locked', message: '该账期账单已结清，水费已锁定' }],
+    })
+    apiMocks.batchMeter.mockResolvedValue({ created: 1, updated: 0, errors: [] })
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    wrapper.vm.rows[1].electric.edit = 25
+    await wrapper.vm.save()
+    await flushPromises()
+
+    expect(wrapper.vm.rows[0].water.error).toBeNull()
+    expect(wrapper.vm.rows[0].water.charge_id).toBe(910)
+    expect(wrapper.vm.rows[1].water.error).toBe('该账期账单已结清，水费已锁定')
+    expect(wrapper.vm.rows[1].electric.error).toBeNull()
+    expect(wrapper.vm.rows[1].electric.__original).toBe(25)
+    expect(messages.warning).toHaveBeenCalledWith('已保存 2 项，1 项失败，请按提示修正后重试')
+  })
+
+  it('水费请求整体失败时保留输入，电费结果仍然落地', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([freshRow()])
+    apiMocks.batchWaterCharges.mockRejectedValueOnce(Object.assign(new Error('400'), { isAxiosError: true, __notified: true }))
+    apiMocks.batchMeter.mockResolvedValue({ created: 1, updated: 0, errors: [] })
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    wrapper.vm.rows[0].electric.edit = 21
+    await wrapper.vm.save()
+    await flushPromises()
+    expect(wrapper.vm.rows[0].electric.__original).toBe(21)
+    expect(wrapper.vm.pendingWaterCount).toBe(1)
+    expect(messages.error).not.toHaveBeenCalled()
+  })
+
+  it('人数或金额非法时就地报错不提交', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([freshRow()])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    wrapper.vm.rows[0].water.editAdults = 21
+    await wrapper.vm.save()
+    expect(wrapper.vm.rows[0].water.error).toBe('大人数需为 1-20 的整数')
+    expect(messages.warning).toHaveBeenCalledWith('1 项水费填写有误，请按提示修正后重试')
+    wrapper.vm.rows[0].water.editAdults = 2
+    wrapper.vm.rows[0].water.editChildren = 21
+    await wrapper.vm.save()
+    expect(wrapper.vm.rows[0].water.error).toBe('小孩数需为 0-20 的整数')
+    wrapper.vm.rows[0].water.editMode = 'amount'
+    wrapper.vm.rows[0].water.editAmount = 8.123
+    await wrapper.vm.save()
+    expect(wrapper.vm.rows[0].water.error).toBe('水费金额最多两位小数')
+    wrapper.vm.rows[0].water.editAmount = -1
+    await wrapper.vm.save()
+    expect(wrapper.vm.rows[0].water.error).toBe('水费金额需在 0 到 99999999.99 元之间')
+    expect(apiMocks.batchWaterCharges).not.toHaveBeenCalled()
+  })
+
+  it('清空大人数即本月不录水费，不进入保存', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([freshRow()])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    wrapper.vm.rows[0].water.editAdults = null
+    await flushPromises()
+    expect(wrapper.vm.saveCount).toBe(0)
+    expect(wrapper.find('.desktop-only .meter-status').text()).toContain('本月不录水费')
+  })
+
+  it('取消改动恢复到记录值或预填值', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([freshRow(), freshRow({ room_id: 2, lease_id: 12, room_no: '102', water: savedWater() })])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    wrapper.vm.rows[0].water.editChildren = 1
+    wrapper.vm.rows[1].water.editMode = 'amount'
+    wrapper.vm.rows[1].water.editAmount = 9
+    expect(wrapper.vm.dirtyCount).toBe(2)
+    wrapper.vm.discardChanges()
+    expect(wrapper.vm.rows[0].water.editChildren).toBe(0)
+    expect(wrapper.vm.rows[0].water.editAdults).toBe(2)
+    expect(wrapper.vm.rows[1].water.editMode).toBe('persons')
+    expect(wrapper.vm.dirtyCount).toBe(0)
+    expect(wrapper.vm.pendingWaterCount).toBe(1)
+  })
+
+  it('未锁定的水费记录可删除，删除后留空不再自动预填', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([freshRow({ water: savedWater() })])
+    apiMocks.deleteWaterCharge.mockResolvedValue({})
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    const button = wrapper.find('.desktop-only button[aria-label="删除101本月水费记录"]')
+    expect(button.exists()).toBe(true)
+    await button.trigger('click')
+    await flushPromises()
+    expect(feedback.confirmAction).toHaveBeenCalled()
+    expect(apiMocks.deleteWaterCharge).toHaveBeenCalledWith(501)
+    const cell = wrapper.vm.rows[0].water
+    expect(cell.charge_id).toBeNull()
+    expect(cell.editAdults).toBeNull()
+    expect(wrapper.vm.saveCount).toBe(0)
+    expect(messages.success).toHaveBeenCalledWith('水费记录已删除')
+  })
+
+  it('取消确认不删除；锁定记录没有删除入口', async () => {
+    feedback.confirmAction.mockResolvedValueOnce(false)
+    apiMocks.getMeterSheet.mockResolvedValue([freshRow({ water: savedWater() }), freshRow({ room_id: 2, lease_id: 12, room_no: '102', water: savedWater({ locked: true }) })])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    await wrapper.find('.desktop-only button[aria-label="删除101本月水费记录"]').trigger('click')
+    await flushPromises()
+    expect(apiMocks.deleteWaterCharge).not.toHaveBeenCalled()
+    expect(wrapper.find('.desktop-only button[aria-label="删除102本月水费记录"]').exists()).toBe(false)
+  })
+
+  it('页面说明与价格摘要改为按大人、小孩每月计', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([freshRow()])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    expect(wrapper.vm.priceSummary.water).toBe(15)
+    expect(wrapper.vm.priceSummary.waterChild).toBe(5)
+    const prices = wrapper.find('.meter-prices').text()
+    expect(prices).toContain('大人 ¥15.00')
+    expect(prices).toContain('小孩 ¥5.00')
+    expect(prices).not.toContain('/吨')
+  })
+})

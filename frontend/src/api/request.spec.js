@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Element Plus 的 toast 在测试环境没有必要真的渲染
 const messages = []
-vi.mock('element-plus', () => ({
-  ElMessage: { error: (msg) => messages.push(msg) },
+vi.mock('../services/feedback', () => ({
+  notify: { error: (msg) => messages.push(msg) },
 }))
 
-const { default: request, useTokenStore, handleAuthLost, handlePasswordGate, signFileUrl } = await import('./request')
+const { default: request, useTokenStore, handleAuthLost, handlePasswordGate, signFileUrl, handledByRequestLayer } = await import('./request')
 
 /** 直接拿到 axios 拦截器里的那两个回调，绕开真实网络。 */
 const responseHandlers = request.interceptors.response.handlers[0]
@@ -66,6 +66,41 @@ describe('响应拆包', () => {
   })
 })
 
+describe('错误只提示一次', () => {
+  it('弹过提示的业务错误与 HTTP 错误都打上标记，全局兜底据此不再重复提示', async () => {
+    const body = await responseHandlers.fulfilled({ data: { code: 400, message: '金额必须大于 0' }, config: {} }).catch((e) => e)
+    expect(handledByRequestLayer(body)).toBe(true)
+    const error = await responseHandlers.rejected(httpError(400, { message: '房间已出租' })).catch((e) => e)
+    expect(error.__notified).toBe(true)
+    expect(handledByRequestLayer(error)).toBe(true)
+    expect(messages).toEqual(['金额必须大于 0', '房间已出租'])
+  })
+
+  it('axios 错误即使静默也算请求层负责；普通运行时错误不算', () => {
+    expect(handledByRequestLayer({ isAxiosError: true, message: 'Request failed with status code 400' })).toBe(true)
+    expect(handledByRequestLayer(new TypeError('x is undefined'))).toBe(false)
+    expect(handledByRequestLayer(null)).toBe(false)
+  })
+
+  it('后端没给中文 message 时不把 axios 英文原文抛给用户', async () => {
+    await responseHandlers.rejected(httpError(500, {})).catch(() => {})
+    await responseHandlers.rejected({ config: { url: '/bills', headers: {} }, message: 'Network Error' }).catch(() => {})
+    expect(messages).toEqual(['请求失败（500）', '网络异常，请检查网络后重试'])
+  })
+
+  it('blob 导出出错时读出后端 JSON 的中文 message', async () => {
+    const blob = new Blob([JSON.stringify({ code: 400, error: 'bad_period', message: '账期格式应为 YYYY-MM' })], { type: 'application/json' })
+    await expect(responseHandlers.rejected(httpError(400, blob, { responseType: 'blob' }))).rejects.toBeTruthy()
+    expect(messages).toEqual(['账期格式应为 YYYY-MM'])
+  })
+
+  it('blob 内容不是 JSON 时回落到中文兜底', async () => {
+    const blob = new Blob(['<html>bad gateway</html>'], { type: 'text/html' })
+    await responseHandlers.rejected(httpError(502, blob, { responseType: 'blob' })).catch(() => {})
+    expect(messages).toEqual(['请求失败（502）'])
+  })
+})
+
 describe('请求头', () => {
   it('带上 store 里的 token', () => {
     const config = requestHandler.fulfilled({ headers: {} })
@@ -75,6 +110,22 @@ describe('请求头', () => {
   it('没登录时不带 Authorization', () => {
     tokens.access = null
     expect(requestHandler.fulfilled({ headers: {} }).headers.Authorization).toBeUndefined()
+  })
+
+  it('显式 Authorization 优先，记录实际使用的旧 token', () => {
+    tokens.access = 'access-new'
+    const config = requestHandler.fulfilled({
+      headers: { Authorization: 'Bearer access-old' },
+      skipSessionHandling: true,
+    })
+    expect(config.headers.Authorization).toBe('Bearer access-old')
+    expect(config.__usedToken).toBe('access-old')
+  })
+
+  it('skipAuth 公开请求不注入管理端 Authorization', () => {
+    const config = requestHandler.fulfilled({ headers: {}, skipAuth: true })
+    expect(config.headers.Authorization).toBeUndefined()
+    expect(config.__usedToken).toBeUndefined()
   })
 })
 
@@ -210,7 +261,11 @@ describe('401 处理', () => {
     try {
       const out = await responseHandlers.rejected(httpError(401, { error: 'token_expired' }))
       expect(out).toBe('ok')
-      expect(post).toHaveBeenCalledWith('/api/v1/auth/refresh', { refresh_token: 'refresh-1' })
+      expect(post).toHaveBeenCalledWith(
+        '/api/v1/auth/refresh',
+        { refresh_token: 'refresh-1' },
+        { timeout: 30000 },
+      )
       expect(tokens.refresh).toBe('refresh-2')
       expect(tokens.saved.at(-1)).toEqual(['access-2', { id: 1 }, 'refresh-2'])
       expect(retried).toEqual(['/bills'])
@@ -218,6 +273,118 @@ describe('401 处理', () => {
       post.mockRestore()
       delete request.defaults.adapter
     }
+  })
+
+  it('旧会话的续期成功响应不会覆盖新登录态', async () => {
+    const lost = vi.fn()
+    handleAuthLost(lost)
+    tokens.version = 1
+    tokens.getVersion = () => tokens.version
+    const deferred = {}
+    deferred.promise = new Promise((resolve, reject) => {
+      deferred.resolve = resolve
+      deferred.reject = reject
+    })
+    const axios = (await import('axios')).default
+    const post = vi.spyOn(axios, 'post').mockReturnValue(deferred.promise)
+    const pending = responseHandlers.rejected(
+      httpError(401, { error: 'token_expired' }, { __sessionVersion: 1 })
+    )
+    await Promise.resolve()
+
+    // 旧 refresh 尚未回来时，用户已经重新登录。
+    tokens.version = 2
+    tokens.access = 'access-new'
+    tokens.refresh = 'refresh-new'
+    deferred.resolve({
+      data: { code: 0, data: { access_token: 'access-old', refresh_token: 'refresh-old', user: { id: 1 } } },
+    })
+
+    await expect(pending).rejects.toBeTruthy()
+    expect(tokens.access).toBe('access-new')
+    expect(tokens.refresh).toBe('refresh-new')
+    expect(tokens.saved).toEqual([])
+    expect(tokens.cleared).toBe(0)
+    expect(lost).not.toHaveBeenCalled()
+    post.mockRestore()
+  })
+
+  it('旧会话的续期失败不会清掉新会话', async () => {
+    const lost = vi.fn()
+    handleAuthLost(lost)
+    tokens.version = 1
+    tokens.getVersion = () => tokens.version
+    const deferred = {}
+    deferred.promise = new Promise((resolve, reject) => {
+      deferred.resolve = resolve
+      deferred.reject = reject
+    })
+    const axios = (await import('axios')).default
+    const post = vi.spyOn(axios, 'post').mockReturnValue(deferred.promise)
+    const pending = responseHandlers.rejected(
+      httpError(401, { error: 'token_expired' }, { __sessionVersion: 1 })
+    )
+    await Promise.resolve()
+
+    tokens.version = 2
+    tokens.access = 'access-new'
+    tokens.refresh = 'refresh-new'
+    // 用无效的业务响应制造失败，避免把尚未接管的原始 Promise rejection 留在测试运行器里。
+    deferred.resolve({ data: { code: 500, message: 'refresh failed' } })
+
+    await expect(pending).rejects.toBeTruthy()
+    expect(tokens.access).toBe('access-new')
+    expect(tokens.cleared).toBe(0)
+    expect(lost).not.toHaveBeenCalled()
+    post.mockRestore()
+  })
+
+  it('公开收据 401 不清理管理端登录态', async () => {
+    const lost = vi.fn()
+    handleAuthLost(lost)
+    await expect(
+      responseHandlers.rejected({
+        response: { status: 401, data: { error: 'receipt_not_found', message: '收据不存在' } },
+        config: { url: '/public/receipts/abc', headers: {} },
+        message: 'Request failed',
+      })
+    ).rejects.toBeTruthy()
+    expect(tokens.cleared).toBe(0)
+    expect(lost).not.toHaveBeenCalled()
+    expect(messages).toEqual(['收据不存在'])
+  })
+
+  it('旧 token 的登出 401 不清理新会话', async () => {
+    const lost = vi.fn()
+    handleAuthLost(lost)
+    await expect(
+      responseHandlers.rejected({
+        response: { status: 401, data: { error: 'token_expired', message: '旧 token 已失效' } },
+        config: {
+          url: '/auth/logout',
+          headers: { Authorization: 'Bearer access-old' },
+          skipSessionHandling: true,
+        },
+        message: 'Request failed',
+      })
+    ).rejects.toBeTruthy()
+    expect(tokens.cleared).toBe(0)
+    expect(lost).not.toHaveBeenCalled()
+  })
+
+  it('旧会话的强制改密 403 不打开新用户的改密弹窗', async () => {
+    const gate = vi.fn()
+    handlePasswordGate(gate)
+    tokens.version = 2
+    tokens.getVersion = () => tokens.version
+    await expect(
+      responseHandlers.rejected({
+        response: { status: 403, data: { error: 'password_change_required', message: '需要改密' } },
+        config: { url: '/bills', headers: {}, __sessionVersion: 1 },
+        message: 'Request failed',
+      })
+    ).rejects.toBeTruthy()
+    expect(gate).not.toHaveBeenCalled()
   })
 })
 

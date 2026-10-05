@@ -1,123 +1,360 @@
 <template>
-  <el-dialog v-model="visible" title="退租结算" width="680px" :close-on-click-modal="false">
-    <!-- 结算表单 -->
-    <div v-if="lease && !result">
-      <el-alert type="warning" :closable="false" show-icon class="mb-16"
-        title="退租将按日折算当期租金、结算水电，并释放房间，请谨慎操作" />
-      <el-form label-width="110px">
-        <el-form-item label="租客 / 房间">
-          <span class="fw-600">{{ lease.tenant_name }}</span>
-          <span class="text-muted" style="margin-left:10px">{{ lease.courtyard_name }} · {{ lease.room_no }}</span>
-        </el-form-item>
-        <el-form-item label="押金 / 欠款">
-          <span class="num fw-600">押金 {{ money(lease.deposit) }}</span>
-          <span class="num" style="margin-left:16px" :class="lease.unpaid_amount > 0 ? 'text-danger-num' : ''">欠款 {{ money(lease.unpaid_amount || 0) }}</span>
-        </el-form-item>
-        <el-form-item label="退租日期" required>
-          <el-date-picker v-model="form.checkout_date" type="date" value-format="YYYY-MM-DD" :clearable="false" style="width:200px" />
-        </el-form-item>
-        <el-form-item label="退租抄表">
-          <div class="flex gap-12">
-            <el-input-number v-model="form.water_reading" :min="0" :precision="1" placeholder="水表读数" :controls="false" style="width:140px" />
-            <el-input-number v-model="form.electric_reading" :min="0" :precision="1" placeholder="电表读数" :controls="false" style="width:140px" />
-          </div>
-        </el-form-item>
-        <el-form-item label="赔偿扣款(元)">
-          <el-input-number v-model="form.compensation" :min="0" :precision="2" :step="50" style="width:200px" />
-        </el-form-item>
-        <el-form-item label="备注"><el-input v-model="form.remark" placeholder="如：墙面损坏扣款说明" /></el-form-item>
-      </el-form>
-    </div>
+  <DialogPanel
+    v-model="visible"
+    title="退租结算"
+    description="退租将按日折算当期租金、结算水电，房屋押金与电费押金一并抵扣欠款后退还，并释放房间"
+    width="680px"
+    :busy="saving"
+    :closable="!saving"
+  >
+    <template v-if="lease && !result">
+      <div class="checkout-warning" role="alert">
+        <span class="warning-icon" aria-hidden="true">!</span>
+        <span>请确认电表终读、本月水费和赔偿扣款。该合同所有未结清的应付账单（含退租前手工开的赔偿、其他、报修收费单）都会从押金中扣除，请先核对下方预览。提交后合同会终止，系统会更新房间状态。</span>
+      </div>
+      <div class="checkout-summary">
+        <div class="summary-person">
+          <span class="summary-label">租客 / 房间</span>
+          <strong>{{ lease.tenant_name || '—' }}</strong>
+          <span class="text-muted">{{ lease.courtyard_name || '—' }} · {{ lease.room_no || '—' }}</span>
+        </div>
+        <div class="summary-money">
+          <span class="summary-label">押金实收合计</span>
+          <span class="summary-value"><AmountValue :value="depositTotalPaid" strong /></span>
+          <small class="text-muted deposit-split">房屋 {{ money(houseDepositPaid) }} + 电费 {{ money(electricDepositPaid) }}</small>
+        </div>
+        <div class="summary-money">
+          <span class="summary-label">当前欠款</span>
+          <strong class="num" :class="{ 'tone-danger': Number(lease.unpaid_amount) > 0 }">{{ money(lease.unpaid_amount || 0) }}</strong>
+        </div>
+      </div>
 
-    <!-- 结算结果 -->
-    <div v-else-if="result">
-      <el-result icon="success" title="退租结算完成" :sub-title="`合同 ${result.lease_no} 已终止，房间已释放`">
-        <template #extra>
-          <div class="settle-card">
-            <div class="settle-row"><span>押金</span><b class="num">{{ money(result.deposit) }}</b></div>
-            <div class="settle-row">
-              <span>{{ result.unpaid_total >= 0 ? '欠缴账单合计' : '多缴合计' }}</span>
-              <b class="num" :style="result.unpaid_total < 0 ? 'color:var(--ok)' : ''">
-                {{ result.unpaid_total >= 0 ? '- ' + money(result.unpaid_total) : money(Math.abs(result.unpaid_total)) }}
-              </b>
+      <div class="checkout-form">
+        <UFormField label="退租日期" name="checkout_date" required>
+          <UInput v-model="form.checkout_date" type="date" />
+        </UFormField>
+        <UFormField label="电表终读" name="electric_reading" hint="可留空；有终读数据时按读数结算末月电费">
+          <UInputNumber v-model="form.electric_reading" aria-label="电表终读" :min="0" :step="0.1" :step-snapping="false" :format-options="{ maximumFractionDigits: 2 }" placeholder="电表读数" />
+        </UFormField>
+        <UFormField label="本月水费" name="water" :hint="waterHint">
+          <div class="water-fields">
+            <div class="segmented-control" role="group" aria-label="本月水费录入方式">
+              <button v-for="option in waterModes" :key="option.value" type="button" :class="{ active: waterMode === option.value }" :aria-pressed="waterMode === option.value" :disabled="saving" @click="waterMode = option.value">{{ option.label }}</button>
             </div>
-            <div class="settle-row"><span>赔偿扣款</span><b class="num">- {{ money(result.compensation) }}</b></div>
-            <div class="settle-divider"></div>
-            <div class="settle-row total">
-              <span>{{ result.refund >= 0 ? '应退租客' : '租客需补缴' }}</span>
-              <b class="num" :style="{ color: result.refund >= 0 ? SEMANTIC.success : SEMANTIC.danger }">{{ money(Math.abs(result.refund)) }}</b>
+            <div v-if="waterMode === 'persons'" class="headcount-fields">
+              <UFormField label="大人" name="water_adults"><UInputNumber v-model="waterAdults" aria-label="本月水费大人数" :min="ADULTS_MIN" :max="ADULTS_MAX" :step="1" /></UFormField>
+              <UFormField label="小孩" name="water_children"><UInputNumber v-model="waterChildren" aria-label="本月水费小孩数" :min="CHILDREN_MIN" :max="CHILDREN_MAX" :step="1" /></UFormField>
             </div>
-            <div class="text-12 text-muted mt-8">
-              当期租金按日折算：{{ result.occupied_days }} 天 = {{ money(result.prorated_rent) }}
-              <template v-if="result.bills_created?.length">，已生成账单 {{ result.bills_created.length }} 笔</template>
-            </div>
-            <div v-if="result.overpaid > 0" class="text-12 mt-8" style="color:var(--success)">
-              多缴 ¥{{ Math.abs(result.overpaid).toFixed(2) }}，已并入押金退还
-            </div>
-            <div v-if="result.note" class="text-12 mt-8" style="color:var(--warning)">
-              {{ result.note }}
-            </div>
+            <UInputNumber v-else-if="waterMode === 'amount'" v-model="waterAmount" aria-label="本月水费金额（元）" :min="0" :max="limits.moneyMax" :step="1" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" placeholder="本月水费金额" />
           </div>
-          <el-button type="primary" @click="visible = false">完成</el-button>
+        </UFormField>
+        <UFormField label="赔偿扣款（元）" name="compensation">
+          <UInputNumber v-model="form.compensation" :min="0" :step="50" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
+        </UFormField>
+        <UFormField label="备注" name="remark">
+          <UTextarea v-model="form.remark" :rows="3" placeholder="如：墙面损坏扣款说明" />
+        </UFormField>
+      </div>
+
+      <!-- D3：按当前填写调用 dry_run 预览，不落库 -->
+      <section class="checkout-preview" aria-live="polite" data-test="checkout-preview">
+        <div class="preview-heading">
+          <h3>结算预览</h3>
+          <span v-if="previewLoading" class="text-muted">正在计算…</span>
+        </div>
+        <p v-if="previewHint" class="preview-hint" data-test="preview-hint">{{ previewHint }}</p>
+        <template v-if="preview">
+          <div class="settle-card preview-card" :class="{ stale: previewLoading }">
+            <div class="settle-row"><span>实收押金合计</span><b class="num">{{ money(preview.deposit) }}</b></div>
+            <div class="settle-row">
+              <span>{{ preview.unpaid_total >= 0 ? '欠缴账单合计' : '多缴合计' }}</span>
+              <b class="num">{{ preview.unpaid_total >= 0 ? money(-Number(preview.unpaid_total)) : money(Math.abs(preview.unpaid_total)) }}</b>
+            </div>
+            <div class="settle-row"><span>赔偿扣款</span><b class="num">{{ money(-Number(preview.compensation)) }}</b></div>
+            <div v-if="Number(preview.overpaid) > 0" class="settle-row" data-test="preview-overpaid"><span>{{ preview.refund > 0 ? '多缴（并入退还）' : '多缴（抵扣欠款）' }}</span><b class="num tone-success">+{{ money(preview.overpaid) }}</b></div>
+            <div class="settle-divider"></div>
+            <div class="settle-row total" data-test="preview-refund">
+              <span>{{ preview.refund >= 0 ? '应退租客' : '租客需补缴' }}</span>
+              <b class="num" :class="preview.refund >= 0 ? 'tone-success' : 'tone-danger'">{{ money(Math.abs(preview.refund)) }}</b>
+            </div>
+            <div v-if="preview.occupied_days !== undefined && preview.occupied_days !== null" class="text-muted result-note">当期租金按日折算：{{ preview.occupied_days }} 天 = {{ money(preview.prorated_rent) }}</div>
+            <div v-if="preview.note" class="result-warning">{{ preview.note }}</div>
+          </div>
+          <CheckoutOffsetBills :offset-bills="preview.offset_bills || []" :manual-bills="previewManualBills" />
         </template>
-      </el-result>
+      </section>
+    </template>
+
+    <div v-else-if="result" class="settlement-result">
+      <div class="result-mark" aria-hidden="true">✓</div>
+      <h2>退租结算完成</h2>
+      <p>合同 {{ result.lease_no }} 已终止，房间已释放</p>
+      <div class="settle-card">
+        <div class="settle-row"><span>实收押金合计</span><b class="num">{{ money(result.deposit) }}</b></div>
+        <div class="settle-row sub"><span>其中房屋押金</span><span class="num">{{ money(resultHouseDeposit) }}</span></div>
+        <div class="settle-row sub"><span>其中电费押金</span><span class="num">{{ money(result.electric_deposit ?? 0) }}</span></div>
+        <div class="settle-row">
+          <span>{{ result.unpaid_total >= 0 ? '欠缴账单合计' : '多缴合计' }}</span>
+          <b class="num" :class="{ 'tone-success': result.unpaid_total < 0 }" :style="result.unpaid_total < 0 ? { color: 'var(--success)' } : undefined">
+            {{ result.unpaid_total >= 0 ? money(-Number(result.unpaid_total)) : money(Math.abs(result.unpaid_total)) }}
+          </b>
+        </div>
+        <div class="settle-row"><span>赔偿扣款</span><b class="num">{{ money(-Number(result.compensation)) }}</b></div>
+        <div v-if="Number(result.overpaid) > 0" class="settle-row" data-test="result-overpaid"><span>{{ result.refund > 0 ? '多缴（并入退还）' : '多缴（抵扣欠款）' }}</span><b class="num tone-success">+{{ money(result.overpaid) }}</b></div>
+        <div class="settle-divider"></div>
+        <div class="settle-row total">
+          <span>{{ result.refund >= 0 ? '应退租客' : '租客需补缴' }}</span>
+          <b class="num" :class="result.refund >= 0 ? 'tone-success' : 'tone-danger'">{{ money(Math.abs(result.refund)) }}</b>
+        </div>
+        <div class="text-muted result-note">
+          当期租金按日折算：{{ result.occupied_days }} 天 = {{ money(result.prorated_rent) }}
+          <template v-if="result.bills_created?.length">，已生成账单 {{ result.bills_created.length }} 笔</template>
+        </div>
+        <div class="text-muted result-note">电费押金与房屋押金一并抵扣欠款后退还</div>
+        <div v-if="result.note" class="result-warning">{{ result.note }}</div>
+      </div>
+      <div class="result-offsets">
+        <CheckoutOffsetBills :offset-bills="result.offset_bills || []" :manual-bills="result.manual_offset_bills || []" settled />
+      </div>
     </div>
 
     <template #footer>
       <template v-if="lease && !result">
-        <el-button @click="visible = false">取消</el-button>
-        <el-button type="danger" :loading="saving" @click="submit">确认退租结算</el-button>
+        <UButton color="neutral" variant="outline" :disabled="saving" @click="visible = false">取消</UButton>
+        <UButton color="error" :loading="saving" data-test="checkout-submit" @click="submit">{{ submitLabel }}</UButton>
       </template>
+      <UButton v-else color="primary" @click="visible = false">完成</UButton>
     </template>
-  </el-dialog>
+  </DialogPanel>
 </template>
 
 <script setup>
-import { reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
-import { checkoutLease } from '../api'
-import { money, todayStr, SEMANTIC } from '../utils/format'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { checkoutLease, previewCheckout } from '../api'
+import { notify } from '../services/feedback'
+import { money, todayStr } from '../utils/format'
+import { sumAmounts } from '../utils/meterMoney'
+import { ADULTS_MAX, ADULTS_MIN, CHILDREN_MAX, CHILDREN_MIN, childrenOrZero, headcountError } from '../utils/headcount'
+import { useMetaStore } from '../stores/meta'
+import AmountValue from './ui/AmountValue.vue'
+import CheckoutOffsetBills from './CheckoutOffsetBills.vue'
+import DialogPanel from './ui/DialogPanel.vue'
 
 const props = defineProps({ lease: { type: Object, default: null } })
 const emit = defineEmits(['success'])
 const visible = defineModel({ type: Boolean, default: false })
 const saving = ref(false)
 const result = ref(null)
-const form = reactive({ checkout_date: todayStr(), compensation: 0, water_reading: null, electric_reading: null, remark: '' })
+const meta = useMetaStore()
+const limits = computed(() => meta.limits || {})
+const form = reactive({ checkout_date: todayStr(), compensation: 0, electric_reading: null, remark: '' })
 
-watch(visible, (v) => {
-  if (v) {
-    result.value = null
-    form.checkout_date = todayStr()
-    form.compensation = 0
-    form.water_reading = form.electric_reading = null
-    form.remark = ''
-  }
+// 押金两笔：deposit_paid 房屋押金实收、electric_deposit_paid 电费押金实收、deposit_total_paid 合计
+const houseDepositPaid = computed(() => props.lease?.deposit_paid ?? props.lease?.deposit ?? 0)
+const electricDepositPaid = computed(() => props.lease?.electric_deposit_paid ?? 0)
+const depositTotalPaid = computed(() => props.lease?.deposit_total_paid ?? sumAmounts(houseDepositPaid.value, electricDepositPaid.value))
+// 结算结果的 deposit 已是合计，房屋部分 = 合计 - 电费押金
+const resultHouseDeposit = computed(() => (result.value ? sumAmounts(result.value.deposit, -Number(result.value.electric_deposit ?? 0)) : null))
+
+// 本月水费：按人数（默认合同大人/小孩数）/ 按金额 / 不另录 三选一
+const waterModes = [
+  { value: 'persons', label: '按人数' },
+  { value: 'amount', label: '按金额' },
+  { value: 'none', label: '不另录' },
+]
+const waterMode = ref('persons')
+const waterAdults = ref(null)
+const waterChildren = ref(0)
+const waterAmount = ref(null)
+const waterHint = computed(() => (waterMode.value === 'none'
+  ? '本月不另录水费；抄表页已录的本月水费仍计入结算'
+  : '按人数 = 大人数 × 大人单价 + 小孩数 × 小孩单价；不满一个月可改按金额。填写会覆盖抄表页已录的本月水费'))
+
+watch(visible, (open) => {
+  if (!open) return
+  result.value = null
+  preview.value = null
+  previewError.value = ''
+  previewInvalid.value = ''
+  form.checkout_date = todayStr()
+  form.compensation = 0
+  form.electric_reading = null
+  form.remark = ''
+  // 合同带大人数时默认按人数；老数据缺这个字段就默认不另录，避免凭空编一个人数
+  waterAdults.value = props.lease?.adults ?? null
+  waterChildren.value = props.lease?.children ?? 0
+  waterMode.value = waterAdults.value ? 'persons' : 'none'
+  waterAmount.value = null
 })
 
+const isBlank = (value) => value === null || value === undefined || value === '' || !Number.isFinite(Number(value))
+
+/** 本月水费字段：返回要合并进 payload 的对象，或 { error } */
+const waterPayload = () => {
+  if (waterMode.value === 'persons') {
+    const invalid = headcountError(waterAdults.value, waterChildren.value, '本月水费')
+    if (invalid) return { error: `${invalid}；不另录请选「不另录」` }
+    return { water_adults: Number(waterAdults.value), water_children: childrenOrZero(waterChildren.value) }
+  }
+  if (waterMode.value === 'amount') {
+    const max = Number(limits.value.moneyMax ?? 99999999.99)
+    if (isBlank(waterAmount.value)) return { error: '请填写本月水费金额；不另录请选「不另录」' }
+    if (Number(waterAmount.value) < 0 || Number(waterAmount.value) > max) return { error: `本月水费金额需在 0 到 ${max} 元之间` }
+    return { water_amount: Number(waterAmount.value) }
+  }
+  return {}
+}
+
+// ---------- 退租预览（D3） ----------
+// 用户改退租日期、终读、水费、赔偿后防抖请求 dry_run；只认最后一次输入的响应（版本号），
+// 失败只给中文提示，不阻止提交。
+const PREVIEW_DELAY_MS = 400
+const preview = ref(null)
+const previewLoading = ref(false)
+const previewError = ref('')
+const previewInvalid = ref('')
+let previewTimer = null
+let previewVersion = 0
+
+const buildPayload = () => {
+  const water = waterPayload()
+  if (water.error) return { error: water.error }
+  return { payload: { ...form, ...water } }
+}
+// silent 请求失败：业务错误 reject 的是 { code, message }，HTTP 错误是 axios error（中文在 response.data.message）
+const errorMessageOf = (error) => {
+  const message = error?.response?.data?.message || error?.message
+  return typeof message === 'string' && /[\u4e00-\u9fa5]/.test(message) ? message : ''
+}
+
+const runPreview = async () => {
+  previewTimer = null
+  const version = ++previewVersion
+  if (!visible.value || result.value || !props.lease?.id) return
+  if (!form.checkout_date) {
+    previewInvalid.value = '请先选择退租日期，再查看结算预览'
+    previewLoading.value = false
+    return
+  }
+  const built = buildPayload()
+  if (built.error) {
+    previewInvalid.value = `${built.error}，填好后自动更新预览`
+    previewLoading.value = false
+    return
+  }
+  previewInvalid.value = ''
+  previewLoading.value = true
+  try {
+    const data = await previewCheckout(props.lease.id, built.payload)
+    if (version !== previewVersion) return
+    preview.value = data || null
+    previewError.value = ''
+  } catch (error) {
+    if (version !== previewVersion) return
+    const message = errorMessageOf(error)
+    previewError.value = `结算预览暂时算不出来${message ? `（${message}）` : ''}，仍可直接提交，结果以提交后为准`
+  } finally {
+    if (version === previewVersion) previewLoading.value = false
+  }
+}
+const schedulePreview = () => {
+  clearTimeout(previewTimer)
+  // 作废在途请求：新的输入出来之前，旧响应不能再写回
+  ++previewVersion
+  if (!visible.value || result.value || !props.lease?.id) {
+    previewLoading.value = false
+    return
+  }
+  previewLoading.value = true
+  previewTimer = setTimeout(runPreview, PREVIEW_DELAY_MS)
+}
+const cancelPreview = () => {
+  clearTimeout(previewTimer)
+  previewTimer = null
+  ++previewVersion
+  previewLoading.value = false
+}
+watch(
+  () => [form.checkout_date, form.electric_reading, form.compensation, waterMode.value, waterAdults.value, waterChildren.value, waterAmount.value],
+  () => { if (visible.value && !result.value) schedulePreview() },
+)
+watch(visible, (open) => {
+  if (open) schedulePreview()
+  else cancelPreview()
+})
+onBeforeUnmount(cancelPreview)
+
+const previewManualBills = computed(() => preview.value?.manual_offset_bills || [])
+const previewHint = computed(() => previewInvalid.value || previewError.value)
+const submitLabel = computed(() => (previewManualBills.value.length
+  ? `确认退租（押金扣除 ${previewManualBills.value.length} 张手工账单）`
+  : '确认退租结算'))
+
 const submit = async () => {
+  if (saving.value || !props.lease?.id) return
+  const built = buildPayload()
+  if (built.error) return notify.warning(built.error)
+  cancelPreview()
   saving.value = true
   try {
-    result.value = await checkoutLease(props.lease.id, { ...form })
-    ElMessage.success('退租结算完成')
+    result.value = await checkoutLease(props.lease.id, built.payload)
+    notify.success('退租结算完成')
     emit('success')
   } finally {
     saving.value = false
   }
 }
+
+defineExpose({ visible, saving, result, form, submit, preview, previewLoading, previewHint, submitLabel, schedulePreview, waterMode, waterAdults, waterChildren, waterAmount, houseDepositPaid, electricDepositPaid, depositTotalPaid, resultHouseDeposit })
 </script>
 
 <style scoped>
-.text-danger-num { color: var(--danger); font-weight: 600; }
-.settle-card {
-  width: 380px;
-  background: var(--bg);
-  border-radius: 12px;
-  padding: 18px 22px;
-  text-align: left;
-  margin-bottom: 16px;
+.checkout-warning { display: flex; align-items: flex-start; gap: var(--sp-1); margin-bottom: var(--sp-2); padding: var(--sp-15); border: 1px solid var(--warning-border); border-radius: 8px; background: var(--warning-soft); color: var(--warning); font-size: var(--fs-sm); line-height: 1.6; }
+.warning-icon { display: grid; place-items: center; flex: 0 0 var(--sp-2); width: var(--sp-2); height: var(--sp-2); border: 1px solid currentColor; border-radius: 50%; font-weight: 700; }
+.checkout-summary { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: var(--sp-2); margin-bottom: var(--sp-2); padding: var(--sp-15) var(--sp-2); border: 1px solid var(--line); border-radius: 8px; background: var(--fill); }
+.checkout-summary > div + div { padding-left: var(--sp-2); border-left: 1px solid var(--line-soft); }
+.summary-person, .summary-money { display: flex; flex-direction: column; gap: var(--sp-05); }
+.summary-label { color: var(--text-muted); font-size: var(--fs-xs); }
+.summary-value { color: var(--text-title); font-size: var(--fs-md); }
+.summary-person strong, .summary-money strong { color: var(--text-title); font-size: var(--fs-md); }
+.summary-money strong { font-size: var(--fs-title); }
+.checkout-form { display: flex; flex-direction: column; gap: var(--sp-15); }
+.water-fields { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
+.segmented-control { display: inline-flex; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-control); }
+.segmented-control button { min-height: var(--control-height); padding: 0 var(--sp-15); border: 0; border-right: 1px solid var(--border); background: var(--card); color: var(--text-secondary); cursor: pointer; }
+.segmented-control button:last-child { border-right: 0; }
+.segmented-control button.active { background: var(--primary); color: var(--on-primary); }
+.segmented-control button:disabled { cursor: not-allowed; opacity: .6; }
+.headcount-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: var(--sp-1); }
+.headcount-field { display: flex; align-items: center; gap: var(--sp-05); min-width: 0; }
+.headcount-field > span { flex-shrink: 0; color: var(--text-secondary); font-size: var(--fs-sm); }
+.deposit-split { white-space: nowrap; }
+.settle-row.sub { padding-left: var(--sp-15); color: var(--text-muted); font-size: var(--fs-xs); }
+.tone-danger { color: var(--danger) !important; }
+.tone-success { color: var(--success) !important; }
+.settlement-result { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.result-mark { display: grid; place-items: center; width: var(--sp-5); height: var(--sp-5); border-radius: 50%; background: var(--success); color: var(--on-primary); font-size: var(--fs-title); font-weight: 700; }
+.settlement-result h2 { margin: var(--sp-1) 0 0; color: var(--text-title); font-size: var(--fs-title); }
+.settlement-result > p { margin: var(--sp-05) 0 var(--sp-2); color: var(--text-muted); }
+.settle-card { width: min(100%, 420px); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--fill); text-align: left; }
+.settle-row { display: flex; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-05) 0; color: var(--text-secondary); font-size: var(--fs-sm); }
+.settle-row b { color: var(--text-title); }
+.settle-row.total { color: var(--text-title); font-size: var(--fs-md); font-weight: 600; }
+.settle-divider { margin: var(--sp-1) 0; border-top: 1px dashed var(--border); }
+.result-note, .result-positive, .result-warning { margin-top: var(--sp-1); font-size: var(--fs-xs); line-height: 1.6; }
+.result-positive { color: var(--success); }
+.checkout-preview { display: flex; flex-direction: column; gap: var(--sp-1); margin-top: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--line-soft); }
+.preview-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-1); }
+.preview-heading h3 { margin: 0; color: var(--text-title); font-size: var(--fs-md); }
+.preview-heading span { font-size: var(--fs-xs); }
+.preview-hint { margin: 0; padding: var(--sp-1) var(--sp-15); border: 1px solid var(--warning-border); border-radius: var(--radius-control); background: var(--warning-soft); color: var(--warning); font-size: var(--fs-xs); line-height: 1.6; }
+.preview-card { width: 100%; padding: var(--sp-15) var(--sp-2); }
+.preview-card.stale { opacity: .6; }
+.result-offsets { display: flex; flex-direction: column; gap: var(--sp-1); width: min(100%, 520px); margin-top: var(--sp-15); }
+.result-warning { color: var(--warning); }
+
+@media (max-width: 600px) {
+  .checkout-summary { grid-template-columns: 1fr; }
+  .checkout-summary > div + div { padding-top: var(--sp-1); padding-left: 0; border-top: 1px solid var(--line-soft); border-left: 0; }
 }
-.settle-row { display: flex; justify-content: space-between; padding: 6px 0; font-size:var(--fs-sm); }
-.settle-row.total { font-size:var(--fs-md); font-weight: 700; }
-.settle-divider { border-top: 1px dashed var(--border); margin: 8px 0; }
 </style>

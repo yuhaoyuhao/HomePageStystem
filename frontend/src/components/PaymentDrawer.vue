@@ -1,139 +1,166 @@
 <template>
-  <el-drawer v-model="visible" title="登记收款" size="440px" :destroy-on-close="true">
-    <div v-if="bill">
-      <!-- 账单摘要 -->
+  <DialogPanel v-model="visible" title="登记收款" description="登记本次收款，自动更新账单已收与待收金额。" :drawer="true" width="28rem" :busy="saving">
+    <LoadState v-if="loadError" :error="loadError" :error-description="loadError?.message || '账单加载失败，请重试'" @retry="loadBill" />
+    <div v-else-if="loading" class="drawer-loading">正在加载账单…</div>
+    <div v-else-if="bill" class="payment-content">
       <div class="bill-summary">
-        <div class="summary-top">
-          <span class="summary-title">{{ bill.courtyard_name }} · {{ bill.room_no }} · {{ bill.tenant_name }}</span>
-        </div>
+        <div class="summary-top"><span class="summary-title">{{ bill.courtyard_name }} · {{ bill.room_no }} · {{ bill.tenant_name }}</span></div>
         <div class="summary-tags">
-          <el-tag size="small" effect="light" :type="bill.type_label === '租金+水电' ? 'primary' : 'info'">{{ bill.type_label }}</el-tag>
-          <span class="text-13 text-secondary num">{{ bill.period }}</span>
+          <span class="bill-type-badge">{{ bill.type_label }}</span>
+          <span class="text-muted num">{{ bill.period }}</span>
           <span class="summary-no num">{{ bill.bill_no }}</span>
         </div>
 
-        <!-- 本次待收（主视觉） -->
         <div class="due-hero">
           <div class="due-label">本次待收</div>
-          <div class="due-value num">{{ money(remaining) }}</div>
+          <AmountValue class="due-value" :value="remaining" tone="bad" strong />
         </div>
 
-        <!-- 应收 / 已收 / 待收 -->
         <div class="amounts">
-          <div class="cell">
-            <span class="k">应收</span>
-            <span class="v num">{{ money(bill.amount_due) }}</span>
-          </div>
-          <div class="cell">
-            <span class="k">已收</span>
-            <span class="v num ok">{{ money(bill.amount_received) }}</span>
-          </div>
-          <div class="cell">
-            <span class="k">待收</span>
-            <span class="v num bad">{{ money(remaining) }}</span>
-          </div>
+          <div class="cell"><span class="k">应收</span><AmountValue :value="bill.amount_due" /></div>
+          <div class="cell"><span class="k">已收</span><AmountValue :value="bill.amount_received" tone="ok" /></div>
+          <div class="cell"><span class="k">待收</span><AmountValue :value="remaining" tone="bad" /></div>
         </div>
+        <p v-if="billOverpaid(bill) > 0" class="overpaid-note" data-test="overpaid-note">{{ overpaidNote(billOverpaid(bill)) }}</p>
 
-        <!-- 费用明细 -->
-        <div v-if="detailRows.length" class="detail-box">
-          <div class="detail-title">费用明细</div>
-          <div v-for="d in detailRows" :key="d.label" class="detail-row">
-            <StateDot :color="d.color" />
-            <span class="k">{{ d.label }}</span>
-            <span class="v num">{{ money(d.value) }}</span>
-          </div>
-        </div>
+        <ChargeBreakdown v-if="detailRows.length" :lines="detailRows" title="费用明细" />
       </div>
 
-      <!-- 收款表单 -->
-      <div class="section-title">收款信息</div>
-      <el-form label-width="80px">
-        <el-form-item label="收款金额">
-          <el-input-number v-model="form.amount" :min="0.01" :max="remaining" :precision="2" :step="100" style="width:100%" />
-        </el-form-item>
-        <el-form-item label="收款方式">
-          <el-radio-group v-model="form.pay_method">
-            <el-radio-button v-for="(label, key) in PAY_METHOD" :key="key" :value="key">{{ label }}</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-      </el-form>
-      <div class="text-12 text-muted">支持部分收款，多次收款自动累计核销。</div>
+      <section v-if="paymentRecords.length" class="payment-records" aria-label="已有收款记录">
+        <div class="section-title-bar">已有收款记录</div>
+        <ul>
+          <li v-for="record in paymentRecords" :key="record.id" class="payment-record">
+            <span class="record-main">
+              <AmountValue :value="record.amount" :tone="record.direction === 'out' ? 'bad' : 'ok'" strong />
+              <span class="text-muted">{{ record.direction === 'out' ? '退款' : '收款' }} · {{ record.pay_method_label || PAY_METHOD[record.pay_method] || record.pay_method || '—' }} · <span class="num">{{ formatPaidAt(record.paid_at) }}</span></span>
+            </span>
+            <span class="record-voucher num text-muted">{{ record.voucher_no }}</span>
+            <span v-if="record.remark" class="record-remark">备注：{{ record.remark }}</span>
+          </li>
+        </ul>
+      </section>
+
+      <div class="section-title-bar">收款信息</div>
+      <div class="form-grid">
+        <UFormField label="收款金额" name="payment-amount">
+          <UInputNumber v-model="form.amount" :min="0.01" :max="remaining" :step="100" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
+        </UFormField>
+        <UFormField label="收款方式" name="payment-method">
+          <USelect v-model="form.pay_method" :items="payMethodItems" value-key="value" />
+        </UFormField>
+        <UFormField label="备注（选填）" name="payment-remark">
+          <UTextarea v-model="form.remark" :rows="3" placeholder="填写收款说明" />
+        </UFormField>
+      </div>
+      <div class="text-muted payment-help">可分次收款，每次收款都会更新账单余额。</div>
     </div>
 
     <template #footer>
-      <template v-if="bill">
-        <el-button @click="visible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submit">确认收款</el-button>
+      <template v-if="bill && !loading && !loadError">
+        <UButton color="neutral" variant="outline" :disabled="saving" @click="visible = false">取消</UButton>
+        <UButton color="primary" :loading="saving" :disabled="bill.id !== billId" @click="submit">确认收款</UButton>
       </template>
     </template>
-  </el-drawer>
+  </DialogPanel>
   <ReceiptShareDialog v-model="receiptVisible" :code="receiptCode" />
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { getBill, payBill, createReceipt } from '../api'
 import ReceiptShareDialog from './ReceiptShareDialog.vue'
-import StateDot from './StateDot.vue'
-import { money, PAY_METHOD, SEMANTIC } from '../utils/format'
+import DialogPanel from './ui/DialogPanel.vue'
+import AmountValue from './ui/AmountValue.vue'
+import LoadState from './ui/LoadState.vue'
+import ChargeBreakdown from './ui/ChargeBreakdown.vue'
+import { PAY_METHOD, billOverpaid, manualPayMethodItems, overpaidNote } from '../utils/format'
+import { newIdempotencyKey } from '../utils/idempotency'
+import { notify } from '../services/feedback'
 
 const props = defineProps({ billId: { type: Number, default: null } })
 const emit = defineEmits(['success'])
 
 const visible = defineModel({ type: Boolean, default: false })
 const bill = ref(null)
+const loading = ref(false)
+const loadError = ref(null)
 const saving = ref(false)
-const form = reactive({ amount: null, pay_method: 'wechat' })
+const form = reactive({ amount: null, pay_method: 'wechat', remark: '' })
 const idempotencyKey = ref('')
 const receiptVisible = ref(false)
 const receiptCode = ref('')
+// 押金抵扣只由退租结算产生，手工收款/退款下拉不提供
+const payMethodItems = computed(() => manualPayMethodItems())
 
-const remaining = computed(() => bill.value ? +(bill.value.amount_due - bill.value.amount_received).toFixed(2) : 0)
+// 已收超过应收（退租截断后押金里有结余）时不再显示负数：这里只回答「还能收多少」
+const remaining = computed(() => (bill.value ? Math.max(0, +(bill.value.amount_due - bill.value.amount_received).toFixed(2)) : 0))
 
-// 综合账单的费用明细行（只展示有金额的项）
-const detailRows = computed(() => {
-  const d = bill.value?.detail
-  if (!d || typeof d !== 'object') return []
-  const rows = []
-  if (Number(d.rent) > 0) rows.push({ label: '租金', value: Number(d.rent), color: SEMANTIC.primary })
-  if (Number(d.water) > 0) rows.push({ label: '水费', value: Number(d.water), color: SEMANTIC.info })
-  if (Number(d.electric) > 0) rows.push({ label: '电费', value: Number(d.electric), color: SEMANTIC.warning })
-  if (Number(d.gas) > 0) rows.push({ label: '燃气费', value: Number(d.gas), color: SEMANTIC.danger })
-  if (Number(d.other) > 0) rows.push({ label: '其他', value: Number(d.other), color: SEMANTIC.muted })
-  return rows
-})
+// 名称和完整行项目由 Charges 提供，前端只决定表现（包括负数减免）。
+const detailRows = computed(() => (bill.value?.charge_lines || []).map((line) => ({
+  ...line,
+  value: line.amount,
+})))
+// 账单详情带回的收款流水；备注由后端 payment.remark 提供，有值才展示
+const paymentRecords = computed(() => (Array.isArray(bill.value?.payments) ? bill.value.payments : []))
+const formatPaidAt = (value) => (value ? String(value).replace('T', ' ').slice(0, 16) : '—')
 
-watch(visible, async (v) => {
-  if (v && props.billId) {
-    bill.value = await getBill(props.billId)
+let loadVersion = 0
+let disposed = false
+const loadBill = async () => {
+  const version = ++loadVersion
+  const id = props.billId
+  bill.value = null
+  form.amount = null
+  form.remark = ''
+  idempotencyKey.value = ''
+  loadError.value = null
+  loading.value = false
+  if (!visible.value || !id) return
+  loading.value = true
+  try {
+    const data = await getBill(id)
+    if (disposed || version !== loadVersion || !visible.value || props.billId !== id) return
+    if (data.is_refund) throw new Error('退款单请使用登记退款')
+    bill.value = data
     form.amount = remaining.value
     form.pay_method = 'wechat'
-    idempotencyKey.value = `web-${props.billId}-${Date.now()}`
+    form.remark = ''
+  } catch (error) {
+    if (!disposed && version === loadVersion) loadError.value = error
+    return
+  } finally {
+    if (!disposed && version === loadVersion) loading.value = false
   }
-})
+  // 幂等键生成放在 try 之外：它只服务于「提交去重」，不是取数的一环；
+  // 取数失败时也不该带着半个键去提交。
+  if (!disposed && version === loadVersion) idempotencyKey.value = newIdempotencyKey(`web-${id}`)
+}
+watch([visible, () => props.billId], loadBill, { immediate: true })
+onBeforeUnmount(() => { disposed = true; ++loadVersion })
 
 const submit = async () => {
-  if (!form.amount || form.amount <= 0) return ElMessage.warning('请输入收款金额')
+  if (saving.value || loading.value || loadError.value || !visible.value || !bill.value || bill.value.id !== props.billId) return
+  if (!form.amount || form.amount <= 0) return notify.warning('请输入收款金额')
+  const id = bill.value.id
+  const version = loadVersion
+  const payload = { ...form, idempotency_key: idempotencyKey.value }
   saving.value = true
   try {
-    const data = await payBill(props.billId, {
-      amount: form.amount,
-      pay_method: form.pay_method,
-      idempotency_key: idempotencyKey.value,
-    })
+    const data = await payBill(id, payload)
     if (data.duplicated) {
-      ElMessage.info('该收款已提交过，未重复记账')
+      notify.info('该收款已提交过，未重复记账')
     } else {
-      ElMessage.success(`收款成功，收据号 ${data.payment.voucher_no}`)
+      notify.success(`收款成功，收据号 ${data.payment.voucher_no}`)
     }
-    visible.value = false
+    if (!disposed && version === loadVersion) visible.value = false
     emit('success')
     // 收款成功直接给出电子收据分享链接(失败不阻断,列表里仍可补发)
     try {
-      const r = await createReceipt(props.billId, data.payment.id)
-      receiptCode.value = r.code
-      receiptVisible.value = true
+      const r = await createReceipt(id, data.payment.id)
+      if (!disposed && !visible.value) {
+        receiptCode.value = r.code
+        receiptVisible.value = true
+      }
     } catch {}
   } finally {
     saving.value = false
@@ -142,70 +169,62 @@ const submit = async () => {
 </script>
 
 <style scoped>
+.payment-content { display: grid; gap: var(--sp-2); }
 .bill-summary {
   background: var(--fill);
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 16px;
+  padding: var(--sp-2);
 }
-.summary-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.summary-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-1); }
 .summary-title { font-size:var(--fs-sm); font-weight: 600; color: var(--text-title); }
-.summary-tags { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-.summary-no { margin-left: auto; font-size:var(--fs-xs); color: var(--text-muted); }
+.summary-tags { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-1); }
+.summary-no { margin-left: auto; max-width: 100%; font-size:var(--fs-xs); color: var(--text-muted); overflow-wrap: anywhere; text-align: right; }
 
 .due-hero {
-  margin-top: 14px;
+  margin-top: var(--sp-15);
   text-align: center;
   background: var(--card);
   border: 1px dashed var(--border);
   border-radius: 10px;
-  padding: 12px 0 10px;
+  padding: var(--sp-15) 0 var(--sp-1);
 }
 .due-label { font-size:var(--fs-xs); color: var(--text-secondary); }
-.due-value { font-size: var(--fs-kpi); font-weight: 700; color: var(--danger); line-height: 1.35; }
+:deep(.due-value) { display: block; font-size: var(--fs-kpi); font-weight: 700; color: var(--danger); line-height: 1.35; }
 
 .amounts {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
-  margin-top: 10px;
+  margin-top: var(--sp-1);
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 10px;
   overflow: hidden;
 }
-.cell { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 9px 0; }
+.cell { display: flex; flex-direction: column; align-items: center; gap: var(--sp-05); padding: var(--sp-1) 0; }
 .cell + .cell { border-left: 1px solid var(--border); }
 .cell .k { font-size:var(--fs-xs); color: var(--text-muted); }
-.cell .v { font-size:var(--fs-md); font-weight: 600; color: var(--text-title); }
-.cell .v.ok { color: var(--success); }
-.cell .v.bad { color: var(--danger); }
+.cell :deep(.amount-value) { font-size:var(--fs-md); font-weight: 600; color: var(--text-title); }
+.cell :deep(.amount-value.tone-ok) { color: var(--success); }
+.cell :deep(.amount-value.tone-bad) { color: var(--danger); }
 
-.detail-box {
-  margin-top: 10px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 6px 14px 8px;
-}
-.detail-title { font-size:var(--fs-xs); color: var(--text-muted); padding: 6px 0 2px; }
-.detail-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 0;
-  border-bottom: 1px dashed var(--line-soft);
-}
-.detail-row:last-child { border-bottom: none; }
-.detail-row .k { flex: 1; font-size:var(--fs-sm); color: var(--text-body); }
-.detail-row .v { font-weight: 600; color: var(--text-title); }
+.payment-records ul { display: grid; gap: var(--sp-1); margin: var(--sp-1) 0 0; padding: 0; list-style: none; }
+.payment-record { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-05) var(--sp-1); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--card); font-size: var(--fs-xs); }
+.record-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1); min-width: 0; }
+.record-voucher { overflow-wrap: anywhere; text-align: right; }
+.record-remark { grid-column: 1 / -1; color: var(--text-secondary); overflow-wrap: anywhere; }
+.payment-content .form-grid > :last-child { grid-column: 1 / -1; }
+.payment-help { padding: var(--sp-1) var(--sp-15); background: var(--fill); border-radius: var(--radius-control); font-size: var(--fs-xs); }
 
-.section-title {
-  font-size:var(--fs-sm);
-  font-weight: 600;
-  color: var(--text-title);
-  margin: 18px 0 12px;
-  padding-left: 8px;
-  border-left: 3px solid var(--primary);
-  line-height: 1.2;
+/* .detail-box / .detail-row 已收口到 index.css */
+.detail-box { margin-top: var(--sp-1); }
+.detail-title { font-size:var(--fs-xs); color: var(--text-muted); padding: var(--sp-05) 0 var(--sp-05); }
+
+@media (max-width: 430px) {
+  .amounts { grid-template-columns: 1fr; }
+  .cell + .cell { border-left: 0; border-top: 1px solid var(--border); }
+  .cell { flex-direction: row; justify-content: space-between; padding-inline: var(--sp-1); }
 }
+
+.overpaid-note { margin: var(--sp-1) 0 0; color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.5; }
 </style>

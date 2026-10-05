@@ -1,14 +1,15 @@
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
+import ui from '@nuxt/ui/vite'
+import { uiOptions } from './ui.config.js'
 
-// 纯逻辑（列表形态、枚举合并、日期与金额、HTTP 错误分支）全测；
-// 组件只测资金相关的（PaymentDrawer / CheckoutDialog）——钱进钱出的最后一道闸，
-// 断言用全局注册的插槽替身摸到，不真渲染 Element Plus。
+// 业务组件使用Nuxt UI替身测试状态与请求；真实控件交互另做浏览器验证。
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), ui({ ...uiOptions, icon: { clientBundle: false } })],
   test: {
     environment: 'jsdom',
     include: ['src/**/*.spec.js'],
     globals: false,
+    setupFiles: ['src/test/setup.js'],
   },
 })

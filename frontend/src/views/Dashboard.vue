@@ -1,431 +1,184 @@
 <template>
   <div>
-    <!-- 数据一致性告警：不变量自检发现账务/房态被破坏时置顶提示（修复前别做资金操作） -->
-    <el-alert
-      v-if="ready && stats.integrity && !stats.integrity.ok"
-      type="error"
-      :closable="false"
-      show-icon
-      class="mb-16"
-      title="数据一致性检查未通过"
-    >
-      <div class="text-13">以下不变量被破坏，修复前请勿做收款、退租等资金操作，并联系管理员核查：</div>
-      <div v-for="(label, i) in stats.integrity.broken" :key="i" class="text-13">· {{ label }}</div>
-    </el-alert>
-
-    <!-- KPI 卡片行（首屏骨架屏；列数随字号档自适应，见 index.css 的 .kpi-grid） -->
-    <div class="kpi-grid mb-16">
-      <template v-if="stats.loadError">
-        <div class="page-card" style="grid-column: 1 / -1">
-          <el-empty description="工作台数据加载失败，请检查网络后重试">
-            <el-button type="primary" @click="retryLoad">重新加载</el-button>
-          </el-empty>
-        </div>
-      </template>
-      <template v-else-if="!ready">
-        <div v-for="i in 6" :key="'sk' + i" class="page-card kpi-skeleton">
-          <el-skeleton animated :rows="2" />
-        </div>
-      </template>
-      <template v-else>
-        <div v-for="card in kpiCards" :key="card.label" class="kpi-card" :class="{ 'is-alert': card.alert }" :style="{ '--accent': card.accent }" @click="card.to && $router.push(card.to)">
-          <div>
-            <div class="kpi-value-row">
-              <span class="kpi-value num">{{ card.value }}</span>
-              <span v-if="card.delta != null" class="kpi-delta" :class="card.delta >= 0 ? 'up' : 'down'">
-                <el-icon :size="11"><Top v-if="card.delta >= 0" /><Bottom v-else /></el-icon>
-                {{ Math.abs(card.delta) }}%
-              </span>
-            </div>
-            <div class="kpi-label">{{ card.label }}</div>
-            <div class="kpi-sub">{{ card.sub }}</div>
-            <div v-if="card.meter != null" class="kpi-meter">
-              <i :style="{ width: Math.min(card.meter, 100) + '%', background: card.accent }"></i>
-            </div>
-          </div>
-          <div class="kpi-icon"><el-icon><component :is="card.icon" /></el-icon></div>
-        </div>
-      </template>
-    </div>
-
-    <!-- 图表行 -->
-    <el-row :gutter="16">
-      <el-col :md="16" :sm="24" class="mb-16">
-        <div class="page-card">
-          <div class="flex-between mb-16">
-            <div>
-              <div class="section-title">近 12 个月收入趋势</div>
-              <div class="text-12 text-muted">按收款流水统计（租金 / 水电 / 其他）</div>
-            </div>
-            <el-radio-group v-model="trendMode" size="small">
-              <el-radio-button value="stack">堆叠</el-radio-button>
-              <el-radio-button value="total">总额</el-radio-button>
-            </el-radio-group>
-          </div>
-          <div v-if="ready" ref="trendRef" class="chart" style="height: 300px"></div>
-          <el-skeleton v-else animated style="height: 300px" />
-        </div>
-      </el-col>
-      <el-col :md="8" :sm="24" class="mb-16">
-        <div class="page-card">
-          <div class="section-title mb-16">房间状态分布</div>
-          <div v-if="ready" ref="roomRef" class="chart" style="height: 300px"></div>
-          <el-skeleton v-else animated style="height: 300px" />
-        </div>
-      </el-col>
-    </el-row>
-
-    <!-- 列表行 -->
-    <el-row :gutter="16">
-      <el-col :md="12" :sm="24" class="mb-16">
-        <div class="page-card">
-          <div class="flex-between mb-16">
-            <div class="section-title">
-              <StateDot color="var(--warning)" />90 天内到期合同
-            </div>
-            <el-button text type="primary" @click="$router.push('/leases')">全部合同</el-button>
-          </div>
-          <el-table v-if="ready" :data="stats.expiring_leases" size="small" :show-header="true" empty-text="暂无即将到期的合同">
-            <el-table-column label="房间" min-width="110">
-              <template #default="{ row }">
-                <span class="fw-600">{{ row.room_no }}</span>
-                <span class="text-12 text-muted inline-sub">{{ row.courtyard_name }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column prop="tenant_name" label="租客" min-width="70" />
-            <el-table-column prop="tenant_phone" label="电话" min-width="115" />
-            <el-table-column label="到期日" width="105">
-              <template #default="{ row }"><span class="num">{{ row.end_date }}</span></template>
-            </el-table-column>
-            <el-table-column label="剩余" width="96" align="right">
-              <template #default="{ row }">
-                <el-tag v-if="row.status === 'expired'" type="danger" size="small" effect="dark">已到期</el-tag>
-                <el-tag v-else :type="row.days_left <= 30 ? 'warning' : 'info'" size="small" effect="light">{{ row.days_left }} 天</el-tag>
-              </template>
-            </el-table-column>
-          </el-table>
-          <el-skeleton v-else animated :rows="4" />
-        </div>
-      </el-col>
-      <el-col :md="12" :sm="24" class="mb-16">
-        <div class="page-card">
-          <div class="flex-between mb-16">
-            <div class="section-title">
-              <StateDot color="var(--danger)" />逾期账单
-              <el-tag v-if="ready && stats.kpi" size="small" type="danger" effect="light" style="margin-left:8px">
-                共 {{ money(stats.kpi.overdue_amount) }}
-              </el-tag>
-            </div>
-            <el-button text type="primary" @click="$router.push('/bills?status=overdue')">去催缴</el-button>
-          </div>
-          <el-table v-if="ready" :data="stats.overdue_bills" size="small" empty-text="没有逾期账单，继续保持 👍">
-            <el-table-column label="房间 / 租客" min-width="130">
-              <template #default="{ row }">
-                <span class="fw-600">{{ row.room_no }}</span>
-                <span class="text-12 text-muted inline-sub">{{ row.tenant_name }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="类型" width="70">
-              <template #default="{ row }">{{ billTypeLabel(row.type) }}</template>
-            </el-table-column>
-            <el-table-column label="欠缴" width="95" align="right">
-              <template #default="{ row }"><span class="num" style="color:var(--danger)">{{ money(row.amount_remaining) }}</span></template>
-            </el-table-column>
-            <el-table-column label="逾期" width="86" align="right">
-              <template #default="{ row }">
-                <el-tag type="danger" size="small" effect="light">{{ row.days_overdue }} 天</el-tag>
-              </template>
-            </el-table-column>
-          </el-table>
-          <el-skeleton v-else animated :rows="4" />
-        </div>
-      </el-col>
-    </el-row>
-
-    <!-- 报修待办 -->
-    <el-row v-if="ready && stats.open_repairs?.length" :gutter="16">
-      <el-col :span="24" class="mb-16">
-        <div class="page-card">
-          <div class="flex-between mb-16">
-            <div class="section-title">
-              <StateDot color="var(--warning)" />未处理报修
-            </div>
-            <el-button text type="primary" @click="$router.push('/repairs')">全部工单</el-button>
-          </div>
-          <el-table :data="stats.open_repairs" size="small" empty-text="没有待处理的报修">
-            <el-table-column prop="order_no" label="工单号" min-width="130">
-              <template #default="{ row }"><span class="num text-12">{{ row.order_no }}</span></template>
-            </el-table-column>
-            <el-table-column label="房间" min-width="120">
-              <template #default="{ row }">
-                <span class="fw-600">{{ row.room_no }}</span>
-                <span class="text-12 text-muted inline-sub">{{ row.courtyard_name }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column prop="title" label="问题" min-width="200" show-overflow-tooltip />
-            <el-table-column label="状态" width="90">
-              <template #default="{ row }">
-                <StatusTag :map="REPAIR_STATUS" :status="row.status" size="small" />
-              </template>
-            </el-table-column>
-            <el-table-column label="登记" width="110">
-              <template #default="{ row }"><span class="num text-12">{{ (row.created_at || '').slice(0, 10) }}</span></template>
-            </el-table-column>
-          </el-table>
-        </div>
-      </el-col>
-    </el-row>
-
-    <!-- 收款动态 + 应收实收 -->
-    <el-row :gutter="16">
-      <el-col :md="12" :sm="24" class="mb-16">
-        <div class="page-card">
-          <div class="section-title mb-16">近 6 个月应收 vs 实收</div>
-          <div v-if="ready" ref="dueRef" class="chart" style="height: 240px"></div>
-          <el-skeleton v-else animated style="height: 240px" />
-        </div>
-      </el-col>
-      <el-col :md="12" :sm="24" class="mb-16">
-        <div class="page-card">
-          <div class="section-title mb-16">最近收款</div>
-          <template v-if="ready">
-            <div v-if="!stats.recent_payments?.length" class="text-muted text-13">暂无收款记录</div>
-            <div v-for="p in stats.recent_payments" :key="p.id" class="pay-row">
-              <el-icon :color="p.direction === 'out' ? SEMANTIC.warning : SEMANTIC.success" :size="18">
-                <Bottom v-if="p.direction === 'out'" /><CircleCheckFilled v-else />
-              </el-icon>
-              <div class="pay-info">
-                <span class="fw-600" :style="{ color: p.direction === 'out' ? 'var(--warning)' : undefined }">
-                  {{ p.direction === 'out' ? '-' : '' }}{{ money(p.amount) }}
-                </span>
-                <span class="text-12 text-muted">
-                  {{ p.room_no }} · {{ payMethodLabel(p.pay_method) }}{{ p.direction === 'out' ? ' · 退押金' : '' }}
-                </span>
+    <PageHeader title="工作台" description="先处理今天的事项，再看本月经营">
+      <template #actions><UButton color="neutral" variant="outline" to="/reports">查看报表</UButton><UButton to="/leases/create">新签合同</UButton></template>
+    </PageHeader>
+    <div class="filter-bar dashboard-period"><PeriodInput v-model="selectedPeriod" aria-label="经营账期" /><span class="text-muted text-12">押金不计入经营收入 · 房态与待办按今日统计</span></div>
+    <LoadState :error="loadError" :loading="!ready && !loadError" error-description="工作台数据加载失败，请检查网络后重试" @retry="retryLoad" />
+    <template v-if="ready && !loadError">
+      <IntegrityAlert v-if="stats.integrity" :integrity="stats.integrity" @checked="onIntegrityChecked" />
+      <div class="kpi-strip">
+        <RouterLink v-for="card in primaryCards" :key="card.label" :to="card.to" class="kpi-item kpi-card"><div class="kpi-label"><UIcon :name="card.icon" />{{ card.label }}</div><div class="kpi-value num" :class="{ 'kpi-long': isLongKpiText(card.value) }" data-test="kpi-value">{{ card.value }}</div><div class="kpi-note">{{ card.sub }}<span v-if="card.delta != null" class="kpi-delta"> · {{ card.delta > 0 ? '+' : '' }}{{ card.delta }}% 较上期</span></div></RouterLink>
+      </div>
+      <div class="dashboard-columns">
+        <div class="dashboard-main">
+          <section class="page-card">
+            <div class="panel-header"><h2>本账期收款进度</h2><span class="text-muted text-12">单位：元</span></div>
+            <div v-if="stats.courtyard_collection?.length" class="collection-list">
+              <div v-for="courtyard in stats.courtyard_collection" :key="courtyard.id" class="collection-row">
+                <span class="collection-name">{{ courtyard.name }}</span><div><div class="collection-track"><span :style="{ width: Math.min(100, Math.max(0, courtyard.recovery_rate || 0)) + '%' }" /></div><div class="collection-amount num">{{ money(courtyard.amount_received) }} / {{ money(courtyard.amount_due) }}</div></div><strong class="num">{{ courtyard.recovery_rate == null ? '暂无应收' : rateText(courtyard.recovery_rate) }}</strong>
               </div>
-              <span class="text-12 text-muted num">{{ (p.paid_at || '').replace('T', ' ').slice(5, 16) }}</span>
             </div>
-          </template>
-          <el-skeleton v-else animated :rows="4" />
+            <LoadState v-else empty empty-description="暂无院落或本账期记录" />
+          </section>
+          <section class="page-card">
+            <div class="panel-header"><h2>逾期账单</h2><UButton color="neutral" variant="ghost" to="/bills?status=overdue">查看全部</UButton></div>
+            <DataTable :rows="stats.overdue_bills || []" :columns="billColumns" empty-label="没有逾期账单">
+              <template #room="{ row }"><RoomCode :code="row.room_no" /><div class="text-muted text-12">{{ row.courtyard_name }}</div></template>
+              <template #amount_remaining="{ row }"><AmountValue :value="row.amount_remaining" tone="bad" /></template>
+              <template #days_overdue="{ row }"><span class="status-badge status-error">逾期 {{ row.days_overdue }} 天</span></template>
+              <template #actions="{ row }"><UButton color="neutral" variant="outline" @click="paymentBill = row.id">收款</UButton></template>
+            </DataTable>
+          </section>
+          <section class="page-card"><div class="panel-header"><h2>近12个月收入趋势</h2><FilterTabs v-model="trendMode" label="收入趋势显示方式" :items="[{ label: '分项', value: 'stack' },{ label: '总额', value: 'total' }]" /></div><div ref="trendRef" class="dashboard-trend" role="img" aria-label="近12个月收入趋势，可在统计报表查看月度金额明细" /></section>
+          <section class="page-card"><div class="panel-header"><h2>90天内到期合同</h2><UButton color="neutral" variant="ghost" to="/leases">全部合同</UButton></div>
+            <DataTable :rows="stats.expiring_leases || []" :columns="leaseColumns" empty-label="暂无即将到期合同">
+              <template #room="{ row }"><RoomCode :code="row.room_no" /><span class="inline-sub">{{ row.courtyard_name }}</span></template>
+              <template #days_left="{ row }"><span class="status-badge" :class="row.status === 'expired' ? 'status-error' : 'status-warning'">{{ row.status === 'expired' ? '到期待退租' : row.days_left + '天' }}</span></template>
+              <template #actions="{ row }"><UButton color="neutral" variant="ghost" :to="'/leases/'+row.id">查看合同</UButton></template>
+            </DataTable>
+          </section>
+          <section v-if="stats.open_repairs?.length" class="page-card"><div class="panel-header"><h2>未处理报修</h2><UButton color="neutral" variant="ghost" to="/repairs">全部工单</UButton></div><DataTable :rows="stats.open_repairs" :columns="repairColumns"><template #status="{ row }"><StatusBadge :map="REPAIR_STATUS" :status="row.status" /></template><template #actions="{ row }"><UButton color="neutral" variant="ghost" :to="{ path: '/repairs', query: { keyword: row.order_no } }">查看工单</UButton></template></DataTable></section>
         </div>
-      </el-col>
-    </el-row>
+        <div class="dashboard-context">
+          <section class="page-card"><div class="panel-header"><h2>今日待办</h2></div>
+            <RouterLink v-for="task in tasks" :key="task.label" :to="task.to" class="task-row kpi-card">
+              <span class="task-icon" :class="'task-' + task.tone"><UIcon :name="task.icon" /></span><div class="task-description"><strong>{{ task.label }}</strong><small>{{ task.sub }}</small></div><span class="task-value num">{{ task.value }}</span><UIcon name="i-lucide-chevron-right" />
+            </RouterLink>
+          </section>
+          <section class="page-card"><div class="panel-header"><h2>最近收付</h2><UButton color="neutral" variant="ghost" to="/bills">查看账单</UButton></div>
+            <div v-for="payment in stats.recent_payments || []" :key="payment.id" class="payment-activity">
+              <span class="activity-icon" :class="payment.direction === 'out' ? 'activity-out' : 'activity-in'"><UIcon :name="payment.direction === 'out' ? 'i-lucide-arrow-up-from-line' : 'i-lucide-arrow-down-to-line'" /></span>
+              <div><strong>{{ payment.direction === 'out' ? '退款' : '收款' }} · {{ payment.room_no || '—' }}</strong><small>{{ PAY_METHOD[payment.pay_method] || payment.pay_method }} · {{ (payment.paid_at || '').replace('T',' ').slice(5,16) }}</small><span class="num" :class="payment.direction === 'out' ? 'text-danger' : 'text-success'">{{ payment.direction === 'out' ? '−' : '+' }}{{ money(payment.amount) }}</span><small v-if="payment.remark" class="payment-remark">备注：{{ payment.remark }}</small></div>
+            </div>
+            <p v-if="!stats.recent_payments?.length" class="text-muted">暂无收付记录</p>
+          </section>
+        </div>
+      </div>
+      <div class="dashboard-extra mt-16"><section class="page-card"><h2>房间状态分布</h2><div ref="roomRef" class="dashboard-chart" role="img" aria-label="房间状态分布，可在房态看板查看各房间状态" /></section><section class="page-card"><h2>近6个月应收与实收</h2><div ref="dueRef" class="dashboard-chart" role="img" aria-label="近6个月应收与实收对比，可在统计报表查看月度金额明细" /></section></div>
+    </template>
+    <PaymentDrawer v-model="paymentOpen" :bill-id="paymentBill" @success="retryLoad" />
   </div>
 </template>
-
 <script setup>
-import { computed, markRaw, onBeforeUnmount, onMounted, reactive, ref, watch, nextTick } from 'vue'
-import { Top, Bottom, Wallet, Money, DataLine, HomeFilled, AlarmClock, WarningFilled, CircleCheckFilled, Tools } from '@element-plus/icons-vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { getDashboardStats } from '../api'
-import { money, moneyShort, BILL_TYPE, PAY_METHOD, REPAIR_STATUS, ROOM_STATUS, SEMANTIC } from '../utils/format'
-import echarts from '../utils/echarts'
-import StatusTag from '../components/StatusTag.vue'
-import StateDot from '../components/StateDot.vue'
-import { chartTokens, baseTooltip, axisX, axisY, legend, emptyChartOption, bindThemeChange, withAlpha } from '../utils/echarts'
-
-const stats = reactive({})
-const trendMode = ref('stack')
-const ready = ref(false)
-
-const billTypeLabel = (t) => BILL_TYPE[t] || t
-const payMethodLabel = (m) => PAY_METHOD[m] || m
-
-// 环比：due_vs_received 的最后两个账期（应收/已收按月对比）
-const monthDelta = (key) => {
-  const d = stats.due_vs_received
-  if (!d?.months?.length || d.months.length < 2) return null
-  const cur = Number(d[key][d[key].length - 1] || 0)
-  const prev = Number(d[key][d[key].length - 2] || 0)
-  if (!prev) return null
-  return Math.round((cur - prev) / prev * 1000) / 10
+import { isLongKpiText, money, periodStr, rateText, PAY_METHOD, REPAIR_STATUS, ROOM_STATUS } from '../utils/format'
+import echarts, { chartTokens, baseTooltip, axisX, axisY, legend, emptyChartOption, bindThemeChange, withAlpha } from '../utils/echarts'
+import PageHeader from '../components/ui/PageHeader.vue'
+import DataTable from '../components/ui/DataTable.vue'
+import AmountValue from '../components/ui/AmountValue.vue'
+import RoomCode from '../components/ui/RoomCode.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
+import FilterTabs from '../components/ui/FilterTabs.vue'
+import LoadState from '../components/ui/LoadState.vue'
+import PeriodInput from '../components/ui/PeriodInput.vue'
+import IntegrityAlert from '../components/IntegrityAlert.vue'
+import PaymentDrawer from '../components/PaymentDrawer.vue'
+const stats = reactive({}), selectedPeriod = ref(periodStr()), trendMode = ref('stack'), ready = ref(false), loadError = ref(null)
+const trendRef = ref(null), roomRef = ref(null), dueRef = ref(null), paymentBill = ref(null)
+const paymentOpen = computed({ get: () => paymentBill.value != null, set: value => { if (!value) paymentBill.value = null } })
+const onIntegrityChecked = integrity => { stats.integrity = integrity }
+function monthDelta(key) {
+  const data = stats.due_vs_received
+  if (!data?.months?.length || data.months.length < 2 || data.months.at(-1) >= periodStr()) return null
+  const previous = Number(data[key]?.at(-2) || 0)
+  return previous ? Math.round((Number(data[key]?.at(-1) || 0) - previous) / previous * 1000) / 10 : null
 }
-
-const kpiCards = computed(() => {
+const primaryCards = computed(() => {
   const k = stats.kpi || {}
-  const rented = stats.room_status?.rented ?? 0
-  const dueDelta = monthDelta('due')
-  const receivedDelta = monthDelta('received')
   return [
-    {
-      label: '本月应收', value: moneyShort(k.month_due), sub: '本账期账单合计',
-      icon: markRaw(Wallet), accent: SEMANTIC.primary, to: '/bills',
-      delta: dueDelta,
-    },
-    {
-      label: '本月已收', value: moneyShort(k.month_received), sub: '本账期已收金额',
-      icon: markRaw(Money), accent: SEMANTIC.success, to: '/bills?status=paid',
-      delta: receivedDelta,
-    },
-    {
-      label: '回收率', value: k.recovery_rate == null ? '—' : k.recovery_rate + '%',
-      sub: k.recovery_rate == null ? '暂无应收' : k.recovery_rate >= 95 ? '健康 ≥95%' : '低于 95%，注意催缴',
-      icon: markRaw(DataLine),
-      accent: k.recovery_rate == null ? SEMANTIC.muted : k.recovery_rate >= 95 ? SEMANTIC.success : SEMANTIC.warning,
-      meter: k.recovery_rate,
-    },
-    {
-      label: '入住率', value: k.occupancy_rate == null ? '—' : k.occupancy_rate + '%',
-      sub: `在租 ${rented} / ${k.total_rooms || '-'} 间（空置 ${k.vacant_rooms ?? '-'}）`,
-      icon: markRaw(HomeFilled), accent: SEMANTIC.info, to: '/board',
-      meter: k.occupancy_rate,
-    },
-    {
-      label: `${k.reminder_days ?? 30} 天内到期`,
-      value: k.expiring_30 ?? '—',
-      sub: k.expired_pending ? `另有 ${k.expired_pending} 份已到期未退租` : '需跟进续约/退租',
-      icon: markRaw(AlarmClock),
-      accent: k.expired_pending ? SEMANTIC.danger : SEMANTIC.warning,
-      alert: !!k.expired_pending,
-      to: '/leases?expiring=30',
-    },
-    { label: '逾期欠款', value: moneyShort(k.overdue_amount), sub: `${k.overdue_count ?? 0} 笔待催缴`, icon: markRaw(WarningFilled), accent: SEMANTIC.danger, alert: (k.overdue_count ?? 0) > 0, to: '/bills?status=overdue' },
-    {
-      label: '未处理报修',
-      value: k.repair_open ?? '—',
-      sub: `今年维修支出 ${moneyShort(k.repair_year_cost)}`,
-      icon: markRaw(Tools),
-      accent: k.repair_open ? SEMANTIC.warning : SEMANTIC.muted,
-      alert: !!k.repair_open,
-      to: '/repairs?status=open',
-    },
-    {
-      label: '待退押金',
-      value: moneyShort(k.deposit_refund_pending),
-      sub: k.deposit_refund_pending > 0 ? '退租已结算，钱还没退给租客' : '没有待退押金',
-      icon: markRaw(Wallet),
-      accent: k.deposit_refund_pending > 0 ? SEMANTIC.danger : SEMANTIC.muted,
-      alert: k.deposit_refund_pending > 0,
-      to: '/bills?status=refund',
-    },
+    { label: selectedPeriod.value === periodStr() ? '本月应收' : '账期应收', value: money(k.month_due), icon: 'i-lucide-wallet', sub: (selectedPeriod.value || periodStr()) + '账期账单', delta: monthDelta('due'), to: '/bills?period=' + (selectedPeriod.value || periodStr()) },
+    { label: selectedPeriod.value === periodStr() ? '本月已收' : '账期已收', value: money(k.month_received), icon: 'i-lucide-badge-check', sub: '本账期已收金额', delta: monthDelta('received'), to: '/bills?status=paid&period=' + (selectedPeriod.value || periodStr()) },
+    { label: '回收率', value: rateText(k.recovery_rate), icon: 'i-lucide-chart-pie', sub: k.recovery_rate == null ? '暂无应收' : '已收 / 应收', to: '/bills' },
+    { label: '入住率', value: k.occupancy_rate == null ? '—' : k.occupancy_rate + '%', icon: 'i-lucide-house', sub: '在租 ' + (stats.room_status?.rented ?? 0) + ' / ' + (k.rentable_rooms ?? '—') + ' 间可租', to: '/board' },
   ]
 })
-
-let charts = []
-const trendRef = ref()
-const roomRef = ref()
-const dueRef = ref()
-
-const renderCharts = () => {
-  charts.forEach((c) => c.dispose())
-  charts = []
+const tasks = computed(() => {
+  const k = stats.kpi || {}
+  return [
+    { label: '逾期账单', value: (k.overdue_count ?? 0) + '笔', sub: money(k.overdue_amount) + ' 待催缴', tone: 'error', icon: 'i-lucide-circle-alert', to: '/bills?status=overdue' },
+    { label: '到期待退租', value: (k.expired_pending ?? 0) + '份', sub: '仍占用房间，需办理续约或退租', tone: 'warning', icon: 'i-lucide-calendar-clock', to: '/leases?status=expired' },
+    { label: (k.reminder_days ?? 30) + '天内到期', value: (k.expiring_30 ?? 0) + '份', sub: '跟进续约与租期安排', tone: 'info', icon: 'i-lucide-calendar', to: '/leases?expiring=1' },
+    { label: '未处理报修', value: (k.repair_open ?? 0) + '项', sub: '今年维修支出 ' + money(k.repair_year_cost), tone: 'info', icon: 'i-lucide-wrench', to: '/repairs?status=open' },
+    { label: '待退押金', value: money(k.deposit_refund_pending), sub: Number(k.deposit_overpaid_pending) > 0 ? '另有待退多缴 ' + money(k.deposit_overpaid_pending) + '，未含在上数' : Number(k.deposit_refund_pending) > 0 ? '退租已结算，待登记退款' : '没有待退押金', tone: 'info', icon: 'i-lucide-shield-check', to: '/bills?status=refund' },
+  ]
+})
+const billColumns = [{ key: 'room', label: '房间' },{ key: 'tenant_name', label: '租客' },{ key: 'period', label: '账期' },{ key: 'amount_remaining', label: '待收金额', align: 'right' },{ key: 'days_overdue', label: '状态' },{ key: 'actions', label: '操作' }]
+const leaseColumns = [{ key: 'room', label: '房间' },{ key: 'tenant_name', label: '租客' },{ key: 'tenant_phone', label: '电话' },{ key: 'end_date', label: '到期日' },{ key: 'days_left', label: '状态' },{ key: 'actions', label: '操作' }]
+const repairColumns = [{ key: 'order_no', label: '工单号' },{ key: 'room_no', label: '房间' },{ key: 'title', label: '问题' },{ key: 'status', label: '状态' },{ key: 'actions', label: '操作' }]
+let charts = [], unbindTheme, disposed = false, loadVersion = 0
+function disposeCharts() { charts.forEach(chart => chart.dispose()); charts = [] }
+function renderCharts() {
+  if (!ready.value || !trendRef.value || !roomRef.value || !dueRef.value) return
+  disposeCharts()
   const t = chartTokens()
-
-  // 收入趋势
-  const d = stats.income_trend || { months: [], rent: [], utility: [], other: [] }
-  const hasTrend = d.months.length > 0 && [...d.rent, ...d.utility, ...d.other].some((v) => Number(v) > 0)
-  const trendChart = echarts.init(trendRef.value)
-  if (!hasTrend) {
-    trendChart.setOption(emptyChartOption(t))
-  } else {
-    const totalSeries = d.months.map((m, i) => Number(d.rent[i]) + Number(d.utility[i]) + Number(d.other[i]))
-    trendChart.setOption({
-      tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: (v) => '¥' + Number(v).toLocaleString() },
-      legend: legend(t),
-      grid: { left: 56, right: 16, top: 24, bottom: 44 },
-      xAxis: axisX(t, d.months),
-      yAxis: axisY(t, { formatter: (v) => (v >= 10000 ? v / 10000 + 'w' : v) }),
-      series: trendMode.value === 'stack'
-        ? [
-            { name: '租金', type: 'line', smooth: true, symbol: 'circle', symbolSize: 6, data: d.rent, itemStyle: { color: t.primary }, areaStyle: { color: withAlpha(t.primary, 0.1) }, stack: 'x' },
-            { name: '水电', type: 'line', smooth: true, symbol: 'circle', symbolSize: 6, data: d.utility, itemStyle: { color: t.success }, areaStyle: { color: withAlpha(t.success, 0.1) }, stack: 'x' },
-            { name: '其他', type: 'line', smooth: true, symbol: 'circle', symbolSize: 6, data: d.other, itemStyle: { color: t.warning }, areaStyle: { color: withAlpha(t.warning, 0.1) }, stack: 'x' },
-          ]
-        : [{ name: '总收入', type: 'bar', barWidth: 18, data: totalSeries, itemStyle: { color: t.primary, borderRadius: [6, 6, 0, 0] } }],
-    })
-  }
-  charts.push(trendChart)
-
-  // 房态分布（环心显示总房间数）
-  const rs = stats.room_status || {}
-  const roomData = Object.entries(rs).map(([k, v]) => ({ name: ROOM_STATUS[k]?.label || k, value: v, itemStyle: { color: ROOM_STATUS[k]?.color } })).filter((d2) => d2.value > 0)
+  const trend = stats.income_trend || { months: [], rent: [], utility: [], other: [] }
+  const chart = echarts.init(trendRef.value)
+  if (!trend.months.length || ![...trend.rent,...trend.utility,...trend.other].some(Number)) chart.setOption(emptyChartOption(t))
+  else chart.setOption({
+    animation: false, tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: money }, legend: legend(t),
+    grid: { left: 16, right: 16, top: 26, bottom: t.font + 20, containLabel: true }, xAxis: axisX(t, trend.months), yAxis: axisY(t, { formatter: money }),
+    series: trendMode.value === 'total'
+      ? [{ name: '总收入', type: 'line', smooth: true, data: trend.months.map((_,i) => Number(trend.rent[i]) + Number(trend.utility[i]) + Number(trend.other[i])), itemStyle: { color: t.primary }, areaStyle: { color: withAlpha(t.primary, .1) } }]
+      : ['rent','utility','other'].map((key,index) => ({ name: ['租金','水电','其他'][index], type: 'line', smooth: true, stack: 'income', data: trend[key], itemStyle: { color: [t.primary,t.success,t.muted][index] }, areaStyle: { color: withAlpha([t.primary,t.success,t.muted][index], .08) } })),
+  })
+  charts.push(chart)
   const roomChart = echarts.init(roomRef.value)
-  if (!roomData.length) {
-    roomChart.setOption(emptyChartOption(t, '暂无房间，先去录入房源'))
-  } else {
-    const totalRooms = roomData.reduce((s, x) => s + x.value, 0)
-    roomChart.setOption({
-      tooltip: { trigger: 'item', ...baseTooltip(t), formatter: '{b}: {c} 间（{d}%）' },
-      legend: legend(t),
-      title: {
-        text: String(totalRooms), subtext: '总房间', left: 'center', top: '33%',
-        textStyle: { fontSize: Math.round(t.font * 1.7), fontWeight: 700, color: t.title },
-        subtextStyle: { fontSize: t.font, color: t.muted },
-      },
-      series: [
-        {
-          type: 'pie', radius: ['52%', '74%'], center: ['50%', '44%'],
-          label: { show: false },
-          itemStyle: { borderColor: t.tooltipBg, borderWidth: 3, borderRadius: 6 },
-          data: roomData,
-        },
-      ],
-    })
-  }
+  const rooms = Object.entries(stats.room_status || {}).filter(([,value]) => value > 0).map(([key,value]) => ({ name: ROOM_STATUS[key]?.label || key, value, itemStyle: { color: { vacant:t.muted,booked:t.info,rented:t.success,repairing:t.warning,disabled:t.axisLine }[key] || t.muted } }))
+  roomChart.setOption(rooms.length ? { animation: false, tooltip: { trigger: 'item', ...baseTooltip(t) }, legend: { ...legend(t), bottom: 0 }, series: [{ type: 'pie', radius: ['50%','72%'], label: { show: false }, data: rooms }] } : emptyChartOption(t))
   charts.push(roomChart)
-
-  // 应收 vs 实收
-  const dd = stats.due_vs_received || { months: [], due: [], received: [] }
-  const hasDue = dd.months.length > 0 && [...dd.due, ...dd.received].some((v) => Number(v) > 0)
-  const dueChart = echarts.init(dueRef.value)
-  if (!hasDue) {
-    dueChart.setOption(emptyChartOption(t))
-  } else {
-    dueChart.setOption({
-      tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: (v) => '¥' + Number(v).toLocaleString() },
-      legend: legend(t),
-      grid: { left: 56, right: 16, top: 20, bottom: 40 },
-      xAxis: axisX(t, dd.months),
-      yAxis: axisY(t),
-      series: [
-        { name: '应收', type: 'bar', barWidth: 14, data: dd.due, itemStyle: { color: t.primarySoft, borderRadius: [6, 6, 0, 0] } },
-        { name: '实收', type: 'bar', barWidth: 14, data: dd.received, itemStyle: { color: t.primary, borderRadius: [6, 6, 0, 0] } },
-      ],
-    })
-  }
+  const dueChart = echarts.init(dueRef.value), comparison = stats.due_vs_received || { months: [], due: [], received: [] }
+  dueChart.setOption(comparison.months.length && [...comparison.due,...comparison.received].some(Number) ? {
+    animation: false, tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: money }, legend: legend(t),
+    grid: { left: 16, right: 16, top: 26, bottom: t.font + 20, containLabel: true }, xAxis: axisX(t, comparison.months), yAxis: axisY(t, { formatter: money }),
+    series: [{ name: '应收', type: 'bar', data: comparison.due, itemStyle: { color: t.primarySoft } },{ name: '已收', type: 'bar', data: comparison.received, itemStyle: { color: t.primary } }],
+  } : emptyChartOption(t))
   charts.push(dueChart)
 }
-
-watch(trendMode, () => renderCharts())
-
-let unbindTheme = null
-const retryLoad = () => {
-  stats.loadError = false
-  ready.value = false
-  onMountedLoad()
-}
-const onMountedLoad = async () => {
+async function retryLoad() {
+  if (disposed) return
+  const version = ++loadVersion; disposeCharts(); ready.value = false; loadError.value = null
   try {
-    const data = await getDashboardStats()
-    Object.assign(stats, data)
-  } catch (e) {
-    // 网络失败：进入失败态（错误卡 + 重试），不让骨架屏永久卡住
-    stats.loadError = true
-  }
-  ready.value = true
-  await nextTick()
-  renderCharts()
+    const data = await getDashboardStats({ period: selectedPeriod.value || periodStr() })
+    if (disposed || version !== loadVersion) return
+    Object.assign(stats, data); ready.value = true
+    await nextTick()
+    if (!disposed && version === loadVersion) renderCharts()
+  } catch (error) { if (!disposed && version === loadVersion) loadError.value = error }
 }
-onMounted(async () => {
-  await onMountedLoad()
-  window.addEventListener('resize', onResize)
-  unbindTheme = bindThemeChange(() => ready.value && renderCharts())
-})
-const onResize = () => charts.forEach((c) => c.resize())
-onBeforeUnmount(() => {
-  window.removeEventListener('resize', onResize)
-  unbindTheme?.()
-  charts.forEach((c) => c.dispose())
-})
+watch(selectedPeriod, () => retryLoad())
+watch(trendMode, () => renderCharts())
+function resize() { charts.forEach(chart => chart.resize()) }
+onMounted(() => { window.addEventListener('resize', resize); unbindTheme = bindThemeChange(() => !disposed && ready.value && renderCharts()); retryLoad() })
+onBeforeUnmount(() => { disposed = true; ++loadVersion; disposeCharts(); window.removeEventListener('resize', resize); unbindTheme?.() })
 </script>
-
 <style scoped>
-.chart { width: 100%; }
-.kpi-skeleton { padding: 18px 20px; }
-.kpi-value-row { display: flex; align-items: baseline; gap: 8px; }
-.pay-row {
-  display: flex; align-items: center; gap: 10px;
-  padding: 9px 4px;
-  border-bottom: 1px dashed var(--line-soft);
-}
-.pay-row:last-child { border-bottom: none; }
-.pay-info { flex: 1; display: flex; flex-direction: column; }
+.dashboard-period .app-input-root { width: 170px; }
+.dashboard-columns { display: grid; grid-template-columns: minmax(0,1.85fr) minmax(280px,1fr); gap: var(--sp-2); }
+.dashboard-main, .dashboard-context { display: grid; min-width: 0; gap: var(--sp-2); align-content: start; }
+.collection-list { display: grid; gap: var(--sp-3); padding: var(--sp-15) var(--sp-0); }
+.collection-row { display: grid; grid-template-columns: 90px minmax(0,1fr) 72px; gap: var(--sp-15); align-items: start; font-size: var(--fs-xs); }
+.collection-name { color: var(--text-title); }.collection-row > strong { text-align: right; font-weight: 500; }
+.collection-track { height: 9px; background: var(--primary-light); border-radius: 4px; overflow: hidden; margin-top: var(--sp-05); }.collection-track span { display: block; height: 100%; background: var(--primary-mid); }
+.collection-amount { margin-top: var(--sp-05); text-align: right; color: var(--text-muted); }
+.task-row { display: flex; align-items: center; gap: var(--sp-15); padding: var(--sp-2) var(--sp-0); border-top: 1px solid var(--line-soft); color: var(--text-body); }.task-row:hover { text-decoration: none; color: var(--primary); }
+.task-icon, .activity-icon { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--info-soft); color: var(--info); flex-shrink: 0; }
+.task-error { color: var(--danger); background: var(--danger-soft); }.task-warning { color: var(--warning); background: var(--warning-soft); }
+.task-description { flex: 1; min-width: 0; }.task-description strong { display: block; font-size: var(--fs-sm); }.task-description small { display: block; font-size: var(--fs-2xs); color: var(--text-muted); margin-top: var(--sp-05); }
+.task-value { font-size: var(--fs-sm); white-space: nowrap; }
+.payment-activity { display: flex; align-items: center; gap: var(--sp-15); padding: var(--sp-15) var(--sp-0); border-top: 1px solid var(--line-soft); }
+.payment-activity > div { display: grid; flex: 1; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sp-1); row-gap: var(--sp-05); }
+.payment-activity strong { display: block; font-size: var(--fs-sm); }
+.payment-activity small { grid-column: 1; color: var(--text-muted); font-size: var(--fs-2xs); }
+.payment-activity .payment-remark { overflow-wrap: anywhere; }
+.payment-activity .num { grid-column: 2; grid-row: 1 / 3; align-self: center; text-align: right; white-space: nowrap; font-size: var(--fs-sm); }
+.activity-in { color: var(--success); background: var(--success-soft); }.activity-out { color: var(--danger); background: var(--danger-soft); }
+.dashboard-trend { height: 230px; width: 100%; }.dashboard-chart { height: 240px; width: 100%; }.dashboard-extra { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
+.kpi-card:hover { text-decoration: none; }
+.kpi-strip .kpi-card { padding-inline: var(--sp-2); }
+.kpi-strip { grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); }
+@media (max-width: 767px) { .kpi-strip { grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr)); } .kpi-value { font-size: var(--fs-section); } }
+@media (max-width: 1050px) { .dashboard-columns { grid-template-columns: 1fr; }.dashboard-context { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 767px) { .dashboard-context, .dashboard-extra { grid-template-columns: 1fr; }.collection-row { grid-template-columns: 68px minmax(0,1fr) 58px; }.task-value { font-size: var(--fs-xs); } }
 </style>

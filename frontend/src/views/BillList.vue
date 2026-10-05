@@ -1,220 +1,186 @@
 <template>
-  <div class="page-card">
-    <div class="page-header">
-      <div>
-        <div class="title">账单管理</div>
-        <div class="sub">当前筛选：应收 {{ money(summary.total_due || 0) }} · 已收 {{ money(summary.total_received || 0) }} · 共 {{ summary.count ?? 0 }} 条</div>
+  <div class="page-card bills-page">
+    <PageHeader title="账单管理" description="按账期核对应收，逐笔登记收款">
+      <template #actions>
+        <UButton v-if="isAdmin" color="primary" variant="outline" icon="i-lucide-sparkles" @click="genVisible = true">生成本月账单</UButton>
+        <UButton color="primary" variant="solid" icon="i-lucide-download" :loading="exporting" @click="exportExcel">导出账单</UButton>
+      </template>
+    </PageHeader>
+
+    <FilterTabs v-model="query.status" :items="billTabs" @update:model-value="reload" />
+
+    <div class="bill-filter-panel" role="group" aria-label="账单筛选条件">
+      <div class="filter-panel-heading">
+        <span>筛选条件</span>
+        <span class="text-muted">按账期、院落或关键字缩小范围</span>
       </div>
-      <div class="flex gap-12 filter-bar">
-        <el-select v-model="query.courtyard_id" placeholder="全部院落" clearable style="width:140px" @change="reload">
-          <el-option v-for="c in courtyards" :key="c.id" :label="c.name" :value="c.id" />
-        </el-select>
-        <el-date-picker v-model="query.period" type="month" value-format="YYYY-MM" placeholder="账期" :clearable="false" style="width:130px" @change="reload" />
-        <el-input v-model="query.keyword" placeholder="租客 / 房间 / 账单号" clearable style="width:200px" @keyup.enter="reload" @clear="reload">
-          <template #prefix><el-icon><Search /></el-icon></template>
-        </el-input>
-        <el-button v-if="isAdmin" type="primary" plain @click="genVisible = true"><el-icon><MagicStick /></el-icon>&nbsp;生成账单</el-button>
-        <el-button :loading="exporting" @click="exportExcel"><el-icon><Download /></el-icon>&nbsp;导出</el-button>
+      <div class="filter-bar bills-filters">
+        <UFormField label="账期" name="bill-period"><PeriodInput v-model="query.period" aria-label="账期" clearable @change="reload" /></UFormField>
+        <UFormField label="院落" name="bill-courtyard"><USelect v-model="query.courtyard_id" :items="courtyardItems" value-key="value" placeholder="全部院落" aria-label="院落" @update:model-value="reload" /></UFormField>
+        <UFormField label="搜索账单" name="bill-keyword"><UInput v-model="query.keyword" icon="i-lucide-search" placeholder="房间 / 租客 / 单据号" aria-label="搜索账单" @keyup.enter="reload" /></UFormField>
+        <div class="actions bill-filter-actions"><UButton color="neutral" variant="outline" @click="resetFilters">重置</UButton><UButton @click="reload">查询</UButton></div>
+      </div>
+      <div v-if="query.room_id" class="active-filter" role="status">
+        <span>仅显示房间 <strong class="num">{{ roomFilterLabel }}</strong> 的账单</span>
+        <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-x" @click="clearRoomFilter">清除房间筛选</UButton>
       </div>
     </div>
 
-    <el-tabs v-model="query.status" @tab-change="reload">
-      <el-tab-pane name="">
-        <template #label>全部 {{ tabCount('') }}</template>
-      </el-tab-pane>
-      <el-tab-pane name="unpaid">
-        <template #label>待收 {{ tabCount('unpaid') }}</template>
-      </el-tab-pane>
-      <el-tab-pane name="overdue">
-        <template #label><span :class="{ 'tab-overdue': tabCount('overdue') }">逾期 {{ tabCount('overdue') }}</span></template>
-      </el-tab-pane>
-      <el-tab-pane name="partial">
-        <template #label>部分已收 {{ tabCount('partial') }}</template>
-      </el-tab-pane>
-      <el-tab-pane name="paid">
-        <template #label>已收 {{ tabCount('paid') }}</template>
-      </el-tab-pane>
-      <el-tab-pane name="voided">
-        <template #label>已作废 {{ tabCount('voided') }}</template>
-      </el-tab-pane>
-      <el-tab-pane name="refund">
-        <template #label>押金退还</template>
-      </el-tab-pane>
-    </el-tabs>
-
-    <el-empty v-if="error" description="账单加载失败，请检查网络后重试">
-      <el-button type="primary" @click="load">重新加载</el-button>
-    </el-empty>
-
-    <!-- 桌面表格 -->
-    <div v-else class="bill-table-wrap">
-      <el-table v-if="loaded" :data="items" v-loading="loading" stripe>
-        <el-table-column label="房间 / 租客" min-width="160">
-          <template #default="{ row }">
-            <span class="fw-600">{{ row.room_no }}</span>
-            <span class="text-12 text-muted inline-sub">{{ row.tenant_name }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="类型" width="100">
-          <template #default="{ row }">
-            <el-tag size="small" effect="plain" :type="row.is_refund ? 'warning' : 'info'">{{ row.type_label }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="period" label="账期" width="92">
-          <template #default="{ row }"><span class="num">{{ row.period }}</span></template>
-        </el-table-column>
-        <el-table-column label="租金" width="120" align="right">
-          <template #default="{ row }">
-            <Money :value="rentOf(row)" />
-          </template>
-        </el-table-column>
-        <el-table-column label="水费" width="100" align="right">
-          <template #default="{ row }">
-            <Money v-if="row.detail?.water" :value="row.detail.water" />
-            <span v-else class="text-muted">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="电费" width="100" align="right">
-          <template #default="{ row }">
-            <Money v-if="row.detail?.electric" :value="row.detail.electric" />
-            <span v-else class="text-muted">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="应收" width="115" align="right">
-          <template #default="{ row }"><Money :value="row.amount_due" strong /></template>
-        </el-table-column>
-        <el-table-column label="已收" width="115" align="right">
-          <template #default="{ row }">
-            <Money :value="row.amount_received" :tone="row.amount_received > 0 ? 'ok' : 'muted'" />
-          </template>
-        </el-table-column>
-        <el-table-column prop="due_date" label="应缴日" min-width="140">
-          <template #default="{ row }"><span class="num">{{ row.due_date }}</span></template>
-        </el-table-column>
-        <el-table-column label="状态" width="95">
-          <template #default="{ row }">
-            <StatusTag :map="BILL_STATUS" :status="row.effective_status" size="small" :strong="row.effective_status === 'overdue'" />
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="260" fixed="right">
-          <template #default="{ row }">
-            <el-button v-if="row.is_refund && row.status !== 'paid' && row.status !== 'voided'" text type="warning" size="small" @click="openRefund(row)">
-              登记退款
-            </el-button>
-            <el-button v-else-if="!['paid', 'voided'].includes(row.status)" text type="primary" size="small" @click="openPay(row.id)">收款</el-button>
-            <el-button v-if="row.status === 'unpaid' && !row.is_refund" text size="small" @click="openEdit(row)">调整</el-button>
-            <el-button v-if="canShare(row)" text size="small" @click="shareReceipt(row)">收据</el-button>
-            <el-button v-if="row.status === 'unpaid' && isAdmin" text type="danger" size="small" @click="remove(row)">作废</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-      <el-skeleton v-else animated :rows="8" />
+    <div class="kpi-strip bill-kpis" aria-label="账单汇总">
+      <div v-for="card in billKpis" :key="card.label" class="kpi-item">
+        <span class="kpi-label">{{ card.label }}</span>
+        <AmountValue :value="card.value" :tone="card.tone" strong />
+      </div>
+    </div>
+    <div class="bill-income-note">
+      <span v-if="isRefundTab">押金退款单独核算 · 押金收取 {{ money(summary.deposit_received) }} · 已退押金 {{ money(summary.refund_received) }}</span>
+      <span v-else>经营收入不含押金 · 押金收取 {{ money(summary.deposit_received) }} · 押金退还 {{ money(summary.refund_received) }}</span>
     </div>
 
-    <!-- 移动端卡片列表（<768px） -->
-    <div v-if="!error" class="bill-cards">
-      <el-skeleton v-if="!loaded" animated :rows="4" />
-      <div v-for="row in items" v-else :key="row.id" class="bill-card">
-        <div class="flex-between">
-          <span class="fw-600">{{ row.room_no }} <span class="text-12 text-muted">{{ row.tenant_name }}</span></span>
-          <StatusTag :map="BILL_STATUS" :status="row.effective_status" size="small" :strong="row.effective_status === 'overdue'" />
-        </div>
-        <div class="bill-card-amounts">
-          <div class="cell"><span class="k">应收</span><Money :value="row.amount_due" strong /></div>
-          <div class="cell"><span class="k">已收</span><Money :value="row.amount_received" tone="ok" strong /></div>
-          <div class="cell"><span class="k">待收</span><Money :value="row.amount_due - row.amount_received" tone="bad" strong /></div>
-        </div>
-        <div class="flex-between">
-          <span class="text-12 text-muted num">{{ row.period }} · 应缴 {{ row.due_date }}</span>
-          <div>
-            <el-button v-if="row.is_refund && row.status !== 'paid' && row.status !== 'voided'" type="warning" size="small" @click="openRefund(row)">退款</el-button>
-            <el-button v-else-if="!['paid', 'voided'].includes(row.status)" type="primary" size="small" @click="openPay(row.id)">收款</el-button>
-            <el-button v-if="canShare(row)" size="small" @click="shareReceipt(row)">收据</el-button>
-            <el-button v-if="row.status === 'unpaid' && isAdmin" size="small" @click="remove(row)">作废</el-button>
+    <LoadState v-if="error" :error="error" error-description="账单加载失败，请检查网络后重试" @retry="load" />
+
+    <template v-else>
+      <div class="desktop-only">
+        <DataTable :rows="items" :columns="billColumns" :loading="!loaded || loading" empty-label="暂无账单">
+          <template #room="{ row }">
+            <div class="bill-room-cell">
+              <RoomCode :code="row.room_no" />
+              <span class="text-muted">{{ row.tenant_name || '—' }}</span>
+            </div>
+          </template>
+          <template #type="{ row }">
+            <span class="bill-type-badge" :class="{ refund: row.is_refund }">{{ row.type_label }}</span>
+          </template>
+          <template #period="{ row }"><span class="num">{{ row.period }}</span></template>
+          <template #rent="{ row }"><AmountValue :value="rentOf(row)" /></template>
+          <template #water="{ row }"><AmountValue :value="row.detail?.water" tone="muted" /></template>
+          <template #electric="{ row }"><AmountValue :value="row.detail?.electric" tone="muted" /></template>
+          <template #due="{ row }"><AmountValue :value="row.amount_due" strong /></template>
+          <template #received="{ row }">
+            <div class="received-cell">
+              <AmountValue :value="row.amount_received" :tone="row.amount_received > 0 ? 'ok' : 'muted'" />
+              <small v-if="billOverpaid(row) > 0" class="overpaid-note" data-test="overpaid-note">{{ overpaidNote(billOverpaid(row)) }}</small>
+            </div>
+          </template>
+          <template #dueDate="{ row }"><span class="num">{{ row.due_date }}</span></template>
+          <template #status="{ row }"><StatusBadge :map="BILL_STATUS" :status="row.effective_status" :label="row.effective_status_label" :strong="row.effective_status === 'overdue'" /></template>
+          <template #actions="{ row }">
+            <div class="table-actions">
+              <UButton v-if="isAdmin && row.is_refund && row.status !== 'paid' && row.status !== 'voided'" color="primary" variant="ghost" size="sm" @click="openRefund(row)">登记退款</UButton>
+              <UButton v-else-if="!row.is_refund && !['paid', 'voided'].includes(row.status)" color="primary" variant="ghost" size="sm" @click="openPay(row.id)">收款</UButton>
+              <UButton v-if="canEdit(row)" color="neutral" variant="ghost" size="sm" @click="openEdit(row)">调整</UButton>
+              <UButton v-if="canShare(row)" color="neutral" variant="ghost" size="sm" @click="shareReceipt(row)">收据</UButton>
+              <UButton v-if="row.status === 'unpaid' && isAdmin && !row.is_refund" color="error" variant="ghost" size="sm" @click="remove(row)">作废</UButton>
+            </div>
+          </template>
+        </DataTable>
+      </div>
+
+      <div class="mobile-only stack-cards">
+        <div v-if="!loaded || loading" class="stack-card stack-card-loading">正在加载账单…</div>
+        <div v-for="row in items" v-else :key="row.id" class="stack-card">
+          <div class="flex-between">
+            <div class="bill-room-cell"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.tenant_name || '—' }}</span></div>
+            <StatusBadge :map="BILL_STATUS" :status="row.effective_status" :label="row.effective_status_label" :strong="row.effective_status === 'overdue'" />
+          </div>
+          <div class="bill-card-amounts">
+            <div class="cell"><span class="k">{{ row.is_refund ? '应退' : '应收' }}</span><AmountValue :value="row.amount_due" strong /></div>
+            <div class="cell"><span class="k">{{ row.is_refund ? '已退' : '已收' }}</span><AmountValue :value="row.amount_received" tone="ok" strong /></div>
+            <div class="cell"><span class="k">{{ row.is_refund ? '待退' : '待收' }}</span><AmountValue :value="billRemaining(row)" tone="bad" strong /></div>
+          </div>
+          <p v-if="billOverpaid(row) > 0" class="overpaid-note" data-test="overpaid-note">{{ overpaidNote(billOverpaid(row)) }}</p>
+          <div class="flex-between bill-card-foot">
+            <span class="text-muted num">{{ row.period }} · {{ row.type_label }} · 应缴 {{ row.due_date }}</span>
+            <div class="table-actions">
+              <UButton v-if="isAdmin && row.is_refund && row.status !== 'paid' && row.status !== 'voided'" color="primary" variant="outline" size="sm" @click="openRefund(row)">退款</UButton>
+              <UButton v-else-if="!row.is_refund && !['paid', 'voided'].includes(row.status)" color="primary" variant="solid" size="sm" @click="openPay(row.id)">收款</UButton>
+              <UButton v-if="canEdit(row)" color="neutral" variant="ghost" size="sm" @click="openEdit(row)">调整</UButton>
+              <UButton v-if="canShare(row)" color="neutral" variant="outline" size="sm" @click="shareReceipt(row)">收据</UButton>
+              <UButton v-if="row.status === 'unpaid' && isAdmin && !row.is_refund" color="error" variant="ghost" size="sm" @click="remove(row)">作废</UButton>
+            </div>
           </div>
         </div>
+        <div v-if="loaded && !items.length" class="empty-state">
+          <UIcon name="i-lucide-file-search" aria-hidden="true" />
+          <strong>当前筛选条件下暂无账单</strong>
+          <span>调整账期、院落或搜索关键字后再试</span>
+        </div>
       </div>
-      <el-empty v-if="loaded && !items.length" description="暂无账单" :image-size="80" />
-    </div>
 
-    <div v-if="!error" class="flex-between mt-16">
-      <span class="text-12 text-muted">共 {{ total }} 条</span>
-      <el-pagination v-model:current-page="query.page" :page-size="query.page_size" :total="total" layout="prev, pager, next" @current-change="load" />
-    </div>
+      <div class="list-footer">
+        <ListPagination v-model:page="query.page" v-model:page-size="query.page_size" :total="total" @change="load" />
+      </div>
+    </template>
 
     <PaymentDrawer v-model="payVisible" :bill-id="payTarget" @success="load" />
     <ReceiptShareDialog v-model="receiptVisible" :code="receiptCode" />
 
-    <!-- 生成账单 -->
-    <el-dialog v-model="genVisible" title="生成月度账单" width="520px">
-      <el-alert type="info" :closable="false" class="mb-16" title="为本账期每份在租合同生成一张综合账单：租金 + 当月抄表水电合并为一条记录；已生成的不会重复出账。" />
-      <el-date-picker v-model="genPeriod" type="month" value-format="YYYY-MM" :clearable="false" style="width:100%" />
+    <DialogPanel v-model="genVisible" title="生成月度账单" description="按本账期为在租合同生成账单，已生成的账单不会重复出账。" :busy="generating" width="32rem">
+      <UFormField label="账期" name="gen-period"><PeriodInput v-model="genPeriod" aria-label="生成账期" /></UFormField>
       <template #footer>
-        <el-button @click="genVisible = false">取消</el-button>
-        <el-button type="primary" :loading="generating" @click="doGenerate">生成</el-button>
+        <UButton color="neutral" variant="outline" :disabled="generating" @click="genVisible = false">取消</UButton>
+        <UButton color="primary" :loading="generating" @click="doGenerate">生成账单</UButton>
       </template>
-    </el-dialog>
+    </DialogPanel>
 
-    <!-- 登记押金退款 -->
-    <el-dialog v-model="refundVisible" title="登记押金退款" width="520px">
-      <el-alert
-        type="info"
-        :closable="false"
-        class="mb-16"
-        title="押金退还是把钱付给租客，记的是一笔出账流水，不计入经营收入。"
-      />
-      <el-form label-width="90px">
-        <el-form-item label="租客 / 房间">
-          <span class="fw-600">{{ refundTarget?.tenant_name }}</span>
-          <span class="text-muted" style="margin-left:10px">{{ refundTarget?.courtyard_name }} · {{ refundTarget?.room_no }}</span>
-        </el-form-item>
-        <el-form-item label="待退金额">
-          <span class="num fw-600" style="color:var(--warning)">{{ money(refundRemaining) }}</span>
-        </el-form-item>
-        <el-form-item label="本次退款">
-          <el-input-number v-model="refundForm.amount" :min="0.01" :max="refundRemaining" :precision="2" style="width:100%" />
-        </el-form-item>
-        <el-form-item label="退款方式">
-          <el-radio-group v-model="refundForm.pay_method">
-            <el-radio-button v-for="(label, key) in PAY_METHOD" :key="key" :value="key">{{ label }}</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-      </el-form>
+    <DialogPanel v-model="refundVisible" title="登记押金退款" description="押金退还是一笔出账流水，不计入经营收入。" :busy="refunding" width="32rem">
+      <div class="detail-list">
+        <div class="detail-row"><span class="text-muted">租客 / 房间</span><strong>{{ refundTarget?.tenant_name || '—' }} · {{ refundTarget?.courtyard_name || '—' }} · {{ refundTarget?.room_no || '—' }}</strong></div>
+        <div class="detail-row"><span class="text-muted">待退金额</span><AmountValue :value="refundRemaining" tone="bad" strong /></div>
+      </div>
+      <div class="form-grid">
+        <UFormField label="本次退款" name="refund-amount"><UInputNumber v-model="refundForm.amount" :min="0.01" :max="refundRemaining" :step="0.01" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" /></UFormField>
+        <UFormField label="退款方式" name="refund-method"><USelect v-model="refundForm.pay_method" :items="payMethodItems" value-key="value" /></UFormField>
+      </div>
       <template #footer>
-        <el-button @click="refundVisible = false">取消</el-button>
-        <el-button type="primary" :loading="refunding" @click="submitRefund">确认已退款</el-button>
+        <UButton color="neutral" variant="outline" :disabled="refunding" @click="refundVisible = false">取消</UButton>
+        <UButton color="primary" :loading="refunding" @click="submitRefund">确认已退款</UButton>
       </template>
-    </el-dialog>
+    </DialogPanel>
 
-    <!-- 调整账单 -->
-    <el-dialog v-model="editVisible" title="调整账单" width="520px">
-      <el-form label-width="90px">
-        <el-form-item label="应收金额"><el-input-number v-model="editForm.amount_due" :min="0.01" :precision="2" style="width:100%" /></el-form-item>
-        <el-form-item label="应缴日"><el-date-picker v-model="editForm.due_date" type="date" value-format="YYYY-MM-DD" /></el-form-item>
-        <el-form-item label="备注"><el-input v-model="editForm.remark" /></el-form-item>
-      </el-form>
+    <DialogPanel v-model="editVisible" :title="editIsRefund ? '调整押金退还单' : '调整账单'" :description="editDescription" :busy="editSaving" width="32rem">
+      <div v-if="editTarget" class="detail-list">
+        <div class="detail-row"><span class="text-muted">原{{ editIsRefund ? '应退' : '应收' }}</span><AmountValue :value="editTarget.amount_due" strong /></div>
+        <div class="detail-row"><span class="text-muted">{{ editIsRefund ? '已退' : '已收' }}</span><AmountValue :value="editTarget.amount_received" tone="ok" /></div>
+      </div>
+      <p v-if="editIsRefund" class="edit-hint warning" data-test="edit-hint">改低的差额将生成一张「退租后追加扣款」并计入收入（从押金里扣），改成 0 即全部扣下；改高不能超过退租结算算出的应退额，也不能低于已退金额。押金退还单不能作废。</p>
+      <p v-else-if="editReceived > 0" class="edit-hint" data-test="edit-hint">已收 {{ money(editReceived) }}，新应收不能低于已收；等于已收即结清（抹零）。</p>
+      <div class="form-grid">
+        <UFormField :label="editIsRefund ? '应退金额' : '应收金额'" name="edit-amount"><UInputNumber v-model="editForm.amount_due" :min="editIsRefund ? 0 : 0.01" :step="0.01" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" /></UFormField>
+        <UFormField label="应缴日" name="edit-due-date"><UInput v-model="editForm.due_date" type="date" /></UFormField>
+        <UFormField label="备注" name="edit-remark"><UInput v-model="editForm.remark" /></UFormField>
+      </div>
       <template #footer>
-        <el-button @click="editVisible = false">取消</el-button>
-        <el-button type="primary" @click="saveEdit">保存</el-button>
+        <UButton color="neutral" variant="outline" :disabled="editSaving" @click="editVisible = false">取消</UButton>
+        <UButton color="primary" :loading="editSaving" @click="saveEdit">保存调整</UButton>
       </template>
-    </el-dialog>
+    </DialogPanel>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { listBills, generateBills, updateBill, voidBill, exportBills, refundBill } from '../api'
-import { money, periodStr, BILL_STATUS, PAY_METHOD } from '../utils/format'
+import { money, normalizePeriod, periodStr, billOverpaid, billRemaining, overpaidNote, BILL_STATUS, BILL_TYPE, SEMANTIC, manualPayMethodItems } from '../utils/format'
+import { newIdempotencyKey } from '../utils/idempotency'
 import { useListPage } from '../composables/useListPage'
 import { useUserStore } from '../stores/user'
 import { useMetaStore } from '../stores/meta'
 import PaymentDrawer from '../components/PaymentDrawer.vue'
 import ReceiptShareDialog from '../components/ReceiptShareDialog.vue'
-import StatusTag from '../components/StatusTag.vue'
-import Money from '../components/Money.vue'
 import { createReceipt } from '../api'
+import PageHeader from '../components/ui/PageHeader.vue'
+import DataTable from '../components/ui/DataTable.vue'
+import DialogPanel from '../components/ui/DialogPanel.vue'
+import ListPagination from '../components/ui/ListPagination.vue'
+import FilterTabs from '../components/ui/FilterTabs.vue'
+import AmountValue from '../components/ui/AmountValue.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
+import RoomCode from '../components/ui/RoomCode.vue'
+import LoadState from '../components/ui/LoadState.vue'
+import PeriodInput from '../components/ui/PeriodInput.vue'
+import { notify, confirmAction } from '../services/feedback'
 
 const route = useRoute()
 const userStore = useUserStore()
@@ -222,19 +188,72 @@ const isAdmin = computed(() => userStore.isAdmin)
 
 const meta = useMetaStore()
 const courtyards = computed(() => meta.courtyards)
+const courtyardItems = computed(() => [{ label: '全部院落', value: null }, ...(courtyards.value || []).map((courtyard) => ({ label: courtyard.name, value: courtyard.id }))])
+// 押金抵扣只由退租结算产生，手工收款/退款下拉不提供
+const payMethodItems = computed(() => manualPayMethodItems())
+const queryId = (value) => {
+  const raw = Array.isArray(value) ? value[0] : value
+  if (raw === undefined || raw === null || raw === '') return null
+  const parsed = Number(raw)
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null
+}
 
 const { items, total, summary, loading, loaded, error, query, load, reload } = useListPage(listBills, {
   status: route.query.status || '',
-  period: '',
-  courtyard_id: null,
+  period: route.query.period || '',
+  courtyard_id: queryId(route.query.courtyard_id),
+  room_id: queryId(route.query.room_id),
   keyword: route.query.keyword || '',
 })
+function resetFilters() {
+  Object.assign(query, { status: '', period: '', courtyard_id: null, room_id: null, keyword: '' })
+  reload()
+}
 
 // Tab 徽标数量（来自后端 status_counts；无数据时显示空白）
 const tabCount = (key) => {
   const c = summary.value.status_counts?.[key]
-  return c == null ? '' : c
+  return c == null ? undefined : c
 }
+
+// 状态与类型的中文标签都取自后端 meta（applyEnums 覆盖后的常量），不在页面另写一份
+const billTabs = computed(() => [
+  { label: '全部', value: '', count: tabCount('') },
+  { label: BILL_STATUS.unpaid.label, value: 'unpaid', count: tabCount('unpaid') },
+  { label: BILL_STATUS.overdue.label, value: 'overdue', count: tabCount('overdue'), color: SEMANTIC.danger },
+  { label: BILL_STATUS.partial.label, value: 'partial', count: tabCount('partial') },
+  { label: BILL_STATUS.paid.label, value: 'paid', count: tabCount('paid'), color: SEMANTIC.success },
+  { label: BILL_STATUS.voided.label, value: 'voided', count: tabCount('voided'), color: SEMANTIC.muted },
+  { label: BILL_TYPE.deposit_refund, value: 'refund', count: tabCount('refund'), color: SEMANTIC.warning },
+])
+
+// 从房间详情跳来时带 room_id：页面上没有房间下拉，筛选条件必须看得见、能清除
+const roomFilterLabel = computed(() => items.value.find((row) => row.room_id === query.room_id)?.room_no || `编号 ${query.room_id}`)
+const clearRoomFilter = () => {
+  query.room_id = null
+  reload()
+}
+
+const isRefundTab = computed(() => query.status === 'refund')
+const billKpis = computed(() => [
+  { label: isRefundTab.value ? '应退金额' : '经营应收', value: summary.value[isRefundTab.value ? 'refund_due' : 'income_due'], tone: 'default' },
+  { label: isRefundTab.value ? '已退金额' : '经营已收', value: summary.value[isRefundTab.value ? 'refund_received' : 'income_received'], tone: 'ok' },
+  { label: isRefundTab.value ? '待退金额' : '经营待收', value: summary.value[isRefundTab.value ? 'refund_remaining' : 'income_remaining'], tone: 'bad' },
+])
+
+const billColumns = [
+  { key: 'room', label: '房间 / 租客', width: '13rem' },
+  { key: 'type', label: '类型', width: '7rem' },
+  { key: 'period', label: '账期', width: '7rem' },
+  { key: 'rent', label: '租金', align: 'right', width: '7rem' },
+  { key: 'water', label: '水费', align: 'right', width: '6rem' },
+  { key: 'electric', label: '电费', align: 'right', width: '6rem' },
+  { key: 'due', label: '应收 / 应退', align: 'right', width: '8rem' },
+  { key: 'received', label: '已收 / 已退', align: 'right', width: '8rem' },
+  { key: 'dueDate', label: '应缴日', width: '9rem' },
+  { key: 'status', label: '状态', width: '7rem' },
+  { key: 'actions', label: '操作', width: '16rem' },
+]
 
 // 租金金额：综合账单取明细里的 rent；无明细的纯租金账单取应收额；杂费等无租金显示 —
 const rentOf = (row) => {
@@ -263,23 +282,28 @@ const refundVisible = ref(false)
 const refunding = ref(false)
 const refundTarget = ref(null)
 const refundForm = reactive({ amount: null, pay_method: 'cash' })
+// 已退超过待退（不该出现，出现说明账有问题）时不再返回负数，避免把负值当退款上限
 const refundRemaining = computed(() =>
-  refundTarget.value ? +(refundTarget.value.amount_due - refundTarget.value.amount_received).toFixed(2) : 0
+  refundTarget.value ? Math.max(0, +(refundTarget.value.amount_due - refundTarget.value.amount_received).toFixed(2)) : 0
 )
 const openRefund = (row) => {
-  refundTarget.value = row
-  refundForm.amount = +(row.amount_due - row.amount_received).toFixed(2)
+  if (!isAdmin.value || refunding.value || !row.is_refund) return
+  refundTarget.value = { ...row }
+  refundForm.amount = Math.max(0, +(row.amount_due - row.amount_received).toFixed(2))
   refundForm.pay_method = 'cash'
-  // 与收款抽屉同防：幂等键在弹窗打开时生成，重复提交只入一笔
-  refundForm.idempotency_key = `refund-${row.id}-${Date.now()}`
+  // 与收款抽屉同防：幂等键在弹窗打开时生成，重复提交只入一笔。
+  // 生成器带兜底，纯 HTTP 部署下 crypto.randomUUID 不存在也不会抛——
+  // 抛在这里会让 refundVisible 永远置不上，退款弹窗打不开。
+  refundForm.idempotency_key = newIdempotencyKey(`refund-${row.id}`)
   refundVisible.value = true
 }
 const submitRefund = async () => {
-  if (!refundForm.amount || refundForm.amount <= 0) return ElMessage.warning('请输入退款金额')
+  if (refunding.value || !isAdmin.value || !refundTarget.value?.is_refund) return
+  if (!refundForm.amount || refundForm.amount <= 0) return notify.warning('请输入退款金额')
   refunding.value = true
   try {
     await refundBill(refundTarget.value.id, { ...refundForm })
-    ElMessage.success('已登记退款')
+    notify.success('已登记退款')
     refundVisible.value = false
     load()
   } finally {
@@ -291,104 +315,191 @@ const genVisible = ref(false)
 const genPeriod = ref(periodStr())
 const generating = ref(false)
 const doGenerate = async () => {
+  if (generating.value) return
+  const period = normalizePeriod(genPeriod.value)
+  if (!period) return notify.warning('请填写正确的账期，格式为 YYYY-MM')
   generating.value = true
   try {
-    const r = await generateBills(genPeriod.value)
-    ElMessage.success(`生成完成，共 ${r.created_count} 笔账单`)
+    const r = await generateBills(period)
+    notify.success(`生成完成，共 ${r.created_count} 笔账单`)
+    // 单份合同应收超过金额上限时后端跳过它、不整批回滚（U-11），这里要让房东看到跳过了谁、为什么
+    const skipped = Array.isArray(r?.skipped) ? r.skipped : []
+    if (skipped.length) {
+      notify.warning(`有 ${skipped.length} 份合同未出账：${skipped.map((s) => `${s.lease_no || '合同'}（${s.reason || '已跳过'}）`).join('；')}`)
+    }
     genVisible.value = false
-    query.period = genPeriod.value
-    load()
+    query.period = period
+    reload()
   } finally { generating.value = false }
 }
 
 const editVisible = ref(false)
+const editSaving = ref(false)
+const editTarget = ref(null)
 const editForm = reactive({ id: null, amount_due: 0, due_date: '', remark: '' })
+const OPEN_STATUSES = ['unpaid', 'partial']
+// D2：未结清的经营账单（含部分已收）可调整；押金类改额只有管理员（ADR-0007）。
+// D4：押金退还单只有管理员能调整，已全部退完（paid）不再可调。
+const canEdit = (row) => {
+  if (!OPEN_STATUSES.includes(row.status)) return false
+  if (row.is_refund || row.type === 'deposit') return isAdmin.value
+  return true
+}
+const editIsRefund = computed(() => !!editTarget.value?.is_refund)
+const editReceived = computed(() => Number(editTarget.value?.amount_received || 0))
+const editDescription = computed(() => (editIsRefund.value
+  ? '调整押金退还单的应退金额、日期和备注。'
+  : editReceived.value > 0 ? '已部分收款的账单可调整应收（如抹零）、应缴日和备注。' : '调整尚未收款的账单金额、应缴日期和备注。'))
 const openEdit = (row) => {
+  if (editSaving.value) return
+  editTarget.value = { ...row }
   Object.assign(editForm, { id: row.id, amount_due: row.amount_due, due_date: row.due_date, remark: row.remark })
   editVisible.value = true
 }
+const toCents = (value) => Math.round(Number(value) * 100)
 const saveEdit = async () => {
-  await updateBill(editForm.id, { amount_due: editForm.amount_due, due_date: editForm.due_date, remark: editForm.remark })
-  ElMessage.success('已调整')
-  editVisible.value = false
-  load()
+  if (editSaving.value) return
+  const target = editTarget.value
+  const { id, ...payload } = editForm
+  const amount = Number(payload.amount_due)
+  // 押金退还单允许改成 0（= 全部扣下，差额走追加扣款）；其他账单须大于 0
+  const belowFloor = editIsRefund.value ? amount < 0 : amount <= 0
+  if (payload.amount_due === null || payload.amount_due === undefined || payload.amount_due === '' || !Number.isFinite(amount) || belowFloor) {
+    return notify.warning(editIsRefund.value ? '请填写应退金额，不能为负（改成 0 即全部扣下）' : '请填写应收金额，需大于 0')
+  }
+  const received = editReceived.value
+  if (received > 0 && toCents(amount) < toCents(received)) {
+    return notify.warning(editIsRefund.value
+      ? `应退金额不能低于已退金额 ${money(received)}`
+      : `新应收不能低于已收金额 ${money(received)}；等于已收即结清（抹零）`)
+  }
+  const original = Number(target?.amount_due)
+  if (editIsRefund.value && toCents(amount) < toCents(original)) {
+    const diff = (toCents(original) - toCents(amount)) / 100
+    const confirmed = await confirmAction(
+      `应退从 ${money(original)} 改为 ${money(amount)}，差额 ${money(diff)} 将生成一张「退租后追加扣款」从押金中扣除，并计入收入。确定吗？`,
+      { title: '改低押金退还', confirmLabel: '确认改低', cancelLabel: '取消', tone: 'danger' },
+    )
+    if (!confirmed) return
+  }
+  editSaving.value = true
+  try {
+    const data = await updateBill(id, payload)
+    const deduction = data?.deduction_bill
+    // 调高押金退还单时后端按后进先出撤销此前的追加扣款（必要时按差额重开一张），返回撤销的单号
+    const undone = Array.isArray(data?.undone_bills) ? data.undone_bills.filter(Boolean) : []
+    if (deduction || undone.length) {
+      const parts = []
+      if (undone.length) parts.push(`已撤销追加扣款 ${undone.join('、')}（冲回收入与押金抵扣）`)
+      if (deduction) parts.push(`已生成退租后追加扣款 ${deduction.bill_no || ''}（${money(deduction.amount)}），计入收入`)
+      notify.success(`已调整，${parts.join('；')}`)
+    } else if (!editIsRefund.value && received > 0 && toCents(amount) === toCents(received)) {
+      notify.success('已调整，账单按已收金额结清')
+    } else {
+      notify.success('已调整')
+    }
+    editVisible.value = false
+    load()
+  } finally { editSaving.value = false }
 }
 
-const remove = (row) => {
-  ElMessageBox.confirm(`确定作废账单 ${row.bill_no}（${money(row.amount_due)}）吗？作废后不可恢复。`, '作废确认', { type: 'warning' })
-    .then(async () => {
-      await voidBill(row.id)
-      ElMessage.success('已作废')
-      load()
-    }).catch(() => {})
+const remove = async (row) => {
+  const confirmed = await confirmAction(`确定作废账单 ${row.bill_no}（${money(row.amount_due)}）吗？作废后不可恢复。`, {
+    title: '作废确认',
+    confirmLabel: '确认作废',
+    cancelLabel: '取消',
+    tone: 'danger',
+  })
+  if (!confirmed) return
+  await voidBill(row.id)
+  notify.success('已作废')
+  load()
 }
 
 const exporting = ref(false)
 const exportExcel = async () => {
+  if (exporting.value) return
   exporting.value = true
   try {
-    const params = { status: query.status, period: query.period, courtyard_id: query.courtyard_id, keyword: query.keyword }
-    const blob = await exportBills(Object.fromEntries(Object.entries(params).filter(([, v]) => v !== null && v !== '')))
+    const params = { status: query.status, period: query.period, courtyard_id: query.courtyard_id, room_id: query.room_id, keyword: query.keyword }
+    const { blob, totalCount, exportedCount } = await exportBills(Object.fromEntries(Object.entries(params).filter(([, v]) => v !== null && v !== '')))
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
     a.download = `账单_${query.period || periodStr()}.xlsx`
     a.click()
     URL.revokeObjectURL(url)
+    // 导出有 5000 条上限，被截断时文件只是「前一部分」：不提示用户会当成全量去对账。
+    // 两个计数都是 0 说明后端没回这个头（旧版本），不提示。
+    if (exportedCount > 0 && exportedCount < totalCount) {
+      notify.warning(`已导出 ${exportedCount} 条，共 ${totalCount} 条，请缩小筛选范围后分批导出`)
+    }
   } finally {
     exporting.value = false
   }
 }
 
 onMounted(() => meta.ensure())
+watch(() => route.query, (params) => {
+  query.status = params.status || ''
+  query.period = params.period || ''
+  query.courtyard_id = queryId(params.courtyard_id)
+  query.room_id = queryId(params.room_id)
+  query.keyword = params.keyword || ''
+  reload()
+})
 </script>
 
 <style scoped>
-.filter-bar { flex-wrap: wrap; }
-.page-header { flex-wrap: wrap; gap: var(--sp-1); }
-
-/* 账单表 11 列，窄容器下金额不能被挤压换行：
-   金额列已改为固定 width（见模板），这里再兜一层横向滚动，
-   宁可滚动也不要让「应收/已收」折行——折行等于金额读错。 */
+.page-header { flex-wrap: wrap; }
 .bill-table-wrap { overflow-x: auto; }
-
-/* Tab 徽标 */
-.tab-count {
-  display: inline-block;
-  min-width: 18px;
-  padding: 0 5px;
-  margin-left: 2px;
-  border-radius: 999px;
-  background: var(--fill);
-  color: var(--text-secondary);
-  font-size:var(--fs-2xs);
-  line-height: 17px;
-  text-align: center;
-}
-.tab-overdue .tab-count { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
-
-/* 移动端卡片视图（默认隐藏，<768px 替代表格） */
-.bill-cards { display: none; }
-@media (max-width: 768px) {
-  .bill-table-wrap { display: none; }
-  .bill-cards { display: block; }
-}
-.bill-card {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 12px 14px;
-  margin-bottom: 10px;
-  background: var(--card);
-}
-.bill-card-amounts { display: flex; gap: 8px; margin: 10px 0; }
+.bill-filter-panel { display: grid; gap: var(--sp-1); margin-bottom: var(--sp-2); padding: var(--sp-15); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius-control); }
+.filter-panel-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); color: var(--text-title); font-size: var(--fs-sm); font-weight: 600; }
+.filter-panel-heading .text-muted { font-size: var(--fs-xs); font-weight: 400; }
+.bills-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); align-items: center; margin-bottom: 0; }
+.bills-filters > * { min-width: 0; }
+.bill-filter-actions { align-self: end; }
+.bill-kpis { grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); margin-top: var(--sp-2); margin-bottom: var(--sp-2); }
+.bill-kpis .amount-value { display: block; font-size: var(--fs-title); line-height: 1.25; }
+.bill-income-note { display: flex; align-items: center; gap: var(--sp-1); margin: calc(var(--sp-1) * -1) 0 var(--sp-2); color: var(--text-muted); font-size: var(--fs-xs); }
+.bill-room-cell { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+.bill-room-cell .text-muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bill-type-badge { display: inline-flex; align-items: center; padding: var(--sp-05) var(--sp-1); color: var(--primary); background: var(--primary-light); border-radius: 999px; font-size: var(--fs-xs); white-space: nowrap; }
+.bill-type-badge.refund { color: var(--warning); background: var(--warning-soft); }
+.table-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-05); }
+.list-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-top: var(--sp-2); }
+.empty-state { display: grid; justify-items: center; gap: var(--sp-05); padding: var(--sp-5) var(--sp-3); color: var(--text-muted); text-align: center; }
+.empty-state :deep(.iconify) { color: var(--primary-mid); font-size: var(--fs-title); margin-bottom: var(--sp-05); }
+.empty-state strong { color: var(--text-title); font-size: var(--fs-sm); }
+.empty-state span { font-size: var(--fs-xs); }
+.bill-card-amounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: var(--sp-1); margin: var(--sp-1) 0; }
 .bill-card-amounts .cell {
-  flex: 1;
+  min-width: 0;
   background: var(--fill);
   border-radius: 8px;
-  padding: 6px 10px;
+  padding: var(--sp-05) var(--sp-1);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--sp-05);
 }
 .bill-card-amounts .k { font-size:var(--fs-2xs); color: var(--text-muted); }
+.bill-card-foot { flex-wrap: wrap; }
+.received-cell { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-05); }
+.overpaid-note { margin: 0; color: var(--text-muted); font-size: var(--fs-2xs); line-height: 1.4; white-space: normal; text-align: right; }
+p.overpaid-note { text-align: left; }
+.edit-hint { margin: 0 0 var(--sp-15); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--info-border); border-radius: var(--radius-control); background: var(--info-soft); color: var(--info); font-size: var(--fs-xs); line-height: 1.6; }
+.edit-hint.warning { border-color: var(--warning-border); background: var(--warning-soft); color: var(--warning); }
+.bill-card-foot > .text-muted { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  .bill-room-cell { flex-wrap: wrap; }
+  .bill-kpis { grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr)); }
+  .bill-kpis .amount-value { font-size: var(--fs-section); }
+  .filter-panel-heading { align-items: flex-start; flex-direction: column; gap: var(--sp-05); }
+  .bills-filters { grid-template-columns: 1fr; }
+  .list-footer { align-items: flex-start; flex-direction: column; }
+}
+@media (max-width: 430px) {
+  .bill-card-amounts { grid-template-columns: 1fr; }
+  .bill-card-amounts .cell { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--sp-1); }
+}
 </style>

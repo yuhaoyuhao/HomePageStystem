@@ -1,424 +1,176 @@
 <template>
-  <el-container class="layout">
-    <!-- 侧边栏 -->
-    <el-aside :width="collapsed ? '64px' : '216px'" class="sidebar">
-      <div class="logo" @click="$router.push('/dashboard')">
-        <div class="logo-icon"><el-icon :size="18"><House /></el-icon></div>
-        <transition name="fade">
-          <span v-if="!collapsed" class="logo-text">{{ companyName }}</span>
-        </transition>
-      </div>
-
-      <el-scrollbar class="menu-scroll">
-        <el-menu
-          :default-active="activeMenu"
-          :collapse="collapsed"
-          :collapse-transition="false"
-          router
-          class="sidebar-menu"
-        >
-          <div v-if="!collapsed" class="menu-label">总览</div>
-          <el-menu-item index="/dashboard">
-            <el-icon><Odometer /></el-icon><template #title>工作台</template>
-          </el-menu-item>
-
-          <div v-if="!collapsed" class="menu-label">房源与客源</div>
-          <el-menu-item index="/board">
-            <el-icon><Grid /></el-icon><template #title>房态看板</template>
-          </el-menu-item>
-          <el-menu-item index="/rooms">
-            <el-icon><OfficeBuilding /></el-icon><template #title>院落与房间</template>
-          </el-menu-item>
-          <el-menu-item index="/tenants">
-            <el-icon><User /></el-icon><template #title>租客管理</template>
-          </el-menu-item>
-          <el-menu-item index="/leases">
-            <el-icon><Tickets /></el-icon><template #title>合同管理</template>
-          </el-menu-item>
-          <el-menu-item index="/repairs">
-            <el-icon><Tools /></el-icon>
-            <template #title>
-              <span class="menu-text">报修工单</span>
-              <span v-if="openRepairs" class="menu-badge num">{{ openRepairs }}</span>
-            </template>
-          </el-menu-item>
-
-          <div v-if="!collapsed" class="menu-label">抄表记账</div>
-          <el-menu-item index="/meters">
-            <el-icon><Stopwatch /></el-icon><template #title>抄表录入</template>
-          </el-menu-item>
-          <el-menu-item index="/bills">
-            <el-icon><Money /></el-icon><template #title>账单管理</template>
-          </el-menu-item>
-
-          <div v-if="!collapsed" class="menu-label">经营</div>
-          <el-menu-item index="/reports">
-            <el-icon><TrendCharts /></el-icon><template #title>统计报表</template>
-          </el-menu-item>
-          <el-menu-item v-if="userStore.isAdmin" index="/system">
-            <el-icon><Setting /></el-icon><template #title>系统设置</template>
-          </el-menu-item>
-        </el-menu>
-      </el-scrollbar>
-
-      <div class="sidebar-footer" @click="collapsed = !collapsed">
-        <el-icon v-if="collapsed"><Expand /></el-icon>
-        <template v-else><el-icon><Fold /></el-icon><span>收起菜单</span></template>
-      </div>
-    </el-aside>
-
-    <el-container>
-      <!-- 顶栏 -->
-      <el-header class="header" height="56px">
-        <el-breadcrumb separator="/">
-          <el-breadcrumb-item :to="{ path: '/dashboard' }">首页</el-breadcrumb-item>
-          <el-breadcrumb-item v-if="route.meta.title && route.path !== '/dashboard'">{{ route.meta.title }}</el-breadcrumb-item>
-        </el-breadcrumb>
-        <div class="header-right">
-          <button class="font-toggle" :title="`字号：${appStore.label}（点击切换）`" @click="appStore.cycle()">
-            <span class="font-glyph" :class="`tier-${appStore.font}`">字</span>
-          </button>
-          <button class="theme-toggle" :title="isDark ? '切换浅色模式' : '切换深色模式'" @click="toggleTheme">
-            <el-icon :size="16"><Sunny v-if="isDark" /><Moon v-else /></el-icon>
-          </button>
-          <span class="date-chip"><el-icon><Calendar /></el-icon>{{ todayText }}</span>
-          <el-dropdown trigger="click" @command="onCommand">
-            <span class="user-chip">
-              <el-avatar :size="30" class="user-avatar">{{ avatarText }}</el-avatar>
-              <span class="user-name">{{ userStore.user?.real_name }}</span>
-              <el-tag size="small" :type="userStore.isAdmin ? 'warning' : 'info'" effect="light">
-                {{ userStore.isAdmin ? '管理员' : '房管员' }}
-              </el-tag>
-            </span>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="password"><el-icon><Key /></el-icon>修改密码</el-dropdown-item>
-                <el-dropdown-item command="logout" divided><el-icon><SwitchButton /></el-icon>退出登录</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+  <div class="application-shell">
+    <a class="skip-link" href="#main-content">跳到页面内容</a>
+    <aside class="application-sidebar">
+      <BrandLogo :name="companyName" />
+      <USelect :model-value="courtyardSelection" :items="courtyardItems" class="courtyard-nav" aria-label="选择院落查看房源" @update:model-value="goCourtyard" />
+      <nav aria-label="主导航">
+        <section v-for="group in navGroups" :key="group.key" class="navigation-group">
+          <p>{{ group.name }}</p>
+          <RouterLink v-for="page in groupedPages[group.key] || []" :key="page.path" :to="page.path" class="navigation-item" :class="{ active: activeMenu === page.path }" :aria-current="activeMenu === page.path ? 'page' : undefined">
+            <UIcon :name="page.icon" /><span>{{ page.title }}</span><span v-if="page.path === '/repairs' && openRepairs" class="nav-count">{{ openRepairs }}</span>
+          </RouterLink>
+        </section>
+      </nav>
+      <UDropdownMenu :items="userMenu">
+        <button class="sidebar-user" type="button" :aria-label="'账号菜单，' + (userStore.user?.real_name || '用户')"><span class="user-avatar">{{ avatarText }}</span><span>{{ userStore.user?.real_name || '用户' }}<small>{{ userStore.isAdmin ? '管理员' : '房管员' }}</small></span><UIcon name="i-lucide-chevron-right" /></button>
+      </UDropdownMenu>
+    </aside>
+    <div class="application-body">
+      <header class="application-header">
+        <UButton class="mobile-menu-button" color="neutral" variant="ghost" icon="i-lucide-menu" aria-label="打开导航" @click="mobileOpen = true" />
+        <nav class="breadcrumbs" aria-label="当前位置"><span class="breadcrumb-group">{{ currentGroup }}</span><UIcon name="i-lucide-chevron-right" /><span>{{ route.meta.title }}</span></nav>
+        <div class="header-tools">
+          <button class="command-trigger" type="button" aria-label="搜索页面与命令" @click="palette?.open()"><UIcon name="i-lucide-search" /><span>搜索页面与命令</span><kbd>{{ isMac ? '⌘' : 'Ctrl' }} K</kbd></button>
+          <UButton color="neutral" variant="ghost" :icon="isDark ? 'i-lucide-sun' : 'i-lucide-moon'" :aria-label="isDark ? '切换浅色模式' : '切换暗色模式'" @click="toggleTheme" />
+          <UButton color="neutral" variant="ghost" :aria-label="'切换字号，当前'+appStore.label" @click="appStore.cycle()">{{ appStore.label }}</UButton>
+          <span class="header-date num">{{ todayText }}</span>
         </div>
-      </el-header>
-
-      <!-- 内容区 -->
-      <el-main class="main">
-        <router-view v-slot="{ Component }">
-          <transition name="page" mode="out-in">
-            <component :is="Component" />
-          </transition>
-        </router-view>
-      </el-main>
-    </el-container>
-
-    <!-- 修改密码弹窗（首次登录 / 管理员重置后为强制模式，关不掉） -->
-    <el-dialog
-      v-model="pwdVisible"
-      :title="forcePwd ? '请先修改初始密码' : '修改密码'"
-      width="480px"
-      :show-close="!forcePwd"
-      :close-on-click-modal="!forcePwd"
-      :close-on-press-escape="!forcePwd"
-    >
-      <el-alert
-        v-if="forcePwd"
-        type="warning"
-        :closable="false"
-        show-icon
-        class="mb-16"
-        title="初始密码是公开的，改掉之后才能使用系统其它功能"
-      />
-      <el-form :model="pwdForm" label-width="80px">
-        <el-form-item label="原密码"><el-input v-model="pwdForm.old_password" type="password" show-password /></el-form-item>
-        <el-form-item label="新密码"><el-input v-model="pwdForm.new_password" type="password" show-password placeholder="至少8位，建议字母+数字+符号" /></el-form-item>
-        <el-form-item label="确认密码"><el-input v-model="pwdForm.confirm" type="password" show-password /></el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button v-if="!forcePwd" @click="pwdVisible = false">取消</el-button>
-        <el-button v-else @click="onCommand('logout')">退出登录</el-button>
-        <el-button type="primary" :loading="pwdLoading" @click="submitPassword">保存</el-button>
-      </template>
-    </el-dialog>
-  </el-container>
+      </header>
+      <main id="main-content" class="application-content" tabindex="-1">
+        <RouterView v-if="!forcePwd && !userStore.mustChangePassword" />
+      </main>
+    </div>
+    <DialogPanel v-model="mobileOpen" drawer title="页面导航" width="20rem">
+      <BrandLogo :name="companyName" />
+      <nav class="mobile-navigation" aria-label="移动端导航">
+        <RouterLink v-for="page in visiblePages" :key="page.path" :to="page.path" class="navigation-item" :class="{ active: activeMenu === page.path }" @click="mobileOpen = false"><UIcon :name="page.icon" />{{ page.title }}</RouterLink>
+      </nav>
+      <template #footer><UButton color="neutral" variant="outline" @click="openMobilePassword">修改密码</UButton><UButton color="neutral" variant="outline" @click="onCommand('logout')">退出登录</UButton></template>
+    </DialogPanel>
+    <CommandPalette ref="palette" />
+    <DialogPanel v-model="pwdVisible" :title="forcePwd ? '请先修改初始密码' : '修改密码'" :closable="!forcePwd" :busy="pwdLoading" width="32rem">
+      <UAlert v-if="forcePwd" color="warning" variant="soft" title="首次登录需先修改密码" description="修改完成后即可使用系统。" class="mb-16" />
+      <form class="detail-list" @submit.prevent="submitPassword">
+        <UFormField label="原密码" name="old_password"><UInput v-model="pwdForm.old_password" type="password" autocomplete="current-password" class="w-full" /></UFormField>
+        <UFormField label="新密码" name="new_password"><UInput v-model="pwdForm.new_password" type="password" autocomplete="new-password" class="w-full" placeholder="至少8位" /></UFormField>
+        <UFormField label="确认新密码" name="confirm"><UInput v-model="pwdForm.confirm" type="password" autocomplete="new-password" class="w-full" /></UFormField>
+      </form>
+      <template #footer><UButton color="neutral" variant="outline" :disabled="pwdLoading" @click="forcePwd ? onCommand('logout') : pwdVisible = false">{{ forcePwd ? '退出登录' : '取消' }}</UButton><UButton :loading="pwdLoading" @click="submitPassword">保存密码</UButton></template>
+    </DialogPanel>
+  </div>
 </template>
-
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '../stores/user'
 import { useAppStore } from '../stores/app'
-import { changePassword, listRepairs } from '../api'
 import { useMetaStore } from '../stores/meta'
+import { changePassword, listRepairs } from '../api'
 import { applyThemeColor } from '../utils/theme'
-
-const route = useRoute()
-const router = useRouter()
-const userStore = useUserStore()
-const appStore = useAppStore()
-// 小屏（平板竖排/手机）默认折叠侧栏，给内容区让位；桌面保持展开
-const collapsed = ref(window.innerWidth < 768)
-
-// 主题切换：html.dark 上的 class 由 index.html 预加载脚本与这里共同维护，
-// 切换后广播 app:theme 让图表重绘
+import { NAV_GROUPS, PAGES } from '../utils/commands'
+import { confirmAction, notify } from '../services/feedback'
+import BrandLogo from '../components/ui/BrandLogo.vue'
+import DialogPanel from '../components/ui/DialogPanel.vue'
+import CommandPalette from '../components/CommandPalette.vue'
+const route = useRoute(), router = useRouter(), userStore = useUserStore(), appStore = useAppStore(), meta = useMetaStore()
+const palette = ref(null), mobileOpen = ref(false)
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
+const navGroups = NAV_GROUPS
+const visiblePages = computed(() => PAGES.filter(page => !page.adminOnly || userStore.isAdmin))
+const groupedPages = computed(() => Object.fromEntries(NAV_GROUPS.map(group => [group.key, visiblePages.value.filter(page => page.group === group.key)])))
+const activeMenu = computed(() => '/' + route.path.split('/')[1])
+const currentGroup = computed(() => NAV_GROUPS.find(group => group.key === PAGES.find(page => page.path === activeMenu.value)?.group)?.name || '总览')
+const avatarText = computed(() => (userStore.user?.real_name || '用').slice(0,1))
+const userMenu = computed(() => [[
+  { label: '修改密码', icon: 'i-lucide-key-round', onSelect: () => onCommand('password') },
+  { label: '退出登录', icon: 'i-lucide-log-out', onSelect: () => onCommand('logout') },
+]])
+const companyName = computed(() => !meta.companyName || meta.companyName === '平房租房管理系统' ? '院落经营台' : meta.companyName)
+const courtyardItems = computed(() => [{ label: '全部院落', value: 0 }, ...meta.courtyards.map(c => ({ label: c.name, value: c.id }))])
+const courtyardSelection = computed(() => route.path === '/rooms' ? Number(route.query.courtyard_id) || 0 : 0)
+function goCourtyard(id) { router.push(id ? { path: '/rooms', query: { courtyard_id: id } } : '/board') }
+const todayText = new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' })
 const isDark = ref(document.documentElement.classList.contains('dark'))
-const toggleTheme = () => {
-  const dark = document.documentElement.classList.toggle('dark')
-  isDark.value = dark
-  localStorage.setItem('theme', dark ? 'dark' : 'light')
-  // 系统状态栏/地址栏不吃 CSS，必须单独同步，否则切了暗色系统栏还是浅色品牌色
-  applyThemeColor(dark)
+function toggleTheme() {
+  const transitionStyle = document.createElement('style')
+  transitionStyle.textContent = '*,*::before,*::after{transition:none!important}'
+  document.head.append(transitionStyle)
+  const dark = document.documentElement.classList.toggle('dark'); isDark.value = dark
+  localStorage.setItem('theme', dark ? 'dark' : 'light'); applyThemeColor(dark)
+  document.body.getBoundingClientRect()
+  if (window.requestAnimationFrame) window.requestAnimationFrame(() => window.requestAnimationFrame(() => transitionStyle.remove()))
+  else setTimeout(() => transitionStyle.remove(), 0)
   window.dispatchEvent(new CustomEvent('app:theme'))
 }
-
-const meta = useMetaStore()
-// 公司名来自 meta store：系统设置里改完立刻生效，不用再刷新页面
-const companyName = computed(() => meta.companyName)
-const todayText = new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })
-
-const activeMenu = computed(() => '/' + route.path.split('/')[1])
-const avatarText = computed(() => (userStore.user?.real_name || '用').slice(0, 1))
-
-const pwdVisible = ref(false)
-const pwdLoading = ref(false)
-const forcePwd = ref(false)
-const pwdForm = reactive({ old_password: '', new_password: '', confirm: '' })
-
-// 侧栏未处理工单角标
 const openRepairs = ref(0)
-const loadRepairBadge = () => {
-  listRepairs({ status: 'open', page_size: 1 })
-    .then((d) => { openRepairs.value = d.total || 0 })
-    .catch(() => {})
+let badgeVersion = 0, disposed = false
+async function loadRepairBadge() {
+  if (userStore.mustChangePassword) return
+  const version = ++badgeVersion
+  try { const data = await listRepairs({ status: 'open', page: 1, page_size: 1 }); if (!disposed && version === badgeVersion) openRepairs.value = data.total || 0 } catch {}
 }
-
-const openForcePassword = () => {
-  forcePwd.value = true
-  pwdForm.old_password = pwdForm.new_password = pwdForm.confirm = ''
-  pwdVisible.value = true
+const pwdVisible = ref(false), pwdLoading = ref(false), forcePwd = ref(false)
+const pwdForm = reactive({ old_password: '', new_password: '', confirm: '' })
+function openForcePassword() { forcePwd.value = true; Object.assign(pwdForm, { old_password: '', new_password: '', confirm: '' }); pwdVisible.value = true }
+async function onCommand(command) {
+  if (command === 'password') { forcePwd.value = userStore.mustChangePassword; Object.assign(pwdForm, { old_password: '', new_password: '', confirm: '' }); pwdVisible.value = true }
+  if (command === 'logout' && await confirmAction('确定退出登录吗？', { title: '退出登录' })) { mobileOpen.value = false; userStore.logout(); meta.reset(); router.push('/login') }
 }
-onMounted(() => {
-  if (userStore.mustChangePassword) {
-    openForcePassword()
-  } else {
-    meta.ensure()
-    loadRepairBadge()
-  }
-  window.addEventListener('app:force-password', openForcePassword)
-  // 工单处理完后角标要跟着变，两者之间过去没有任何联系
-  window.addEventListener('app:repairs-changed', loadRepairBadge)
-})
-onBeforeUnmount(() => {
-  window.removeEventListener('app:force-password', openForcePassword)
-  window.removeEventListener('app:repairs-changed', loadRepairBadge)
-})
-
-const onCommand = (cmd) => {
-  if (cmd === 'password') {
-    forcePwd.value = false
-    pwdForm.old_password = pwdForm.new_password = pwdForm.confirm = ''
-    pwdVisible.value = true
-  } else if (cmd === 'logout') {
-    ElMessageBox.confirm('确定退出登录吗？', '提示', { type: 'warning' }).then(() => {
-      userStore.logout()
-      router.push('/login')
-    }).catch(() => {})
-  }
-}
-
-const submitPassword = async () => {
-  if (!pwdForm.old_password) return ElMessage.warning('请输入原密码')
-  if (pwdForm.new_password.length < 8) return ElMessage.warning('新密码至少 8 位')
-  if (pwdForm.new_password === pwdForm.old_password) return ElMessage.warning('新密码不能与原密码相同')
-  if (pwdForm.new_password !== pwdForm.confirm) return ElMessage.warning('两次输入的新密码不一致')
+async function openMobilePassword() { mobileOpen.value = false; await nextTick(); await onCommand('password') }
+async function submitPassword() {
+  if (pwdLoading.value) return
+  if (!pwdForm.old_password) return notify.warning('请输入原密码')
+  if (pwdForm.new_password.length < 8) return notify.warning('新密码至少8位')
+  if (pwdForm.new_password === pwdForm.old_password) return notify.warning('新密码不能与原密码相同')
+  if (pwdForm.new_password !== pwdForm.confirm) return notify.warning('两次输入的新密码不一致')
   pwdLoading.value = true
   try {
     const data = await changePassword({ old_password: pwdForm.old_password, new_password: pwdForm.new_password })
-    // 改密递增了令牌版本、旧令牌已作废，响应里带着新令牌对：直接续上，无需重新登录
-    userStore.setAuth(data.access_token, userStore.user, data.refresh_token)
-    userStore.passwordChanged()
-    ElMessage.success('密码已修改')
-    pwdVisible.value = false
-    forcePwd.value = false
-  } catch {
-    // 错误提示由 request 拦截器统一弹出，这里吞掉避免全局兜底再弹一条英文
-  } finally {
-    pwdLoading.value = false
-  }
+    userStore.setAuth(data.access_token, userStore.user, data.refresh_token); userStore.passwordChanged()
+    pwdVisible.value = false; forcePwd.value = false; notify.success('密码已修改'); meta.ensure(); loadRepairBadge()
+  } catch {} finally { pwdLoading.value = false }
 }
+onMounted(() => {
+  if (userStore.mustChangePassword) openForcePassword()
+  else { meta.ensure(); loadRepairBadge() }
+  window.addEventListener('app:force-password', openForcePassword)
+  window.addEventListener('app:repairs-changed', loadRepairBadge)
+})
+onBeforeUnmount(() => { disposed = true; ++badgeVersion; window.removeEventListener('app:force-password', openForcePassword); window.removeEventListener('app:repairs-changed', loadRepairBadge) })
 </script>
-
 <style scoped>
-.layout { height: 100vh; height: 100dvh; }
-
-/* ===== 浅色侧边栏（颜色走令牌，暗色自动生效） ===== */
-.sidebar {
-  background: var(--card);
-  border-right: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  transition: width 0.2s ease;
-  overflow: hidden;
+.skip-link { position: fixed; inset-block-start: var(--sp-2); inset-inline-start: var(--sp-2); z-index: 100; padding: var(--sp-1) var(--sp-2); border-radius: var(--radius-control); background: var(--card); box-shadow: var(--shadow-hover); transform: translateY(calc(-100% - var(--sp-4))); }
+.skip-link:focus { transform: translateY(0); }
+.application-shell { display: flex; min-height: 100dvh; }
+.application-sidebar { width: var(--sidebar-width); background: var(--card); border-right: 1px solid var(--line); padding: var(--sp-2); display: flex; flex-direction: column; position: fixed; inset: var(--sp-0) auto var(--sp-0) var(--sp-0); }
+/* 侧边栏不设 z-index：弹窗、下拉框都 portal 到 body 末尾且 z-index 为 auto，侧边栏一旦有
+   z-index（原来是 20）就会盖住它们——窗口 800 宽时退租弹窗左侧被遮住。桌面端主内容区本来
+   就让出了侧边栏宽度，两者不重叠，不需要层级。 */
+.application-sidebar > .brand-lockup { margin-bottom: var(--sp-2); }
+.courtyard-nav { width: 100%; margin-bottom: var(--sp-2); }
+.application-sidebar nav { flex: 1; overflow-y: auto; }
+.navigation-group { margin-top: var(--sp-15); }
+.navigation-group > p { color: var(--group-label); font-size: var(--fs-xs); padding: var(--sp-1); }
+.navigation-item { display: flex; align-items: center; gap: var(--sp-15); color: var(--menu-text); padding: var(--sp-15) var(--sp-1); border-radius: var(--radius-control); min-height: var(--control-height); font-size: var(--fs-sm); }
+.navigation-item > :first-child { color: var(--menu-icon); width: 20px; height: 20px; flex-shrink: 0; }
+.navigation-item.active { background: var(--primary-light); color: var(--primary); font-weight: 600; }
+.navigation-item:hover { background: var(--fill); text-decoration: none; }
+.nav-count { margin-left: auto; color: var(--warning); font-size: var(--fs-xs); }
+.sidebar-user { display: flex; align-items: center; gap: var(--sp-15); width: 100%; border: 0; background: transparent; color: var(--text-body); text-align: left; padding: var(--sp-2) var(--sp-05) var(--sp-0); border-top: 1px solid var(--line); }
+.sidebar-user > :last-child { margin-left: auto; } .sidebar-user small { display: block; color: var(--text-muted); font-size: var(--fs-2xs); }
+.user-avatar { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--primary-soft); color: var(--primary); flex-shrink: 0; }
+.application-body { margin-left: var(--sidebar-width); width: calc(100% - var(--sidebar-width)); min-width: 0; }
+.application-header { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-15) var(--sp-3); border-bottom: 1px solid var(--line); background: var(--header-bg); }
+.breadcrumbs { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; font-size: var(--fs-sm); white-space: nowrap; }
+.breadcrumbs .breadcrumb-group { color: var(--text-muted); } .breadcrumbs > :last-child { color: var(--text-title); font-weight: 550; }
+.breadcrumbs > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.header-tools { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; } .header-date { color: var(--text-secondary); font-size: var(--fs-xs); white-space: nowrap; }
+.command-trigger { display: flex; align-items: center; gap: var(--sp-1); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius-control); padding: var(--sp-1) var(--sp-15); color: var(--text-muted); min-height: var(--control-height); font-size: var(--fs-xs); }
+.command-trigger kbd { background: var(--card); border-radius: 4px; padding: var(--sp-0) var(--sp-05); color: var(--text-muted); }
+.application-content { padding: var(--sp-3); max-width: 1800px; margin: var(--sp-0) auto; }
+.mobile-menu-button { display: none; } .mobile-navigation { display: grid; gap: var(--sp-1); margin-top: var(--sp-3); }
+@media (max-width: 1050px) { .header-date, .command-trigger > span { display: none; } }
+@media (max-width: 767px) {
+  .application-sidebar { display: none; }
+  .application-body { margin-left: var(--sp-0); width: 100%; }
+  .application-header { flex-wrap: wrap; padding: var(--sp-1) var(--sp-2); height: auto; min-height: 60px; }
+  .mobile-menu-button { display: inline-flex; flex: 0 0 auto; }
+  .application-content { padding: var(--sp-2); }
+  .breadcrumbs { flex: 1 1 0; }
+  .breadcrumbs > .breadcrumb-group, .breadcrumbs > [class*="iconify"] { display: none; }
+  .header-tools { flex: 1 1 100%; justify-content: flex-end; flex-wrap: wrap; }
+  .command-trigger { min-width: var(--control-height); padding-inline: var(--sp-0); justify-content: center; }
+  .command-trigger kbd { display: none; }
 }
-.logo {
-  height: 56px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 14px;
-  cursor: pointer;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--line-soft);
-}
-.logo-icon {
-  width: 34px; height: 34px;
-  flex-shrink: 0;
-  border-radius: 10px;
-  display: flex; align-items: center; justify-content: center;
-  color: var(--on-primary);
-  background: var(--brand-gradient);
-  box-shadow: var(--shadow-logo);
-}
-.logo-text {
-  color: var(--text-title);
-  font-size:var(--fs-md);
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.menu-scroll { flex: 1; }
-.sidebar-menu { border-right: none; padding: 6px 0 12px; background: transparent; }
-
-.menu-label {
-  font-size:var(--fs-2xs);
-  color: var(--group-label);
-  letter-spacing: 1.5px;
-  padding: 16px 22px 5px;
-  user-select: none;
-}
-
-.sidebar-menu :deep(.el-menu-item) {
-  height: var(--menu-h);
-  line-height: var(--menu-h);
-  margin: 2px 10px;
-  border-radius: 9px;
-  color: var(--menu-text);
-  font-size:var(--fs-sm);
-  transition: background 0.15s ease, color 0.15s ease;
-}
-.sidebar-menu :deep(.el-menu-item .el-icon) { color: var(--menu-icon); transition: color 0.15s ease; }
-.sidebar-menu :deep(.el-menu-item:hover) { background: var(--fill); color: var(--text-title); }
-.sidebar-menu :deep(.el-menu-item:hover .el-icon) { color: var(--text-title); }
-.sidebar-menu :deep(.el-menu-item.is-active) {
-  background: var(--primary-light);
-  color: var(--primary);
-  font-weight: 600;
-}
-.sidebar-menu :deep(.el-menu-item.is-active .el-icon) { color: var(--primary); }
-
-.sidebar-menu.el-menu--collapse :deep(.el-menu-item) { margin: 4px 12px; padding: 0; }
-
-.menu-text { flex: 1; }
-.menu-badge {
-  margin-left: auto;
-  min-width: 18px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-  color: var(--danger);
-  font-size:var(--fs-2xs);
-  line-height: 18px;
-  text-align: center;
-}
-
-.sidebar-footer {
-  height: 42px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 22px;
-  color: var(--menu-icon);
-  cursor: pointer;
-  font-size:var(--fs-xs);
-  flex-shrink: 0;
-  border-top: 1px solid var(--line-soft);
-  transition: color 0.15s ease;
-}
-.sidebar-footer:hover { color: var(--primary); }
-
-/* ===== 顶栏 ===== */
-.header {
-  background: var(--header-bg);
-  backdrop-filter: blur(8px);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--line);
-  padding: 0 20px;
-  position: sticky;
-  top: 0;
-  z-index: 10;
-}
-.header-right { display: flex; align-items: center; gap: 14px; }
-.theme-toggle {
-  width: 32px;
-  height: 32px;
-  border: none;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--menu-icon);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-.theme-toggle:hover { background: var(--fill); color: var(--primary); }
-.font-toggle {
-  width: 32px;
-  height: 32px;
-  border: none;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--menu-icon);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-.font-toggle:hover { background: var(--fill); color: var(--primary); }
-.font-glyph { font-weight: 600; line-height: 1; }
-/* 这个按钮的"字"就是当前档位的预览，所以必须跟着 --fs-* 走 */
-.font-glyph.tier-sm { font-size: var(--fs-xs); }
-.font-glyph.tier-lg { font-size: var(--fs-md); }
-.font-glyph.tier-xl { font-size: calc(var(--fs-md) + 3px); }
-.font-glyph.tier-max { font-size: calc(var(--fs-md) + 6px); }
-.date-chip {
-  display: inline-flex; align-items: center; gap: 6px;
-  color: var(--text-secondary); font-size:var(--fs-xs);
-  background: var(--fill); padding: 5px 12px; border-radius: 999px;
-}
-.user-chip { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; outline: none; }
-.user-avatar { background: var(--brand-gradient); color: var(--on-primary); font-weight: 600; }
-.user-name { font-size:var(--fs-sm); color: var(--text-title); font-weight: 600; }
-
-.main { padding: 18px 20px; overflow-y: auto; background: var(--bg); }
-
-.fade-enter-active, .fade-leave-active { transition: opacity 0.2s; }
-.fade-enter-from, .fade-leave-to { opacity: 0; }
-
-/* ===== 小屏适配（置于末尾以覆盖上方基础样式） ===== */
-@media (max-width: 640px) {
-  .date-chip { display: none; }
-  .header { padding: 0 12px; }
-  .header-right { gap: 8px; }
-}
-@media (max-width: 481px) {
-  .user-chip .user-name,
-  .user-chip .el-tag { display: none; }
-}
-
 </style>

@@ -3,6 +3,7 @@ import * as echarts from 'echarts/core'
 import { BarChart, LineChart, PieChart } from 'echarts/charts'
 import {
   GridComponent,
+  GraphicComponent,
   LegendComponent,
   MarkLineComponent,
   TitleComponent,
@@ -15,6 +16,7 @@ echarts.use([
   LineChart,
   PieChart,
   GridComponent,
+  GraphicComponent,
   TooltipComponent,
   LegendComponent,
   MarkLineComponent,
@@ -27,18 +29,18 @@ export function chartTokens() {
   const s = getComputedStyle(document.documentElement)
   const v = (name, fallback) => s.getPropertyValue(name).trim() || fallback
   return {
-    primary: v('--primary', '#4f46e5'),
-    primarySoft: v('--primary-soft', '#c7d2fe'),
-    success: v('--success', '#10b981'),
-    warning: v('--warning', '#f59e0b'),
-    danger: v('--danger', '#ef4444'),
-    info: v('--info', '#3b82f6'),
-    secondary: v('--text-secondary', '#64748b'),
-    muted: v('--text-muted', '#94a3b8'),
-    title: v('--text-title', '#0f172a'),
+    primary: v('--primary', '#115e59'),
+    primarySoft: v('--primary-soft', '#a9d5d0'),
+    success: v('--success', '#047857'),
+    warning: v('--warning', '#9a5b09'),
+    danger: v('--danger', '#b4231f'),
+    info: v('--info', '#1d5fbf'),
+    secondary: v('--text-secondary', '#3f5159'),
+    muted: v('--text-muted', '#586569'),
+    title: v('--text-title', '#0b1b26'),
     font: parseFloat(v('--fs-chart', '13px')) || 13,
-    axisLine: v('--chart-axis', '#e2e8f0'),
-    splitLine: v('--chart-split', '#f1f5f9'),
+    axisLine: v('--chart-axis', '#d8dfe2'),
+    splitLine: v('--chart-split', '#eef2f1'),
     tooltipBg: v('--card', '#ffffff'),
     tooltipBorder: v('--border', '#e2e8f0'),
   }
@@ -91,10 +93,43 @@ export function emptyChartOption(tokens, message = '暂无数据') {
 }
 
 // hex → rgba（图表里需要透明度的填充色）
-export function withAlpha(hex, alpha) {
-  const m = String(hex).replace('#', '')
+/**
+ * canvas 用的颜色守卫。
+ *
+ * 背景：DOM 侧的色值现在是 CSS 变量字符串（var(--success)），这样换主题才会自动跟随。
+ * 但 ECharts 画在 <canvas> 上，认不了 var() —— 喂进去会静默渲染成黑色或透明，
+ * 不报错、测试也发现不了（实测踩过：环形图整圈变黑、折线颜色错乱）。
+ *
+ * 用法：canvas 侧一律用 chartTokens() 取真色值；若确实拿到了 var()，
+ * 这里会把它换算成当前主题的实际色值，而不是默默画错。
+ */
+export function canvasColor(value, cssVar = null) {
+  const v = String(value ?? '').trim()
+  if (v.startsWith('var(')) {
+    // 传入了 CSS 变量：读出它的真实值再交给 canvas
+    const name = v.slice(4, -1).trim()
+    const resolved = cssVar || getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+    return resolved || '#647279'
+  }
+  return v || '#647279'
+}
+
+export function withAlpha(hex, alpha, cssVar = null) {
+  // 先把 var(--x) 换算成真色值：直接 parseInt 会得到 NaN，
+  // 然后整条折线的半透明填充退化成中性灰 —— 颜色错乱但不报错（实测踩过）
+  const resolved = canvasColor(hex, cssVar)
+  const m = resolved.replace(/^#/, '')
   const full = m.length === 3 ? m.split('').map((c) => c + c).join('') : m
   const n = parseInt(full, 16)
+  // 兜底：令牌哪天改成 oklch()/color-mix()/rgb() 等 canvas 解析不了的写法，
+  // 这里会 parseInt 出 NaN。颜色只是装饰，认不出来就退回中性半透明灰，
+  // 图形仍然可读 —— 但开发期应当报警，否则又会变成「静默画错」。
+  if (!Number.isFinite(n)) {
+    if (import.meta.env?.DEV) {
+      console.warn(`[echarts] withAlpha 无法解析颜色「${resolved}」，已退回中性灰。canvas 只认十六进制/rgb。`)
+    }
+    return `rgba(100, 116, 139, ${alpha})`
+  }
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`
 }
 

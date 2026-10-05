@@ -12,7 +12,11 @@ export const changePassword = (data) => request.put('/auth/password', data)
 // 登出即服务端吊销：后端递增令牌版本，这个账号所有已签发令牌（含其他设备）全部失效。
 // token 由调用方显式传入——store 先清本地再调用，拦截器已无从取到它。
 export const logout = (token) =>
-  request.post('/auth/logout', {}, { silent: true, headers: token ? { Authorization: `Bearer ${token}` } : undefined })
+  request.post('/auth/logout', {}, {
+    silent: true,
+    skipSessionHandling: true,
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  })
 
 // ---------- 院落 ----------
 export const listCourtyards = () => request.get('/courtyards')
@@ -42,11 +46,24 @@ export const listLeases = (params) => request.get('/leases', { params })
 export const getLease = (id) => request.get(`/leases/${id}`)
 export const createLease = (data) => request.post('/leases', data)
 export const renewLease = (id, data) => request.post(`/leases/${id}/renew`, data)
+// 只改入住人数 { adults?, children? }（至少给一个）；已退租合同后端拒绝（lease_terminated_no_edit）
+export const updateLease = (id, data) => request.patch(`/leases/${id}`, data)
 export const checkoutLease = (id, data) => request.post(`/leases/${id}/checkout`, data)
+// 退租预览（D3）：同一 body，dry_run 只算不落库；silent 由弹窗自己给中文提示，预览失败不弹红字
+export const previewCheckout = (id, data) => request.post(`/leases/${id}/checkout`, data, { params: { dry_run: true }, silent: true })
+// 只对待生效合同：作废未收押金单、已收押金转全额退还单、终止合同并释放房间
+export const cancelLease = (id) => request.post(`/leases/${id}/cancel`)
 
 // ---------- 抄表 ----------
 export const getMeterSheet = (params) => request.get('/meter-readings/sheet', { params })
 export const batchMeter = (data) => request.post('/meter-readings/batch', data)
+
+// ---------- 水费（按人每月计） ----------
+export const listWaterCharges = (params) => request.get('/water-charges', { params })
+// items 每条二选一：{ lease_id, adults, children } 或 { lease_id, amount }；返回 { saved, errors:[{lease_id,message,code}] }
+export const batchWaterCharges = (data) => request.post('/water-charges/batch', data)
+export const updateWaterCharge = (id, data) => request.put(`/water-charges/${id}`, data)
+export const deleteWaterCharge = (id) => request.delete(`/water-charges/${id}`)
 
 // ---------- 账单 / 收款 ----------
 export const generateBills = (period) => request.post('/bills/generate', { period })
@@ -58,9 +75,28 @@ export const voidBill = (id) => request.post(`/bills/${id}/void`)
 export const payBill = (id, data) => request.post(`/bills/${id}/pay`, data)
 export const refundBill = (id, data) => request.post(`/bills/${id}/refund`, data)
 export const createReceipt = (id, paymentId) => request.post(`/bills/${id}/receipt`, paymentId ? { payment_id: paymentId } : {})
-export const getPublicReceipt = (code) => request.get(`/public/receipts/${code}`)
-// 导出走 axios blob（带 Authorization 头）；window.open 裸 URL 会 401
-export const exportBills = (params) => request.get('/bills/export', { params: { ...(params || {}), _t: Date.now() }, responseType: 'blob' })
+export const getPublicReceipt = (code) => request.get(`/public/receipts/${code}`, { silent: true, skipAuth: true })
+// 导出走 axios blob（带 Authorization 头）；window.open 裸 URL 会 401。
+// 截断要看得见：后端导出超过阈值时只给前 N 条，并在响应头里回 X-Total-Count /
+// X-Exported-Count。响应拦截器只把 body 交出来、头就丢了，所以这里用 transformResponse
+// 把两个计数截下来，连同 blob 一起交回；调用点据此提示「只导出了一部分」。
+// 默认的 transformResponse 一并保留，不改变原有的解析行为。
+export const exportBills = async (params) => {
+  const counts = { totalCount: 0, exportedCount: 0 }
+  const blob = await request.get('/bills/export', {
+    params: { ...(params || {}), _t: Date.now() },
+    responseType: 'blob',
+    transformResponse: [
+      ...(request.defaults.transformResponse || []),
+      (data, headers) => {
+        counts.totalCount = Number(headers?.get?.('X-Total-Count')) || 0
+        counts.exportedCount = Number(headers?.get?.('X-Exported-Count')) || 0
+        return data
+      },
+    ],
+  })
+  return { blob, totalCount: counts.totalCount, exportedCount: counts.exportedCount }
+}
 
 // ---------- 报修工单 ----------
 export const listRepairs = (params) => request.get('/repairs', { params })
@@ -69,7 +105,7 @@ export const updateRepair = (id, data) => request.put(`/repairs/${id}`, data)
 export const deleteRepair = (id) => request.delete(`/repairs/${id}`)
 
 // ---------- 工作台 / 报表 ----------
-export const getDashboardStats = () => request.get('/dashboard/stats')
+export const getDashboardStats = (params = {}) => request.get('/dashboard/stats', { params })
 export const exportIncomeReport = (months) => request.get('/reports/income/export', { params: { months, _t: Date.now() }, responseType: 'blob' })
 export const getIncomeReport = (params) => request.get('/reports/income', { params })
 export const getOccupancyReport = (params) => request.get('/reports/occupancy', { params })
@@ -89,6 +125,9 @@ export const listLogModules = () => request.get('/logs/modules')
 export const getConfig = () => request.get('/config')
 export const updateConfig = (data) => request.put('/config', data)
 export const uploadFile = (formData) => request.post('/uploads', formData)
+export const getSystemInvariants = (params) => request.get('/system/invariants', { params })
+// 为在租合同补开电费押金：dryRun=true 只预览，false 实际开单（幂等，不重复开）
+export const backfillElectricDeposit = (dryRun) => request.post('/system/electric-deposit-backfill', null, { params: { dry_run: dryRun } })
 
 // ---------- 数据导入（仅管理员） ----------
 export const downloadImportTemplate = () => request.get('/imports/template', { responseType: 'blob' })

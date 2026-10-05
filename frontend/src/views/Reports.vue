@@ -1,247 +1,264 @@
 <template>
-  <div class="page-card">
-    <div class="flex-between mb-16">
-      <el-tabs v-model="tab" style="flex:1">
-        <el-tab-pane label="收入统计" name="income" />
-        <el-tab-pane label="入住率" name="occupancy" />
-        <el-tab-pane label="空置分析" name="vacancy" />
-        <el-tab-pane label="维修成本" name="cost" />
-        <el-tab-pane label="押金台账" name="deposit" />
-      </el-tabs>
-      <div class="flex gap-12">
-        <el-select v-model="months" style="width:110px" @change="loadAll">
-          <el-option label="近 6 个月" :value="6" />
-          <el-option label="近 12 个月" :value="12" />
-          <el-option label="近 24 个月" :value="24" />
-        </el-select>
-        <el-button v-if="tab === 'income'" @click="exportIncome"><el-icon><Download /></el-icon>&nbsp;导出</el-button>
-      </div>
-    </div>
+  <div class="page-card reports-page">
+    <PageHeader title="统计报表" description="按收入、入住与押金分别核对经营情况">
+      <template #actions>
+        <USelect v-model="months" :items="monthItems" value-key="value" aria-label="统计时间范围" @update:model-value="loadAll" />
+        <UButton v-if="tab === 'income'" color="primary" icon="i-lucide-download" :loading="exporting" @click="exportIncome">导出报表</UButton>
+      </template>
+    </PageHeader>
 
-    <!-- 收入统计 -->
-    <LoadFailed :error="loadError" description="报表数据加载失败，请检查网络后重试" @retry="loadAll" />
+    <FilterTabs v-model="tab" :items="reportTabs" label="报表类型" class="report-tabs" />
 
-    <div v-show="tab === 'income' && !loadError">
-      <el-row :gutter="16" class="mb-16">
-        <el-col v-for="card in incomeCards" :key="card.label" :xs="12" :sm="8" :md="4">
-          <div class="income-card" :style="{ '--accent': card.color }">
-            <div class="text-13" style="color:var(--text-secondary)">{{ card.label }}</div>
-            <div class="num kpi-num">{{ money(card.value) }}</div>
-          </div>
-        </el-col>
-      </el-row>
-      <div ref="incomeChartRef" style="height: 300px"></div>
-      <el-table :data="income.rows" size="small" stripe class="mt-16" show-summary :summary-method="incomeSummary">
-        <el-table-column prop="month" label="月份" width="100" />
-        <el-table-column label="应收" align="right"><template #default="{ row }"><span class="num">{{ money(row.due) }}</span></template></el-table-column>
-        <el-table-column label="实收" align="right"><template #default="{ row }"><span class="num fw-600">{{ money(row.received) }}</span></template></el-table-column>
-        <el-table-column label="租金" align="right"><template #default="{ row }"><span class="num">{{ money(row.rent_received) }}</span></template></el-table-column>
-        <el-table-column label="水电" align="right"><template #default="{ row }"><span class="num">{{ money(row.utility_received) }}</span></template></el-table-column>
-        <el-table-column label="其他" align="right"><template #default="{ row }"><span class="num">{{ money(row.other_received) }}</span></template></el-table-column>
-        <el-table-column label="维修成本" align="right">
-          <template #default="{ row }">
-            <span class="num" :style="{ color: row.cost > 0 ? 'var(--warning)' : 'var(--text-muted)' }">
-              {{ row.cost > 0 ? '-' + money(row.cost).slice(1) : '—' }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column label="净收入" align="right">
-          <template #default="{ row }"><span class="num fw-600">{{ money(row.net) }}</span></template>
-        </el-table-column>
-      </el-table>
-    </div>
+    <LoadState v-if="loadError" :error="loadError" error-description="报表数据加载失败，请检查网络后重试" @retry="loadAll" />
+    <LoadState v-else-if="loading && !activeState.loaded" :loading="true" />
 
-    <!-- 入住率 -->
-    <div v-show="tab === 'occupancy' && !loadError">
-      <div ref="occupancyChartRef" style="height: 320px"></div>
-      <el-table :data="occupancy.rows" size="small" stripe class="mt-16">
-        <el-table-column prop="month" label="月份" width="100" />
-        <el-table-column label="入住率" align="right">
-          <template #default="{ row }">
-            <el-progress :percentage="row.rate || 0" :stroke-width="10" :color="row.rate >= 80 ? SEMANTIC.success : row.rate >= 60 ? SEMANTIC.info : SEMANTIC.warning" style="width:220px" />
-          </template>
-        </el-table-column>
-        <el-table-column label="在租房间·天" align="right"><template #default="{ row }"><span class="num">{{ row.occupied_room_days }}</span></template></el-table-column>
-        <el-table-column label="总房间·天" align="right"><template #default="{ row }"><span class="num">{{ row.total_room_days }}</span></template></el-table-column>
-      </el-table>
-    </div>
+    <template v-else>
+      <section v-show="tab === 'income'" class="report-section">
+        <div class="kpi-strip report-kpis income-kpis" aria-label="收入摘要">
+          <div v-for="card in incomeCards" :key="card.label" class="kpi-item" :data-tone="card.color">
+            <span class="kpi-label">{{ card.label }}</span>
+            <AmountValue class="report-kpi-value" :value="card.value" :tone="card.label === '维修成本' ? 'bad' : card.label === '净收入' ? netTone(card.value) : 'default'" strong />
+          </div>
+        </div>
+        <p class="income-formula text-muted" data-test="income-formula">净收入 = 租金 + 水电 + 其他 − 维修成本；「其他」= 赔偿、报修收费、手工开单、退租追加扣款等。</p>
+        <div class="report-chart-panel">
+          <div class="panel-header"><h2>收入趋势</h2><span class="text-muted">近 {{ months }} 个月</span></div>
+          <div ref="incomeChartRef" class="report-chart report-chart-lg" role="img" :aria-label="income.rows.length ? '收入趋势，月度金额明细列在下方表格' : '所选时间范围暂无收入记录'" />
+        </div>
+        <div v-if="overpaidReturnedTotal > 0" class="info-callout income-overpaid-note">退租时退回给租客的多缴不是收入，已在退租当月从租金中冲减（合计 {{ money(overpaidReturnedTotal) }}），「退回多缴」列单列便于对账。</div>
+        <DataTable :rows="income.rows" :columns="incomeColumns" :loading="loading" :footer-row="incomeFooter" empty-label="所选时间范围内暂无收入数据">
+          <template #month="{ row }"><span class="num">{{ row.month }}</span></template>
+          <template #due="{ row }"><AmountValue :value="row.due" /></template>
+          <template #periodReceived="{ row }"><AmountValue :value="row.period_received" /></template>
+          <template #received="{ row }"><AmountValue :value="row.received" strong /></template>
+          <template #rent="{ row }"><AmountValue :value="row.rent_received" /></template>
+          <template #utility="{ row }"><AmountValue :value="row.utility_received" /></template>
+          <template #other="{ row }"><AmountValue :value="row.other_received" /></template>
+          <template #overpaid="{ row }"><AmountValue :value="Number(row.overpaid_returned) > 0 ? -Number(row.overpaid_returned) : null" tone="bad" /></template>
+          <template #cost="{ row }"><AmountValue :value="row.cost > 0 ? -Number(row.cost) : null" tone="bad" /></template>
+          <template #net="{ row }"><AmountValue :value="row.net" :tone="netTone(row.net)" strong /></template>
+        </DataTable>
+      </section>
 
-    <!-- 空置分析 -->
-    <div v-show="tab === 'vacancy' && !loadError">
-      <el-alert type="info" :closable="false" class="mb-16"
-        :title="`统计窗口：最近 ${months} 个月（共 ${vacancy.window_days} 天），空置损失 = 空置天数 × 月租 ÷ 30`" />
-      <el-table :data="vacancy.rows" size="small" stripe v-loading="loading">
-        <el-table-column label="房间" min-width="130">
-          <template #default="{ row }">
-            <span class="fw-600">{{ row.room_no }}</span>
-            <span class="text-12 text-muted inline-sub">{{ row.courtyard_name }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="90">
-          <template #default="{ row }">
-            <StatusTag :map="ROOM_STATUS" :status="row.status" size="small" />
-          </template>
-        </el-table-column>
-        <el-table-column label="月租" min-width="90" align="right">
-          <template #default="{ row }"><span class="num">{{ money(row.rent_price, 0) }}</span></template>
-        </el-table-column>
-        <el-table-column label="在租天数" min-width="100" align="right">
-          <template #default="{ row }"><span class="num">{{ row.occupied_days }}</span></template>
-        </el-table-column>
-        <el-table-column label="空置天数" min-width="100" align="right">
-          <template #default="{ row }"><span class="num">{{ row.vacant_days }}</span></template>
-        </el-table-column>
-        <el-table-column label="空置率" min-width="150">
-          <template #default="{ row }">
-            <el-progress :percentage="row.vacancy_rate" :stroke-width="10" :color="row.vacancy_rate <= 20 ? SEMANTIC.success : row.vacancy_rate <= 50 ? SEMANTIC.warning : SEMANTIC.danger" />
-          </template>
-        </el-table-column>
-        <el-table-column label="空置损失估算" min-width="130" align="right" sortable :sort-by="'estimated_loss'">
-          <template #default="{ row }">
-            <span class="num" :style="{ color: row.estimated_loss > 0 ? 'var(--danger)' : 'var(--success)', fontWeight: 600 }">{{ money(row.estimated_loss) }}</span>
-          </template>
-        </el-table-column>
-      </el-table>
-    </div>
-    <!-- 维修成本 -->
-    <div v-show="tab === 'cost' && !loadError">
-      <el-row :gutter="16" class="mb-16">
-        <el-col :xs="24" :sm="8">
-          <div class="income-card" :style="{ '--accent': SEMANTIC.danger }">
-            <div class="text-13" style="color:var(--text-secondary)">房东承担合计</div>
-            <div class="num kpi-num">{{ money(cost.total) }}</div>
-          </div>
-        </el-col>
-        <el-col :xs="24" :sm="8">
-          <div class="income-card" :style="{ '--accent': SEMANTIC.warning }">
-            <div class="text-13" style="color:var(--text-secondary)">已转租客承担</div>
-            <div class="num kpi-num">{{ money(cost.tenant_billed) }}</div>
-          </div>
-        </el-col>
-        <el-col :xs="24" :sm="8">
-          <div class="income-card" :style="{ '--accent': SEMANTIC.primary }">
-            <div class="text-13" style="color:var(--text-secondary)">已完成工单</div>
-            <div class="num kpi-num">{{ cost.order_count || 0 }}</div>
-          </div>
-        </el-col>
-      </el-row>
-      <div ref="costChartRef" style="height: 280px"></div>
-      <el-table :data="cost.by_category" size="small" stripe class="mt-16" empty-text="所选时间范围内没有已完成的维修工单">
-        <el-table-column prop="label" label="分类" min-width="120" />
-        <el-table-column label="工单数" align="right" min-width="100">
-          <template #default="{ row }"><span class="num">{{ row.count }}</span></template>
-        </el-table-column>
-        <el-table-column label="费用合计" align="right" min-width="130">
-          <template #default="{ row }"><span class="num fw-600">{{ money(row.amount) }}</span></template>
-        </el-table-column>
-        <el-table-column label="占比" min-width="180">
-          <template #default="{ row }">
-            <el-progress :percentage="cost.total ? Math.round((row.amount / cost.total) * 100) : 0" :stroke-width="10" />
-          </template>
-        </el-table-column>
-      </el-table>
-    </div>
+      <section v-show="tab === 'occupancy'" class="report-section">
+        <div class="report-chart-panel"><div class="panel-header"><h2>入住率趋势</h2><span class="text-muted">近 {{ months }} 个月</span></div><div ref="occupancyChartRef" class="report-chart report-chart-lg" role="img" aria-label="入住率趋势，月度入住率明细列在下方表格" /></div>
+        <DataTable :rows="occupancy.rows" :columns="occupancyColumns" :loading="loading" empty-label="所选时间范围内暂无入住率数据">
+          <template #month="{ row }"><span class="num">{{ row.month }}</span></template>
+          <template #rate="{ row }"><div class="progress-value"><div class="progress-track"><span :style="{ width: `${barWidth(row.rate)}%` }" /></div><span class="num">{{ percentText(row.rate) }}</span></div></template>
+          <template #occupied="{ row }"><span class="num">{{ row.occupied_room_days }}</span></template>
+          <template #total="{ row }"><span class="num">{{ row.total_room_days }}</span></template>
+        </DataTable>
+      </section>
 
-    <!-- 押金台账 -->
-    <div v-show="tab === 'deposit' && !loadError">
-      <el-alert
-        type="info"
-        :closable="false"
-        class="mb-16"
-        title="押金是押在手里的负债，不计入经营收入。「在手押金」= 累计收取 − 累计退还。"
-      />
-      <el-row :gutter="16" class="mb-16">
-        <el-col :xs="12" :sm="6">
-          <div class="income-card" :style="{ '--accent': SEMANTIC.success }">
-            <div class="text-13" style="color:var(--text-secondary)">累计收取</div>
-            <div class="num kpi-num">{{ money(deposit.summary?.collected) }}</div>
-          </div>
-        </el-col>
-        <el-col :xs="12" :sm="6">
-          <div class="income-card" :style="{ '--accent': SEMANTIC.info }">
-            <div class="text-13" style="color:var(--text-secondary)">累计退还</div>
-            <div class="num kpi-num">{{ money(deposit.summary?.refunded) }}</div>
-          </div>
-        </el-col>
-        <el-col :xs="12" :sm="6">
-          <div class="income-card" :style="{ '--accent': SEMANTIC.primary }">
-            <div class="text-13" style="color:var(--text-secondary)">在手押金</div>
-            <div class="num kpi-num">{{ money(deposit.summary?.holding) }}</div>
-          </div>
-        </el-col>
-        <el-col :xs="12" :sm="6">
-          <div class="income-card" :style="{ '--accent': deposit.summary?.pending_refund > 0 ? SEMANTIC.danger : SEMANTIC.muted }">
-            <div class="text-13" style="color:var(--text-secondary)">待退给租客</div>
-            <div class="num kpi-num">{{ money(deposit.summary?.pending_refund) }}</div>
-          </div>
-        </el-col>
-      </el-row>
-      <el-table :data="deposit.rows" size="small" stripe empty-text="还没有押金收付记录">
-        <el-table-column label="方向" width="80">
-          <template #default="{ row }">
-            <el-tag :type="row.kind === '退还' ? 'warning' : 'success'" size="small" effect="light">{{ row.kind }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="bill_no" label="单号" min-width="140">
-          <template #default="{ row }"><span class="num text-12">{{ row.bill_no }}</span></template>
-        </el-table-column>
-        <el-table-column label="房间 / 租客" min-width="160">
-          <template #default="{ row }">
-            <span class="fw-600">{{ row.room_no }}</span>
-            <span class="text-12 text-muted inline-sub">{{ row.courtyard_name }} · {{ row.tenant_name }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="金额" align="right" min-width="110">
-          <template #default="{ row }"><span class="num">{{ money(row.amount_due) }}</span></template>
-        </el-table-column>
-        <el-table-column label="已收/已退" align="right" min-width="110">
-          <template #default="{ row }"><span class="num fw-600">{{ money(row.amount_received) }}</span></template>
-        </el-table-column>
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <StatusTag :map="BILL_STATUS" :status="row.status" size="small" />
-          </template>
-        </el-table-column>
-        <el-table-column prop="due_date" label="日期" min-width="110">
-          <template #default="{ row }"><span class="num text-12">{{ row.due_date }}</span></template>
-        </el-table-column>
-      </el-table>
-    </div>
+      <section v-show="tab === 'vacancy'" class="report-section">
+        <div class="info-callout">统计窗口：最近 {{ months }} 个月（共 {{ vacancy.window_days }} 天），截至今天；每间房从建档或最早起租日起计，「统计天数」可能少于窗口。空置损失 = 空置天数 × 月租 ÷ 30</div>
+        <DataTable :rows="vacancy.rows" :columns="vacancyColumns" :loading="loading" empty-label="所选时间范围内暂无空置数据">
+          <template #room="{ row }"><div class="room-stack"><strong>{{ row.room_no }}</strong><span class="text-muted">{{ row.courtyard_name }}</span></div></template>
+          <template #status="{ row }"><StatusBadge :map="ROOM_STATUS" :status="row.status" /></template>
+          <template #rent="{ row }"><AmountValue :value="row.rent_price" /></template>
+          <template #occupied="{ row }"><span class="num">{{ row.occupied_days }}</span></template>
+          <template #vacant="{ row }"><span class="num">{{ row.vacant_days }}</span></template>
+          <template #windowDays="{ row }"><span class="num">{{ row.window_days ?? vacancy.window_days }}</span></template>
+          <template #rate="{ row }"><div class="progress-value"><div class="progress-track"><span :style="{ width: `${barWidth(row.vacancy_rate)}%` }" /></div><span class="num">{{ percentText(row.vacancy_rate) }}</span></div></template>
+          <template #loss="{ row }"><AmountValue :value="row.estimated_loss" :tone="row.estimated_loss > 0 ? 'bad' : 'ok'" strong /></template>
+        </DataTable>
+      </section>
+
+      <section v-if="isAdmin" v-show="tab === 'cost'" class="report-section">
+        <div class="kpi-strip report-kpis cost-kpis" aria-label="维修成本摘要">
+          <div class="kpi-item"><span class="kpi-label">房东承担合计</span><AmountValue class="report-kpi-value" :value="cost.total" tone="bad" strong /></div>
+          <div class="kpi-item"><span class="kpi-label">已转租客承担</span><AmountValue class="report-kpi-value" :value="cost.tenant_billed" tone="default" strong /></div>
+          <div class="kpi-item"><span class="kpi-label">已完成工单</span><span class="num report-kpi-value">{{ cost.order_count || 0 }}</span></div>
+        </div>
+        <div class="report-chart-panel"><div class="panel-header"><h2>维修支出</h2><span class="text-muted">近 {{ months }} 个月</span></div><div ref="costChartRef" class="report-chart report-chart-md" role="img" aria-label="维修支出趋势，下方表格列出成本分类汇总" /></div>
+        <DataTable :rows="cost.by_category" :columns="costColumns" :loading="loading" empty-label="所选时间范围内没有已完成的维修工单">
+          <template #label="{ row }">{{ row.label }}</template>
+          <template #count="{ row }"><span class="num">{{ row.count }}</span></template>
+          <template #amount="{ row }"><AmountValue :value="row.amount" strong /></template>
+          <template #share="{ row }"><div class="progress-value"><div class="progress-track"><span :style="{ width: `${cost.total ? Math.round((row.amount / cost.total) * 100) : 0}%` }" /></div><span class="num">{{ cost.total ? Math.round((row.amount / cost.total) * 100) : 0 }}%</span></div></template>
+        </DataTable>
+      </section>
+
+      <section v-show="tab === 'deposit'" class="report-section">
+        <div class="info-callout">押金是押在手里的负债，不计入经营收入。「在手押金」= 累计收取 − 累计退还押金 − 抵扣欠缴；退租时押金抵扣欠缴的部分已转为收入。</div>
+        <div class="kpi-strip report-kpis deposit-kpis" aria-label="押金摘要">
+          <div class="kpi-item"><span class="kpi-label">累计收取</span><AmountValue class="report-kpi-value" :value="deposit.summary?.collected" tone="ok" strong /></div>
+          <div class="kpi-item"><span class="kpi-label">累计退还押金</span><AmountValue class="report-kpi-value" :value="deposit.summary?.refunded" strong /><span v-if="deposit.summary?.refunded_overpaid" class="text-muted kpi-note">另有多缴退还 {{ money(deposit.summary.refunded_overpaid) }}（未含在上数）</span></div>
+          <div class="kpi-item"><span class="kpi-label">抵扣欠缴</span><AmountValue class="report-kpi-value" :value="deposit.summary?.applied ?? 0" strong /><span class="text-muted kpi-note">退租结算用押金核销的欠缴</span></div>
+          <div class="kpi-item"><span class="kpi-label">在手押金</span><AmountValue class="report-kpi-value" :value="deposit.summary?.holding" tone="default" strong /></div>
+          <div class="kpi-item"><span class="kpi-label">待退给租客</span><AmountValue class="report-kpi-value" :value="deposit.summary?.pending_refund" :tone="deposit.summary?.pending_refund > 0 ? 'bad' : 'muted'" strong /><span v-if="deposit.summary?.pending_overpaid" class="text-muted kpi-note">另有多缴待退 {{ money(deposit.summary.pending_overpaid) }}（未含在上数）</span></div>
+        </div>
+        <div v-if="deposit.total_count > deposit.rows.length" class="text-muted report-count-note">共 {{ deposit.total_count }} 条记录，当前显示最近 {{ deposit.rows.length }} 条；上方汇总为全量金额</div>
+        <DataTable :rows="depositRows" :columns="depositColumns" :loading="loading" empty-label="还没有押金收付记录">
+          <template #kind="{ row }"><StatusBadge :map="DEPOSIT_KIND" :status="row.kind" /></template>
+          <template #billNo="{ row }"><span class="num">{{ row.bill_no }}</span></template>
+          <template #room="{ row }"><div class="room-stack"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.tenant_name || '—' }}</span><span class="text-muted">{{ row.courtyard_name }}</span></div></template>
+          <template #overpaid="{ row }"><StatusBadge v-if="row.overpaid" :map="OVERPAID_STATUS" status="overpaid" /><span v-else class="text-muted" aria-label="无标记">—</span></template>
+          <template #amount="{ row }"><AmountValue :value="row.amount_received" :tone="row.kind === '退还' ? 'bad' : 'ok'" /></template>
+          <template #date="{ row }"><span class="text-muted num">{{ (row.due_date || '').slice(5) }}</span></template>
+        </DataTable>
+      </section>
+    </template>
   </div>
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { getIncomeReport, getOccupancyReport, getVacancyReport, getCostReport, getDepositReport, exportIncomeReport } from '../api'
-import { money, BILL_STATUS, ROOM_STATUS, SEMANTIC } from '../utils/format'
+import { useUserStore } from '../stores/user'
+import { money, ROOM_STATUS, SEMANTIC } from '../utils/format'
 import echarts from '../utils/echarts'
-import StatusTag from '../components/StatusTag.vue'
-import LoadFailed from '../components/LoadFailed.vue'
+import PageHeader from '../components/ui/PageHeader.vue'
+import FilterTabs from '../components/ui/FilterTabs.vue'
+import DataTable from '../components/ui/DataTable.vue'
+import LoadState from '../components/ui/LoadState.vue'
+import AmountValue from '../components/ui/AmountValue.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
+import RoomCode from '../components/ui/RoomCode.vue'
 import { chartTokens, baseTooltip, axisX, axisY, legend, emptyChartOption, bindThemeChange, withAlpha } from '../utils/echarts'
 
 const tab = ref('income')
 const months = ref(12)
-const loading = ref(false)
-const loadError = ref(null)
-const income = ref({ rows: [], total: {} })
-const occupancy = ref({ rows: [] })
-const vacancy = ref({ rows: [], window_days: 0 })
-const cost = ref({ by_category: [], by_month: [], months: [], total: 0, tenant_billed: 0, order_count: 0 })
-const deposit = ref({ summary: {}, rows: [] })
+const reportStates = reactive({})
+const mounted = ref(false)
+
+// 「维修成本」是管理员接口（reports/cost 带 require_admin）。tab 不加 v-if 时，
+// 房管员一点就 403 → loadError → 整页变「网络失败」，而每个 pane 都 v-show
+// "当前 tab && !loadError"，另外四个 tab 一起被藏，「重新加载」必然再 403 死循环。
+const userStore = useUserStore()
+const isAdmin = computed(() => userStore.isAdmin)
+
+const monthItems = [
+  { label: '近 6 个月', value: 6 },
+  { label: '近 12 个月', value: 12 },
+  { label: '近 24 个月', value: 24 },
+]
+const reportTabs = computed(() => [
+  { label: '收入统计', value: 'income' },
+  { label: '入住率', value: 'occupancy' },
+  { label: '空置分析', value: 'vacancy' },
+  ...(isAdmin.value ? [{ label: '维修成本', value: 'cost' }] : []),
+  { label: '押金台账', value: 'deposit' },
+])
+
+const incomeColumns = [
+  { key: 'month', label: '月份', width: '7rem' },
+  { key: 'due', label: '应收（元）', align: 'right' },
+  { key: 'periodReceived', label: '应收账期实收（元）', align: 'right' },
+  { key: 'received', label: '实收到账月（元）', align: 'right' },
+  { key: 'rent', label: '租金（元）', align: 'right' },
+  { key: 'utility', label: '水电（元）', align: 'right' },
+  { key: 'other', label: '其他（元）', align: 'right' },
+  { key: 'overpaid', label: '退回多缴（元）', align: 'right' },
+  { key: 'cost', label: '维修成本（元）', align: 'right' },
+  { key: 'net', label: '净收入（元）', align: 'right' },
+]
+const occupancyColumns = [
+  { key: 'month', label: '月份', width: '7rem' },
+  { key: 'rate', label: '入住率', align: 'right' },
+  { key: 'occupied', label: '在租房间·天', align: 'right' },
+  { key: 'total', label: '总房间·天', align: 'right' },
+]
+const vacancyColumns = [
+  { key: 'room', label: '房间', width: '12rem' },
+  { key: 'status', label: '状态', width: '7rem' },
+  { key: 'rent', label: '月租', align: 'right' },
+  { key: 'occupied', label: '在租天数', align: 'right' },
+  { key: 'vacant', label: '空置天数', align: 'right' },
+  { key: 'windowDays', label: '统计天数', align: 'right' },
+  { key: 'rate', label: '空置率', align: 'right' },
+  { key: 'loss', label: '空置损失估算', align: 'right' },
+]
+const costColumns = [
+  { key: 'label', label: '分类', width: '12rem' },
+  { key: 'count', label: '工单数', align: 'right' },
+  { key: 'amount', label: '费用合计', align: 'right' },
+  { key: 'share', label: '占比', align: 'right' },
+]
+const depositColumns = [
+  { key: 'kind', label: '方向', width: '7rem' },
+  { key: 'billNo', label: '单据号', width: '10rem' },
+  { key: 'room', label: '房间 / 租客' },
+  { key: 'overpaid', label: '标记', width: '6rem' },
+  { key: 'amount', label: '金额', align: 'right', width: '9rem' },
+  { key: 'date', label: '日期', align: 'right', width: '7rem' },
+]
+const DEPOSIT_KIND = {
+  收取: { label: '收取', type: 'success' },
+  退还: { label: '退还', type: 'warning' },
+}
+const OVERPAID_STATUS = { overpaid: { label: '多缴', type: 'warning' } }
+
+const emptyData = (name) => {
+  if (name === 'income') return { rows: [], total: {} }
+  if (name === 'occupancy') return { rows: [] }
+  if (name === 'vacancy') return { rows: [], window_days: 0 }
+  if (name === 'cost') return { by_category: [], by_month: [], months: [], total: 0, tenant_billed: 0, order_count: 0 }
+  return { summary: {}, rows: [], total_count: 0 }
+}
+
+const stateKey = (name, selectedMonths = months.value) => `${name}:${selectedMonths}`
+const getState = (name, selectedMonths = months.value) => {
+  const key = stateKey(name, selectedMonths)
+  if (!reportStates[key]) {
+    reportStates[key] = {
+      key,
+      name,
+      months: selectedMonths,
+      data: emptyData(name),
+      loading: false,
+      error: null,
+      loaded: false,
+      requestVersion: 0,
+    }
+  }
+  return reportStates[key]
+}
+
+const activeState = computed(() => getState(tab.value, months.value))
+const loading = computed(() => activeState.value.loading)
+const loadError = computed(() => activeState.value.error)
+const income = computed(() => getState('income', months.value).data)
+const occupancy = computed(() => getState('occupancy', months.value).data)
+const vacancy = computed(() => getState('vacancy', months.value).data)
+const cost = computed(() => getState('cost', months.value).data)
+const deposit = computed(() => getState('deposit', months.value).data)
+
+/** 押金记录按月份分组：接口给完整日期，账簿需要 YYYY-MM。
+ *  在模板里 slice 会每次渲染重算，且分组字段散在视图里。 */
+const depositRows = computed(() =>
+  (deposit.value.rows || []).map((r) => ({
+    ...r,
+    depositMonth: (r.due_date || '').slice(0, 7) || '日期未知',
+  })))
 
 watch(tab, (name) => onTabChange(name))
+
+// 权限在页面上被回收（管理员降级、令牌刷新后角色变了）时，别把选中项留在
+// 已经不存在的「维修成本」上——那会显示空白内容区。
+watch(isAdmin, (admin) => {
+  if (!admin && tab.value === 'cost') tab.value = 'income'
+})
 
 const incomeCards = computed(() => {
   const t = income.value.total || {}
   return [
     { label: '累计应收', value: t.due || 0, color: SEMANTIC.primary },
-    { label: '累计实收', value: t.received || 0, color: SEMANTIC.success },
+    { label: '账期实收', value: t.period_received || 0, color: SEMANTIC.success },
+    { label: '实收(到账月)', value: t.received || 0, color: SEMANTIC.success },
     { label: '租金收入', value: t.rent || 0, color: SEMANTIC.info },
     { label: '水电收入', value: t.utility || 0, color: SEMANTIC.warning },
+    { label: '其他收入', value: t.other || 0, color: SEMANTIC.muted },
     { label: '维修成本', value: t.cost || 0, color: SEMANTIC.danger },
     { label: '净收入', value: t.net || 0, color: SEMANTIC.title },
   ]
 })
+const netTone = (value) => Number(value) < 0 ? 'bad' : 'ok'
+// 入住率 / 空置率：总房日为 0 时后端给 null，显示「—」而不是 0%（U-31）
+const hasRate = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
+// 后端入住率/空置率保留 1 位小数；JSON 里 3.0 会变成 3，统一补齐 1 位，免得同列 3% 与 3.5% 混排
+const percentText = (value) => (hasRate(value) ? `${Number(value).toFixed(1)}%` : '—')
+const barWidth = (value) => (hasRate(value) ? Math.min(100, Math.max(0, Number(value))) : 0)
 
 let chart1 = null
 let chart2 = null
@@ -249,49 +266,75 @@ let chart3 = null
 const incomeChartRef = ref()
 const occupancyChartRef = ref()
 const costChartRef = ref()
+const chartNodes = { income: null, occupancy: null, cost: null }
+let resizeObserver = null
 
-const incomeSummary = ({ columns, data }) =>
-  columns.map((col, i) => {
-    if (i === 0) return '合计'
-    const key = ['month', 'due', 'received', 'rent_received', 'utility_received', 'other_received', 'cost', 'net'][i]
-    return i === 1 ? '—' : money(data.reduce((s, row) => s + (row[key] || 0), 0))
-  })
+// 退回的多缴：已在租金列冲减，这里单列只为对账（口径见 CONTEXT.md「多缴」）
+const overpaidReturnedTotal = computed(() => Number(income.value.total?.overpaid_returned) || income.value.rows.reduce((sum, row) => sum + (Number(row.overpaid_returned) || 0), 0))
+const costTotal = computed(() => income.value.rows.reduce((cents, row) => cents + Math.round((Number(row.cost) || 0) * 100), 0) / 100)
+const incomeSummaryValue = (key) => money(income.value.rows.reduce((sum, row) => sum + (Number(row[key]) || 0), 0))
+const incomeFooter = computed(() => {
+  if (!income.value.rows.length) return null
+  return {
+    month: '合计',
+    due: incomeSummaryValue('due'),
+    periodReceived: incomeSummaryValue('period_received'),
+    received: incomeSummaryValue('received'),
+    rent: incomeSummaryValue('rent_received'),
+    utility: incomeSummaryValue('utility_received'),
+    other: incomeSummaryValue('other_received'),
+    overpaid: overpaidReturnedTotal.value > 0 ? money(-overpaidReturnedTotal.value) : '—',
+    // 维修成本在行里显示为负（冲减），合计同样显示为负
+    cost: costTotal.value > 0 ? money(-costTotal.value) : '—',
+    net: incomeSummaryValue('net'),
+  }
+})
+
+const canRender = (name, chartRef) => mounted.value && tab.value === name && chartRef.value
 
 const renderIncome = () => {
-  if (chart1) chart1.dispose()
-  chart1 = echarts.init(incomeChartRef.value)
+  if (!canRender('income', incomeChartRef)) return
+  if (chart1 && chartNodes.income !== incomeChartRef.value) {
+    chart1.dispose()
+    chart1 = null
+  }
+  if (!chart1) chart1 = echarts.init(incomeChartRef.value)
   const t = chartTokens()
   const rows = income.value.rows
   if (!rows.length) {
-    chart1.setOption(emptyChartOption(t, '所选时间范围内暂无数据'))
+    chart1.setOption(emptyChartOption(t, '所选时间范围内暂无数据'), { notMerge: true })
     return
   }
   chart1.setOption({
-    tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: (v) => '¥' + Number(v).toLocaleString() },
+    animation: false, tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: money },
     legend: legend(t),
-    grid: { left: 60, right: 16, top: 24, bottom: 46 },
+    grid: { left: 16, right: 16, top: 24, bottom: 46, containLabel: true },
     xAxis: axisX(t, rows.map((r) => r.month)),
-    yAxis: axisY(t, { formatter: (v) => (v >= 10000 ? v / 10000 + 'w' : v) }),
+    yAxis: axisY(t, { formatter: money }),
     series: [
       { name: '应收', type: 'bar', barWidth: 14, data: rows.map((r) => r.due), itemStyle: { color: t.primarySoft, borderRadius: [5, 5, 0, 0] } },
       { name: '租金实收', type: 'bar', barWidth: 14, data: rows.map((r) => r.rent_received), itemStyle: { color: t.primary, borderRadius: [5, 5, 0, 0] } },
       { name: '水电实收', type: 'bar', barWidth: 14, data: rows.map((r) => r.utility_received), itemStyle: { color: t.success, borderRadius: [5, 5, 0, 0] } },
       { name: '实收合计', type: 'line', smooth: true, symbolSize: 6, data: rows.map((r) => r.received), itemStyle: { color: t.warning } },
     ],
-  })
+  }, { notMerge: true })
 }
 
 const renderOccupancy = () => {
-  if (chart2) chart2.dispose()
-  chart2 = echarts.init(occupancyChartRef.value)
+  if (!canRender('occupancy', occupancyChartRef)) return
+  if (chart2 && chartNodes.occupancy !== occupancyChartRef.value) {
+    chart2.dispose()
+    chart2 = null
+  }
+  if (!chart2) chart2 = echarts.init(occupancyChartRef.value)
   const t = chartTokens()
   const rows = occupancy.value.rows
   if (!rows.length) {
-    chart2.setOption(emptyChartOption(t, '所选时间范围内暂无数据'))
+    chart2.setOption(emptyChartOption(t, '所选时间范围内暂无数据'), { notMerge: true })
     return
   }
   chart2.setOption({
-    tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: (v) => v + '%' },
+    animation: false, tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: (v) => v + '%' },
     grid: { left: 60, right: 24, top: 24, bottom: 40 },
     xAxis: axisX(t, rows.map((r) => r.month)),
     yAxis: { ...axisY(t), max: 100, axisLabel: { color: t.muted, fontSize: t.font, formatter: '{value}%' } },
@@ -303,23 +346,27 @@ const renderOccupancy = () => {
       areaStyle: { color: withAlpha(t.primary, 0.12) },
       markLine: { data: [{ yAxis: 80, name: '健康线' }], lineStyle: { color: t.success, type: 'dashed' }, label: { formatter: '健康线 80%', color: t.success }, symbol: 'none' },
     }],
-  })
+  }, { notMerge: true })
 }
 
 const renderCost = () => {
-  if (chart3) chart3.dispose()
-  chart3 = echarts.init(costChartRef.value)
+  if (!canRender('cost', costChartRef)) return
+  if (chart3 && chartNodes.cost !== costChartRef.value) {
+    chart3.dispose()
+    chart3 = null
+  }
+  if (!chart3) chart3 = echarts.init(costChartRef.value)
   const t = chartTokens()
   const months = cost.value.months || []
   if (!months.length || !cost.value.total) {
-    chart3.setOption(emptyChartOption(t, '所选时间范围内没有维修支出'))
+    chart3.setOption(emptyChartOption(t, '所选时间范围内没有维修支出'), { notMerge: true })
     return
   }
   chart3.setOption({
-    tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: (v) => '¥' + Number(v).toLocaleString() },
-    grid: { left: 60, right: 16, top: 24, bottom: 40 },
+    animation: false, tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: money },
+    grid: { left: 16, right: 16, top: 24, bottom: 40, containLabel: true },
     xAxis: axisX(t, months),
-    yAxis: axisY(t),
+    yAxis: axisY(t, { formatter: money }),
     series: [
       {
         name: '维修支出',
@@ -329,104 +376,216 @@ const renderCost = () => {
         itemStyle: { color: t.danger, borderRadius: [5, 5, 0, 0] },
       },
     ],
+  }, { notMerge: true })
+}
+
+const renderActive = () => {
+  if (!mounted.value) return
+  if (tab.value === 'income' && getState('income').loaded) renderIncome()
+  if (tab.value === 'occupancy' && getState('occupancy').loaded) renderOccupancy()
+  if (tab.value === 'cost' && getState('cost').loaded) renderCost()
+}
+
+const resizeActive = () => {
+  if (!mounted.value) return
+  if (tab.value === 'income') chart1?.resize()
+  if (tab.value === 'occupancy') chart2?.resize()
+  if (tab.value === 'cost') chart3?.resize()
+}
+
+const disposeChart = (name) => {
+  if (name === 'income') {
+    chart1?.dispose()
+    chart1 = null
+  } else if (name === 'occupancy') {
+    chart2?.dispose()
+    chart2 = null
+  } else if (name === 'cost') {
+    chart3?.dispose()
+    chart3 = null
+  }
+}
+
+const chartInstance = (name) => name === 'income' ? chart1 : name === 'occupancy' ? chart2 : chart3
+
+const chartEntries = [
+  { name: 'income', ref: incomeChartRef, render: renderIncome },
+  { name: 'occupancy', ref: occupancyChartRef, render: renderOccupancy },
+  { name: 'cost', ref: costChartRef, render: renderCost },
+]
+
+// v-if 在错误态、初始加载态和权限变化时会替换图表节点。ECharts 实例必须跟着
+// 节点生命周期释放，否则旧实例会继续监听已经不在文档中的 canvas。
+const syncChartNode = (entry, node) => {
+  const previous = chartNodes[entry.name]
+  if (previous === node) {
+    if (node) resizeObserver?.observe(node)
+    return
+  }
+  if (previous) resizeObserver?.unobserve(previous)
+  disposeChart(entry.name)
+  chartNodes[entry.name] = node || null
+  if (!node) return
+  resizeObserver?.observe(node)
+  if (!mounted.value || tab.value !== entry.name || !getState(entry.name, months.value).loaded) return
+  nextTick(() => {
+    if (mounted.value && chartNodes[entry.name] === node && tab.value === entry.name && getState(entry.name, months.value).loaded) {
+      if (!chartInstance(entry.name)) entry.render()
+      resizeActive()
+    }
   })
 }
 
-const loadedTabs = new Set()
-const loadTab = async (name) => {
-  loading.value = true
-  loadError.value = null
-  try {
-    if (name === 'income') {
-      income.value = await getIncomeReport({ months: months.value })
-      await nextTick()
-      renderIncome()
-    } else if (name === 'occupancy') {
-      occupancy.value = await getOccupancyReport({ months: months.value })
-      await nextTick()
-      renderOccupancy()
-    } else if (name === 'vacancy') {
-      vacancy.value = await getVacancyReport({ months: months.value })
-    } else if (name === 'cost') {
-      cost.value = await getCostReport({ months: months.value })
-      await nextTick()
-      renderCost()
-    } else {
-      deposit.value = await getDepositReport()
-    }
-    loadedTabs.add(name)
-    // 容器在 v-show 隐藏期间初始化会得到 0 尺寸，展示后补一次 resize
-    await nextTick()
-    if (name === 'income') chart1?.resize()
-    if (name === 'occupancy') chart2?.resize()
-    if (name === 'cost') chart3?.resize()
-  } catch (e) {
-    // 报表失败要能就地重试，否则只剩一个空白页，用户不知道是网络还是没数据
-    loadError.value = e
-  } finally { loading.value = false }
+for (const entry of chartEntries) {
+  watch(entry.ref, (node) => syncChartNode(entry, node), { flush: 'post' })
 }
 
-const loadAll = async () => {
-  loadedTabs.clear()
-  await loadTab(tab.value)
+const fetchReport = (name, selectedMonths) => {
+  if (name === 'income') return getIncomeReport({ months: selectedMonths })
+  if (name === 'occupancy') return getOccupancyReport({ months: selectedMonths })
+  if (name === 'vacancy') return getVacancyReport({ months: selectedMonths })
+  if (name === 'cost') return getCostReport({ months: selectedMonths })
+  return getDepositReport()
 }
+
+const loadTab = async (name, selectedMonths = months.value, { force = false } = {}) => {
+  const state = getState(name, selectedMonths)
+  if (state.loaded && !state.error && !force) {
+    if (tab.value === name && months.value === selectedMonths) {
+      await nextTick()
+      renderActive()
+      resizeActive()
+    }
+    return
+  }
+
+  const version = ++state.requestVersion
+  state.loading = true
+  state.error = null
+  try {
+    const data = await fetchReport(name, selectedMonths)
+    if (!mounted.value || state.requestVersion !== version) return
+    state.data = data || emptyData(name)
+    state.loaded = true
+    // 只有当前活跃 tab 才初始化图表，避免异步响应回来时对隐藏/已卸载容器 init。
+    if (tab.value === name && months.value === selectedMonths) {
+      await nextTick()
+      if (state.requestVersion !== version || !mounted.value) return
+      renderActive()
+      resizeActive()
+    }
+  } catch (e) {
+    if (mounted.value && state.requestVersion === version) {
+      state.error = e
+      state.loaded = false
+    }
+  } finally {
+    if (state.requestVersion === version) state.loading = false
+  }
+}
+
+const loadAll = async () => loadTab(tab.value, months.value, { force: true })
 
 const onTabChange = async (name) => {
-  if (!loadedTabs.has(name)) await loadTab(name)
-  await nextTick()
-  if (name === 'income') chart1?.resize()
-  if (name === 'occupancy') chart2?.resize()
-  if (name === 'cost') chart3?.resize()
+  const selectedMonths = months.value
+  await loadTab(name, selectedMonths)
 }
 
-const onResize = () => { chart1?.resize(); chart2?.resize(); chart3?.resize() }
-
+// 导出走 blob 下载，后端生成要几秒：期间重复点击会并发生成多份文件
+const exporting = ref(false)
 const exportIncome = async () => {
-  const blob = await exportIncomeReport(months.value)
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `收入报表_近${months.value}个月.xlsx`
-  a.click()
-  URL.revokeObjectURL(url)
+  if (exporting.value) return
+  exporting.value = true
+  const selectedMonths = months.value
+  try {
+    const blob = await exportIncomeReport(selectedMonths)
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `收入报表_近${selectedMonths}个月.xlsx`
+    a.click()
+    URL.revokeObjectURL(url)
+  } catch {
+    // 请求层已解析并提示后端错误（含 blob 响应里的中文 message）
+  } finally {
+    exporting.value = false
+  }
 }
 
 let unbindTheme = null
-onMounted(() => {
-  loadTab(tab.value)
-  window.addEventListener('resize', onResize)
+onMounted(async () => {
+  mounted.value = true
+  await nextTick()
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => resizeActive())
+  }
+  for (const entry of chartEntries) syncChartNode(entry, entry.ref.value)
   unbindTheme = bindThemeChange(() => {
-    if (chart1) renderIncome()
-    if (chart2) renderOccupancy()
-    if (chart3) renderCost()
+    if (!mounted.value) return
+    nextTick(() => renderActive())
   })
+  loadTab(tab.value, months.value)
 })
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', onResize)
+  mounted.value = false
+  for (const state of Object.values(reportStates)) state.requestVersion += 1
+  resizeObserver?.disconnect()
   unbindTheme?.()
-  chart1?.dispose()
-  chart2?.dispose()
-  chart3?.dispose()
+  disposeChart('income')
+  disposeChart('occupancy')
+  disposeChart('cost')
 })
 </script>
 
 <style scoped>
-.income-card {
-  background: var(--bg);
-  border-radius: 10px;
-  padding: 14px 18px;
-  border-left: 4px solid var(--accent);
-  margin-bottom: 10px;
-}
-/* KPI 数字随字号档走，六张卡并排时也不撑破 */
-.kpi-num {
-  font-size:var(--fs-kpi);
-  font-weight: 700;
-  color: var(--text-title);
-  line-height: 1.25;
-  white-space: nowrap;
+.report-tabs { margin-bottom: var(--sp-3); }
+.report-section { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-3); }
+.report-section > * { min-width: 0; }
+.report-kpis { grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr)); gap: var(--sp-1); margin-bottom: 0; }
+.cost-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* 收入摘要有 8 张卡：固定每行 4 张（2 行整齐），而不是按最小宽度塞满一行——一行 8 张每张只剩 ~230px，十几位的金额放不下 */
+.income-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.deposit-kpis { grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr)); }
+.income-overpaid-note { margin-bottom: var(--sp-15); }
+/* container-type 让金额字号可以按「卡片自己的宽度」缩放（下面的 cqi），金额再长也不会撑出方框 */
+.report-kpis .kpi-item { min-width: 0; container-type: inline-size; padding: var(--sp-15) var(--sp-2); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius-control); }
+.report-kpis .kpi-label { display: block; color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.35; margin-bottom: var(--sp-05); white-space: normal; }
+.report-kpi-value { display: block; max-width: 100%; overflow: visible; overflow-wrap: anywhere; font-size: min(var(--fs-title), 8.5cqi); font-variant-numeric: tabular-nums; font-weight: 700; line-height: 1.25; letter-spacing: -.02em; }
+.income-formula { margin: calc(var(--sp-1) * -1) 0 0; font-size: var(--fs-xs); line-height: 1.6; }
+.kpi-note { display: block; margin-top: var(--sp-05); font-size: var(--fs-2xs); }
+.report-section :deep(.business-td .amount-value) { display: inline-block; min-width: max-content; }
+/* 内容区 = 窗口宽 − 侧边栏，窗口 1280 以下一行 4 张每张只剩 ~190px，字号被压得太小，改一行 2 张 */
+@media (max-width: 1280px) {
+  .income-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 992px) {
-  .kpi-num { font-size:var(--fs-title); }
+  .cost-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .deposit-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.report-chart-panel { padding: var(--sp-2); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.panel-header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-1); margin-bottom: var(--sp-1); }
+.panel-header h2 { margin: 0; color: var(--text-title); font-size: var(--fs-section, var(--fs-md)); line-height: 1.35; }
+.report-chart { width: 100%; }
+.report-chart-lg { min-height: 18rem; }
+.report-chart-md { min-height: 15rem; }
+.info-callout { padding: var(--sp-15) var(--sp-2); color: var(--text-secondary); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius); }
+.progress-value { display: flex; align-items: center; gap: var(--sp-1); min-width: 10rem; }
+.progress-track { flex: 1; height: var(--sp-05); overflow: hidden; background: var(--fill-hover); border-radius: 999px; }
+.progress-track span { display: block; height: 100%; background: var(--primary); border-radius: inherit; }
+.room-stack { display: flex; flex-direction: column; gap: var(--sp-05); }
+.report-count-note { margin-bottom: var(--sp-1); }
+@media (max-width: 767px) {
+  .report-tabs { margin-bottom: var(--sp-2); }
+  .report-kpis { grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr)); }
+  .cost-kpis { grid-template-columns: 1fr; }
+  .report-kpis .kpi-item { padding: var(--sp-15); }
+  .report-kpi-value { font-size: min(var(--fs-section), 8.5cqi); }
+  .report-section { gap: var(--sp-2); }
+}
+@media (max-width: 430px) {
+  .deposit-kpis, .income-kpis { grid-template-columns: 1fr; }
+}
+@media (max-width: 430px) {
+  :global(html.font-max) .report-kpis { grid-template-columns: 1fr; }
 }
 </style>

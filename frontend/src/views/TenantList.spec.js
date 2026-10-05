@@ -1,0 +1,96 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { nuxtUIStubs } from '../test/nuxtUIStubs'
+
+const apiMocks = vi.hoisted(() => ({
+  listTenants: vi.fn(),
+  getTenant: vi.fn(),
+  createTenant: vi.fn(),
+  updateTenant: vi.fn(),
+  deleteTenant: vi.fn(),
+  setBlacklist: vi.fn(),
+}))
+const userMock = vi.hoisted(() => ({ isAdmin: true }))
+const feedbackMocks = vi.hoisted(() => ({
+  notify: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+  confirmAction: vi.fn(),
+  promptAction: vi.fn(),
+}))
+
+vi.mock('../api', () => apiMocks)
+vi.mock('../stores/user', () => ({ useUserStore: () => userMock }))
+vi.mock('../services/feedback', () => feedbackMocks)
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }), useRoute: () => ({ path: '/tenants', params: {} }) }))
+
+const { default: TenantList } = await import('./TenantList.vue')
+
+const tenant = (overrides = {}) => ({
+  id: 1,
+  name: '刘芳',
+  gender: 2,
+  phone: '139****7788',
+  id_card_masked: '110***********3218',
+  id_card_no: null,
+  has_id_card: true,
+  occupation: '教师',
+  source: '老客介绍',
+  emergency_contact: '刘先生 13800001122',
+  remark: '',
+  is_blacklist: false,
+  created_at: '2024-03-15T00:00:00',
+  current_lease: { id: 9, room_no: 'A103', courtyard_name: '槐树院', status: 'active', start_date: '2026-07-01', end_date: '2027-06-30' },
+  ...overrides,
+})
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  userMock.isAdmin = true
+  apiMocks.listTenants.mockResolvedValue({ items: [tenant()], total: 1 })
+  apiMocks.getTenant.mockResolvedValue(tenant({ id_card_no: '110101199001010021' }))
+  apiMocks.setBlacklist.mockResolvedValue({})
+  apiMocks.deleteTenant.mockResolvedValue({})
+  feedbackMocks.confirmAction.mockResolvedValue(true)
+  feedbackMocks.promptAction.mockResolvedValue('存在欠租')
+})
+
+describe('TenantList 租客档案', () => {
+  it('列表默认显示脱敏证件号，管理员查看原文走单独接口', async () => {
+    const wrapper = mount(TenantList, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+
+    expect(apiMocks.listTenants).toHaveBeenCalledWith(expect.objectContaining({ page: 1, page_size: 20 }))
+    expect(wrapper.text()).toContain('110***********3218')
+    expect(wrapper.text()).not.toContain('110101199001010021')
+
+    await wrapper.vm.reveal(tenant())
+    expect(apiMocks.getTenant).toHaveBeenCalledWith(1, true)
+    expect(wrapper.vm.revealed[1]).toBe('110101199001010021')
+  })
+
+  it('状态筛选回到第一页，并只把后端支持的过滤参数发出', async () => {
+    const wrapper = mount(TenantList, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    wrapper.vm.query.page = 3
+    await wrapper.vm.applyFilter('in_rent')
+    expect(wrapper.vm.query.page).toBe(1)
+    expect(apiMocks.listTenants).toHaveBeenLastCalledWith(expect.objectContaining({ in_rent: 1, page: 1 }))
+
+    await wrapper.vm.applyFilter('blacklist')
+    expect(apiMocks.listTenants).toHaveBeenLastCalledWith(expect.objectContaining({ is_blacklist: 1, page: 1 }))
+  })
+
+  it('拉黑需要可取消的原因输入，解除则走确认并不额外写备注', async () => {
+    const wrapper = mount(TenantList, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    const row = tenant()
+
+    await wrapper.vm.toggleBlack(row)
+    expect(feedbackMocks.promptAction).toHaveBeenCalled()
+    expect(apiMocks.setBlacklist).toHaveBeenCalledWith(1, { is_blacklist: true, remark: '存在欠租' })
+
+    feedbackMocks.confirmAction.mockResolvedValue(true)
+    await wrapper.vm.toggleBlack(tenant({ is_blacklist: true }))
+    expect(feedbackMocks.confirmAction).toHaveBeenCalled()
+    expect(apiMocks.setBlacklist).toHaveBeenLastCalledWith(1, { is_blacklist: false })
+  })
+})

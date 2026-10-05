@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import { useListPage } from './useListPage'
 
+const deferred = () => {
+  const result = {}
+  result.promise = new Promise((resolve, reject) => {
+    result.resolve = resolve
+    result.reject = reject
+  })
+  return result
+}
+
 describe('useListPage', () => {
   it('把两种返回 shape 归一', async () => {
     // 后端有的接口返回 { items, total }，有的直接返回数组，
@@ -76,12 +85,65 @@ describe('useListPage', () => {
     expect(page.items.value).toEqual([1])
   })
 
+  it('只提交最新请求，旧响应晚到也不能覆盖 loading/error', async () => {
+    const requests = []
+    const fetcher = vi.fn(() => {
+      const current = deferred()
+      requests.push(current)
+      return current.promise
+    })
+    const page = useListPage(fetcher, { immediate: false })
+
+    const first = page.load()
+    const second = page.load()
+    expect(page.loading.value).toBe(true)
+
+    requests[1].resolve({ items: ['new'], total: 1 })
+    await second
+    expect(page.items.value).toEqual(['new'])
+    expect(page.loading.value).toBe(false)
+    expect(page.error.value).toBeNull()
+
+    requests[0].reject(new Error('old request failed'))
+    await first
+    expect(page.items.value).toEqual(['new'])
+    expect(page.loading.value).toBe(false)
+    expect(page.error.value).toBeNull()
+  })
+
   it('loading 在请求结束后一定归位', async () => {
     const page = useListPage(async () => {
       throw new Error('x')
     }, { immediate: false })
     await page.load()
     expect(page.loading.value).toBe(false)
+  })
+
+  it('当前页被删空时退到最后一页再查一次，不停在空页', async () => {
+    // 共 41 条、每页 20 条，原本停在第 3 页；删掉第 3 页唯一一条后只剩 40 条
+    const fetcher = vi.fn(async ({ page }) => (page === 3 ? { items: [], total: 40 } : { items: [`p${page}`], total: 40 }))
+    const list = useListPage(fetcher, { immediate: false })
+    list.query.page = 3
+    await list.load()
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(fetcher).toHaveBeenLastCalledWith({ page: 2, page_size: 20 })
+    expect(list.query.page).toBe(2)
+    expect(list.items.value).toEqual(['p2'])
+    expect(list.loading.value).toBe(false)
+  })
+
+  it('总数为 0 或已在第一页时不会反复回退', async () => {
+    const empty = vi.fn(async () => ({ items: [], total: 0 }))
+    const list = useListPage(empty, { immediate: false })
+    list.query.page = 4
+    await list.load()
+    expect(empty).toHaveBeenCalledTimes(1)
+    expect(list.items.value).toEqual([])
+
+    const firstPage = vi.fn(async () => ({ items: [], total: 5 }))
+    const first = useListPage(firstPage, { immediate: false })
+    await first.load()
+    expect(firstPage).toHaveBeenCalledTimes(1)
   })
 
   it('page_size 可配置', async () => {

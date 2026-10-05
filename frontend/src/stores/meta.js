@@ -17,44 +17,113 @@ export const useMetaStore = defineStore('meta', {
     courtyards: [],
     config: {},
     ready: false,
+    // 每种元数据独立记录就绪状态。某一项失败时，下次 ensure 只重试失败项，
+    // 已经成功的结果继续供页面使用。
+    resourceReady: { enums: false, courtyards: false, config: false },
     _inflight: null,
+    _generation: 0,
   }),
 
   getters: {
     companyName: (s) => s.config.company_name?.value || '平房租房管理系统',
     manualBillKinds: (s) => s.enums.manual_bill_kinds || [],
     courtyardName: (s) => (id) => s.courtyards.find((c) => c.id === id)?.name || '',
+    enumsReady: (s) => s.resourceReady.enums,
+    courtyardsReady: (s) => s.resourceReady.courtyards,
+    configReady: (s) => s.resourceReady.config,
+
+    /**
+     * 入库上限（ADR-0008：上限的唯一所有者是后端，前端只 import 不重抄）。
+     * 来自 GET /config 的 `_limits`：金额/面积/读数取自 domain/limits.py，
+     * 导入文件大小取自环境变量 IMPORT_MAX_MB。拿不到时回落到后端的默认值，
+     * 保证 meta 未加载完时 el-input-number 也不会把 :max 变成 undefined。
+     */
+    limits: (s) => ({
+      importMaxMb: s.config._limits?.import_max_mb ?? 2,
+      moneyMax: s.config._limits?.money_max ?? 99999999.99,
+      areaMax: s.config._limits?.area_max ?? 9999.99,
+      readingMax: s.config._limits?.reading_max ?? 9999999999.99,
+    }),
   },
 
   actions: {
+    _syncReady() {
+      this.ready = Object.values(this.resourceReady).every(Boolean)
+    },
+
     /** 幂等：并发调用共用同一次请求，切页不重复拉。 */
     async ensure(force = false) {
-      if (this.ready && !force) return
-      if (this._inflight) return this._inflight
-      this._inflight = Promise.allSettled([listEnums(), listCourtyards(), getConfig()])
-        .then(([enums, courtyards, config]) => {
-          if (enums.status === 'fulfilled') {
-            this.enums = enums.value
-            applyEnums(enums.value) // 后端新增枚举值时前端跟着走，不再显示原始 code
+      if (this._inflight && !force) return this._inflight
+
+      const names = ['enums', 'courtyards', 'config']
+      const loaders = { enums: listEnums, courtyards: listCourtyards, config: getConfig }
+      const requested = force ? names : names.filter((name) => !this.resourceReady[name])
+      if (!requested.length) return undefined
+
+      const generation = this._generation + 1
+      this._generation = generation
+      // force 是显式刷新：三份都重新取，但保留旧值直到各自成功返回。
+      for (const name of requested) this.resourceReady[name] = false
+      this._syncReady()
+
+      const promise = Promise.allSettled(
+        requested.map((name) => Promise.resolve().then(() => loaders[name]()))
+      ).then((results) => {
+        // reset 或新的 force 已经开始时，旧响应不能回写任何资源。
+        if (this._generation !== generation) return
+        results.forEach((result, index) => {
+          const name = requested[index]
+          if (result.status !== 'fulfilled') return
+          if (name === 'enums') {
+            this.enums = result.value
+            applyEnums(result.value) // 后端新增枚举值时前端跟着走，不再显示原始 code
+          } else if (name === 'courtyards') {
+            this.courtyards = result.value
+          } else {
+            this.config = result.value
           }
-          if (courtyards.status === 'fulfilled') this.courtyards = courtyards.value
-          if (config.status === 'fulfilled') this.config = config.value
-          this.ready = true
+          this.resourceReady[name] = true
         })
-        .finally(() => {
-          this._inflight = null
-        })
-      return this._inflight
+        this._syncReady()
+      })
+      this._inflight = promise
+      promise.then(
+        () => {
+          if (this._generation === generation && this._inflight === promise) this._inflight = null
+        },
+        () => {
+          if (this._generation === generation && this._inflight === promise) this._inflight = null
+        },
+      )
+      return promise
+    },
+
+    /** 清空元数据并使所有尚未完成的响应失效，登录切换后可安全重新初始化。 */
+    reset() {
+      this._generation += 1
+      this._inflight = null
+      this.enums = {}
+      this.courtyards = []
+      this.config = {}
+      this.resourceReady = { enums: false, courtyards: false, config: false }
+      this.ready = false
     },
 
     /** 院落增删改后调用，让其余页面立刻看到新数据。 */
     async refreshCourtyards() {
-      this.courtyards = await listCourtyards()
+      const generation = this._generation
+      const courtyards = await listCourtyards()
+      if (this._generation !== generation) return
+      this.courtyards = courtyards
+      this.resourceReady.courtyards = true
+      this._syncReady()
     },
 
     /** 业务参数保存后调用，避免「刷新页面生效」。 */
     setConfig(config) {
       this.config = config
+      this.resourceReady.config = true
+      this._syncReady()
     },
   },
 })

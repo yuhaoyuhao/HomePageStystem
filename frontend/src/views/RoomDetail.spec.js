@@ -1,0 +1,239 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h, reactive } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { nuxtUIStubs } from '../test/nuxtUIStubs'
+
+const apiMocks = vi.hoisted(() => ({ getRoomDetail: vi.fn() }))
+const routeHolder = vi.hoisted(() => ({ value: null }))
+const routerHolder = vi.hoisted(() => ({ value: null }))
+
+vi.mock('../api', () => apiMocks)
+vi.mock('vue-router', () => ({
+  useRoute: () => routeHolder.value,
+  useRouter: () => routerHolder.value,
+}))
+
+const routeMock = reactive({ params: { id: 'A' } })
+const routerMock = { push: vi.fn() }
+routeHolder.value = routeMock
+routerHolder.value = routerMock
+
+const { default: RoomDetail } = await import('./RoomDetail.vue')
+
+const roomDetail = (id, roomOverrides = {}, dataOverrides = {}) => ({
+  room: {
+    id,
+    room_no: `房-${id}`,
+    courtyard_id: 1,
+    courtyard_name: '东院',
+    status: 'vacant',
+    rent_price: 1200,
+    area: 20,
+    water_price: 5,
+    electric_price: 1.5,
+    facilities: [],
+    ...roomOverrides,
+  },
+  leases: [],
+  bills: [],
+  readings: [],
+  repairs: [],
+  repairs_total: 0,
+  ...dataOverrides,
+})
+
+const PaymentDrawerStub = defineComponent({
+  name: 'PaymentDrawer',
+  props: { modelValue: Boolean, billId: { type: Number, default: null } },
+  setup(props) { return () => h('div', { 'data-payment-open': props.modelValue, 'data-bill-id': props.billId ?? '' }) },
+})
+
+const mountDetail = () => mount(RoomDetail, { global: { mocks: { $router: routerMock }, stubs: { ...nuxtUIStubs(), PaymentDrawer: PaymentDrawerStub } } })
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  routeMock.params.id = 'A'
+  apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A'))
+})
+
+describe('RoomDetail 路由与异步响应', () => {
+  it('房间 ID 从 A 切到 B 时重新获取，迟到的 A 响应不会覆盖 B', async () => {
+    const lateA = new Promise((resolve) => { apiMocks.resolveA = resolve })
+    apiMocks.getRoomDetail.mockReset()
+    apiMocks.getRoomDetail.mockReturnValueOnce(lateA).mockResolvedValueOnce(roomDetail('B'))
+    const wrapper = mount(RoomDetail, {
+      global: {
+        mocks: { $router: routerMock },
+        stubs: { ...nuxtUIStubs(), PaymentDrawer: PaymentDrawerStub },
+      },
+    })
+    await flushPromises()
+
+    routeMock.params.id = 'B'
+    await flushPromises()
+    expect(apiMocks.getRoomDetail).toHaveBeenNthCalledWith(2, 'B')
+    expect(wrapper.vm.detail.room.id).toBe('B')
+    expect(wrapper.text()).toContain('房-B')
+
+    apiMocks.resolveA(roomDetail('A'))
+    await flushPromises()
+    expect(wrapper.vm.detail.room.id).toBe('B')
+  })
+})
+
+describe('RoomDetail 水电价与截断提示', () => {
+  it('电价继承院落单价时展示后端有效单价，免费覆盖不回退；水价不再展示', async () => {
+    apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A', { water_price: null, electric_price: 0, effective_water_price: 4.5, effective_electric_price: 0 }))
+    const wrapper = mountDetail()
+    await flushPromises()
+    // 水价（元/吨）已是历史字段，不再展示；水费按人每月计
+    expect(wrapper.text()).not.toContain('吨')
+    expect(wrapper.text()).toMatch(/水费\s*按人计/)
+    expect(wrapper.text()).toMatch(/电价\s*¥0\.00\s*\/\s*度/)
+  })
+  it('未覆盖电价（后端返回 null）时显示 —，不出现 NaN', async () => {
+    apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A', { water_price: null, electric_price: null }))
+    const wrapper = mountDetail()
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('NaN')
+    expect(wrapper.text()).toMatch(/电价\s*—\s*\/\s*度/)
+  })
+
+  it('账单/抄表明细标注后端截断上限', async () => {
+    const wrapper = mountDetail()
+    await flushPromises()
+
+    const billsTab = wrapper.findAll('button').find((button) => button.text().includes('账单记录'))
+    await billsTab.trigger('click')
+    expect(wrapper.text()).toContain('仅显示最近 30 条账单')
+    const readingsTab = wrapper.findAll('button').find((button) => button.text().includes('抄表记录'))
+    await readingsTab.trigger('click')
+    expect(wrapper.text()).toContain('仅显示最近 24 条抄表记录')
+  })
+
+  it('显示报修记录 tab，并使用后端提供的状态与类别元数据', async () => {
+    apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A', {}, {
+      repairs_total: 21,
+      repairs: [{ id: 7, order_no: 'BX20261002001', title: '水龙头漏水', category: 'water_electric', status: 'processing', cost: 120, cost_bearer: 'landlord', handler_name: '王师傅', created_at: '2026-10-02 09:10:00' }],
+    }))
+    const wrapper = mountDetail()
+    await flushPromises()
+    const tab = wrapper.findAll('button').find((button) => button.text().includes('报修记录'))
+    await tab.trigger('click')
+    expect(wrapper.text()).toContain('BX20261002001')
+    expect(wrapper.text()).toContain('处理中')
+    expect(wrapper.text()).toContain('水电')
+    expect(wrapper.text()).toContain('最近 20 条报修记录')
+    expect(wrapper.text()).toContain('共 21 条')
+  })
+
+  it('单笔待收账单直接打开对应 PaymentDrawer，多笔则先选择', async () => {
+    apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A', {}, {
+      bills: [
+        { id: 11, bill_no: 'ZD11', type: 'rent', period: '2026-10', status: 'unpaid', amount_due: 1200, amount_received: 0, is_refund: false },
+        { id: 12, bill_no: 'ZD12', type: 'water', period: '2026-10', status: 'unpaid', amount_due: 220, amount_received: 0, is_refund: false },
+        { id: 13, bill_no: 'TK13', type: 'deposit_refund', period: '2026-10', status: 'unpaid', amount_due: 500, amount_received: 0, is_refund: true },
+      ],
+    }))
+    const wrapper = mountDetail()
+    await flushPromises()
+    expect(wrapper.text()).toContain('选择待收账单')
+    const chooseButton = wrapper.findAll('button').find((button) => button.text() === '选择待收账单')
+    await chooseButton.trigger('click')
+    await flushPromises()
+    const choices = wrapper.findAll('.payment-choice')
+    expect(choices).toHaveLength(2)
+    await choices[1].trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent(PaymentDrawerStub).attributes('data-bill-id')).toBe('12')
+    wrapper.unmount()
+
+    apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A', {}, {
+      bills: [{ id: 21, bill_no: 'ZD21', type: 'rent', period: '2026-10', status: 'partial', amount_due: 1200, amount_received: 300, is_refund: false }],
+    }))
+    const single = mountDetail()
+    await flushPromises()
+    const collect = single.findAll('button').find((button) => button.text() === '登记收款')
+    await collect.trigger('click')
+    expect(single.findComponent(PaymentDrawerStub).attributes('data-bill-id')).toBe('21')
+  })
+})
+
+describe('RoomDetail 签约入口与账单状态', () => {
+  it('空置房间显示「新签合同」并带 room_id 跳到签约页', async () => {
+    const wrapper = mountDetail()
+    await flushPromises()
+    const sign = wrapper.findAll('button').find((button) => button.text() === '新签合同')
+    expect(sign).toBeTruthy()
+    await sign.trigger('click')
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/leases/create', query: { room_id: 'A' } })
+  })
+
+  it.each(['rented', 'booked', 'repairing', 'disabled'])('旧版后端没有 rentable 时只认空置：%s 不显示新签合同', async (status) => {
+    apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A', { status }))
+    const wrapper = mountDetail()
+    await flushPromises()
+    expect(wrapper.findAll('button').some((button) => button.text() === '新签合同')).toBe(false)
+  })
+
+  it('顶层 rentable 优先：已预订可签，空置但后端说不可签时不显示', async () => {
+    apiMocks.getRoomDetail.mockResolvedValue({ ...roomDetail('A', { status: 'booked' }), rentable: true })
+    let wrapper = mountDetail()
+    await flushPromises()
+    expect(wrapper.findAll('button').some((button) => button.text() === '新签合同')).toBe(true)
+    wrapper.unmount()
+
+    apiMocks.getRoomDetail.mockResolvedValue({ ...roomDetail('A', { status: 'vacant', rentable: false }), rentable: false })
+    wrapper = mountDetail()
+    await flushPromises()
+    expect(wrapper.findAll('button').some((button) => button.text() === '新签合同')).toBe(false)
+  })
+
+  it('后端给了 rentable 字段时以它为准', async () => {
+    apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A', { status: 'booked', rentable: true }))
+    const wrapper = mountDetail()
+    await flushPromises()
+    expect(wrapper.findAll('button').some((button) => button.text() === '新签合同')).toBe(true)
+  })
+
+  it('账单记录显示逾期口径与后端类型标签', async () => {
+    apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A', {}, {
+      bills: [{ id: 1, bill_no: 'ZD1', type: 'rent', type_label: '租金+水电', detail: { rent: 3000, water: 600 }, period: '2026-09', amount_due: 3600, amount_received: 0, status: 'unpaid', status_label: '待收', effective_status: 'overdue', effective_status_label: '逾期', due_date: '2026-09-01' }],
+    }))
+    const wrapper = mountDetail()
+    await flushPromises()
+    wrapper.vm.tab = 'bills'
+    await flushPromises()
+    const row = wrapper.find('tbody tr')
+    expect(row.text()).toContain('逾期')
+    expect(row.text()).not.toContain('待收')
+    expect(row.text()).toContain('租金+水电')
+  })
+
+  it('去抄表录入时同时带上院落，抄表页据此缩小查询范围', async () => {
+    const wrapper = mountDetail()
+    await flushPromises()
+    wrapper.vm.tab = 'readings'
+    await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text() === '去抄表录入').trigger('click')
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/meters', query: { room_id: 'A', courtyard_id: 1 } })
+  })
+})
+
+describe('RoomDetail 租约押金', () => {
+  it('租约历史押金列同时显示电费押金，未设定（null）时不显示 ¥0', async () => {
+    const detail = roomDetail('A')
+    detail.leases = [
+      { id: 1, lease_no: 'HT1', tenant_name: '张三', start_date: '2026-01-01', end_date: '2026-12-31', rent_price: 1200, deposit: 1200, electric_deposit: 300, status: 'active' },
+      { id: 2, lease_no: 'HT0', tenant_name: '李四', start_date: '2025-01-01', end_date: '2025-12-31', rent_price: 1100, deposit: 1100, electric_deposit: null, status: 'terminated' },
+    ]
+    apiMocks.getRoomDetail.mockResolvedValue(detail)
+    const wrapper = mountDetail()
+    await flushPromises()
+    const cells = wrapper.findAll('.deposit-cell')
+    expect(cells).toHaveLength(2)
+    expect(cells[0].text()).toContain('电费 ¥300.00')
+    expect(cells[1].text()).not.toContain('电费')
+  })
+})

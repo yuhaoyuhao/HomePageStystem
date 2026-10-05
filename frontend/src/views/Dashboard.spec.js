@@ -1,0 +1,279 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { deferred, nuxtUIStubs, slotStub } from '../test/nuxtUIStubs'
+
+const apiMocks = vi.hoisted(() => ({ getDashboardStats: vi.fn() }))
+// 图表替身要能断言「没有把空数据画成空态」，所以句柄必须留在外面
+const echartsMocks = vi.hoisted(() => ({
+  init: vi.fn(() => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() })),
+}))
+
+vi.mock('../api', () => apiMocks)
+const chartFont = vi.hoisted(() => ({ value: 13 }))
+vi.mock('../utils/echarts', async () => ({
+  ...await vi.importActual('../utils/echarts'),
+  default: echartsMocks,
+  chartTokens: () => ({ primary: '#111', primarySoft: '#222', success: '#333', warning: '#444', danger: '#555', muted: '#666', secondary: '#777', font: chartFont.value, axisLine: '#888', splitLine: '#999', tooltipBg: '#fff', tooltipBorder: '#ddd' }),
+  baseTooltip: () => ({}),
+  emptyChartOption: () => ({}),
+  bindThemeChange: () => vi.fn(),
+  withAlpha: () => 'rgba(0,0,0,0)',
+}))
+
+const userMock = vi.hoisted(() => ({ isAdmin: true }))
+vi.mock('../stores/user', () => ({ useUserStore: () => userMock }))
+
+const { default: Dashboard } = await import('./Dashboard.vue')
+
+const statsPayload = (over = {}) => ({
+  integrity: { ok: true, broken: [], issues: [], checked_at: '2026-10-01T00:00:00' },
+  kpi: {
+    month_due: 1200, month_received: 1200, recovery_rate: 100,
+    occupancy_rate: 66.7, vacant_rooms: 3, total_rooms: 10, rentable_rooms: 9,
+    expiring_30: 1, reminder_days: 30, expired_pending: 0,
+    overdue_count: 0, overdue_amount: 0, repair_open: 0, repair_year_cost: 0,
+    deposit_refund_pending: 2000, deposit_overpaid_pending: 300,
+  },
+  income_trend: { months: [], rent: [], utility: [], other: [] },
+  room_status: { rented: 6, vacant: 3, disabled: 1 },
+  due_vs_received: { months: [], due: [], received: [] },
+  expiring_leases: [], overdue_bills: [], aging: {}, recent_payments: [], open_repairs: [],
+  ...over,
+})
+
+const mountView = (payload = statsPayload()) => {
+  apiMocks.getDashboardStats.mockResolvedValue(payload)
+  return mount(Dashboard, {
+    global: {
+      mocks: { $router: { push: vi.fn() } },
+      stubs: { ...nuxtUIStubs(), RouterLink: slotStub('RouterLink'), IntegrityAlert: true, PaymentDrawer: true },
+    },
+  })
+}
+
+let wrapper
+beforeEach(() => {
+  vi.clearAllMocks()
+  userMock.isAdmin = true
+})
+afterEach(() => wrapper?.unmount())
+
+describe('工作台图表文字布局', () => {
+  it.each([12.5, 14, 15, 17])('图表字号 %s 时月份标签与底部图例保留间隔', async font => {
+    const { default: realCharts } = await vi.importActual('../utils/echarts')
+    const { SVGRenderer } = await import('echarts/renderers')
+    realCharts.use([SVGRenderer])
+    const measure = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ measureText: text => ({ width: String(text).length * font * .6 }) })
+    const previousInit = echartsMocks.init.getMockImplementation()
+    const charts = []
+    echartsMocks.init.mockImplementation(() => {
+      const chart = realCharts.init(null, null, { renderer: 'svg', ssr: true, width: 360, height: 230 })
+      charts.push(chart)
+      return chart
+    })
+    chartFont.value = font
+    try {
+      const months = Array.from({ length: 12 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`)
+      wrapper = mountView(statsPayload({ income_trend: { months, rent: months.map(() => 1000), utility: months.map(() => 100), other: months.map(() => 50) }, due_vs_received: { months, due: months.map(() => 1200), received: months.map(() => 1150) } }))
+      await flushPromises()
+      const bounds = (chart, type) => {
+        const model = chart.getModel().getComponent(type)
+        const group = chart.getViewOfComponentModel(model).group
+        const rect = group.getBoundingRect().clone()
+        rect.applyTransform(group.getComputedTransform())
+        return rect
+      }
+      for (const chart of [charts[0], charts[2]]) {
+        expect(chart.getOption().tooltip[0].valueFormatter(11362.900000000001, 9)).toBe('¥11,362.90')
+        expect(chart.getOption().yAxis[0].axisLabel.formatter(12000, 6)).toBe('¥12,000.00')
+        const axis = bounds(chart, 'xAxis'), legend = bounds(chart, 'legend')
+        expect(axis.y + axis.height + 6).toBeLessThanOrEqual(legend.y)
+        expect(legend.y + legend.height).toBeLessThanOrEqual(chart.getHeight())
+      }
+    } finally {
+      wrapper?.unmount()
+      charts.forEach(chart => { if (!chart.isDisposed()) chart.dispose() })
+      echartsMocks.init.mockImplementation(previousInit)
+      chartFont.value = 13
+      measure.mockRestore()
+    }
+  })
+})
+
+describe('Dashboard KPI 口径', () => {
+  it('入住率副行用可租房间数做分母，主数字与副行能互相推导', async () => {
+    wrapper = mountView()
+    await flushPromises()
+
+    const card = wrapper.findAll('.kpi-card').find((c) => c.text().includes('入住率'))
+    expect(card.text()).toContain('66.7%')
+    // 分母必须是 9（10 间停用 1 间），写 10 会算出 60%，与主数字矛盾
+    expect(card.text()).toContain('在租 6 / 9 间可租')
+    expect(card.text()).not.toContain('6 / 10 间')
+  })
+
+  it('待退押金主数字只含押金，多缴单独说明，与押金台账同源同值', async () => {
+    wrapper = mountView()
+    await flushPromises()
+
+    const card = wrapper.findAll('.kpi-card').find((c) => c.text().includes('待退押金'))
+    // 后端 ledger 的 pending_refund = 2000（押金），多缴 300 独立一栏
+    expect(card.text()).toContain('¥2,000')
+    expect(card.text()).toContain('¥300')
+    expect(card.text()).toContain('未含在上数')
+  })
+
+  it('没有待退押金时不显示多缴说明', async () => {
+    const payload = statsPayload()
+    payload.kpi.deposit_refund_pending = 0
+    payload.kpi.deposit_overpaid_pending = 0
+    wrapper = mountView(payload)
+    await flushPromises()
+
+    const card = wrapper.findAll('.kpi-card').find((c) => c.text().includes('待退押金'))
+    expect(card.text()).toContain('没有待退押金')
+  })
+})
+
+describe('Dashboard 环比', () => {
+  const withMonths = (months, due, received) => statsPayload({
+    due_vs_received: { months, due, received },
+  })
+
+  it('末月是未过完的本月时不展示环比（半个月比整月必然偏负）', async () => {
+    const now = new Date()
+    const current = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+    const prevStr = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`
+
+    // 本月才收了 100，上月整月 1000 → 朴素算法会给 -90%
+    wrapper = mountView(withMonths([prevStr, current], [1000, 1000], [1000, 100]))
+    await flushPromises()
+
+    const card = wrapper.findAll('.kpi-card').find((c) => c.text().includes('本月已收'))
+    expect(card.text()).not.toContain('%')
+    expect(wrapper.find('.kpi-delta').exists()).toBe(false)
+  })
+
+  it('末月是完整月份时环比照常展示', async () => {
+    const now = new Date()
+    const mk = (offset) => {
+      const d = new Date(now.getFullYear(), now.getMonth() - offset, 1)
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+    }
+    // 用倒数第二、倒数第三个月，确保末月不是本月
+    wrapper = mountView(withMonths([mk(3), mk(2), mk(1)], [1000, 1000, 1200], [1000, 1000, 1200]))
+    await flushPromises()
+
+    expect(wrapper.find('.kpi-delta').exists()).toBe(true)
+  })
+
+  it('上月为 0 时不展示环比（除零守卫保留）', async () => {
+    const now = new Date()
+    const mk = (offset) => {
+      const d = new Date(now.getFullYear(), now.getMonth() - offset, 1)
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+    }
+    wrapper = mountView(withMonths([mk(3), mk(2), mk(1)], [1000, 0, 1200], [0, 0, 1200]))
+    await flushPromises()
+
+    expect(wrapper.find('.kpi-delta').exists()).toBe(false)
+  })
+})
+
+describe('Dashboard 失败态与卸载', () => {
+  it('接口失败时不把空数据画成「暂无房间，先去录入房源」', async () => {
+    apiMocks.getDashboardStats.mockRejectedValue(new Error('网络断了'))
+    wrapper = mount(Dashboard, {
+      global: {
+        mocks: { $router: { push: vi.fn() } },
+        stubs: { ...nuxtUIStubs(), RouterLink: slotStub('RouterLink'), IntegrityAlert: true, PaymentDrawer: true },
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.vm.loadError).toBeTruthy()
+    expect(wrapper.text()).toContain('工作台数据加载失败')
+    expect(wrapper.text()).not.toContain('暂无房间')
+    // 图表一次都不该初始化
+    expect(echartsMocks.init).not.toHaveBeenCalled()
+  })
+
+  it('加载中离开工作台：请求返回后不初始化已销毁的容器，也不留监听', async () => {
+    const pending = deferred()
+    const addSpy = vi.spyOn(window, 'addEventListener')
+    const removeSpy = vi.spyOn(window, 'removeEventListener')
+    apiMocks.getDashboardStats.mockReturnValue(pending.promise)
+
+    wrapper = mount(Dashboard, {
+      global: {
+        mocks: { $router: { push: vi.fn() } },
+        stubs: { ...nuxtUIStubs(), RouterLink: slotStub('RouterLink'), IntegrityAlert: true, PaymentDrawer: true },
+      },
+    })
+    const resizeAdds = () => addSpy.mock.calls.filter(([type]) => type === 'resize').length
+
+    // 监听必须在 onMounted 同步注册，而不是 await 之后
+    expect(resizeAdds()).toBe(1)
+    wrapper.unmount()
+    const resizeRemoves = removeSpy.mock.calls.filter(([type]) => type === 'resize').length
+    expect(resizeRemoves).toBe(1)
+
+    // 请求这时才回来
+    pending.resolve(statsPayload())
+    await flushPromises()
+    // 容器已随组件销毁，再 init 就是 echarts.init(null) 的未处理 rejection
+    expect(echartsMocks.init).not.toHaveBeenCalled()
+
+    addSpy.mockRestore()
+    removeSpy.mockRestore()
+  })
+})
+
+describe('工作台跳转与收付备注', () => {
+  it('未处理报修按工单号跳转（报修搜索不支持房间号），最近收付有备注才显示', async () => {
+    wrapper = mountView(statsPayload({
+      open_repairs: [{ id: 3, order_no: 'BX20261001001', room_no: 'A101', title: '漏水', status: 'pending' }],
+      recent_payments: [
+        { id: 1, amount: 500, direction: 'in', pay_method: 'cash', paid_at: '2026-10-01T09:00:00', room_no: 'A101', remark: '押一付一首期' },
+        { id: 2, amount: 300, direction: 'in', pay_method: 'wechat', paid_at: '2026-10-02T09:00:00', room_no: 'A102', remark: null },
+      ],
+    }))
+    await flushPromises()
+    const repairLink = wrapper.findAllComponents({ name: 'UButton' }).find((button) => button.text() === '查看工单')
+    expect(repairLink.vm.$attrs.to).toEqual({ path: '/repairs', query: { keyword: 'BX20261001001' } })
+    const remarks = wrapper.findAll('.payment-remark')
+    expect(remarks).toHaveLength(1)
+    expect(remarks[0].text()).toBe('备注：押一付一首期')
+  })
+})
+
+describe('工作台回收率与长金额（U-29 / U-34）', () => {
+  it('回收率 99.98 显示 99.98%，不进位成 100%；院落进度同样', async () => {
+    wrapper = mountView(statsPayload({
+      kpi: { ...statsPayload().kpi, recovery_rate: 99.98 },
+      courtyard_collection: [{ id: 1, name: '东院', amount_due: 10000, amount_received: 9998, recovery_rate: 99.98 }],
+    }))
+    await flushPromises()
+    const text = wrapper.text()
+    expect(text).toContain('99.98%')
+    expect(text).not.toContain('100%')
+    expect(text).not.toContain('100.00%')
+  })
+
+  it('回收率缺失显示 —', async () => {
+    wrapper = mountView(statsPayload({ kpi: { ...statsPayload().kpi, recovery_rate: null } }))
+    await flushPromises()
+    const values = wrapper.findAll('[data-test="kpi-value"]').map((node) => node.text())
+    expect(values[2]).toBe('—')
+  })
+
+  it('9 位数金额的 KPI 加长数字样式，短金额不加', async () => {
+    wrapper = mountView(statsPayload({ kpi: { ...statsPayload().kpi, month_due: 100041059.94, month_received: 1200 } }))
+    await flushPromises()
+    const values = wrapper.findAll('[data-test="kpi-value"]')
+    expect(values[0].text()).toBe('¥100,041,059.94')
+    expect(values[0].classes()).toContain('kpi-long')
+    expect(values[1].classes()).not.toContain('kpi-long')
+  })
+})

@@ -1,13 +1,12 @@
 <template>
-  <el-config-provider :locale="zhCn" :size="appStore.epSize">
+  <UApp :locale="zh_cn" :toaster="{ position: 'top-right', duration: 5000 }">
     <router-view />
-  </el-config-provider>
+    <FeedbackHost />
+  </UApp>
 </template>
-
 <script setup>
-import zhCn from 'element-plus/es/locale/lang/zh-cn'
+import { zh_cn } from '@nuxt/ui/locale'
 import { useAppStore } from './stores/app'
-
-// 字号档位联动 Element Plus 组件尺寸：大字/特大档按钮、输入框、下拉统一升级为 large
-const appStore = useAppStore()
+import FeedbackHost from './components/ui/FeedbackHost.vue'
+useAppStore()
 </script>

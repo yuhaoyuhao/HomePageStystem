@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { ElMessage } from 'element-plus'
+import { notify } from '../services/feedback'
 
 /**
  * HTTP 客户端。
@@ -36,6 +36,21 @@ export const useTokenStore = (store) => {
   tokens = store
 }
 
+// Pinia 的 user store 提供 sessionVersion；保留可选接口，方便 request.js 在
+// 登录页或单测里使用轻量 token store。没有版本时以 access token 变化作为退化判断。
+const sessionVersion = () => {
+  if (typeof tokens.getVersion !== 'function') return undefined
+  return tokens.getVersion()
+}
+
+const sameSession = (expected) => expected === undefined || sessionVersion() === expected
+
+const staleSessionError = () => {
+  const error = new Error('stale auth session')
+  error.staleSession = true
+  return error
+}
+
 // ---- 副作用出口：调用方决定登录失效怎么跳、强制改密怎么弹 ----
 let onAuthLost = () => {}
 let onPasswordGate = () => {}
@@ -52,33 +67,90 @@ export const handlePasswordGate = (fn) => {
 
 const request = axios.create({ baseURL: '/api/v1', timeout: 30000 })
 
+/**
+ * 请求层是错误提示的唯一出口：弹过提示的错误打上标记，全局 errorHandler 与调用点
+ * 据此不再重复弹（否则会出现「中文提示 + Request failed with status code 400」两条）。
+ * 未弹提示的请求错误（silent、401 跳登录、强制改密、会话切换）同样由请求层或调用方
+ * 负责，全局兜底也不该再把 axios 的英文 message 抛给用户。
+ */
+const markNotified = (error) => {
+  if (error && typeof error === 'object') error.__notified = true
+  return error
+}
+export const handledByRequestLayer = (error) =>
+  Boolean(error && (error.__notified || error.staleSession || axios.isAxiosError(error)))
+
+/** 导出等 blob 请求出错时，后端的 JSON 错误体也被包成了 Blob，要先读出来才拿得到中文 message。 */
+const readErrorPayload = async (data) => {
+  if (typeof Blob === 'undefined' || !(data instanceof Blob)) return data || {}
+  try {
+    const parsed = JSON.parse(await data.text())
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
 // 改密竞态的宽限窗口：旧令牌 401 之后等多久，给「改密响应落地新令牌对」一个机会
 const AUTH_LOSS_GRACE_MS = 300
 
 // access token 只有 12 小时，过期直接踢回登录页等于每天重登一次。
-// 这里用 refresh token 静默续期：并发请求共用同一次刷新，避免刷新风暴。
-let refreshing = null
-const refreshAccessToken = () => {
-  if (refreshing) return refreshing
+// 这里用 refresh token 静默续期：同一会话的并发请求共用一次刷新；会话切换后
+// 使用不同 key，旧会话的请求不会拿到新会话的 refresh Promise。
+const refreshing = new Map()
+const refreshAccessToken = (expectedVersion, expectedAccessToken) => {
   const refreshToken = tokens.getRefresh()
   if (!refreshToken) return Promise.reject(new Error('no refresh token'))
-  refreshing = axios
-    .post('/api/v1/auth/refresh', { refresh_token: refreshToken })
+
+  // 在没有 getVersion 的兼容 token store 中，refresh 开始前 access token 也必须仍
+  // 是触发这次 401 的那枚；否则通常意味着已经退出或切换了账号。
+  if (!sameSession(expectedVersion) || (expectedVersion === undefined && tokens.get() !== expectedAccessToken)) {
+    return Promise.reject(staleSessionError())
+  }
+
+  const key = expectedVersion === undefined
+    ? `token:${expectedAccessToken || ''}:${refreshToken}`
+    : `session:${String(expectedVersion)}:${refreshToken}`
+  const existing = refreshing.get(key)
+  if (existing) return existing
+
+  const accessTokenAtStart = tokens.get()
+  const refreshPromise = axios
+    .post('/api/v1/auth/refresh', { refresh_token: refreshToken }, { timeout: 30000 })
     .then((res) => {
       const body = res.data
       if (!body || body.code !== 0) throw new Error('refresh failed')
+      // 续期响应可能在登录/登出/改密之后才回来。旧响应只能被丢弃，不能覆盖新会话。
+      if (!sameSession(expectedVersion) || (expectedVersion === undefined && tokens.get() !== accessTokenAtStart)) {
+        throw staleSessionError()
+      }
       tokens.save(body.data.access_token, body.data.user, body.data.refresh_token)
       return body.data.access_token
     })
-    .finally(() => {
-      refreshing = null
-    })
-  return refreshing
+  refreshing.set(key, refreshPromise)
+  // 不把 finally 返回的 rejected Promise 丢在外面，避免刷新失败时产生 unhandled rejection。
+  refreshPromise.then(
+    () => { if (refreshing.get(key) === refreshPromise) refreshing.delete(key) },
+    () => { if (refreshing.get(key) === refreshPromise) refreshing.delete(key) },
+  )
+  return refreshPromise
 }
 
 request.interceptors.request.use((config) => {
+  config.__sessionVersion = sessionVersion()
+  const headers = config.headers || {}
+  const explicitAuthorization = headers.Authorization ?? headers.authorization ?? headers.get?.('Authorization')
+  if (explicitAuthorization) {
+    // 登出等请求会显式携带调用方保存的旧 token。必须保留它，不能被拦截器
+    // 在异步发送前读到的新账号 token 覆盖；同时记录真正发出的 token。
+    config.__usedToken = typeof explicitAuthorization === 'string' && explicitAuthorization.startsWith('Bearer ')
+      ? explicitAuthorization.slice(7)
+      : explicitAuthorization
+    return config
+  }
   const token = tokens.get()
-  if (token) {
+  if (token && !config.skipAuth) {
+    config.headers = headers
     config.headers.Authorization = `Bearer ${token}`
     // 记下这次请求用的是哪枚令牌：401 时据此判断令牌是否已被别处换新（改密/续期）
     config.__usedToken = token
@@ -88,23 +160,47 @@ request.interceptors.request.use((config) => {
 
 // 账号被停用/删除时续期也救不回来，别浪费一次往返
 const UNRECOVERABLE = new Set(['account_unavailable', 'not_authenticated'])
+const isPublicReceiptRequest = (config) => /(?:^|\/)public\/receipts(?:\/|$)/.test(config?.url || '')
 
 request.interceptors.response.use(
   (response) => {
     const body = response.data
     if (body && typeof body === 'object' && 'code' in body) {
       if (body.code === 0) return body.data
-      if (!response.config?.silent) ElMessage.error(body.message || '请求失败')
+      if (!response.config?.silent) {
+        notify.error(body.message || '请求失败')
+        markNotified(body)
+      }
       return Promise.reject(body)
     }
     return body
   },
   async (error) => {
     const status = error.response?.status
-    const payload = error.response?.data || {}
+    const payload = await readErrorPayload(error.response?.data)
     const code = payload.error
     const config = error.config || {}
-    const message = payload.message || error.message || '网络异常'
+    // axios 自带的 message 是英文（Request failed with status code 400），只在后端没给中文时兜底
+    const message = payload.message || (error.response ? `请求失败（${status}）` : '网络异常，请检查网络后重试')
+
+    // 登出是带着旧 token 的尽力而为请求。它的失败不能清理当前会话，也不能
+    // 触发强制改密弹窗；尤其要覆盖「退出后很快登录了另一个账号」的竞态。
+    if (config.skipSessionHandling) return Promise.reject(error)
+
+    // 收据链接是免登录的公开页面。即使它返回 401/失效，也不能清掉当前管理端
+    // 的登录态，更不能拿管理端 refresh token 去重试。
+    if (status === 401 && isPublicReceiptRequest(config)) {
+      if (!config.silent) {
+        notify.error(message)
+        markNotified(error)
+      }
+      return Promise.reject(error)
+    }
+
+    // 请求发出后会话已经切换，旧响应只交还调用方；尤其不能清除新会话。
+    if (status === 401 && config.__sessionVersion !== undefined && !sameSession(config.__sessionVersion)) {
+      return Promise.reject(error)
+    }
 
     if (status === 401 && !config.__retried && !config.url?.includes('/auth/') && !UNRECOVERABLE.has(code)) {
       config.__retried = true
@@ -116,18 +212,42 @@ request.interceptors.response.use(
         return request(config)
       }
       try {
-        const token = await refreshAccessToken()
+        const token = await refreshAccessToken(config.__sessionVersion, config.__usedToken)
+        if (config.__sessionVersion !== undefined && !sameSession(config.__sessionVersion)) {
+          return Promise.reject(error)
+        }
         config.headers = { ...(config.headers || {}), Authorization: `Bearer ${token}` }
         return request(config)
-      } catch {
+      } catch (refreshError) {
+        // 旧会话的 refresh 成功/失败都不能影响当前会话。没有 getVersion 的兼容
+        // store 则用 token 变化识别登录/退出；同会话真正过期仍走原有清态流程。
+        if (!sameSession(config.__sessionVersion)) return Promise.reject(error)
+        const current = tokens.get()
+        if (refreshError?.staleSession) {
+          if (current && current !== config.__usedToken) {
+            config.headers = { ...(config.headers || {}), Authorization: `Bearer ${current}` }
+            return request(config)
+          }
+          return Promise.reject(error)
+        }
+        if (config.__sessionVersion === undefined && current && current !== config.__usedToken) {
+          config.headers = { ...(config.headers || {}), Authorization: `Bearer ${current}` }
+          return request(config)
+        }
         // 改密竞态：改密会同时作废新旧令牌对，而改密响应（带新令牌对）可能还在路上。
         // 宽限一拍再确认——期间出现了不同的新令牌就放弃登出，让调用方拿着它重试；
         // 真过期则令牌不会变化，照常清态回登录页。
         await new Promise((resolve) => setTimeout(resolve, AUTH_LOSS_GRACE_MS))
+        if (!sameSession(config.__sessionVersion)) return Promise.reject(error)
         const revived = tokens.get()
         if (revived && revived !== config.__usedToken) {
           config.headers = { ...(config.headers || {}), Authorization: `Bearer ${revived}` }
           return request(config)
+        }
+        // clear 与版本核对必须在同一段同步代码内完成，避免把旧 401 的清态
+        // 操作落到已经登录的新会话上。
+        if (config.__sessionVersion !== undefined && !sameSession(config.__sessionVersion)) {
+          return Promise.reject(error)
         }
         tokens.clear()
         onAuthLost()
@@ -135,13 +255,20 @@ request.interceptors.response.use(
       }
     }
     if (status === 401) {
+      if (config.__sessionVersion !== undefined && !sameSession(config.__sessionVersion)) {
+        return Promise.reject(error)
+      }
       tokens.clear()
       onAuthLost()
     } else if (status === 403 && code === 'password_change_required') {
+      if (config.__sessionVersion !== undefined && !sameSession(config.__sessionVersion)) {
+        return Promise.reject(error)
+      }
       // 强制改密由布局层的弹窗接管，这里不再重复弹一条红字提示
       onPasswordGate()
     } else if (!config.silent) {
-      ElMessage.error(message)
+      notify.error(message)
+      markNotified(error)
     }
     return Promise.reject(error)
   }

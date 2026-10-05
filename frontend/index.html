@@ -1,102 +1,33 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#4f46e5" />
-    <meta name="description" content="平房租房管理系统：房、客、合同、账单，一屏掌握" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <title>平房租房管理系统</title>
-    <script>
-      // 首屏防闪烁：绘制前应用主题与字号档（跟随默认，用户切换后记住选择）
-      // theme-color 的两份字面量与 src/utils/theme.js 的 THEME_COLOR 保持一致（此处无法 import）
-      try {
-        var t = localStorage.getItem('theme')
-        if (t === 'dark' || (!t && matchMedia('(prefers-color-scheme: dark)').matches)) {
-          document.documentElement.classList.add('dark')
-          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#171b26')
-        } else {
-          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#4f46e5')
-        }
-        var fs = localStorage.getItem('font')
-        if (fs === 'sm') document.documentElement.classList.add('font-sm')
-        else if (fs === 'xl') document.documentElement.classList.add('font-xl')
-        else if (fs === 'max') document.documentElement.classList.add('font-max')
-      } catch (e) {}
-    </script>
-    <style>
-      /* 白屏占位：JS 加载完成前避免纯白闪屏 */
-      #app:empty::after {
-        content: '';
-        position: fixed;
-        inset: 0;
-        background: #f6f7fb;
-        display: flex;
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0b596a">
+  <meta name="description" content="院落经营台：管理房源、租客、合同、抄表与账单">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <title>院落经营台</title>
+  <script>
+    try {
+      if (localStorage.getItem('theme') === 'dark') {
+        document.documentElement.classList.add('dark')
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', '#182e38')
       }
-      .boot-splash {
-        position: fixed;
-        inset: 0;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 14px;
-        background: #f6f7fb;
-        z-index: 9999;
-        transition: opacity 0.2s ease;
-      }
-      html.dark .boot-splash { background: #0f1219; }
-      .boot-splash .boot-icon {
-        width: 52px;
-        height: 52px;
-        border-radius: 14px;
-        background: linear-gradient(135deg, #6366f1, #8b5cf6);
-        box-shadow: 0 8px 20px rgba(99, 102, 241, 0.35);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-      .boot-splash .boot-icon svg { width: 26px; height: 26px; }
-      .boot-splash .boot-name { color: #475569; font-size: 13px; letter-spacing: 2px; }
-      html.dark .boot-splash .boot-name { color: #94a3b8; }
-      .boot-splash .boot-bar {
-        width: 132px;
-        height: 3px;
-        border-radius: 2px;
-        background: #e2e8f0;
-        overflow: hidden;
-      }
-      html.dark .boot-splash .boot-bar { background: #272e3d; }
-      .boot-splash .boot-bar::after {
-        content: '';
-        display: block;
-        width: 40%;
-        height: 100%;
-        border-radius: 2px;
-        background: #6366f1;
-        animation: boot-slide 1.1s ease-in-out infinite;
-      }
-      @keyframes boot-slide {
-        0% { transform: translateX(-100%); }
-        100% { transform: translateX(330%); }
-      }
-    </style>
-  </head>
-  <body>
-    <div id="app">
-      <div class="boot-splash">
-        <div class="boot-icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 10.5 12 3l9 7.5" />
-            <path d="M5 9.5V21h14V9.5" />
-            <path d="M9.5 21v-6h5v6" />
-          </svg>
-        </div>
-        <div class="boot-name">平房租房管理系统</div>
-        <div class="boot-bar"></div>
-      </div>
-    </div>
-    <script type="module" src="/src/main.js"></script>
-  </body>
+      var font = localStorage.getItem('font')
+      if (['sm','xl','max'].includes(font)) document.documentElement.classList.add('font-' + font)
+    } catch (error) {}
+  </script>
+  <style>
+    .boot-splash { min-height: 100dvh; display: grid; place-content: center; gap: 16px; text-align: center; background: #f5f6f4; color: #0b596a; font-family: "PingFang SC",sans-serif; }
+    .boot-splash svg { width: 48px; height: 48px; margin: auto; }
+    .boot-name { font-size: 16px; letter-spacing: .04em; }
+    html.dark .boot-splash { background: #10212a; color: #80c4d4; }
+    body { margin: 0; }
+  </style>
+</head>
+<body>
+  <div id="app"><div class="boot-splash"><svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><path d="M3 17 20 5 37 17v19H3V17Z" stroke="currentColor" stroke-width="2.6"/><path d="m14 35 0-16 13-8" stroke="currentColor" stroke-width="2.6"/></svg><div class="boot-name">院落经营台</div></div></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
 </html>
