@@ -10,6 +10,12 @@
 3. `docs/adr/` —— 已定的架构决定，改行为前先查有没有相关 ADR
 4. `DESIGN.md` —— 新增或改动前端页面前必读
 
+## Poteto模式执行
+
+用户启用 `poteto-mode` 时，按 `/Users/yuhao/.agents/skills/poteto-mode/SKILL.md` 的执行入口建立任务契约，实施前运行 `check-execution.py check --phase preflight`，交付前对最终证据和答复草稿运行 `--phase delivery`。契约与证据保存在本项目 `.audit/` 的任务目录。技能、规则或输入版本变化时不得沿用过期检查。
+
+未通过检查不得宣称严格执行完成。保留具体原因的范围跳过、宿主限制和独立审查记录；检查脚本不能替代真实页面验证或证明模型理解。模式不扩大授权，项目不变量和真实库边界仍保持。
+
 ## 分层与职责
 
 ```
@@ -34,10 +40,18 @@ frontend/src/
   不被覆盖；不要在路由里自行推导房态（ADR-0003）
 - **合同状态**：读时推进（每日收敛），`api/router.py` 给业务路由统一挂 `sync_state`；
   新增业务路由时判断是否要进 `business` 列表（ADR-0004）
-- **押金**：是负债不是收入，`domain/bill_kind.py` 定义收入口径，报表与 KPI 都用它过滤（ADR-0005）
+- **押金**：是负债不是收入，`domain/bill_kind.py` 定义收入口径，报表与 KPI 都用它过滤（ADR-0005）；
+  退租时押金抵扣欠缴要落成 `pay_method=deposit` 流水，退回的多缴从收入冲回，
+  这两条修正只在 `services/deposit_settlement.py`（`income_flow_clause` / `capped_received` /
+  `overpaid_returned_by_period` / `ledger`）
 - **收款/退款**：全部走 `services/payment_service.register_payment`（幂等键 + 行锁 + 方向规则），
   不要在路由里直接改 `amount_received`；退款仅管理员（ADR-0007）
 - **删除**：带护栏（有关联数据即拒绝），不要改成级联硬删（ADR-0006）
+- **条款**：只有月付、没有固定费用（决定 D1 / D8）。入口校验在 `schemas` 与
+  `lease_creation.check_terms`（周期名单 `periods.SIGNABLE_CYCLES`）；季付 / 固定费的出账代码
+  **已移除**，不要放开入口也不要重加分支；迁移 0013 在库里残留这类合同时拒绝升级
+- **出账并发**：状态推进与 `POST /bills/generate` 在 `lease_lifecycle.lease_write_lock`（MySQL 命名锁）
+  里串行（ADR-0004 补充）；新增批量改 `lease` 状态的路径也要进这把锁
 - **数据库**：只支持 MySQL 8，测试也跑生产同款 MySQL，不接受 SQLite 兼容层（ADR-0001）；
   迁移失败即拒绝启动，所以迁移里要先查存量数据再加约束
 
@@ -47,21 +61,45 @@ frontend/src/
 工作台 `/api/v1/dashboard/stats` 的 `integrity` 字段是它的轻量版。
 发现违规只报告、不自动修数据；告警写操作日志每天最多一条。
 
+## 测试库与真实库
+
+| | **真实库（业务数据）** | **测试库（每次重建）** |
+|---|---|---|
+| 地址 | `127.0.0.1:3306`（本机 MySQL） | `127.0.0.1:3307`（容器 `rental-mysql-dev`） |
+| 库名 | `rental_system` | `rental_test` |
+| 账号 | `rental`（`.env` 的 `DATABASE_URL`） | `root`（`TEST_DATABASE_URL`） |
+| 生命周期 | 永久，靠迁移管理 | 每个用例 `DROP DATABASE` 整体重建，不保留 |
+
+- 应用只读 `.env` 的 `DATABASE_URL`，连的永远是真实库；pytest 在 `conftest.py` 里
+  把它覆盖成 `TEST_DATABASE_URL`（没设就用内置默认）。
+- **库名是唯一可靠的辨别依据**：测试会整库 DROP，指错就是删数据。
+  `conftest._assert_test_database` 会拒绝库名不含 `test` 的连接，别绕过它。
+- 测试库容器随手会停，报「连不上 MySQL」时 `podman start rental-mysql-dev` 恢复，
+  `podman ps -a` 看状态。
+
 ## 常用命令
 
 ```bash
 # 后端（在 backend/ 目录）
-../.venv/bin/python -m pytest tests/ -v            # 全量测试，需要 MySQL（默认 127.0.0.1:3307）
+# 跑测试前先导出测试库变量：测试每个用例都会 DROP DATABASE 整个重建，
+# 指到真实库(rental_system)等于删业务数据（conftest 护栏会拦，但别依赖它）
+export TEST_DATABASE_URL="mysql+pymysql://root:root@127.0.0.1:3307/rental_test?charset=utf8mb4"
+# TEST_TODAY 同样必导：test_money_cases*.py 的算例冻结在 2026-09-29（见该文件
+# docstring 与 docs/testing/金额逻辑黑盒测试用例.md）。不设就用系统当天日期，
+# 账期整体偏移一天，折算/周期/押金那 20 条会集体误报失败——看着像代码坏了，
+# 其实是没给日期。CI 与本地都用这个值。
+export TEST_TODAY=2026-09-29
+../.venv/bin/python -m pytest tests/ -v            # 全量测试（586 个，约 14 分钟）
 ../.venv/bin/python -m pytest tests/test_billing_rules.py -v   # 不碰数据库的规则单测
-../.venv/bin/python -m alembic upgrade head        # 迁移
+../.venv/bin/python -m alembic upgrade head        # 迁移（对真实库，慎用）
 ../.venv/bin/python -m alembic check               # 校验模型与迁移一致
 
-# 前端（在 frontend/ 盢录）
+# 前端（在 frontend/ 目录）
 npm run dev                                        # 本地开发 5173
-npm run build                                      # 构建
+npm run build                                      # 构建（内含 lint + 470 个前端测试）
 
-# 换测试库实例
-TEST_DATABASE_URL=mysql+pymysql://root:pass@127.0.0.1:3306/rental_test ../.venv/bin/python -m pytest tests/
+# 换测试库实例（库名仍须含 test）
+TEST_DATABASE_URL="mysql+pymysql://user:pass@host:3307/other_test" ../.venv/bin/python -m pytest tests/
 ```
 
 ## 约定
@@ -72,3 +110,29 @@ TEST_DATABASE_URL=mysql+pymysql://root:pass@127.0.0.1:3306/rental_test ../.venv/
 - Excel 导出的用户自由文本先过 `utils/excel.py: safe_excel_text`（防公式注入）
 - 文件导入先过 `services/import_service.py` 的护栏（大小/解压后大小/sheet 数/列数/行数）
 - 新增表结构改动：改模型 → 手写下一个编号的迁移（`alembic/versions/00NN_*.py`）→ `alembic check`
+
+## 规则的所有者（ADR-0008）
+
+**每条规则只有一个所有者，其他地方 import，不重推。** 这条最容易被无意违反：
+手边没有那个函数时，把条件表达式手抄进当前文件看起来是合理的。
+
+| 规则 | 唯一所有者 |
+|---|---|
+| 账期、按日折算、付款周期 | `domain/periods.py` |
+| 费用行项目、`amount_due` 落盘 | `domain/charges.py` |
+| 账单类型的语义与收入口径 | `domain/bill_kind.py` |
+| 逾期判定与逾期天数、「已退租不再追缴」（只对出账周期单） | `domain/overdue.py` |
+| 房态派生、可出租判定、新合同初始状态 | `domain/occupancy.py` |
+| 金额 / 面积 / 读数的入库上限 | `domain/limits.py` |
+| **实收押金、多缴、押金台账、退租算术、押金抵扣欠缴、退回多缴的收入冲减** | `services/deposit_settlement.py` |
+| 合同接续（有无接续合同） | `domain/succession.py` |
+| **签约（可出租、黑名单、行锁、重叠含退租占用、初始状态、月付 / 无固定费 / 日期范围）** | `services/lease_creation.py` |
+| 日期与账期的合理范围（2000-01-01 ~ 2099-12-31） | `domain/limits.py` |
+| **电费押金开单（签约默认值、续约差额、老合同补开）** | `services/lease_creation.py`（实收/结转/退租合并归 `deposit_settlement`） |
+| **水费按人计（单价、大人×价+小孩×价、水费记录写入与同步、按合同账期汇总水电金额）** | `services/water_fee.py` |
+
+- 页面签约与 Excel 导入走**同一个** `lease_creation.create_lease()`；导入的行级错误靠捕获
+  `AppError` 得到，所以错误文案也只有一份
+- 自检 `services/invariants.py` 要**独立复算**（自己判自己卷子等于没判），但复算的**输入**
+  来自所有者。纯函数（`overpaid()` / `days_overdue()`）可直接共用；涉及取数的部分各自聚合
+- 发现别处有副本时**删掉副本**，不要「先两边都留着保证安全」

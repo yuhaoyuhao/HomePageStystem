@@ -14,3 +14,6 @@
 | [0005](0005-deposit-is-not-income.md) | 押金是负债，不计入经营收入 | 已采纳 |
 | [0006](0006-hard-delete-with-guards.md) | 租客/房间/院落采用守卫式硬删除 | 已采纳 |
 | [0007](0007-refund-admin-only.md) | 收款房管员可做，退款仅限管理员 | 已采纳 |
+| [0008](0008-one-owner-per-rule.md) | 每条规则只有一个所有者，写入点不得重推 | 已采纳 |
+| [0009](0009-ui-rebuilt-with-nuxt-ui.md) | 全前端使用Nuxt UI新组件体系 | 已采纳 |
+| [0010](0010-electric-deposit-and-per-person-water.md) | 电费押金单独开单、退租与房屋押金合并结算；水费按人计 | 已采纳 |

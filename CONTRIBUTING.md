@@ -7,7 +7,7 @@
 
 ```bash
 ./scripts/dev.sh            # 本地裸机开发：后端 8001 + 前端 5173
-./scripts/dev.sh --mysql    # 本机 3307 没有 MySQL 时，用 Docker 临时起一个
+./scripts/dev.sh --mysql    # 数据库端口没有 MySQL 时，用 Docker/Podman 临时起一个
 ```
 
 ## 测试
