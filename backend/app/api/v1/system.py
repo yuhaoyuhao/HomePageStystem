@@ -1,6 +1,6 @@
 import re
 import uuid
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query, Request, UploadFile
@@ -13,6 +13,7 @@ from ...core.deps import bearer, get_current_user, require_admin, resolve_user
 from ...core.errors import (
     AppError,
     CONFIG_KEY_UNKNOWN,
+    CONFIG_VALUE_INVALID,
     FILE_LINK_EXPIRED,
     FILE_NOT_FOUND,
     LAST_ADMIN,
@@ -28,7 +29,10 @@ from ...models.models import OperationLog, SysConfig, SysUser
 from ...schemas.schemas import ConfigUpdateIn, ResetPasswordIn, SignFileIn, UserCreateIn, UserUpdateIn
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
-from ...services.invariants import alert_once, run_checks
+from ...services.invariants import CHECK_GUIDANCE, alert_once, run_checks
+from ...services.lease_lifecycle import run_lease_write, sync_lease_status
+from ...services.settings import KNOWN_CONFIG_KEYS, normalize_config_value
+from ...domain import limits
 
 router = APIRouter(tags=["系统管理"])
 
@@ -143,8 +147,13 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db), u
         raise AppError(404, "用户不存在", USER_NOT_FOUND)
     if u.id == user.id:
         raise AppError(400, "不能删除自己", SELF_DELETION_FORBIDDEN)
-    if u.role == "admin" and db.query(SysUser).filter(SysUser.role == "admin", SysUser.status == 1).count() <= 1:
-        raise AppError(400, "至少保留一名管理员", LAST_ADMIN)
+    # 只有删掉的是「启用中的管理员」才会减少可用管理员；删已停用的管理员不影响
+    if (
+        u.role == "admin"
+        and u.status == 1
+        and db.query(SysUser).filter(SysUser.role == "admin", SysUser.status == 1, SysUser.id != u.id).count() == 0
+    ):
+        raise AppError(400, "至少保留一名启用状态的管理员", LAST_ADMIN)
     log_op(db, user.id, "用户", "删除用户", {"id": u.id, "username": u.username}, ip=client_ip(request))
     db.delete(u)
     db.commit()
@@ -158,22 +167,25 @@ def list_logs(
     page_size: int = 20,
     module: str | None = None,
     user_id: int | None = None,
-    start_date: str | None = None,
-    end_date: str | None = None,
+    # date 类型让 FastAPI 直接把 2026/09/01 这类格式拦成 422，而不是 fromisoformat 抛 500
+    start_date: date | None = None,
+    end_date: date | None = None,
     db: Session = Depends(get_db),
     user=Depends(require_admin),
 ):
-    from datetime import date as _date
-
     query = db.query(OperationLog)
     if module:
         query = query.filter(OperationLog.module == module)
     if user_id:
         query = query.filter(OperationLog.user_id == user_id)
     if start_date:
-        query = query.filter(OperationLog.created_at >= _date.fromisoformat(start_date))
+        query = query.filter(OperationLog.created_at >= start_date)
     if end_date:
-        query = query.filter(OperationLog.created_at < _date.fromisoformat(end_date) + timedelta(days=1))
+        # 9999-12-31 加一天会 OverflowError → 500；上界取「当天结束」用 < 次日，最大日期时退化为 <=
+        if end_date >= date.max:
+            query = query.filter(OperationLog.created_at <= datetime.combine(end_date, time.max))
+        else:
+            query = query.filter(OperationLog.created_at < end_date + timedelta(days=1))
     query = query.order_by(OperationLog.id.desc())
     result = paginate(query, page, page_size)
     users = {u.id: u.real_name for u in db.query(SysUser).all()}
@@ -200,14 +212,28 @@ def log_modules(db: Session = Depends(get_db), user=Depends(require_admin)):
 
 
 # ---------------- 系统参数 ----------------
-# sys_config 现在只装业务参数（系统内部状态在 sys_state），所以这里不再需要
-# 「挡住自己内部键」的白名单和读取时的二次过滤。这份清单只用于拒绝拼错的键名。
-KNOWN_CONFIG_KEYS = {"company_name", "reminder_days", "overdue_grace_days"}
+# 可改的键名与各键的合法值由 services/settings.py 一处定义（KNOWN_CONFIG_KEYS / normalize_config_value）
 
 
 @config_router.get("")
 def get_config(db: Session = Depends(get_db), user=Depends(get_current_user)):
-    return ok({c.key: {"value": c.value, "remark": c.remark} for c in db.query(SysConfig).all()})
+    """业务参数 + **入库上限**。
+
+    `_limits` 是给前端的上限下发通道：导入文件大小来自环境变量 `IMPORT_MAX_MB`、
+    金额/面积/读数上限来自 `domain/limits.py`（唯一所有者，见该文件里
+    「字面量与列类型脱节过一次」那段历史）。这些值以前只存在于后端，
+    前端要么不校验、要么自己抄一份字面量——两种都会随改配置而漂移。
+    下发后前端只读这里，PUT 侧仍由 KNOWN_CONFIG_KEYS 挡住（`_limits` 是只读的）。
+    """
+    return ok({
+        **{c.key: {"value": c.value, "remark": c.remark} for c in db.query(SysConfig).all()},
+        "_limits": {
+            "import_max_mb": settings.IMPORT_MAX_MB,
+            "money_max": float(limits.MONEY_MAX),
+            "area_max": float(limits.AREA_MAX),
+            "reading_max": float(limits.READING_MAX),
+        },
+    })
 
 
 @config_router.put("")
@@ -215,14 +241,24 @@ def update_config(body: ConfigUpdateIn, request: Request, db: Session = Depends(
     unknown = set(body.items) - KNOWN_CONFIG_KEYS
     if unknown:
         raise AppError(400, f"不支持的参数：{', '.join(sorted(unknown))}", CONFIG_KEY_UNKNOWN)
+    cleaned = {}
     for key, value in body.items.items():
+        try:
+            cleaned[key] = normalize_config_value(key, value)
+        except ValueError as e:
+            raise AppError(400, str(e), CONFIG_VALUE_INVALID)
+    for key, value in cleaned.items():
         c = db.get(SysConfig, key)
         if c is None:
             db.add(SysConfig(key=key, value=value))
         else:
             c.value = value
-    log_op(db, user.id, "系统", "修改参数", body.items, ip=client_ip(request))
+    log_op(db, user.id, "系统", "修改参数", cleaned, ip=client_ip(request))
     db.commit()
+    if "reminder_days" in cleaned:
+        # 提醒天数决定 active/expiring 的分界。状态机按天收敛，不强制推进的话
+        # 今天已经推进过，改完要等明天才生效
+        sync_lease_status(db, force=True)
     return ok()
 
 
@@ -231,12 +267,62 @@ check_router = APIRouter(prefix="/system", tags=["系统自检"])
 
 
 @check_router.get("/invariants")
-def check_invariants(request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
+def check_invariants(
+    request: Request, db: Session = Depends(get_db), user=Depends(require_admin),
+    check_key: str | None = Query(default=None, pattern="^(" + "|".join(CHECK_GUIDANCE) + ")$"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+):
     """账务与房态不变量自检：只报告不修数，发现违规每天记一条操作日志告警。"""
-    result = run_checks(db)
-    if not result["ok"]:
+    result = run_checks(db, sample_limit=page_size, sample_offset=(page - 1) * page_size, check_key=check_key)
+    result.update({"page": page, "page_size": page_size})
+    # 单项查询只看到被查那一项，告警只认全量结论，否则当天额度被不完整清单占掉
+    if check_key is None and not result["ok"]:
         alert_once(db, user.id, result, ip=client_ip(request))
     return ok(result)
+
+
+# ---------------- 补开电费押金（ADR-0010）----------------
+@check_router.post("/electric-deposit-backfill")
+def electric_deposit_backfill(
+    request: Request,
+    dry_run: bool = Query(default=True),
+    db: Session = Depends(get_db),
+    user=Depends(require_admin),
+):
+    """给仍占用房间的老合同补开电费押金单（金额取 electric_deposit_default，应缴日 = 今天）。
+
+    幂等：已约定电费押金或链上已有电费押金单的跳过；续约链只给最新那份。
+    dry_run=true 只预览名单。规则在 services/lease_creation.backfill_electric_deposits。
+    """
+    # 补开改合同（electric_deposit）并开押金单，与签约 / 续约同在合同写入锁里（G2）
+    return ok(run_lease_write(db, lambda: _backfill(request, dry_run, db, user)))
+
+
+def _backfill(request: Request, dry_run: bool, db: Session, user) -> dict:
+    from ...services.lease_creation import backfill_electric_deposits
+
+    # 系统路由不挂 sync_state：候选按合同状态筛，先推进一次状态机
+    sync_lease_status(db)
+    amount, leases = backfill_electric_deposits(db, dry_run=dry_run)
+    items = [
+        {
+            "lease_id": l.id,
+            "lease_no": l.lease_no,
+            "room_no": l.room.room_no if l.room else None,
+            "tenant_name": l.tenant.name if l.tenant else None,
+        }
+        for l in leases
+    ]
+    result = {"amount": f"{amount:.2f}", "count": len(items), "leases": items, "dry_run": dry_run}
+    if dry_run:
+        db.rollback()
+    else:
+        log_op(db, user.id, "合同", "补开电费押金",
+               {"amount": result["amount"], "count": len(items), "lease_nos": [i["lease_no"] for i in items]},
+               ip=client_ip(request))
+        db.commit()
+    return result
 
 
 # ---------------- 文件上传与受控下载 ----------------

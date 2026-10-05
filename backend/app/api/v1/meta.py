@@ -6,7 +6,7 @@
 from fastapi import APIRouter, Depends
 
 from ...core.deps import get_current_user
-from ...domain import bill_kind, enums
+from ...domain import bill_kind, charges, enums
 from ...core.response import ok
 
 router = APIRouter(prefix="/meta", tags=["元数据"])
@@ -21,11 +21,16 @@ def list_enums(user=Depends(get_current_user)):
             "room_status": enums.ROOM_STATUS,
             "lease_status": enums.LEASE_STATUS,
             "pay_method": enums.PAY_METHOD,
+            # 收款/退款下拉只放这些：「押金抵扣」是退租结算内部流水，不能手工选
+            "manual_pay_methods": enums.MANUAL_PAY_METHODS,
             "pay_cycle": enums.PAY_CYCLE,
             "repair_category": enums.REPAIR_CATEGORY,
             "repair_status": enums.REPAIR_STATUS,
             "repair_bearer": enums.REPAIR_BEARER,
             # 前端用它决定「添加杂费」下拉里放哪些选项
             "manual_bill_kinds": bill_kind.MANUAL_CODES,
+            # 费用行项目标签（含 electric_deposit: 电费押金，ADR-0010）。账单的 charge_lines
+            # 已逐行带 label，这份全表给前端在没有账单时（如说明文字、筛选）用
+            "charge_labels": charges.LABELS,
         }
     )

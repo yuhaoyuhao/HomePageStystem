@@ -30,7 +30,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 # 用 root：测试要建库/删表，业务账号 rental 只有单库权限
-DEFAULT_TEST_DB_URL = "mysql+pymysql://root@127.0.0.1:3307/rental_test?charset=utf8mb4"
+DEFAULT_TEST_DB_URL = "mysql+pymysql://root@127.0.0.1:3306/rental_test?charset=utf8mb4"
 os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL", DEFAULT_TEST_DB_URL)
 os.environ.setdefault("JWT_SECRET", "test-secret-only-for-pytest-0123456789")
 os.environ.setdefault("AES_KEY", "test-aes-key-only-for-pytest-0123456789")
@@ -163,9 +163,30 @@ def _rebuild_database() -> None:
         server.dispose()
 
 
+def _assert_test_database() -> None:
+    """护栏：测试会对库执行 DROP DATABASE 再重建，库名不含 test 就拒绝执行。
+
+    测试夹具每个用例都在重建库，一次误设就是整库没了：TEST_DATABASE_URL 若指到
+    .env 的 DATABASE_URL（真实库），_rebuild_database 会把业务库 DROP 掉、重建成
+    空库——合同、账单、账号全部消失，事后没有任何东西会告诉你这是个测试。
+    端口和密码都拦不住这种误设，只有库名能。
+    """
+    url = make_url(os.environ["DATABASE_URL"])
+    name = url.database or ""
+    if "test" not in name.lower():
+        raise RuntimeError(
+            f"拒绝执行：`{name}` 不像测试库（库名必须含 test）。\n"
+            f"测试要建库删库，真实库指过来等于删库：\n"
+            f"    跑测试：TEST_DATABASE_URL=mysql+pymysql://user:pass@host:port/rental_test \\\n"
+            f"              ../.venv/bin/python -m pytest tests/\n"
+            f"    真实库是 .env 里的 DATABASE_URL（{name}），只给应用用，不要指给测试。"
+        )
+
+
 @pytest.fixture(scope="session")
 def database():
     """只有真正用到库的测试才会触发建库——规则单测不需要 MySQL 在跑。"""
+    _assert_test_database()
     _ensure_database()
     release_lock = _acquire_db_lock()
     try:
@@ -259,8 +280,21 @@ def bills_of(client, headers, lease_id: int) -> list[dict]:
     ).json()["data"]["items"]
 
 
+def _is_electric_deposit(bill: dict) -> bool:
+    return any(line["code"] == "electric_deposit" for line in bill.get("charge_lines") or [])
+
+
 def deposit_bill_of(client, headers, lease_id: int) -> dict | None:
+    """房屋押金单。电费押金（ADR-0010）同为 type=deposit 的账单，按行项目区分开。"""
     for b in bills_of(client, headers, lease_id):
-        if b["type"] == "deposit":
+        if b["type"] == "deposit" and not _is_electric_deposit(b):
+            return b
+    return None
+
+
+def electric_deposit_bill_of(client, headers, lease_id: int) -> dict | None:
+    """电费押金单（type=deposit、行项目 electric_deposit）。"""
+    for b in bills_of(client, headers, lease_id):
+        if b["type"] == "deposit" and _is_electric_deposit(b):
             return b
     return None

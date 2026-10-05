@@ -78,7 +78,7 @@ def test_expired_lease_can_still_checkout(client, admin, base_data):
     deposit_bill = next(
         b
         for b in client.get("/api/v1/bills", headers=admin, params={"lease_id": lease["id"]}).json()["data"]["items"]
-        if b["type"] == "deposit"
+        if b["type"] == "deposit" and b["type_label"] == "押金"  # 房屋押金单；电费押金另有一张（ADR-0010）
     )
     client.post(f"/api/v1/bills/{deposit_bill['id']}/pay", headers=admin, json={"amount": "1500", "pay_method": "cash"})
 
@@ -90,6 +90,31 @@ def test_expired_lease_can_still_checkout(client, admin, base_data):
         assert r.status_code == 200, r.text
         assert r.json()["data"]["deposit"] == 1500.0
     assert _room_status(base_data["room1"]) == "vacant"
+
+
+def test_terminated_lease_keeps_room_delete_blocked(client, admin, base_data):
+    """退租后的空置房：lease_count 仍计入已退租合同，ROOM_HAS_LEASES 护栏继续拒删。
+
+    前端删除入口读这个字段收起；口径一旦分叉就会出现「点了删除必报错」的死按钮。
+    """
+    end = TODAY + timedelta(days=10)
+    lease = _create_lease(client, admin, base_data["room1"], base_data["tenant_id"], TODAY - timedelta(days=200), end, deposit="1500")
+    deposit_bill = next(
+        b
+        for b in client.get("/api/v1/bills", headers=admin, params={"lease_id": lease["id"]}).json()["data"]["items"]
+        if b["type"] == "deposit" and b["type_label"] == "押金"  # 房屋押金单；电费押金另有一张（ADR-0010）
+    )
+    client.post(f"/api/v1/bills/{deposit_bill['id']}/pay", headers=admin, json={"amount": "1500", "pay_method": "cash"})
+
+    with travel_to(end + timedelta(days=3)):
+        r = client.post(f"/api/v1/leases/{lease['id']}/checkout", headers=admin, json={"compensation": "0"})
+        assert r.status_code == 200, r.text
+    assert _room_status(base_data["room1"]) == "vacant"
+
+    board = client.get("/api/v1/rooms/board", headers=admin).json()["data"]
+    room = next(r for cy in board["courtyards"] for r in cy["rooms"] if r["id"] == base_data["room1"])
+    assert room["lease_count"] == 1, "已退租的合同仍是租约记录"
+    assert client.delete(f"/api/v1/rooms/{base_data['room1']}", headers=admin).status_code == 400
 
 
 def test_expired_lease_can_be_renewed_and_takes_over(client, admin, base_data):
@@ -252,7 +277,7 @@ def test_pending_lease_cancel_with_prepaid_deposit(client, admin, base_data):
             "rent_price": "1000", "deposit": "800",
         },
     ).json()["data"]
-    deposit = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "deposit")
+    deposit = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "deposit" and b["type_label"] == "押金")  # 房屋押金单；电费押金另有一张（ADR-0010）
     pay_off(client, admin, deposit["id"], "800")
 
     r = client.post(f"/api/v1/leases/{lease['id']}/cancel", headers=admin)
@@ -282,6 +307,55 @@ def test_renew_is_idempotent(client, admin, base_data):
     assert first.status_code == 200, first.text
     second = client.post(f"/api/v1/leases/{lease['id']}/renew", headers=admin, json=body)
     assert second.status_code == 400 and second.json()["error"] == "renew_duplicate"
+
+
+def test_renewed_lease_settles_deposit_by_actual_receipt(client, admin, base_data):
+    """续约断链：押金账单留在旧合同名下，新合同退租时押金必须按实收，不是按合同字段编。
+
+    构造：旧合同收押金 1000，续约时显式 deposit=0。
+    修复前新合同 deposit_paid 回退到字段 0——旧合同收的 1000 永久丢失，
+    退租结算还会倒要租客补缴。
+    """
+    from datetime import timedelta
+
+    from conftest import TODAY, bills_of, deposit_bill_of, pay_off
+
+    lease = client.post(
+        "/api/v1/leases",
+        headers=admin,
+        json={
+            "room_id": base_data["room2"], "tenant_id": base_data["tenant_id"],
+            "start_date": (TODAY - timedelta(days=40)).isoformat(),
+            "end_date": (TODAY - timedelta(days=1)).isoformat(),
+            "rent_price": "1000", "deposit": "1000",
+        },
+    ).json()["data"]
+    deposit = deposit_bill_of(client, admin, lease["id"])
+    pay_off(client, admin, deposit["id"], "1000")
+
+    r = client.post(
+        f"/api/v1/leases/{lease['id']}/renew", headers=admin,
+        json={"end_date": (TODAY + timedelta(days=300)).isoformat(), "deposit": "0"},
+    )
+    assert r.status_code == 200, r.text
+    renewed = r.json()["data"]
+
+    # 展示口径：押金是链上实收，不是字段 0
+    detail = client.get(f"/api/v1/leases/{renewed['id']}", headers=admin).json()["data"]
+    assert detail["deposit_paid"] == 1000.0, f"押金应为旧合同实收 1000，实际 {detail['deposit_paid']}"
+
+    # 退租结算：押金按实收进结算；押金账单结转到接续合同，退款单与押金单同合同
+    r = client.post(f"/api/v1/leases/{renewed['id']}/checkout", headers=admin, json={"compensation": "0"})
+    assert r.status_code == 200, r.text
+    settlement = r.json()["data"]
+    assert settlement["deposit"] == 1000.0, f"结算押金应为实收 1000，实际 {settlement['deposit']}"
+    assert settlement["refund"] > 0
+    new_bills = bills_of(client, admin, renewed["id"])
+    assert any(b["type"] == "deposit" for b in new_bills), "押金账单应结转到接续合同"
+
+    inv = client.get("/api/v1/system/invariants", headers=admin).json()["data"]
+    broken = {c["key"]: c["samples"] for c in inv["checks"] if not c["ok"]}
+    assert not broken, f"接续退租不应触发自检：{broken}"
 
 
 def test_renewed_lease_closes_out_on_expiry(client, admin, base_data):

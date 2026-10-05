@@ -9,6 +9,7 @@ from ...core.errors import (
     TENANT_DUPLICATE_ID_CARD,
     TENANT_HAS_LEASES,
     TENANT_NOT_FOUND,
+    TENANT_REMARK_TOO_LONG,
 )
 from ...core.deps import get_current_user, require_admin
 from ...models.models import Lease, Room, Tenant
@@ -17,8 +18,12 @@ from ...core.response import ok, paginate
 from ...domain.enums import OCCUPYING_LEASE_STATUSES
 from ...services.audit import client_ip, log_op
 from ...utils.crypto import decrypt_text, digest, encrypt_text, mask_id_card
+from ...utils.text import LIKE_ESCAPE, like_contains
 
 router = APIRouter(prefix="/tenants", tags=["租客"])
+
+# 追加备注的总长上限直接取列宽，不另写字面量
+REMARK_MAX = Tenant.__table__.c.remark.type.length
 
 
 def _serialize(t: Tenant, lease: Lease | None = None, id_card_plain: str | None = None) -> dict:
@@ -79,8 +84,8 @@ def list_tenants(
 ):
     query = db.query(Tenant)
     if keyword:
-        like = f"%{keyword.strip()}%"
-        query = query.filter(Tenant.name.like(like) | Tenant.phone.like(like))
+        like = like_contains(keyword)  # % _ 按字面量匹配（U-27）
+        query = query.filter(Tenant.name.like(like, escape=LIKE_ESCAPE) | Tenant.phone.like(like, escape=LIKE_ESCAPE))
     if is_blacklist is not None:
         query = query.filter(Tenant.is_blacklist == is_blacklist)
     if in_rent is not None and in_rent == 1:
@@ -102,7 +107,11 @@ def list_tenants(
             .order_by(Lease.id.desc())
             .all()
         )
-        lease_map = {lease.tenant_id: lease for lease in leases}
+        # leases 已按 id 倒序；setdefault 保留每个租客最新的一份占用合同。
+        # 同一租客可能有「到期待退租」旧合同与新 active 接续合同，不能被后续旧行覆盖。
+        lease_map = {}
+        for lease in leases:
+            lease_map.setdefault(lease.tenant_id, lease)
     # 列表页一律脱敏：一次翻页就把整页证件号明文吐出来，是没必要的泄露面
     result["items"] = [_serialize(t, lease_map.get(t.id)) for t in result["items"]]
     return ok(result)
@@ -121,7 +130,7 @@ def tenant_detail(
         raise AppError(404, "租客不存在", TENANT_NOT_FOUND)
     leases = (
         db.query(Lease)
-        .options(joinedload(Lease.room))
+        .options(joinedload(Lease.room).joinedload(Room.courtyard))
         .filter(Lease.tenant_id == t.id)
         .order_by(Lease.start_date.desc())
         .all()
@@ -141,7 +150,9 @@ def tenant_detail(
             )
         log_op(db, user.id, "租客", "查看证件号", {"id": t.id, "name": t.name}, ip=client_ip(request))
         db.commit()
-    data = _serialize(t, id_card_plain=plain)
+    # 与列表中的当前占用合同一致；证件原文仍只由reveal权限控制。
+    current = max((lease for lease in leases if lease.status in OCCUPYING_LEASE_STATUSES), key=lambda lease: lease.id, default=None)
+    data = _serialize(t, current, id_card_plain=plain)
     data["leases"] = [
         {
             "id": lease.id,
@@ -209,9 +220,17 @@ def set_blacklist(tenant_id: int, body: BlacklistIn, request: Request, db: Sessi
     t = db.get(Tenant, tenant_id)
     if t is None:
         raise AppError(404, "租客不存在", TENANT_NOT_FOUND)
-    t.is_blacklist = 1 if body.is_blacklist else 0
     if body.remark:
-        t.remark = (t.remark or "") + ("" if not t.remark else "；") + body.remark
+        # 备注是追加写入：单次长度合规、累加后仍可能超过 Tenant.remark 的 500 字（落库 500）
+        merged = (t.remark or "") + ("" if not t.remark else "；") + body.remark
+        if len(merged) > REMARK_MAX:
+            raise AppError(
+                400,
+                f"租客备注已有 {len(t.remark or '')} 字，追加后将超过 {REMARK_MAX} 字上限，请先精简原备注",
+                TENANT_REMARK_TOO_LONG,
+            )
+        t.remark = merged
+    t.is_blacklist = 1 if body.is_blacklist else 0
     log_op(
         db,
         user.id,

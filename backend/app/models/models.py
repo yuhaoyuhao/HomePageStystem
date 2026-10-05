@@ -2,6 +2,7 @@ from sqlalchemy import (
     DECIMAL,
     CheckConstraint,
     Column,
+    Computed,
     Date,
     DateTime,
     Enum,
@@ -118,6 +119,10 @@ class Lease(Base):
         CheckConstraint("end_date > start_date", name="ck_lease_end_after_start"),
         CheckConstraint("deposit >= 0", name="ck_lease_deposit_nonneg"),
         CheckConstraint("rent_price >= 0", name="ck_lease_rent_nonneg"),
+        # 迁移 0011：电费押金非负、大人 1-20、小孩 0-20
+        CheckConstraint("electric_deposit IS NULL OR electric_deposit >= 0", name="ck_lease_electric_deposit_nonneg"),
+        CheckConstraint("adults BETWEEN 1 AND 20", name="ck_lease_adults_range"),
+        CheckConstraint("children BETWEEN 0 AND 20", name="ck_lease_children_range"),
     )
 
     id = Column(PK, primary_key=True, autoincrement=True)
@@ -128,6 +133,14 @@ class Lease(Base):
     end_date = Column(Date, nullable=False)
     rent_price = Column(DECIMAL(10, 2), nullable=False, comment="签约月租")
     deposit = Column(DECIMAL(10, 2), nullable=False, default=0, comment="押金")
+    # 电费押金约定金额（ADR-0010）：签约单独开一张押金类账单，退租与房屋押金合并结算。
+    # 实收看账单（deposit_settlement），不看这个字段。
+    # NULL = 功能上线前的老合同、尚未约定（补开电费押金的候选）；数值（含 0）= 已明确约定
+    electric_deposit = Column(DECIMAL(10, 2), nullable=True, comment="电费押金(约定)；NULL=老合同未约定")
+    # 入住人数（大人 / 小孩分开）：水费按人计时抄表页按它预填（services/water_fee.py）。
+    # 小孩由录入人判断，系统不按年龄自动算
+    adults = Column(SmallInteger, nullable=False, default=1, server_default="1", comment="入住大人数")
+    children = Column(SmallInteger, nullable=False, default=0, server_default="0", comment="入住小孩数")
     payment_cycle = Column(
         Enum("monthly", "quarterly", "semiyearly", "yearly", name="pay_cycle"),
         nullable=False,
@@ -210,15 +223,27 @@ class Bill(Base):
 
 
 class MeterReading(Base):
+    """一条抄表读数 = 某房某表某月里**某份合同的一段**。
+
+    月中换租时同月有两段：上一任的退租终读（lease_id=A）与新租客的月底读数
+    （lease_id=C），各由自己合同的承载账单收费。以前唯一键是 (房, 表, 月)，
+    新租客的读数录不进来，只能改上一任的终读，用量记进了已退租的结算单。
+    没有合同占用时（空置期）lease_id 为空。归属与读数链顺序见 services/meter_chain.py。
+    """
+
     __tablename__ = "meter_reading"
     __table_args__ = (
-        UniqueConstraint("room_id", "meter_type", "billing_month", name="uk_room_type_month"),
+        # lease_key = COALESCE(lease_id, 0)：MySQL 唯一索引里 NULL 互不相等，
+        # 直接用 lease_id 会让空置期读数失去唯一性保护
+        UniqueConstraint("room_id", "meter_type", "billing_month", "lease_key", name="uk_room_type_month_lease"),
         # 抄表历史按账期筛；唯一索引左前缀是 room_id 用不上
         Index("idx_meter_billing_month", "billing_month"),
     )
 
     id = Column(PK, primary_key=True, autoincrement=True)
     room_id = Column(BigInteger, ForeignKey("room.id"), nullable=False, index=True)
+    lease_id = Column(BigInteger, ForeignKey("lease.id"), nullable=True, index=True, comment="读数归属合同（段）")
+    lease_key = Column(BigInteger, Computed("coalesce(`lease_id`,0)", persisted=True), comment="唯一键用：lease_id 空记 0")
     meter_type = Column(Enum("water", "electric", name="meter_type"), nullable=False, comment="水/电表")
     reading = Column(DECIMAL(12, 2), nullable=False, comment="本次读数")
     previous_reading = Column(DECIMAL(12, 2), comment="上次读数")
@@ -233,6 +258,42 @@ class MeterReading(Base):
     room = relationship("Room")
 
 
+class WaterCharge(Base):
+    """某合同某账期的水费（按人计，ADR-0010）。
+
+    两种录法二选一：填人数（金额 = 大人数 × 大人单价 + 小孩数 × 小孩单价，两个单价都存
+    快照，以后调价不影响历史），或直接填金额（人数与单价为空）。一份合同一个账期一条。
+    金额进该合同该账期承载账单的 `water` 行（与历史水表读数金额相加），规则与取数
+    都在 services/water_fee.py。
+    """
+
+    __tablename__ = "water_charge"
+    __table_args__ = (
+        UniqueConstraint("lease_id", "billing_month", name="uk_water_charge_lease_month"),
+        Index("idx_water_charge_month", "billing_month"),
+        CheckConstraint("amount >= 0", name="ck_water_charge_amount_nonneg"),
+        CheckConstraint("adults IS NULL OR adults BETWEEN 1 AND 20", name="ck_water_charge_adults_range"),
+        CheckConstraint("children IS NULL OR children BETWEEN 0 AND 20", name="ck_water_charge_children_range"),
+    )
+
+    id = Column(PK, primary_key=True, autoincrement=True)
+    room_id = Column(BigInteger, ForeignKey("room.id"), nullable=False, index=True)
+    lease_id = Column(BigInteger, ForeignKey("lease.id"), nullable=False)
+    billing_month = Column(String(7), nullable=False, comment="账期 YYYY-MM")
+    adults = Column(SmallInteger, comment="大人数；直接填金额时为空")
+    children = Column(SmallInteger, comment="小孩数；直接填金额时为空")
+    adult_price = Column(DECIMAL(10, 2), comment="录入时大人单价快照(元/人/月)；直接填金额时为空")
+    child_price = Column(DECIMAL(10, 2), comment="录入时小孩单价快照(元/人/月)；直接填金额时为空")
+    amount = Column(DECIMAL(10, 2), nullable=False, comment="水费金额")
+    remark = Column(String(200))
+    operator_id = Column(BigInteger)
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+    room = relationship("Room")
+    lease = relationship("Lease")
+
+
 class PaymentRecord(Base):
     __tablename__ = "payment_record"
     __table_args__ = (Index("idx_payment_paid_at", "paid_at"),)
@@ -241,9 +302,11 @@ class PaymentRecord(Base):
     bill_id = Column(BigInteger, ForeignKey("bill.id"), nullable=False, index=True)
     amount = Column(DECIMAL(10, 2), nullable=False)
     pay_method = Column(
-        Enum("cash", "wechat", "alipay", "bank", name="pay_method"),
+        Enum("cash", "wechat", "alipay", "bank", "deposit", name="pay_method"),
         nullable=False,
-        comment="现金/微信/支付宝/银行转账",
+        # deposit = 押金抵扣：退租结算用实收押金冲抵欠缴时记的流水，只由结算生成，
+        # 手工收款的 schema 不放行这个值
+        comment="现金/微信/支付宝/银行转账/押金抵扣",
     )
     direction = Column(
         Enum("in", "out", name="pay_direction"),
@@ -255,6 +318,7 @@ class PaymentRecord(Base):
     operator_id = Column(BigInteger)
     voucher_no = Column(String(32), comment="收据编号")
     idempotency_key = Column(String(64), unique=True, comment="幂等键")
+    remark = Column(String(255), comment="收款/退款备注")
     created_at = Column(DateTime, server_default=func.now())
 
     bill = relationship("Bill", back_populates="payments")

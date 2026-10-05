@@ -145,13 +145,46 @@ async def starlette_http_exception_handler(request: Request, exc: StarletteHTTPE
     )
 
 
+def _validation_msg_zh(err: dict) -> str:
+    """把 pydantic 的英文校验信息翻成中文；没覆盖到的类型退回原文。"""
+    ctx = err.get("ctx") or {}
+    kind = err.get("type", "")
+    table = {
+        "missing": "必填",
+        "string_too_long": f"长度不能超过 {ctx.get('max_length')} 个字符",
+        "string_too_short": "不能为空" if ctx.get("min_length") == 1 else f"长度不能少于 {ctx.get('min_length')} 个字符",
+        "string_pattern_mismatch": "格式不正确",
+        "string_type": "应为文本",
+        "literal_error": f"取值应为 {ctx.get('expected')}",
+        "less_than_equal": f"不能大于 {ctx.get('le')}",
+        "less_than": f"必须小于 {ctx.get('lt')}",
+        "greater_than_equal": f"不能小于 {ctx.get('ge')}",
+        "greater_than": f"必须大于 {ctx.get('gt')}",
+        "int_parsing": "应为整数",
+        "int_type": "应为整数",
+        "decimal_parsing": "应为有效数字",
+        "decimal_type": "应为有效数字",
+        "float_parsing": "应为有效数字",
+        "finite_number": "应为有限数字",
+        "bool_parsing": "应为布尔值",
+        "date_from_datetime_parsing": "日期格式应为 2026-01-31",
+        "date_parsing": "日期格式应为 2026-01-31",
+        "datetime_from_date_parsing": "时间格式不正确",
+        "datetime_parsing": "时间格式不正确",
+        "list_type": "应为列表",
+        "dict_type": "应为对象",
+        "json_invalid": "请求体不是有效的 JSON",
+    }
+    return table.get(kind) or err.get("msg", "")
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     errors = exc.errors()
     if errors:
         first = errors[0]
-        loc = ".".join(str(x) for x in first.get("loc", []) if x not in ("body",))
-        message = f"参数错误：{loc} {first.get('msg', '')}"
+        loc = ".".join(str(x) for x in first.get("loc", []) if x not in ("body", "query", "path"))
+        message = f"参数错误：{loc} {_validation_msg_zh(first)}".rstrip()
     else:
         message = "参数错误"
     return JSONResponse(

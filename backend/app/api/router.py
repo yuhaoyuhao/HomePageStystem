@@ -16,6 +16,7 @@ from .v1 import (
     rooms,
     system,
     tenants,
+    water_charges,
 )
 
 api_router = APIRouter()
@@ -38,6 +39,7 @@ business = [
     tenants.router,
     leases.router,
     meters.router,
+    water_charges.router,
     bills.router,
     dashboard.router,
     repairs.router,

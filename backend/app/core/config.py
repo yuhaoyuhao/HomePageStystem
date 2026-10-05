@@ -1,5 +1,4 @@
 import logging
-import secrets
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -21,8 +20,8 @@ class Settings(BaseSettings):
     APP_NAME: str = "平房租房管理系统"
     # 业务时区：账期/应缴日/逾期/单据编号全部按此时区计算
     TIMEZONE: str = "Asia/Shanghai"
-    # 默认连接本项目专用开发实例(MySQL 8 @3307)；生产环境用 .env 覆盖
-    DATABASE_URL: str = "mysql+pymysql://rental:rental123@127.0.0.1:3307/rental_system?charset=utf8mb4"
+    # 兜底连本机 mysqld(3306)；实际以 .env 为准，生产环境必须用 .env 覆盖
+    DATABASE_URL: str = "mysql+pymysql://rental:rental123@127.0.0.1:3306/rental_system?charset=utf8mb4"
     JWT_SECRET: str = "rental-system-jwt-secret-please-change-in-production"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 720
@@ -77,6 +76,3 @@ def check_secrets() -> None:
         raise RuntimeError(message)
     logging.getLogger("app.config").warning("%s 当前为开发模式，继续启动。", message)
 
-
-def random_secret() -> str:
-    return secrets.token_hex(32)

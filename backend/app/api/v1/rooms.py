@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, Request
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
@@ -7,15 +8,22 @@ from ...core.errors import (
     COURTYARD_NOT_FOUND,
     DUPLICATE_ROOM_NO,
     ROOM_HAS_LEASES,
+    ROOM_HAS_RECORDS,
     ROOM_NOT_FOUND,
     ROOM_OCCUPIED,
 )
 from ...core.deps import get_current_user, require_admin
-from ...models.models import Bill, Courtyard, Lease, MeterReading, Room, Tenant
+from ...models.models import Bill, Courtyard, Lease, MeterReading, RepairOrder, Room, Tenant
 from ...schemas.schemas import RoomIn, RoomStatusIn
 from ...core.response import ok, paginate
+from ...domain import occupancy
 from ...domain.enums import OCCUPYING_LEASE_STATUSES
 from ...services.audit import client_ip, log_op
+from ...services.bill_presentation import serialize_bill
+from ...services import meter_chain
+from ...services.bill_service import unit_price
+from ...services.settings import overdue_limit
+from ...utils.text import LIKE_ESCAPE, like_contains
 
 router = APIRouter(prefix="/rooms", tags=["房间"])
 
@@ -34,7 +42,34 @@ def _current_leases(db: Session, room_ids: list[int]) -> dict[int, Lease]:
     return {lease.room_id: lease for lease in leases}
 
 
-def _serialize_room(room: Room, lease: Lease | None = None, courtyard_name: str | None = None) -> dict:
+def _lease_counts(db: Session, room_ids: list[int]) -> dict[int, int]:
+    """各房间的租约记录总数（含已退租），与 delete_room 的 ROOM_HAS_LEASES 护栏同一口径。"""
+    if not room_ids:
+        return {}
+    rows = (
+        db.query(Lease.room_id, func.count(Lease.id))
+        .filter(Lease.room_id.in_(room_ids))
+        .group_by(Lease.room_id)
+        .all()
+    )
+    return {room_id: count for room_id, count in rows}
+
+
+def _last_electric(db: Session, room_ids: list[int]) -> dict[int, dict]:
+    """各房间读数链上最新一条电表读数 {房间: {reading, reading_date}}（一次分组查询，没有读数的不在里面）。
+
+    给签约页用：房间已有读数时入住读数沿用它，不再填（`lease_creation` 同一口径，链规则归 meter_chain）。
+    """
+    return {
+        room_id: {"reading": float(r.reading), "reading_date": str(r.reading_date)}
+        for room_id, r in meter_chain.latest_by_room(db, room_ids, "electric").items()
+    }
+
+
+def _serialize_room(
+    room: Room, lease: Lease | None = None, courtyard_name: str | None = None, lease_count: int = 0,
+    last_electric_reading: dict | None = None,
+) -> dict:
     data = {
         "id": room.id,
         "courtyard_id": room.courtyard_id,
@@ -45,10 +80,17 @@ def _serialize_room(room: Room, lease: Lease | None = None, courtyard_name: str 
         "facilities": room.facilities or [],
         "images": room.images or [],
         "status": room.status,
+        # 能否新签合同：前端「新签合同」按钮以它为准，判定归 domain/occupancy
+        "rentable": occupancy.is_rentable(room.status),
+        "lease_count": lease_count,
         "water_price": float(room.water_price) if room.water_price is not None else None,
         "electric_price": float(room.electric_price) if room.electric_price is not None else None,
+        "effective_water_price": float(unit_price(room, "water")),
+        "effective_electric_price": float(unit_price(room, "electric")),
         "remark": room.remark,
         "created_at": str(room.created_at or ""),
+        # 读数链上最新一条电表读数；null = 还没有任何读数（签约时可填入住电表读数作基数）
+        "last_electric_reading": last_electric_reading,
         "current_lease": None,
     }
     if lease is not None:
@@ -83,15 +125,23 @@ def list_rooms(
     if status:
         query = query.filter(Room.status == status)
     if keyword:
-        like = f"%{keyword.strip()}%"
-        query = (
-            query.outerjoin(Lease, (Lease.room_id == Room.id) & Lease.status.in_(OCCUPYING_LEASE_STATUSES))
-            .outerjoin(Tenant, Tenant.id == Lease.tenant_id)
-            .filter(Room.room_no.like(like) | Tenant.name.like(like) | Tenant.phone.like(like))
+        like = like_contains(keyword)  # % _ 按字面量匹配（U-27）
+        # 租客条件走子查询而不是外连接：一间房同时有在租与待生效续约两份占用合同时，
+        # 外连接会把这间房数两遍，total 虚高、分页错位
+        tenant_rooms = (
+            db.query(Lease.room_id)
+            .join(Tenant, Tenant.id == Lease.tenant_id)
+            .filter(Lease.status.in_(OCCUPYING_LEASE_STATUSES), Tenant.name.like(like, escape=LIKE_ESCAPE) | Tenant.phone.like(like, escape=LIKE_ESCAPE))
         )
+        query = query.filter(Room.room_no.like(like, escape=LIKE_ESCAPE) | Room.id.in_(tenant_rooms))
     result = paginate(query.order_by(Room.courtyard_id, Room.room_no), page, page_size)
     lease_map = _current_leases(db, [r.id for r in result["items"]])
-    result["items"] = [_serialize_room(r, lease_map.get(r.id)) for r in result["items"]]
+    counts = _lease_counts(db, [r.id for r in result["items"]])
+    last_reads = _last_electric(db, [r.id for r in result["items"]])
+    result["items"] = [
+        _serialize_room(r, lease_map.get(r.id), lease_count=counts.get(r.id, 0), last_electric_reading=last_reads.get(r.id))
+        for r in result["items"]
+    ]
     return ok(result)
 
 
@@ -101,6 +151,8 @@ def board(db: Session = Depends(get_db), user=Depends(get_current_user)):
     courtyards = db.query(Courtyard).order_by(Courtyard.id).all()
     rooms = db.query(Room).options(joinedload(Room.courtyard)).all()
     lease_map = _current_leases(db, [r.id for r in rooms])
+    counts = _lease_counts(db, [r.id for r in rooms])
+    last_reads = _last_electric(db, [r.id for r in rooms])
 
     overall = {"vacant": 0, "booked": 0, "rented": 0, "repairing": 0, "disabled": 0}
     data = []
@@ -115,7 +167,13 @@ def board(db: Session = Depends(get_db), user=Depends(get_current_user)):
                 "id": c.id,
                 "name": c.name,
                 "address": c.address,
-                "rooms": [_serialize_room(r, lease_map.get(r.id)) for r in c_rooms],
+                "rooms": [
+                    _serialize_room(
+                        r, lease_map.get(r.id), lease_count=counts.get(r.id, 0),
+                        last_electric_reading=last_reads.get(r.id),
+                    )
+                    for r in c_rooms
+                ],
                 "status_count": count,
             }
         )
@@ -148,6 +206,9 @@ def update_room(room_id: int, body: RoomIn, request: Request, db: Session = Depe
     room = db.get(Room, room_id)
     if room is None:
         raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
+    if body.courtyard_id != room.courtyard_id and db.get(Courtyard, body.courtyard_id) is None:
+        # 不存在的院落直接写外键会 IntegrityError(1452) 500
+        raise AppError(404, "院落不存在", COURTYARD_NOT_FOUND)
     exists = (
         db.query(Room)
         .filter(Room.courtyard_id == body.courtyard_id, Room.room_no == body.room_no.strip(), Room.id != room.id)
@@ -161,7 +222,10 @@ def update_room(room_id: int, body: RoomIn, request: Request, db: Session = Depe
     log_op(db, user.id, "房间", "编辑", {"id": room.id, "name": room.room_no}, ip=client_ip(request))
     db.commit()
     db.refresh(room)
-    return ok(_serialize_room(room))
+    return ok(_serialize_room(
+        room, lease_count=_lease_counts(db, [room.id]).get(room.id, 0),
+        last_electric_reading=_last_electric(db, [room.id]).get(room.id),
+    ))
 
 
 @router.delete("/{room_id}")
@@ -171,6 +235,14 @@ def delete_room(room_id: int, request: Request, db: Session = Depends(get_db), u
         raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
     if db.query(Lease).filter(Lease.room_id == room.id).count() > 0:
         raise AppError(400, "该房间存在租约记录，建议改为停用而非删除", ROOM_HAS_LEASES)
+    # 没有合同也可能有抄表、报修、账单（外键 1451 会把删除炸成 500）。有关联数据即拒绝（ADR-0006）
+    related = [
+        (label, db.query(func.count(model.id)).filter(model.room_id == room.id).scalar() or 0)
+        for label, model in (("抄表记录", MeterReading), ("报修工单", RepairOrder), ("账单", Bill))
+    ]
+    related = [f"{label} {count} 条" for label, count in related if count]
+    if related:
+        raise AppError(400, f"该房间存在{'、'.join(related)}，不能删除，建议改为停用", ROOM_HAS_RECORDS)
     log_op(db, user.id, "房间", "删除", {"id": room.id, "name": room.room_no}, ip=client_ip(request))
     db.delete(room)
     db.commit()
@@ -179,7 +251,9 @@ def delete_room(room_id: int, request: Request, db: Session = Depends(get_db), u
 
 @router.put("/{room_id}/status")
 def update_room_status(room_id: int, body: RoomStatusIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
-    room = db.get(Room, room_id)
+    # 先锁房间行再查合同：与签约（lease_creation.lock_for_signing，先房后客）同一把锁、
+    # 同一顺序，避免「刚查完没合同 → 并发签约落库 → 这里把在租房改成停用」
+    room = db.query(Room).filter(Room.id == room_id).with_for_update().first()
     if room is None:
         raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
     has_live_lease = (
@@ -190,7 +264,10 @@ def update_room_status(room_id: int, body: RoomStatusIn, request: Request, db: S
     room.status = body.status
     log_op(db, user.id, "房间", "修改状态", {"id": room.id, "room_no": room.room_no, "status": body.status}, ip=client_ip(request))
     db.commit()
-    return ok(_serialize_room(room))
+    return ok(_serialize_room(
+        room, lease_count=_lease_counts(db, [room.id]).get(room.id, 0),
+        last_electric_reading=_last_electric(db, [room.id]).get(room.id),
+    ))
 
 
 @router.get("/{room_id}/detail")
@@ -206,7 +283,21 @@ def room_detail(room_id: int, db: Session = Depends(get_db), user=Depends(get_cu
         .order_by(Lease.start_date.desc())
         .all()
     )
-    bills = db.query(Bill).filter(Bill.room_id == room.id).order_by(Bill.id.desc()).limit(30).all()
+    bills = (
+        db.query(Bill)
+        .options(
+            joinedload(Bill.room).joinedload(Room.courtyard),
+            joinedload(Bill.lease).joinedload(Lease.tenant),
+        )
+        .filter(Bill.room_id == room.id)
+        .order_by(Bill.id.desc())
+        .limit(30)
+        .all()
+    )
+    bill_limit = overdue_limit(db)
+    repairs_query = db.query(RepairOrder).filter(RepairOrder.room_id == room.id)
+    repairs_total = repairs_query.count()
+    repairs = repairs_query.order_by(RepairOrder.created_at.desc(), RepairOrder.id.desc()).limit(20).all()
     readings = (
         db.query(MeterReading)
         .filter(MeterReading.room_id == room.id)
@@ -216,7 +307,11 @@ def room_detail(room_id: int, db: Session = Depends(get_db), user=Depends(get_cu
     )
     return ok(
         {
-            "room": _serialize_room(room, lease_map.get(room.id)),
+            "room": _serialize_room(
+                room, lease_map.get(room.id), lease_count=_lease_counts(db, [room.id]).get(room.id, 0),
+                last_electric_reading=_last_electric(db, [room.id]).get(room.id),
+            ),
+            "rentable": occupancy.is_rentable(room.status),
             "leases": [
                 {
                     "id": l.id,
@@ -227,25 +322,24 @@ def room_detail(room_id: int, db: Session = Depends(get_db), user=Depends(get_cu
                     "end_date": str(l.end_date),
                     "rent_price": float(l.rent_price),
                     "deposit": float(l.deposit),
+                    # 电费押金约定金额（ADR-0010）；null = 上线前的老合同、尚未约定
+                    "electric_deposit": float(l.electric_deposit) if l.electric_deposit is not None else None,
+                    "adults": l.adults,
+                    "children": l.children,
                     "payment_cycle": l.payment_cycle,
                     "status": l.status,
                     "checkout_date": str(l.checkout_date or ""),
                 }
                 for l in leases
             ],
-            "bills": [
-                {
-                    "id": b.id,
-                    "bill_no": b.bill_no,
-                    "type": b.type,
-                    "period": b.period,
-                    "detail": b.detail if isinstance(b.detail, dict) else None,
-                    "amount_due": float(b.amount_due),
-                    "amount_received": float(b.amount_received),
-                    "status": b.status,
-                    "due_date": str(b.due_date),
-                }
-                for b in bills
+            "bills": [serialize_bill(b, bill_limit) for b in bills],
+            "repairs_total": repairs_total,
+            "repairs": [
+                {"id": item.id, "order_no": item.order_no, "title": item.title,
+                 "category": item.category, "status": item.status, "cost": float(item.cost or 0),
+                 "cost_bearer": item.cost_bearer, "handler_name": item.handler_name,
+                 "created_at": str(item.created_at or "")}
+                for item in repairs
             ],
             "readings": [
                 {

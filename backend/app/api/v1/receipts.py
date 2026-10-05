@@ -20,16 +20,14 @@ from ...core.errors import (
     RECEIPT_VOIDED_BILL,
 )
 from ...core.deps import get_current_user
-from ...domain import bill_kind
+from ...domain import bill_kind, enums
+from ...domain.charges import q2
 from ...models.models import Bill, Lease, Receipt, Room, SysConfig
 from ...core.response import ok
+from ...services.bill_presentation import charge_lines, status_label
 from ...utils.timez import now, today
 
 router = APIRouter(tags=["收据"])
-
-# 状态标签与账单接口共用一份，避免又长出一个会漂移的副本
-from .bills import BILL_STATUS_LABELS  # noqa: E402
-
 
 class ReceiptCreateIn(BaseModel):
     payment_id: int | None = None
@@ -97,11 +95,12 @@ def public_receipt(code: str, db: Session = Depends(get_db)):
     lease = bill.lease
     tenant = lease.tenant if lease else None
     room = bill.room
-    remaining = max(float(bill.amount_due - bill.amount_received), 0.0)
+    # 带符号：负数表示账单已多收（退租截断后押金里有结余）。压成 0 会让租客在
+    # 收据上看到「已结清」，而账上他还有钱可拿——如实给符号，由展示层决定怎么写。
+    remaining = float(q2(bill.amount_due - bill.amount_received))
 
     payments = []
     if bill.payments:
-        method_labels = {"cash": "现金", "wechat": "微信", "alipay": "支付宝", "bank": "银行转账"}
         rows = bill.payments
         if receipt.payment_id:
             rows = [p for p in rows if p.id == receipt.payment_id]
@@ -109,7 +108,8 @@ def public_receipt(code: str, db: Session = Depends(get_db)):
             payments.append({
                 "voucher_no": p.voucher_no,
                 "amount": float(p.amount),
-                "method": method_labels.get(p.pay_method, p.pay_method),
+                "direction": p.direction or "in",
+                "method": enums.PAY_METHOD.get(p.pay_method, p.pay_method),
                 "paid_at": p.paid_at.strftime("%Y-%m-%d %H:%M") if p.paid_at else "",
             })
 
@@ -122,6 +122,9 @@ def public_receipt(code: str, db: Session = Depends(get_db)):
         "bill": {
             "bill_no": bill.bill_no,
             "type_label": bill_kind.label_of(bill),
+            "charge_lines": charge_lines(bill),
+            "direction": bill_kind.of(bill.type).direction,
+            "is_refund": bill_kind.is_refund(bill.type),
             "period": bill.period,
             "courtyard_name": room.courtyard.name if room and room.courtyard else None,
             "room_no": room.room_no if room else None,
@@ -129,7 +132,8 @@ def public_receipt(code: str, db: Session = Depends(get_db)):
             "amount_due": float(bill.amount_due),
             "amount_received": float(bill.amount_received),
             "remaining": remaining,
-            "status": BILL_STATUS_LABELS.get(bill.status, bill.status),
+            "status_code": bill.status,
+            "status": status_label(bill),
             "due_date": str(bill.due_date),
             "remark": bill.remark,
         },

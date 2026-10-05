@@ -1,5 +1,6 @@
 """并发安全：单号生成的当日首号竞态（旧实现 1213 死锁）、证件号并发建档。"""
 import threading
+from datetime import timedelta
 
 from conftest import TODAY
 from tests.test_imports import _lease_rows, _room_rows, _tenant_rows, _upload, _xlsx
@@ -126,3 +127,52 @@ def _room_id(client, admin, room_no):
 
 def _tenant_id(client, admin, name):
     return next(t for t in client.get("/api/v1/tenants", headers=admin, params={"keyword": name}).json()["data"]["items"])["id"]
+
+
+def test_concurrent_lease_same_new_tenant_card_returns_400(client, admin, base_data):
+    """并发用同一证件号签新客合同：唯一约束兜底要翻译成 400 友好提示，不能 500（P1#5）。
+
+    create_lease 的查重预检与插入之间存在竞态窗口（tenants.py 建档路径已加兜底）：
+    两个请求都通过预检，后者 flush 撞 id_card_hash 唯一索引（迁移 0007）。
+    败者必须整体回滚——不留下孤儿租客档案，也不留下半份合同。
+    """
+    card = "110101199506068877"
+    barrier = threading.Barrier(2)
+    results = []
+
+    def sign(room_id, name):
+        barrier.wait(timeout=5)
+        results.append(client.post(
+            "/api/v1/leases",
+            headers=admin,
+            json={
+                "room_id": room_id,
+                "new_tenant": {"name": name, "phone": "13800000002", "id_card_no": card},
+                "start_date": TODAY.isoformat(),
+                "end_date": (TODAY + timedelta(days=300)).isoformat(),
+                "rent_price": "1200",
+                "deposit": "1200",
+            },
+        ))
+
+    threads = [
+        threading.Thread(target=sign, args=(base_data["room1"], "并发甲")),
+        threading.Thread(target=sign, args=(base_data["room2"], "并发乙")),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert len(results) == 2, "两个请求都必须有响应"
+    statuses = sorted(r.status_code for r in results)
+    assert statuses == [200, 400], f"一成一拒且败者是友好 400，实际 {statuses}：{[r.text[:200] for r in results]}"
+    loser = next(r for r in results if r.status_code == 400)
+    assert loser.json()["error"] == "tenant_duplicate_id_card"
+
+    # 败者整体回滚：同一证件号只留一份档案（胜者的），没有孤儿
+    s = _new_session()
+    try:
+        assert s.query(Tenant).filter(Tenant.id_card_hash == digest(card)).count() == 1
+    finally:
+        s.close()

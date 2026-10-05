@@ -191,7 +191,7 @@ def main():
         db.commit()
 
         # ---------- 合同 ----------
-        def make_lease(room, tenant, months_ago, duration_days, cycle="monthly", status="active", fixed_fees=None):
+        def make_lease(room, tenant, months_ago, duration_days, status="active"):
             start = prev_month(today, months_ago) + timedelta(days=random.randint(0, 5))
             lease = Lease(
                 lease_no=f"HT{start.strftime('%Y%m%d')}{room.id:03d}",
@@ -201,12 +201,11 @@ def main():
                 end_date=start + timedelta(days=duration_days),
                 rent_price=room.rent_price,
                 deposit=room.rent_price,
-                payment_cycle=cycle,
+                payment_cycle="monthly",
                 payment_day=1,
-                fixed_fees=fixed_fees or [],
                 sign_date=start,
                 status=status,
-                remark="押一付一" if cycle == "monthly" else "押一付三",
+                remark="押一付一",
             )
             db.add(lease)
             db.flush()
@@ -223,7 +222,7 @@ def main():
 
         # 即将到期（A106）
         room6, tenant5 = rooms[5], tenants[5]
-        lease6 = make_lease(room6, tenant5, 11, 365, cycle="quarterly", fixed_fees=[{"name": "网费", "amount": 50}])
+        lease6 = make_lease(room6, tenant5, 11, 365)
         live_leases.append(lease6)
 
         # 在租（B106，第9位租客）
@@ -385,7 +384,7 @@ def main():
         print(f"  合同：在租/即将到期 {len(live_leases)} 份，待生效 1 份，历史退租 1 份")
         print("  抄表 3 个月，账单近 5 个月，本月故意留 2 笔待收 + 1 笔逾期")
         print(f"  押金账单 {len(deposit_bills)} 笔已收讫，报修工单 {len(repair_defs)} 条（含 1 条转租客收费）")
-        print("  A106 为季付合同 + 每月网费 50 元，用于演示付款周期与固定费用")
+        print("  A106 为即将到期的月付合同（起租 11 个月前、租期 365 天），用于演示续约提醒")
         print("  登录账号：admin（密码 = 部署时生成的随机初始密码）、xiaowang/staff123（房管员）")
     finally:
         db.close()

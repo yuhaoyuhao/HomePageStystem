@@ -12,8 +12,17 @@ register_payment：
 
 权限边界（ADR 0007）：收款是房管员的日常业务；退款（钱出）只允许管理员。
 权限判断属于路由层，这里只管账务规则本身。
+
+客户端入参的两条额外规则（`client=True`，收款/退款接口都传）：
+- 幂等键：空串/纯空白当「没带键」（U-21，以前写进唯一列，第二笔撞约束 500）；以系统
+  保留前缀开头的拒收（U-22，前缀清单归 deposit_settlement.RESERVED_KEY_PREFIXES）
+- 收退款时间（E2）：带时区的先换算成业务时区；不早于下限、不晚于当前业务时间（U-06）。
+  下限：收款 = min(签约日, 起租日)，退款 = 押金退还单开单日（退租日），见 `paid_at_floor`。微秒一律**截断**——payment_record.paid_at 是秒精度 DATETIME，MySQL 会把
+  23:59:59.7 四舍五入成次日 00:00:00，月末最后半秒的收款跨月
+
+撤销押金抵扣（`reverse_offset`）也在这里：amount_received 只在本模块改。
 """
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy.exc import IntegrityError
@@ -25,7 +34,9 @@ from ..core.errors import (
     BILL_NOT_FOUND,
     BILL_SETTLED,
     IDEMPOTENCY_KEY_CONFLICT,
+    IDEMPOTENCY_KEY_RESERVED,
     NOT_A_REFUND_BILL,
+    PAID_AT_INVALID,
     PAY_AMOUNT_INVALID,
     PAY_OVER_REMAINING,
     PAYMENT_USE_REFUND,
@@ -33,14 +44,80 @@ from ..core.errors import (
 from ..domain import bill_kind
 from ..domain.charges import q2
 from ..models.models import Bill, PaymentRecord
+from ..utils import timez
 from ..utils.seq import next_no
 from ..utils.timez import now
+# 模块引用而非 from-import：deposit_settlement 在顶层 import 本模块（循环依赖），
+# 属性在调用时才取
+from . import deposit_settlement
 
 # 方向 → (流水编号前缀, 校验文案前缀)
 DIRECTION_RULES = {
     "in": {"voucher_prefix": "SJ", "settled": "该账单已结清", "amount_invalid": "收款金额必须大于 0", "over": "收款金额不能超过剩余应缴 {}"},
     "out": {"voucher_prefix": "TK", "settled": "该押金已退还完毕", "amount_invalid": "退款金额必须大于 0", "over": "退款金额不能超过待退 {}"},
 }
+
+
+def client_idempotency_key(key: str | None) -> str | None:
+    """客户端传来的幂等键：去首尾空白，空串当「没带键」，拒收系统保留前缀（不区分大小写——
+    库的排序规则不区分大小写，`DEP-OFFSET:` 一样会撞上系统键、被台账的 LIKE 认成押金抵扣）。"""
+    key = (key or "").strip()
+    if not key:
+        return None
+    lowered = key.lower()
+    for prefix in deposit_settlement.RESERVED_KEY_PREFIXES:
+        if lowered.startswith(prefix.lower()):
+            raise AppError(400, f"幂等键不能以系统保留前缀「{prefix}」开头，请更换", IDEMPOTENCY_KEY_RESERVED)
+    return key
+
+
+def normalize_paid_at(paid_at: datetime | None) -> datetime:
+    """收退款时间入库前的统一形态：业务时区、naive、秒精度（微秒截断，不四舍五入）。
+
+    缺省取当前业务时间（同样截断微秒：冻结时钟停在 23:59:59.7 时也不能进位到次日）。
+    """
+    if paid_at is None:
+        paid_at = now()
+    elif paid_at.tzinfo is not None:
+        paid_at = paid_at.astimezone(timez.tz()).replace(tzinfo=None)
+    return paid_at.replace(microsecond=0)
+
+
+def paid_at_floor(bill: Bill, direction: str) -> tuple[date, str] | None:
+    """客户端指定收退款时间的下限 `(日期, 说法)`；没有合同的单不设下限。口径只在这里。
+
+    - **收款**：min(合同签约日, 起租日)。签约当天就收待生效合同的押金（起租日在后）是正常业务，
+      以前一律卡起租日，签约当天显式传 paid_at 被拒（T2u 待确认 5）。签约日为空的历史合同取起租日。
+    - **退款**：该押金退还单的开单日。退租结算开的单 = 退租日（`lease.checkout_date`）；取消合同
+      （退租日记在起租日前一天、早于起租日，从未入住）开的单 = 取消当天，即单子的应缴日。
+      退款不可能早于退还单存在（T2u 待确认 6：9/10 退租、退款填 9/5 以前也收）。
+    """
+    lease = bill.lease
+    if lease is None:
+        return None
+    if direction == "in":
+        if lease.sign_date is not None and lease.sign_date < lease.start_date:
+            return lease.sign_date, "合同签约日"
+        return lease.start_date, "合同起租日"
+    checkout = lease.checkout_date
+    if checkout is None or checkout < lease.start_date:
+        return bill.due_date, "押金退还单开单日"
+    return checkout, "押金退还单开单日（退租日）"
+
+
+def _check_paid_at_range(bill: Bill, paid_at: datetime, direction: str) -> None:
+    """客户端指定的收退款时间：不早于下限（`paid_at_floor`）、不晚于当前业务时间（E2）。
+
+    早于下限的钱不属于这份合同 / 这张退还单；未来时间的收款在账期口径里算已收、在到账月
+    口径里落在窗口之外，两个口径对不上。
+    """
+    what = "收款" if direction == "in" else "退款"
+    floor = paid_at_floor(bill, direction)
+    if floor is not None and paid_at.date() < floor[0]:
+        raise AppError(400, f"{what}时间不能早于{floor[1]} {floor[0].isoformat()}", PAID_AT_INVALID)
+    current = now().replace(microsecond=0)
+    if paid_at > current:
+        raise AppError(400, f"{what}时间不能晚于当前时间 {current.strftime('%Y-%m-%d %H:%M:%S')}", PAID_AT_INVALID)
 
 
 def _idempotent_hit(db: Session, key: str, bill_id: int) -> PaymentRecord | None:
@@ -54,8 +131,12 @@ def _idempotent_hit(db: Session, key: str, bill_id: int) -> PaymentRecord | None
     return record
 
 
-def _lock_bill(db: Session, bill_id: int) -> Bill:
-    """取账单并加行锁：并发收退款时先到先得，避免两笔同时通过「不超过剩余应缴」的校验。"""
+def lock_bill(db: Session, bill_id: int) -> Bill:
+    """取账单并加行锁：并发收退款时先到先得，避免两笔同时通过「不超过剩余应缴」的校验。
+
+    改额、作废这些「要求还没收过钱」的写操作也用这一把锁（api/v1/bills.py），
+    锁内看到的 amount_received 才是判断依据——否则可能作废一张刚收到钱的账单。
+    """
     bill = db.query(Bill).filter(Bill.id == bill_id).with_for_update().first()
     if bill is None:
         raise AppError(404, "账单不存在", BILL_NOT_FOUND)
@@ -72,19 +153,33 @@ def register_payment(
     operator_id: int,
     direction: str,
     idempotency_key: str | None,
+    remark: str | None = None,
+    commit: bool = True,
+    client: bool = False,
 ) -> tuple[Bill, PaymentRecord, bool]:
     """登记一笔资金流水并推进账单状态，返回 (账单, 流水, 是否幂等命中)。
 
     退款（direction="out"）的 amount 传 None 表示按待退金额全额退还。
+
+    `commit=False`：只 flush 不提交，由调用方在自己的事务里统一提交——退租结算要在
+    持有合同行锁的同一个事务里登记押金抵扣，中途提交会提前释放锁。此时幂等键撞
+    唯一约束的兜底（回滚再查）不适用，IntegrityError 原样抛给调用方。
+
+    `client=True`：入参来自收款/退款接口——幂等键与收退款时间按客户端规则校验
+    （见模块 docstring）。系统内部流水（押金抵扣）用保留前缀的键，不传它。
     """
     rules = DIRECTION_RULES[direction]
+    if client:
+        idempotency_key = client_idempotency_key(idempotency_key)
+    paid_at_given = paid_at is not None
+    paid_at = normalize_paid_at(paid_at)
 
     if idempotency_key:
         existing = _idempotent_hit(db, idempotency_key, bill_id)
         if existing:
             return db.get(Bill, existing.bill_id), existing, True
 
-    bill = _lock_bill(db, bill_id)
+    bill = lock_bill(db, bill_id)
     if direction == "in":
         if bill.status == "voided":
             raise AppError(400, "已作废账单不能收款", BILL_ALREADY_VOIDED)
@@ -111,8 +206,8 @@ def register_payment(
         raise AppError(400, rules["amount_invalid"], PAY_AMOUNT_INVALID)
     if final_amount > remaining:
         raise AppError(400, rules["over"].format(remaining), PAY_OVER_REMAINING)
-
-    paid_at = paid_at or now()
+    if client and paid_at_given:
+        _check_paid_at_range(bill, paid_at, direction)
     record = PaymentRecord(
         bill_id=bill.id,
         amount=final_amount,
@@ -122,6 +217,7 @@ def register_payment(
         operator_id=operator_id,
         voucher_no=next_no(db, rules["voucher_prefix"]),
         idempotency_key=idempotency_key,
+        remark=(remark or "").strip() or None,
     )
     db.add(record)
     bill.amount_received = Decimal(bill.amount_received) + final_amount
@@ -130,6 +226,9 @@ def register_payment(
         bill.paid_at = paid_at
     else:
         bill.status = "partial"
+    if not commit:
+        db.flush()
+        return bill, record, False
     try:
         db.commit()
     except IntegrityError:
@@ -142,3 +241,44 @@ def register_payment(
         return db.get(Bill, bill_id), existing, True
     db.refresh(bill)
     return bill, record, False
+
+
+def reverse_offset(
+    db: Session,
+    *,
+    record: PaymentRecord,
+    operator_id: int,
+    idempotency_key: str,
+    remark: str,
+) -> PaymentRecord:
+    """撤销一笔押金/多缴抵扣流水：记一笔**负数**的同前缀流水，已收同步减回。**不提交**。
+
+    只给「退租后追加扣款」的撤销用（押金退还单改高，D4，services/refund_adjustment）。
+    不删原流水（资金记录只增不删）；负数流水与原流水同前缀，所以：
+    - 自检第 2 项「已收 = 流水之和」照样成立（X + (−X) = 0）
+    - 押金台账 applied 按前缀求和，自动减回，在手押金恢复
+    收款接口永远收不到负数（金额必须大于 0），负数流水只可能来自这里。
+    """
+    bill = lock_bill(db, record.bill_id)
+    amount = q2(record.amount)
+    reversal = PaymentRecord(
+        bill_id=bill.id,
+        amount=-amount,
+        pay_method=record.pay_method,
+        direction=record.direction,
+        paid_at=normalize_paid_at(None),
+        operator_id=operator_id,
+        voucher_no=next_no(db, DIRECTION_RULES[record.direction]["voucher_prefix"]),
+        idempotency_key=idempotency_key,
+        remark=remark,
+    )
+    db.add(reversal)
+    bill.amount_received = q2(Decimal(bill.amount_received) - amount)
+    if bill.amount_received <= 0:
+        bill.status = "unpaid"
+        bill.paid_at = None
+    elif bill.amount_received < bill.amount_due:
+        bill.status = "partial"
+        bill.paid_at = None
+    db.flush()
+    return reversal

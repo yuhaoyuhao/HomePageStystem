@@ -12,7 +12,7 @@ from conftest import (
     pay_off,
 )
 
-from app.services.bill_service import prorate
+from app.domain.periods import prorate
 
 
 def test_auth_and_permission(client, admin):
@@ -108,25 +108,26 @@ def test_full_billing_flow(client, admin, base_data):
     assert r.status_code == 400
 
     # ---------- 抄表 ----------
+    # 规则变化（ADR-0010）：水表不再新录（水费按人计），抄表流程改用电表（院落电价 1.20）
     r = client.post(
         "/api/v1/meter-readings",
         headers=admin,
-        json={"room_id": room1, "meter_type": "water", "reading": "100", "reading_date": PREV_MONTH.replace(day=1).isoformat()},
+        json={"room_id": room1, "meter_type": "electric", "reading": "100", "reading_date": PREV_MONTH.replace(day=1).isoformat()},
     )
     assert r.status_code == 200 and r.json()["data"]["usage_amount"] is None
 
     r = client.post(
         "/api/v1/meter-readings",
         headers=admin,
-        json={"room_id": room1, "meter_type": "water", "reading": "115", "reading_date": TODAY.replace(day=1).isoformat()},
+        json={"room_id": room1, "meter_type": "electric", "reading": "115", "reading_date": TODAY.replace(day=1).isoformat()},
     )
     data = r.json()["data"]
-    assert float(data["usage_amount"]) == 15.0 and float(data["amount"]) == 67.5
+    assert float(data["usage_amount"]) == 15.0 and float(data["amount"]) == 18.0
 
     r = client.post(
         "/api/v1/meter-readings",
         headers=admin,
-        json={"room_id": room1, "meter_type": "water", "reading": "120", "reading_date": TODAY.isoformat()},
+        json={"room_id": room1, "meter_type": "electric", "reading": "120", "reading_date": TODAY.isoformat()},
     )
     assert r.status_code == 400, "同月同表重复录入应被拦截"
 
@@ -140,8 +141,8 @@ def test_full_billing_flow(client, admin, base_data):
     assert len(data["items"]) == 1
     combined = data["items"][0]
     assert combined["type_label"] == "租金+水电"
-    assert combined["detail"]["rent"] == 1200.0 and combined["detail"]["water"] == 67.5
-    assert combined["amount_due"] == 1267.5
+    assert combined["detail"]["rent"] == 1200.0 and combined["detail"]["electric"] == 18.0
+    assert combined["amount_due"] == 1218.0
 
     # ---------- 收款：部分 → 幂等 → 超额拦截 → 结清 ----------
     r = client.post(
@@ -157,13 +158,13 @@ def test_full_billing_flow(client, admin, base_data):
     )
     assert r.json()["data"]["duplicated"] is True and r.json()["data"]["bill"]["amount_received"] == 500.0
     assert client.post(f"/api/v1/bills/{combined['id']}/pay", headers=admin, json={"amount": "800", "pay_method": "wechat"}).status_code == 400
-    r = client.post(f"/api/v1/bills/{combined['id']}/pay", headers=admin, json={"amount": "767.5", "pay_method": "wechat"})
+    r = client.post(f"/api/v1/bills/{combined['id']}/pay", headers=admin, json={"amount": "718", "pay_method": "wechat"})
     assert r.json()["data"]["bill"]["status"] == "paid"
 
     # ---------- 工作台 ----------
     kpi = client.get("/api/v1/dashboard/stats", headers=admin).json()["data"]["kpi"]
-    assert kpi["month_due"] == 1267.5, "押金是负债，不能计入当月应收"
-    assert kpi["month_received"] == 1267.5
+    assert kpi["month_due"] == 1218.0, "押金是负债，不能计入当月应收"
+    assert kpi["month_received"] == 1218.0
     assert kpi["recovery_rate"] == 100.0
     assert kpi["occupancy_rate"] == 50.0
 
@@ -172,7 +173,7 @@ def test_full_billing_flow(client, admin, base_data):
         "/api/v1/meter-readings/sheet", headers=admin, params={"period": CUR_MONTH_STR, "courtyard_id": base_data["courtyard_id"]}
     ).json()["data"]
     row1 = next(row for row in sheet if row["room_no"] == "101")
-    assert row1["water"]["reading"] == 115.0 and row1["water"]["usage"] == 15.0 and row1["water"]["locked"] is True
+    assert row1["electric"]["reading"] == 115.0 and row1["electric"]["usage"] == 15.0 and row1["electric"]["locked"] is True
 
     # ---------- 退租结算：押金实收才退 ----------
     # 租客不能同时持有两份生效中合同，第二份合同换一个新租客
@@ -281,3 +282,58 @@ def test_full_billing_flow(client, admin, base_data):
 
     assert len(client.get(f"/api/v1/rooms/{room1}/detail", headers=admin).json()["data"]["leases"]) >= 1
     assert len(client.get("/api/v1/rooms/board", headers=admin).json()["data"]["courtyards"]) == 1
+
+
+def test_deposit_ledger_separates_overpaid_refund(client, admin, base_data):
+    """多缴退还不是押金，押金台账必须拆开：「在手押金」不能被扣成负数。
+
+    当月整月租金 1000 收清、押金 1000，月初（起租日当天）退租：租金折算到 1 天后多缴，与押金
+    一并开退款单。台账里 refunded 只算押金那 1000（多缴记 refunded_overpaid），
+    在手押金保持 1000；未登记退款时待退押金也只算押金，多缴单列——否则「在手押金
+    = 累计收取 − 累计退还」会把多缴当押金支出，KPI 显示负数、押金对账不平。
+    """
+    start = TODAY.replace(day=1)
+    r = client.post("/api/v1/leases", headers=admin, json={
+        "room_id": base_data["room1"], "tenant_id": base_data["tenant_id"],
+        "start_date": start.isoformat(),
+        "end_date": (start + timedelta(days=300)).isoformat(),
+        "rent_price": "1000", "deposit": "1000",
+    })
+    assert r.status_code == 200, r.text
+    lease = r.json()["data"]
+    pay_off(client, admin, deposit_bill_of(client, admin, lease["id"])["id"], "1000")
+    client.post("/api/v1/bills/generate", headers=admin, json={"period": lease["start_date"][:7]})
+    rent = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "rent")
+    pay_off(client, admin, rent["id"], "1000")
+
+    settlement = client.post(
+        f"/api/v1/leases/{lease['id']}/checkout", headers=admin,
+        json={"compensation": "0", "checkout_date": start.isoformat()},
+    ).json()["data"]
+    overpaid = settlement["overpaid"]
+    assert overpaid > 0, "整月租金收清、起租日当天退租必然产生多缴"
+    refund_bill = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "deposit_refund")
+    assert refund_bill["amount_due"] == settlement["refund"] > 1000.0
+
+    ledger = client.get("/api/v1/reports/deposit", headers=admin).json()["data"]
+    summary = ledger["summary"]
+    assert summary["collected"] == 1000.0
+    assert summary["refunded"] == 0.0, "还没登记退款"
+    assert summary["holding"] == 1000.0, f"在手押金被多缴扣成负数：{summary}"
+    assert summary["pending_refund"] == 1000.0, f"待退押金不该含多缴：{summary}"
+    assert summary["pending_overpaid"] == float(overpaid)
+    row = next(r for r in ledger["rows"] if r["id"] == refund_bill["id"])
+    assert row["overpaid"] == float(overpaid), "明细行要标出这张退款单含多缴"
+
+    # 登记全额退款：在手押金归零，多缴单独核销
+    r = client.post(
+        f"/api/v1/bills/{refund_bill['id']}/refund",
+        headers=admin,
+        json={"amount": str(refund_bill["amount_due"]), "pay_method": "cash"},
+    )
+    assert r.status_code == 200, r.text
+    summary = client.get("/api/v1/reports/deposit", headers=admin).json()["data"]["summary"]
+    assert summary["refunded"] == 1000.0
+    assert summary["refunded_overpaid"] == float(overpaid)
+    assert summary["holding"] == 0.0
+    assert summary["pending_refund"] == 0.0 and summary["pending_overpaid"] == 0.0

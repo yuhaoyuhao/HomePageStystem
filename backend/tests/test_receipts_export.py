@@ -6,7 +6,7 @@
 import io
 from datetime import timedelta
 
-from conftest import CUR_MONTH_STR, TODAY, bills_of, deposit_bill_of
+from conftest import CUR_MONTH_STR, TODAY, bills_of, deposit_bill_of, travel_to
 from openpyxl import load_workbook
 
 
@@ -22,7 +22,9 @@ def _sign_and_bill(client, admin, base_data, **over):
         "payment_day": 1,
     }
     payload.update(over)
-    lease = client.post("/api/v1/leases", headers=admin, json=payload).json()["data"]
+    r = client.post("/api/v1/leases", headers=admin, json=payload)
+    assert r.status_code == 200, r.text
+    lease = r.json()["data"]
     client.post("/api/v1/bills/generate", headers=admin, json={"period": CUR_MONTH_STR})
     bill = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "rent")
     return lease, bill
@@ -141,19 +143,46 @@ class TestReceipt:
     def test_type_label_matches_bill_list(self, client, admin, base_data):
         """同一张账单在收据页与账单列表必须是同一个说法。
 
-        改造前这里有一份漂移的标签副本：季付账单在列表显示「周期租金」、在收据显示「租金」。
+        改造前这里有一份漂移的标签副本：同一张账单在列表与收据里显示成不同的说法。
         """
-        lease, _ = _sign_and_bill(
-            client,
-            admin,
-            base_data,
-            start_date=TODAY.replace(day=1).isoformat(),
-            payment_cycle="quarterly",
-        )
+        lease, _ = _sign_and_bill(client, admin, base_data, start_date=TODAY.replace(day=1).isoformat())
         bill = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "rent")
         code = client.post(f"/api/v1/bills/{bill['id']}/receipt", headers=admin, json={}).json()["data"]["code"]
         public = client.get(f"/api/v1/public/receipts/{code}").json()["data"]
-        assert public["bill"]["type_label"] == bill["type_label"] == "周期租金"
+        assert public["bill"]["type_label"] == bill["type_label"] == "租金"
+
+    def test_refund_receipt_exposes_out_direction(self, client, admin, base_data):
+        # 固定到月初，保证按实收押金结算后有待退金额。
+        with travel_to(TODAY.replace(day=5)):
+            lease, _ = _sign_and_bill(client, admin, base_data, deposit="1000")
+            deposit = deposit_bill_of(client, admin, lease["id"])
+            assert client.post(
+                f"/api/v1/bills/{deposit['id']}/pay",
+                headers=admin,
+                json={"amount": "1000", "pay_method": "cash"},
+            ).status_code == 200
+            settlement = client.post(
+                f"/api/v1/leases/{lease['id']}/checkout",
+                headers=admin,
+                json={"compensation": "0"},
+            ).json()["data"]
+            assert settlement["refund_bill_pending"] is True
+            refund = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "deposit_refund")
+
+            paid = client.post(
+                f"/api/v1/bills/{refund['id']}/refund",
+                headers=admin,
+                json={"pay_method": "cash"},
+            )
+            assert paid.status_code == 200, paid.text
+            code = client.post(f"/api/v1/bills/{refund['id']}/receipt", headers=admin, json={}).json()["data"]["code"]
+
+            public = client.get(f"/api/v1/public/receipts/{code}").json()["data"]
+            assert public["bill"]["direction"] == "out"
+            assert public["bill"]["status"] == "已退"
+            assert public["bill"]["is_refund"] is True
+            assert public["bill"]["status_code"] == "paid"
+            assert public["payments"][0]["direction"] == "out"
 
     def test_company_name_follows_settings(self, client, admin, base_data):
         client.put("/api/v1/config", headers=admin, json={"items": {"company_name": "某某平房公寓"}})
@@ -201,15 +230,19 @@ class TestExport:
         assert r.status_code == 200 and "spreadsheetml" in r.headers["content-type"]
 
         ws = _sheet(r.content)
-        assert [c.value for c in ws[1]] == ["月份", "应收", "实收", "租金实收", "水电实收", "其他实收", "维修成本", "净收入"]
+        assert [c.value for c in ws[1]] == [
+            "月份", "应收", "应收账期实收", "实收(到账月)",
+            "租金实收", "水电实收", "其他实收", "维修成本", "净收入",
+        ]
         assert ws.max_row == 5, "3 个月 + 表头 + 合计"
 
         current = next(r for r in ws.iter_rows(min_row=2, values_only=True) if r[0] == CUR_MONTH_STR)
+        # 账期口径与到账月口径一致（当月的账单当月收），两列都该是这笔 1200
         assert current[2] == 1200.0 and current[3] == 1200.0
 
         total = [c.value for c in ws[ws.max_row]]
         assert total[0] == "合计" and total[2] == 1200.0
-        assert total[7] == total[2] - total[6], "净收入 = 实收 − 维修成本"
+        assert total[8] == total[3] - total[7], "净收入 = 实收 − 维修成本"
 
     def test_export_requires_login(self, client):
         assert client.get("/api/v1/bills/export").status_code == 401

@@ -14,6 +14,10 @@ DEFAULT_CONFIGS = {
     "company_name": {"value": "平房租房管理系统", "remark": "系统显示名称"},
     "reminder_days": {"value": "30", "remark": "合同到期提前提醒天数"},
     "overdue_grace_days": {"value": "0", "remark": "账单逾期宽限天数"},
+    # ADR-0010：水费按人计的大人/小孩单价、签约电费押金默认金额。迁移 0011 插入同样三行（已存在不覆盖）
+    "water_fee_per_adult": {"value": "15", "remark": "水费大人单价（元/人/月）"},
+    "water_fee_per_child": {"value": "5", "remark": "水费小孩单价（元/人/月）"},
+    "electric_deposit_default": {"value": "300", "remark": "电费押金默认金额（元）"},
 }
 
 
@@ -33,7 +37,10 @@ def init_db():
         if got != 1:
             raise RuntimeError("等待建表锁超时（60 秒），可能有其他实例正在初始化")
         try:
-            Base.metadata.create_all(bind=engine)
+            # 必须建在持锁的这个连接上：命名锁是连接级的，bind=engine 会从池里另取
+            # 连接跑 DDL（实测持锁连接 113 / DDL 连接 114），锁根本罩不住建表，
+            # 并发首启照撞 1684。CREATE TABLE 是隐式提交，conn 上此时没有别的待提交数据。
+            Base.metadata.create_all(bind=conn)
         finally:
             conn.execute(text("SELECT RELEASE_LOCK('rental_init_db')"))
     db: Session = SessionLocal()
@@ -51,8 +58,10 @@ def init_db():
                     must_change_password=1,
                 )
             )
+            # 口令不进日志：日志会被收集、转发、长期留存，明文口令在那里就是泄露
             logging.getLogger("app.init").info(
-                "已创建默认管理员 admin / %s，首次登录会强制要求修改密码", password
+                "已创建默认管理员 admin（初始密码%s），首次登录会强制要求修改密码",
+                "取自 ADMIN_INIT_PASSWORD" if os.getenv("ADMIN_INIT_PASSWORD") else "为内置默认值，见部署文档",
             )
         for key, item in DEFAULT_CONFIGS.items():
             if db.get(SysConfig, key) is None:

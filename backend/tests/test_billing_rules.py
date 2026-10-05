@@ -10,14 +10,31 @@
 """
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
+from sqlalchemy.orm import Query
 
 from app.domain import bill_kind, occupancy, overdue
 from app.domain.charges import Charges, q2
 from app.domain.clock import FrozenClock
 from app.models.models import Bill, Lease
-from app.services import bill_service as rules
+from app.domain import periods as rules
+from app.services import bill_service
+from app.services.bill_presentation import charge_lines, serialize_bill
+
+
+def _compile(clause_or_stmt) -> str:
+    """把 clause 或查询语句编译成 SQL 文本。
+
+    断言 SQL 文本而不是条件个数或 SQLAlchemy 内部结构：条件个数会把「加了一个正当的
+    条件」变成测试失败，而文本能看出 join 目标、比较方向、有没有漏掉某个列。
+    """
+    stmt = getattr(clause_or_stmt, "statement", clause_or_stmt)
+    if isinstance(clause_or_stmt, (list, tuple)):
+        from sqlalchemy import and_
+        stmt = and_(*clause_or_stmt)
+    return str(stmt.compile(compile_kwargs={"literal_binds": True}))
 
 
 def lease(**over) -> Lease:
@@ -28,7 +45,6 @@ def lease(**over) -> Lease:
         rent_price=Decimal("3000"),
         payment_cycle="monthly",
         payment_day=1,
-        fixed_fees=[],
         checkout_date=None,
     )
     data.update(over)
@@ -107,12 +123,6 @@ class TestPeriods:
         assert rules.month_add("2026-01", -1) == "2025-12"
         assert rules.month_add("2026-06", 12) == "2027-06"
 
-    def test_month_diff(self):
-        assert rules.month_diff("2026-01", "2026-04") == 3
-        assert rules.month_diff("2026-12", "2027-01") == 1
-        assert rules.month_diff("2026-06", "2026-06") == 0
-        assert rules.month_diff("2026-06", "2026-01") == -5
-
     def test_period_range(self):
         assert rules.period_range("2026-02") == (date(2026, 2, 1), date(2026, 2, 28))
         assert rules.period_range("2028-02") == (date(2028, 2, 1), date(2028, 2, 29))
@@ -123,51 +133,10 @@ class TestPeriods:
         assert rules.occupied_days_in("2026-03", date(2026, 5, 1), date(2026, 5, 9)) == (0, 31)
 
 
-class TestPaymentCycle:
-    @pytest.mark.parametrize("period,expected", [("2026-01", True), ("2026-02", False), ("2026-03", False), ("2026-04", True)])
-    def test_quarterly_start_months(self, period, expected):
-        assert rules.cycle_start_period(lease(payment_cycle="quarterly"), period) is expected
-
-    def test_monthly_is_always_a_cycle_start(self):
-        for m in ("2026-01", "2026-02", "2026-07"):
-            assert rules.cycle_start_period(lease(), m) is True
-
-    def test_anchor_follows_lease_start(self):
-        l = lease(start_date=date(2026, 2, 10), payment_cycle="quarterly")
-        assert rules.cycle_start_period(l, "2026-02") is True
-        assert rules.cycle_start_period(l, "2026-05") is True
-        assert rules.cycle_start_period(l, "2026-04") is False
-
-    def test_before_lease_start_is_never_a_cycle_start(self):
-        assert rules.cycle_start_period(lease(payment_cycle="quarterly"), "2025-10") is False
-
-    def test_cycle_periods_truncated_at_lease_end(self):
-        l = lease(payment_cycle="quarterly", end_date=date(2026, 11, 15))
-        assert rules.cycle_periods(l, "2026-10") == ["2026-10", "2026-11"]
-
-    def test_cycle_periods_full_quarter(self):
-        assert rules.cycle_periods(lease(payment_cycle="quarterly"), "2026-04") == ["2026-04", "2026-05", "2026-06"]
-
-    def test_yearly(self):
-        l = lease(payment_cycle="yearly", end_date=date(2027, 12, 31))
-        assert len(rules.cycle_periods(l, "2026-01")) == 12
-
-    def test_only_monthly_rent_bill_carries_utility(self):
-        """季付租金账单不承载水电——否则水费会被并进季度租金单，出账时又开一张。"""
-        assert rules.rent_carries_utility(lease()) is True
-        assert rules.rent_carries_utility(lease(payment_cycle="quarterly")) is False
-        assert rules.rent_carries_utility(lease(payment_cycle="yearly")) is False
-
-
-class TestFixedFees:
-    def test_sums_items(self):
-        l = lease(fixed_fees=[{"name": "网费", "amount": 50}, {"name": "垃圾清运", "amount": 10.5}])
-        assert rules.fixed_fee_total(l) == Decimal("60.50")
-
-    def test_empty_and_malformed(self):
-        assert rules.fixed_fee_total(lease()) == Decimal("0")
-        assert rules.fixed_fee_total(lease(fixed_fees=None)) == Decimal("0")
-        assert rules.fixed_fee_total(lease(fixed_fees=[{"name": "坏数据"}, "不是字典", {"amount": "abc"}])) == Decimal("0")
+class TestSignableCycles:
+    def test_only_monthly_is_signable(self):
+        """决定 D1：平房只有月付。周期单代码已移除，入口校验读这一份。"""
+        assert rules.SIGNABLE_CYCLES == ("monthly",)
 
 
 # ---------------- 费用行项目 ----------------
@@ -196,8 +165,10 @@ class TestCharges:
         assert c.get("discount") == Decimal("-90.00")
 
     def test_adjust_total_up(self):
+        # 规则变化（U-05，2026-10）：调高记 surcharge（调增）正数行，不再是正的 discount
         c = Charges({"rent": 1000}).adjust_total_to(1200)
-        assert c.get("discount") == Decimal("200.00") and c.total() == Decimal("1200.00")
+        assert c.get("surcharge") == Decimal("200.00") and c.total() == Decimal("1200.00")
+        assert c.get("discount") == Decimal("0")
 
     def test_floor_protects_received_amount(self):
         b = bill(amount_received=Decimal("500"))
@@ -205,9 +176,9 @@ class TestCharges:
         assert total == Decimal("500.00"), "已收 500 的账单，应收不能降到 500 以下"
 
     def test_meta_is_not_an_amount(self):
-        c = Charges({"rent": 3000}, {"cycle_months": 3, "cycle_end": "2026-06"})
+        c = Charges({"rent": 3000}, {"overpaid_out": 120.5, "refund_bill_id": 7})
         assert c.total() == Decimal("3000.00")
-        assert c.to_detail()["cycle_months"] == 3
+        assert c.to_detail()["overpaid_out"] == 120.5
 
     def test_of_falls_back_for_legacy_bills(self):
         """老账单可能没有明细，不能因此把总额算成 0。"""
@@ -222,47 +193,80 @@ class TestCharges:
             Charges().set("不存在的费用", 100)
 
 
+class TestBillPresentation:
+    def test_charge_lines_keep_negative_discount(self):
+        b = bill(
+            amount_due=Decimal("950"),
+            detail={"rent": 1000, "water": 50, "discount": -100},
+        )
+
+        assert charge_lines(b) == [
+            {"code": "rent", "label": "租金", "amount": 1000.0},
+            {"code": "water", "label": "水费", "amount": 50.0},
+            {"code": "discount", "label": "减免", "amount": -100.0},
+        ]
+        assert sum(row["amount"] for row in charge_lines(b)) == 950.0
+
+    def test_no_detail_falls_back_to_bill_kind(self):
+        # 历史/手工账单没有明细时，仍显示真实账单类型和 amount_due，不能退化成 other。
+        b = bill(type="network", detail=None, amount_due=Decimal("88"))
+
+        assert charge_lines(b) == [{"code": "network", "label": "网费", "amount": 88.0}]
+
+    def test_bill_presentation_contains_direction_and_refund(self):
+        b = bill(
+            type="deposit_refund",
+            detail={"deposit_refund": 300},
+            amount_due=Decimal("300"),
+            amount_received=Decimal("0"),
+        )
+
+        data = serialize_bill(b)
+        assert data["direction"] == "out"
+        assert data["is_refund"] is True
+        assert data["charge_lines"] == [{"code": "deposit_refund", "label": "押金退还", "amount": 300.0}]
+
+
 # ---------------- 收款拆分 ----------------
 class TestSplitPayment:
     def test_partial_payment_splits_proportionally(self):
-        rent, utility, other = rules.split_payment("rent", {"rent": 1000, "water": 90, "electric": 60}, 1150, 575)
+        rent, utility, other = bill_service.split_payment("rent", {"rent": 1000, "water": 90, "electric": 60}, 1150, 575)
         assert (rent, utility) == (500.0, 75.0)
         assert other == 0.0
 
     def test_full_payment(self):
-        rent, utility, other = rules.split_payment("rent", {"rent": 1000, "water": 150}, 1150, 1150)
+        rent, utility, other = bill_service.split_payment("rent", {"rent": 1000, "water": 150}, 1150, 1150)
         assert (rent, utility, other) == (1000.0, 150.0, 0.0)
 
     def test_no_detail_falls_back_to_type(self):
-        assert rules.split_payment("rent", None, 1000, 1000) == (1000.0, 0.0, 0.0)
-        assert rules.split_payment("utility", None, 90, 90) == (0.0, 90.0, 0.0)
-        assert rules.split_payment("compensation", None, 200, 200) == (0.0, 0.0, 200.0)
+        assert bill_service.split_payment("rent", None, 1000, 1000) == (1000.0, 0.0, 0.0)
+        assert bill_service.split_payment("water", None, 90, 90) == (0.0, 90.0, 0.0)
+        assert bill_service.split_payment("compensation", None, 200, 200) == (0.0, 0.0, 200.0)
 
 
 # ---------------- 账单类型语义 ----------------
 class TestBillKind:
     def test_deposit_is_not_income(self):
-        assert bill_kind.is_income("rent") is True
-        assert bill_kind.is_income("utility") is True
-        assert bill_kind.is_income("deposit") is False
-        assert bill_kind.is_income("deposit_refund") is False
+        assert bill_kind.of("rent").counts_as_income is True
+        assert bill_kind.of("water").counts_as_income is True
+        assert bill_kind.of("deposit").counts_as_income is False
+        assert bill_kind.of("deposit_refund").counts_as_income is False
 
     def test_refund_direction(self):
         assert bill_kind.is_refund("deposit_refund") is True
         assert bill_kind.is_refund("deposit") is False
 
-    def test_only_rent_and_utility_carry_utility(self):
-        assert set(bill_kind.UTILITY_CARRIER_CODES) == {"rent", "utility"}
+    def test_only_rent_carries_utility(self):
+        assert set(bill_kind.UTILITY_CARRIER_CODES) == {"rent"}
 
     def test_manual_whitelist_excludes_generated_kinds(self):
-        for code in ("rent", "utility", "deposit", "deposit_refund"):
+        for code in ("rent", "deposit", "deposit_refund"):
             assert code not in bill_kind.MANUAL_CODES
 
     def test_label_of_reflects_context(self):
-        """同一个 rent 类型三种说法。改造前这段逻辑有两份副本，其中一份漏了周期分支。"""
+        """同一个 rent 类型两种说法（含不含水电）。改造前这段逻辑有两份副本。"""
         assert bill_kind.label_of(bill(detail={"rent": 1000})) == "租金"
         assert bill_kind.label_of(bill(detail={"rent": 1000, "water": 90})) == "租金+水电"
-        assert bill_kind.label_of(bill(detail={"rent": 3000, "cycle_months": 3})) == "周期租金"
         assert bill_kind.label_of(bill(type="deposit_refund", detail={})) == "押金退还"
 
     def test_unknown_code_degrades_gracefully(self):
@@ -299,8 +303,35 @@ class TestOverdue:
         assert overdue.days_overdue(b, date(2026, 3, 11), 0) == 10
         assert overdue.days_overdue(b, date(2026, 3, 11), 5) == 5
 
-    def test_sql_clause_has_all_three_conditions(self):
-        assert len(overdue.sql_clause(date(2026, 3, 10))) == 3
+    def test_sql_clause_covers_the_three_conditions(self):
+        """三段口径各占一条：未结清、非退款单、已过应缴日加宽限。
+
+        断言编译出来的 SQL 文本而不是条件个数。以前断言 `len(...) == 3`，那是把实现
+        细节钉死：往 sql_clause 里再加一个条件就会让它红，而那不是 bug。
+        """
+        sql = _compile(overdue.sql_clause(date(2026, 3, 10)))
+        assert "bill.status IN" in sql
+        assert "bill.type NOT IN" in sql
+        assert "bill.due_date <" in sql
+
+    def test_overdue_filter_carries_its_own_lease_join(self):
+        """「逾期且仍可追缴」必须自带 join Lease。
+
+        以前 join 写在 4 个调用点的查询里，漏掉不报错、只静默少算：Lease 列退化成
+        NULL，`not_chased_clause` 的 or_ 恒真，于是「已退租不再追缴」那段形同虚设。
+        join 现在归 overdue_filter，所以编译结果里必须有它。
+        """
+        sql = _compile(overdue.overdue_filter(Query(Bill), date(2026, 3, 10)).statement)
+        assert "JOIN lease" in sql
+        assert "checkout_date" in sql
+
+    def test_not_chased_and_after_checkout_are_complementary(self):
+        """自检第 7 项（退租后残留未收）与「可追缴」必须严格互补，共用同一份定义。"""
+        within = " ".join(str(c) for c in overdue.not_chased_clause())
+        after = " ".join(str(c) for c in overdue.after_checkout_clause())
+        # after 是 within 的取反：同一对 substr 比较，一边 <= 一边 >
+        assert "<=" in within and ">" in after
+        assert within.count("substr") == after.count("substr")
 
 
 # ---------------- 时钟 ----------------
@@ -343,9 +374,10 @@ class TestOccupancy:
 
     def test_manual_statuses_are_not_derived(self):
         """维修中 / 停用是人工意图，不在派生结果里——合同覆盖不了它们。"""
-        assert set(occupancy.DERIVED_STATUSES).isdisjoint(occupancy.MANUAL_STATUSES)
+        derived = {"vacant", "booked", "rented"}
+        assert derived.isdisjoint(occupancy.MANUAL_STATUSES)
         for statuses in ([], ["pending"], ["active"], ["expired"]):
-            assert occupancy.derive(statuses) in occupancy.DERIVED_STATUSES
+            assert occupancy.derive(statuses) in derived
 
 
 # ---------------- 状态机（只需要一个日期，不需要全局时间） ----------------
@@ -358,3 +390,70 @@ class TestLeaseAdvance:
 
         params = list(inspect.signature(advance_lease_status).parameters)
         assert params[:2] == ["db", "today_"]
+
+
+def test_split_payment_allocates_discount_to_rent():
+    """收款分摊必须把 discount（减免）摊进各桶，三桶之和恒等于这笔收款。
+
+    discount 是 ADR-0002 规定的独立负值行（减免不倒算回 rent），退租折算与手工
+    改额都会留下它。只按 `rent × 收款/应收` 分摊会把减免后的租金记成原租金：
+    交 500、折算后应收 500、detail={rent:1000, discount:-500} 时收入会记成 1000，
+    虚增到账款的 2 倍。
+    """
+    rent, utility, other = bill_service.split_payment(
+        "rent", {"rent": 1000.0, "discount": -500.0}, Decimal("500.00"), Decimal("500.00")
+    )
+    assert (rent, utility, other) == (500.0, 0.0, 0.0)
+    assert q2(rent + utility + other) == Decimal("500.00")
+
+    # 手工改应收：1000 改 800、租客付 800
+    assert bill_service.split_payment(
+        "rent", {"rent": 1000.0, "discount": -200.0}, Decimal("800.00"), Decimal("800.00")
+    ) == (800.0, 0.0, 0.0)
+
+    # 无 discount 时保持原口径；部分收款按比例拆到租金与水电
+    assert bill_service.split_payment(
+        "rent", {"rent": 1000.0}, Decimal("1000.00"), Decimal("1000.00")
+    ) == (1000.0, 0.0, 0.0)
+    rent, utility, other = bill_service.split_payment(
+        "rent", {"rent": 1000.0, "water": 100.0}, Decimal("1100.00"), Decimal("550.00")
+    )
+    assert (rent, utility) == (500.0, 50.0)
+    assert q2(rent + utility + other) == Decimal("550.00")
+
+    # 减免也摊到水电上（按正额行占比），三桶仍然自洽：综合单 租金 300 + 水费 100、减免 -100
+    rent, utility, other = bill_service.split_payment(
+        "rent", {"rent": 300.0, "water": 100.0, "discount": -100.0},
+        Decimal("300.00"), Decimal("300.00"),
+    )
+    assert q2(rent + utility + other) == Decimal("300.00")
+    assert utility == 75.0  # 减免 100 由正额 400 按占比承担，水电 100 → 75
+
+
+def test_q2_accepts_float_midpoint_as_half_up():
+    """q2 是全项目金额的公共入口：float 入参的中值也要四舍五入，不能掉到下侧。
+
+    2.675 的 double 精确值落在 2.67499999…，直接 Decimal(float) 会 quantize 成 2.67，
+    走字符串才是 2.68。金额主路径都是 Decimal，但 detail 读回与调用方计算可能是
+    float——公共入口的语义不能随入参类型漂移。
+    """
+    assert q2(2.675) == q2(Decimal("2.675")) == Decimal("2.68")
+    assert q2(0.125) == Decimal("0.13")
+    assert q2(4.005) == Decimal("4.01")
+    assert q2(Decimal("2.675")) == Decimal("2.68")
+
+
+def test_unit_price_distinguishes_zero_from_inherit():
+    """房间单价 0 是有效值（这间房水电免费），只有 None 才继承院落默认价。
+
+    `room.water_price or courtyard.water_price` 把 0 当成「没填」——房间级免费
+    水价永远算不出来，实际按院落价收费，账单和自检都看不出异常。
+    """
+    room = SimpleNamespace(
+        water_price=Decimal("0.00"), electric_price=None,
+        courtyard=SimpleNamespace(water_price=Decimal("5.00"), electric_price=Decimal("1.50")),
+    )
+    assert bill_service.unit_price(room, "water") == Decimal("0.00"), "0 是有效单价，不能回退到院落价"
+    assert bill_service.unit_price(room, "electric") == Decimal("1.50"), "None 才继承院落默认价"
+    room.water_price = Decimal("3.20")
+    assert bill_service.unit_price(room, "water") == Decimal("3.20")

@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from conftest import CUR_MONTH_STR, DAYS_IN_CUR_MONTH, NEXT_MONTH_STR, PREV_MONTH, TODAY, bills_of
 
-from app.services.bill_service import prorate
+from app.domain.periods import prorate
 
 
 def _lease_payload(room_id, tenant_id, **over):
@@ -32,16 +32,17 @@ def test_lease_input_validation(client, admin, base_data):
 
 def test_meter_reading_cannot_go_backwards(client, admin, base_data):
     room = base_data["room2"]
+    # 规则变化（ADR-0010）：水表不再新录，读数倒退规则用电表验证
     r = client.post(
         "/api/v1/meter-readings",
         headers=admin,
-        json={"room_id": room, "meter_type": "water", "reading": "100", "reading_date": PREV_MONTH.replace(day=1).isoformat()},
+        json={"room_id": room, "meter_type": "electric", "reading": "100", "reading_date": PREV_MONTH.replace(day=1).isoformat()},
     )
     assert r.status_code == 200
     r = client.post(
         "/api/v1/meter-readings",
         headers=admin,
-        json={"room_id": room, "meter_type": "water", "reading": "90", "reading_date": TODAY.isoformat()},
+        json={"room_id": room, "meter_type": "electric", "reading": "90", "reading_date": TODAY.isoformat()},
     )
     assert r.status_code == 400, "读数倒退必须被拒绝"
 
@@ -121,3 +122,37 @@ def test_manual_bill_cannot_be_rent(client, admin, base_data):
             json={"lease_id": lease["id"], "type": bad_type, "amount_due": "100", "due_date": TODAY.isoformat()},
         )
         assert r.status_code == 422, f"{bad_type} 不应允许手工创建"
+
+
+def test_decimal_overflow_rejected_as_422_not_500(client, admin, base_data):
+    """DECIMAL 列值域必须在 pydantic 层前置拦成 422，落到 MySQL 都是 500。
+
+    列宽口径：金额类 DECIMAL(10,2) 上限 99,999,999.99，抄表读数 DECIMAL(12,2) 上限
+    999,999,999,999.99——超限是 DataError；下限对齐迁移 0006 的 CHECK（rent/deposit/
+    amount_due ≥ 0）——CHECK 违规是 3819 OperationalError。两者都以 500 收场。
+    """
+    cases = [
+        ("房间月租超 10,2 上限", client.post("/api/v1/rooms", headers=admin, json={
+            "courtyard_id": base_data["courtyard_id"], "room_no": "OVF1", "rent_price": "100000000"})),
+        ("房间月租为负撞 CHECK", client.post("/api/v1/rooms", headers=admin, json={
+            "courtyard_id": base_data["courtyard_id"], "room_no": "NEG1", "rent_price": "-1"})),
+        ("院落水价超 10,2 上限", client.post("/api/v1/courtyards", headers=admin, json={
+            "name": "超限院落", "address": "测试地址", "water_price": "100000000"})),
+        ("合同月租超 10,2 上限", client.post("/api/v1/leases", headers=admin,
+            json=_lease_payload(base_data["room1"], base_data["tenant_id"], rent_price="100000000"))),
+        ("抄表读数超 12,2 上限", client.post("/api/v1/meter-readings", headers=admin, json={
+            "room_id": base_data["room1"], "meter_type": "water", "reading": "1000000000000"})),
+    ]
+    for name, r in cases:
+        assert r.status_code == 422, f"{name}：应前置拦成 422，实际 {r.status_code}（{r.text[:160]}）"
+
+    # 手工开单负数撞 bill.amount_due 的 CHECK（le 已有、ge 缺失）
+    lease = client.post(
+        "/api/v1/leases", headers=admin, json=_lease_payload(base_data["room1"], base_data["tenant_id"])
+    ).json()["data"]
+    r = client.post(
+        "/api/v1/bills",
+        headers=admin,
+        json={"lease_id": lease["id"], "type": "compensation", "amount_due": "-1", "due_date": TODAY.isoformat()},
+    )
+    assert r.status_code == 422, f"手工开单负数：应前置拦成 422，实际 {r.status_code}（{r.text[:160]}）"

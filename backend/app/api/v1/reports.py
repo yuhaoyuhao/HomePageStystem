@@ -1,6 +1,7 @@
 import calendar
 import io
 from datetime import date, timedelta
+from decimal import Decimal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends
@@ -11,9 +12,14 @@ from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
 from ...core.deps import get_current_user, require_admin
-from ...domain import bill_kind, enums
-from ...models.models import Bill, Lease, PaymentRecord, RepairOrder, Room
-from ...services.bill_service import split_payment
+from ...domain import bill_kind, enums, overdue
+from ...domain import occupancy as occupancy_rules  # 路由函数也叫 occupancy，模块需别名
+from ...domain.charges import q2
+from ...models.models import Bill, Lease, RepairOrder, Room
+from ...services.bill_service import income_payments
+from ...services import deposit_settlement
+from ...services.deposit_settlement import ledger as deposit_ledger
+from ...services.deposit_settlement import overpaid as refund_overpaid
 from ...core.response import ok
 from ...utils.timez import today
 
@@ -39,52 +45,66 @@ def _month_window(n: int) -> tuple[list[str], date, date]:
     return months, start, end
 
 
-def _month_days(month: str) -> int:
-    y, m = map(int, month.split("-"))
-    return calendar.monthrange(y, m)[1]
+def _window_days(months: list[str]) -> int:
+    """窗口实际覆盖的天数：当月只算到今天。
 
-
-def _lease_occupied_end(lease: Lease, horizon: date) -> date:
-    """合同实际占用房间的截止日。
-
-    已退租取退租日；到期但没办退租的，人还住着，按今天算，否则入住率会被低估。
+    把还没发生的日子算成「已占用」，当月的空置天数与损失会天然偏低，环比曲线的
+    末端会出现假性改善。
     """
-    if lease.checkout_date:
-        return lease.checkout_date
-    if lease.status == "expired":
-        return max(lease.end_date, min(horizon, today()))
-    return lease.end_date
+    now = today()
+    total = 0
+    for m in months:
+        y, mm = map(int, m.split("-"))
+        total += now.day if (y, mm) == (now.year, now.month) else calendar.monthrange(y, mm)[1]
+    return total
+
+
+def _room_since(room: Room, leases: list[Lease]) -> date:
+    """房间进入统计的第一天：建档日与最早合同起租日取早者。
+
+    窗口里房间还不存在的日子不能算「空置」：今天新建的房间，空置报表曾按 12 个月
+    全空置计损失（vacant_days=364）。取早者是因为历史合同可能是建档后补录的，
+    起租日早于建档日的那段确实在租。
+    """
+    candidates = [lease.start_date for lease in leases]
+    if room.created_at is not None:
+        candidates.append(room.created_at.date() if hasattr(room.created_at, "date") else room.created_at)
+    return min(candidates) if candidates else date.min
 
 
 @router.get("/income")
 def income(months: int = 12, db: Session = Depends(get_db), user=Depends(get_current_user)):
     months_list, start, end = _month_window(min(max(months, 1), 36))
-    due_rows = dict(
-        db.query(Bill.period, func.sum(Bill.amount_due))
-        .filter(Bill.period.in_(months_list), Bill.status != "voided", Bill.type.notin_(bill_kind.NON_INCOME_CODES))
-        .group_by(Bill.period)
-        .all()
+    # due 侧与 period_received 侧同一口径（按账期），两列相减才有意义；
+    # received 是收付实现制（按到账日），预收的账单会落在收款那一月，与 due 天然错月。
+    income_filter = (
+        Bill.period.in_(months_list), Bill.status != "voided", Bill.type.notin_(bill_kind.NON_INCOME_CODES)
     )
-    received = {m: {"rent": 0.0, "utility": 0.0, "other": 0.0} for m in months_list}
-    pay_rows = (
-        db.query(PaymentRecord.paid_at, PaymentRecord.amount, Bill.type, Bill.detail, Bill.amount_due)
-        .join(Bill, PaymentRecord.bill_id == Bill.id)
-        .filter(
-            PaymentRecord.paid_at >= start,
-            PaymentRecord.paid_at < end + timedelta(days=1),
-            PaymentRecord.direction == "in",
-            Bill.type.notin_(bill_kind.NON_INCOME_CODES),
-        )
-        .all()
+    due_rows = dict(db.query(Bill.period, func.sum(Bill.amount_due)).filter(*income_filter).group_by(Bill.period).all())
+    # 每张单只计 least(已收, 应收)：退租截断后「已收 > 应收」的部分是要退给租客的多缴，
+    # 不是这一期的收入（口径在 deposit_settlement）
+    period_received = dict(
+        db.query(Bill.period, func.sum(deposit_settlement.capped_received()))
+        .filter(*income_filter).group_by(Bill.period).all()
     )
-    for paid_at, amount, btype, bdetail, bdue in pay_rows:
+    # 金额一律用 Decimal 累加、出口再转 float（U-28）：float 逐笔累加会出现
+    # 809.5200000000001 这类噪声，导出与第三方对账能看见
+    zero = Decimal("0")
+    received = {m: {"rent": zero, "utility": zero, "other": zero} for m in months_list}
+    # 流水查询与分桶口径在 bill_service.income_payments（与工作台收入趋势共用）：
+    # 一笔收款落在应收以内的部分按行项目分桶，超出应收的多缴记租金桶（D-04）
+    for paid_at, rent, utility, other in income_payments(db, start, end):
         m = paid_at.strftime("%Y-%m")
         if m not in received:
             continue
-        rent, utility, other = split_payment(btype, bdetail, bdue, amount)
-        received[m]["rent"] += rent
-        received[m]["utility"] += utility
-        received[m]["other"] += other
+        received[m]["rent"] += q2(rent)
+        received[m]["utility"] += q2(utility)
+        received[m]["other"] += q2(other)
+    # 退给租客的多缴在退租当月冲回（它作为租金收进来时计过收入）。多缴几乎都是预收租金，
+    # 冲在租金桶里；单列 overpaid_returned 便于对账。口径在 deposit_settlement。
+    returned = deposit_settlement.overpaid_returned_by_period(db, months_list)
+    for m, amount in returned.items():
+        received[m]["rent"] -= q2(amount)
 
     # 维修成本（房东承担的部分）按完成月归集
     cost_rows = db.query(RepairOrder).filter(
@@ -92,70 +112,74 @@ def income(months: int = 12, db: Session = Depends(get_db), user=Depends(get_cur
         RepairOrder.cost_bearer == "landlord",
         RepairOrder.finished_at >= start,
     ).all()
-    cost_by_month: dict[str, float] = {}
+    cost_by_month: dict[str, Decimal] = {}
     for o in cost_rows:
         if not o.finished_at:
             continue
         m = o.finished_at.strftime("%Y-%m")
         if m in received:
-            cost_by_month[m] = cost_by_month.get(m, 0.0) + float(o.cost or 0)
+            cost_by_month[m] = cost_by_month.get(m, zero) + q2(o.cost or 0)
 
-    rows = []
+    rows, sums = [], {}
     for m in months_list:
         r = received[m]
-        total = round(r["rent"] + r["utility"] + r["other"], 2)
-        cost = round(cost_by_month.get(m, 0.0), 2)
-        rows.append(
-            {
-                "month": m,
-                "due": float(due_rows.get(m, 0)),
-                "rent_received": round(r["rent"], 2),
-                "utility_received": round(r["utility"], 2),
-                "other_received": round(r["other"], 2),
-                "received": total,
-                "cost": cost,
-                "net": round(total - cost, 2),
-            }
-        )
+        # 「其他」= 赔偿、报修收费、手工开的其他单、退租后追加扣款等（E3）。
+        # 租金 + 水电 + 其他 = 到账月实收；再减维修成本 = 净收入，四个数恒等
+        total = r["rent"] + r["utility"] + r["other"]
+        cost = q2(cost_by_month.get(m, zero))
+        row = {
+            "month": m,
+            "due": q2(due_rows.get(m) or 0),
+            "period_received": q2(period_received.get(m) or 0),
+            "rent_received": q2(r["rent"]),
+            "utility_received": q2(r["utility"]),
+            "other_received": q2(r["other"]),
+            "overpaid_returned": q2(returned.get(m, zero)),
+            "received": q2(total),
+            "cost": cost,
+            "net": q2(total - cost),
+        }
+        for k, v in row.items():
+            if k != "month":
+                sums[k] = sums.get(k, zero) + v
+        rows.append({k: (v if k == "month" else float(v)) for k, v in row.items()})
     total = {
-        "due": round(sum(r["due"] for r in rows), 2),
-        "received": round(sum(r["received"] for r in rows), 2),
-        "rent": round(sum(r["rent_received"] for r in rows), 2),
-        "utility": round(sum(r["utility_received"] for r in rows), 2),
-        "other": round(sum(r["other_received"] for r in rows), 2),
-        "cost": round(sum(r["cost"] for r in rows), 2),
-        "net": round(sum(r["net"] for r in rows), 2),
+        "due": float(sums.get("due", zero)),
+        "period_received": float(sums.get("period_received", zero)),
+        "received": float(sums.get("received", zero)),
+        "rent": float(sums.get("rent_received", zero)),
+        "utility": float(sums.get("utility_received", zero)),
+        "other": float(sums.get("other_received", zero)),
+        "overpaid_returned": float(sums.get("overpaid_returned", zero)),
+        "cost": float(sums.get("cost", zero)),
+        "net": float(sums.get("net", zero)),
     }
     return ok({"rows": rows, "total": total})
 
 
 @router.get("/deposit")
 def deposit_report(db: Session = Depends(get_db), user=Depends(get_current_user)):
-    """押金台账：收了多少、退了多少、还押在手里多少（押金是负债，不进收入报表）。"""
-    collected = (
-        db.query(func.coalesce(func.sum(Bill.amount_received), 0))
-        .filter(Bill.type == "deposit", Bill.status != "voided")
-        .scalar()
-    )
-    refunded = (
-        db.query(func.coalesce(func.sum(Bill.amount_received), 0))
-        .filter(Bill.type.in_(bill_kind.REFUND_CODES), Bill.status != "voided")
-        .scalar()
-    )
-    pending_refund = (
-        db.query(func.coalesce(func.sum(Bill.amount_due - Bill.amount_received), 0))
-        .filter(Bill.type.in_(bill_kind.REFUND_CODES), Bill.status.in_(["unpaid", "partial"]))
-        .scalar()
-    )
+    """押金台账：收了多少、退了多少、还押在手里多少（押金是负债，不进收入报表）。
+
+    退款单一并承载「押金退还」与「多缴退还」（detail.overpaid），两者性质不同：
+    多缴不是押金。台账把它们拆开，否则在手押金会被多缴扣成负数。
+    """
+    ledger = deposit_ledger(db)
     unpaid_deposit = (
         db.query(func.coalesce(func.sum(Bill.amount_due - Bill.amount_received), 0))
-        .filter(Bill.type == "deposit", Bill.status.in_(["unpaid", "partial"]))
+        .filter(Bill.type == bill_kind.DEPOSIT_CODE, Bill.status.in_(overdue.UNSETTLED))
+        .scalar()
+    )
+    # 明细只给最近 200 条而汇总是全量：把总数一并返回，页面能提示是否被截断
+    total_count = (
+        db.query(func.count(Bill.id))
+        .filter(Bill.type.in_(bill_kind.DEPOSIT_CODES), Bill.status != "voided")
         .scalar()
     )
     rows = (
         db.query(Bill)
         .options(joinedload(Bill.room).joinedload(Room.courtyard), joinedload(Bill.lease).joinedload(Lease.tenant))
-        .filter(Bill.type.in_(["deposit", "deposit_refund"]), Bill.status != "voided")
+        .filter(Bill.type.in_(bill_kind.DEPOSIT_CODES), Bill.status != "voided")
         .order_by(Bill.id.desc())
         .limit(200)
         .all()
@@ -163,12 +187,20 @@ def deposit_report(db: Session = Depends(get_db), user=Depends(get_current_user)
     return ok(
         {
             "summary": {
-                "collected": float(collected or 0),
-                "refunded": float(refunded or 0),
-                "holding": float((collected or 0) - (refunded or 0)),
-                "pending_refund": float(pending_refund or 0),
+                "collected": float(ledger["collected"]),
+                "refunded": float(ledger["refunded"]),
+                "refunded_overpaid": float(ledger["refunded_overpaid"]),
+                # 退租时押金抵扣欠缴的部分：押金转成了租金等收入，不再押在手里
+                "applied": float(ledger["applied"]),
+                # 押金不够时多缴挪去抵欠的合计（ovp-offset 流水净额）：那是已计过收入的钱，
+                # 不是押金，不影响在手押金；单列出来，台账才看得到这笔去向（T2u 待确认 8）
+                "applied_overpaid": float(ledger["applied_overpaid"]),
+                "holding": float(ledger["holding"]),
+                "pending_refund": float(ledger["pending_refund"]),
+                "pending_overpaid": float(ledger["pending_overpaid"]),
                 "unpaid_deposit": float(unpaid_deposit or 0),
             },
+            "total_count": int(total_count or 0),
             "rows": [
                 {
                     "id": b.id,
@@ -179,6 +211,7 @@ def deposit_report(db: Session = Depends(get_db), user=Depends(get_current_user)
                     "tenant_name": b.lease.tenant.name if b.lease and b.lease.tenant else None,
                     "amount_due": float(b.amount_due),
                     "amount_received": float(b.amount_received),
+                    "overpaid": float(refund_overpaid(b.detail)) if bill_kind.is_refund(b.type) else 0.0,
                     "status": b.status,
                     "due_date": str(b.due_date),
                 }
@@ -191,11 +224,17 @@ def deposit_report(db: Session = Depends(get_db), user=Depends(get_current_user)
 @router.get("/cost")
 def cost_report(months: int = 12, db: Session = Depends(get_db), user=Depends(require_admin)):
     """维修成本报表：按分类与按月统计房东承担的维修支出。"""
-    months_list, start, _end = _month_window(min(max(months, 1), 36))
+    months_list, start, end = _month_window(min(max(months, 1), 36))
+    # 上界不能丢：分类合计收了窗口之外的工单、总计只收窗口内的，两者天然对不上
     orders = (
         db.query(RepairOrder)
         .options(joinedload(RepairOrder.room).joinedload(Room.courtyard))
-        .filter(RepairOrder.status == "done", RepairOrder.cost_bearer == "landlord", RepairOrder.finished_at >= start)
+        .filter(
+            RepairOrder.status == "done",
+            RepairOrder.cost_bearer == "landlord",
+            RepairOrder.finished_at >= start,
+            RepairOrder.finished_at < end + timedelta(days=1),
+        )
         .all()
     )
     by_category: dict[str, dict] = {}
@@ -211,7 +250,12 @@ def cost_report(months: int = 12, db: Session = Depends(get_db), user=Depends(re
                 by_month[m] = round(by_month[m] + cost, 2)
     tenant_billed = (
         db.query(func.coalesce(func.sum(RepairOrder.cost), 0))
-        .filter(RepairOrder.status == "done", RepairOrder.cost_bearer == "tenant", RepairOrder.finished_at >= start)
+        .filter(
+            RepairOrder.status == "done",
+            RepairOrder.cost_bearer == "tenant",
+            RepairOrder.finished_at >= start,
+            RepairOrder.finished_at < end + timedelta(days=1),
+        )
         .scalar()
     )
     return ok(
@@ -235,23 +279,23 @@ def occupancy(months: int = 12, db: Session = Depends(get_db), user=Depends(get_
     for lease in leases:
         leases_by_room.setdefault(lease.room_id, []).append(lease)
 
-    def occupied_days(room_id: int, m_start: date, m_end: date) -> int:
-        total = 0
-        for lease in leases_by_room.get(room_id, []):
-            lease_end = _lease_occupied_end(lease, m_end)
-            s = max(lease.start_date, m_start)
-            e = min(lease_end, m_end)
-            if e >= s:
-                total += (e - s).days + 1
-        return min(total, (m_end - m_start).days + 1)
-
+    now = today()
+    since = {r.id: _room_since(r, leases_by_room.get(r.id, [])) for r in rooms}
     rows = []
     for m in months_list:
         y, mm = map(int, m.split("-"))
         m_start = date(y, mm, 1)
-        m_end = date(y, mm, calendar.monthrange(y, mm)[1])
-        total_room_days = _month_days(m) * len(rooms) if rooms else 0
-        occupied = sum(occupied_days(r.id, m_start, m_end) for r in rooms)
+        # 当月只统计到今天：把没发生的日子算成占用，入住率会假性偏高
+        m_end = min(date(y, mm, calendar.monthrange(y, mm)[1]), now) if m == now.strftime("%Y-%m") else date(y, mm, calendar.monthrange(y, mm)[1])
+        # 分母按房逐个算：房间建档（或最早起租）之前的日子不属于这间房
+        total_room_days = sum(
+            max((m_end - max(m_start, since[r.id])).days + 1, 0) for r in rooms
+        )
+        # 每间房按天取占用区间的并集（同日换租那天只算一天，D-03），口径在 domain/occupancy
+        occupied = sum(
+            occupancy_rules.occupied_days(leases_by_room.get(r.id, []), max(m_start, since[r.id]), m_end, now)
+            for r in rooms if since[r.id] <= m_end
+        )
         rate = round(occupied / total_room_days * 100, 1) if total_room_days else None
         rows.append({"month": m, "rate": rate, "occupied_room_days": occupied, "total_room_days": total_room_days})
     return ok({"rows": rows})
@@ -260,7 +304,9 @@ def occupancy(months: int = 12, db: Session = Depends(get_db), user=Depends(get_
 @router.get("/vacancy")
 def vacancy(months: int = 12, db: Session = Depends(get_db), user=Depends(get_current_user)):
     months_list, start, end = _month_window(min(max(months, 1), 36))
-    window_days = sum(_month_days(m) for m in months_list)
+    # 窗口末端收敛到今天：合同期还没走完的日子不算占用，空置损失才不会被低估
+    window_end = min(end, today())
+    window_days = _window_days(months_list)
     rooms = db.query(Room).options(joinedload(Room.courtyard)).filter(Room.status != "disabled").all()
     leases = db.query(Lease).all()
     leases_by_room: dict[int, list[Lease]] = {}
@@ -269,16 +315,14 @@ def vacancy(months: int = 12, db: Session = Depends(get_db), user=Depends(get_cu
 
     rows = []
     for room in rooms:
-        occupied = 0
-        for lease in leases_by_room.get(room.id, []):
-            lease_end = _lease_occupied_end(lease, end)
-            s = max(lease.start_date, start)
-            e = min(lease_end, end)
-            if e >= s:
-                occupied += (e - s).days + 1
-        occupied = min(occupied, window_days)
-        vacant_days = window_days - occupied
-        loss = round(float(room.rent_price) * vacant_days / 30, 2)
+        # 每房的窗口从它进入统计的那天开始（建档日与最早起租日取早者），之前的日子不算空置
+        room_start = max(start, _room_since(room, leases_by_room.get(room.id, [])))
+        room_days = min(max((window_end - room_start).days + 1, 0), window_days)
+        # 按天取并集：同日换租那天两份合同都覆盖，但这间房那天只算住了一天（D-03）
+        occupied = occupancy_rules.occupied_days(leases_by_room.get(room.id, []), room_start, window_end, today())
+        vacant_days = room_days - occupied
+        # q2 而不是 round()：round 是银行家舍入，与领域层金额口径差 1 分
+        loss = float(q2(Decimal(room.rent_price) * vacant_days / 30))
         rows.append(
             {
                 "room_id": room.id,
@@ -288,7 +332,8 @@ def vacancy(months: int = 12, db: Session = Depends(get_db), user=Depends(get_cu
                 "rent_price": float(room.rent_price),
                 "occupied_days": occupied,
                 "vacant_days": vacant_days,
-                "vacancy_rate": round(vacant_days / window_days * 100, 1),
+                "window_days": room_days,
+                "vacancy_rate": round(vacant_days / room_days * 100, 1) if room_days else 0.0,
                 "estimated_loss": loss,
             }
         )
@@ -302,12 +347,15 @@ def export_income(months: int = 12, db: Session = Depends(get_db), user=Depends(
     wb = Workbook()
     ws = wb.active
     ws.title = "收入统计"
-    ws.append(["月份", "应收", "实收", "租金实收", "水电实收", "其他实收", "维修成本", "净收入"])
+    # 单元格全是内部生成的月份字符串与数字，没有用户自由文本，所以不需要
+    # safe_excel_text；以后往这张表加租客名/备注/类型标签时必须补上
+    ws.append(["月份", "应收", "应收账期实收", "实收(到账月)", "租金实收", "水电实收", "其他实收", "维修成本", "净收入"])
     for row in data["rows"]:
         ws.append(
             [
                 row["month"],
                 row["due"],
+                row["period_received"],
                 row["received"],
                 row["rent_received"],
                 row["utility_received"],
@@ -317,7 +365,7 @@ def export_income(months: int = 12, db: Session = Depends(get_db), user=Depends(
             ]
         )
     t = data["total"]
-    ws.append(["合计", t["due"], t["received"], t["rent"], t["utility"], t["other"], t["cost"], t["net"]])
+    ws.append(["合计", t["due"], t["period_received"], t["received"], t["rent"], t["utility"], t["other"], t["cost"], t["net"]])
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)

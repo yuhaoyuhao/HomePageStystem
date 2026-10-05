@@ -49,8 +49,3 @@ def mask_id_card(no: str | None) -> str:
         return f"{no[:3]}**********{no[-4:]}"
     return "***"
 
-
-def mask_phone(phone: str | None) -> str:
-    if not phone or len(phone) < 7:
-        return phone or ""
-    return f"{phone[:3]}****{phone[-4:]}"

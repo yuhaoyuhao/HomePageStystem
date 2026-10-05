@@ -2,7 +2,7 @@
 
 改造前这些表散在 bills.py、repairs.py、reports.py、bill_service.py 和前端 format.js 里，
 其中「报修分类」在 repairs.py 与 reports.py 各有一份、「账单状态」在 bills.py 与 receipts.py
-各有一份。副本一旦漂移就没人发现——季付账单在收据页显示错标签正是这么来的。
+各有一份。副本一旦漂移就没人发现——账单在收据页显示错标签正是这么来的。
 
 带行为的账单类型见 bill_kind.py；这里只放纯标签映射。
 """
@@ -38,9 +38,22 @@ BILL_STATUS = {
     "voided": "已作废",
 }
 
-PAY_METHOD = {"cash": "现金", "wechat": "微信", "alipay": "支付宝", "bank": "银行转账"}
+# 存储状态不因资金方向改变；退款展示标签仍由领域层统一提供。
+REFUND_STATUS = {
+    "unpaid": "待退", "partial": "部分已退", "paid": "已退",
+    "overdue": "待退", "voided": "已作废",
+}
 
-PAY_CYCLE = {"monthly": "月付", "quarterly": "季付", "semiyearly": "半年付", "yearly": "年付"}
+# deposit = 押金抵扣：退租结算把押金（及多缴）核销到欠缴账单上记的流水，不是租客新付的钱。
+# 只由 services/deposit_settlement 写入；收款接口的入参校验不接受它（手工收款选不到）。
+PAY_METHOD = {"cash": "现金", "wechat": "微信", "alipay": "支付宝", "bank": "银行转账", "deposit": "押金抵扣"}
+# 收款/退款接口可选的支付方式（手工登记的真实资金流）。押金抵扣是结算内部流水，不在此列。
+# 前端收款下拉与 schemas 的入参校验应以这份为准，不要直接遍历 PAY_METHOD。
+MANUAL_PAY_METHODS: list[str] = [k for k in PAY_METHOD if k != "deposit"]
+DEPOSIT_OFFSET_PAY_METHOD = "deposit"
+
+# 平房只有月付（D1）；合同表的 payment_cycle 枚举列保留全部取值只为不动表结构。
+PAY_CYCLE = {"monthly": "月付"}
 
 REPAIR_CATEGORY = {
     "water_electric": "水电",

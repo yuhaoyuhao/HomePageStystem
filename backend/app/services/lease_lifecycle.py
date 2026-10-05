@@ -4,20 +4,124 @@
 的收敛：抢到当天标记的那个请求才真正执行 UPDATE，其余直接返回，避免每次翻页都在读路径
 上写库。推进日期由 clock 给出，测试可以换成 FrozenClock 而不必去数据库改数据。
 """
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, timedelta
+from typing import Callable, TypeVar
 
-from sqlalchemy import or_
+from sqlalchemy import or_, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
+
+from ..core.errors import AppError, BILL_GENERATE_BUSY, LEASE_WRITE_BUSY
 
 from ..domain import clock as clock_module
 from ..domain.clock import Clock
 from ..models.models import Lease, SysState
+from ..utils.text import append_remark
 from .occupancy import sync_rooms
 from .settings import reminder_days
 
 # 状态最近一次推进的日期。存在 sys_state 而不是 sys_config：
 # 它是系统内部状态，不是房东能改的业务参数。
 SYNC_KEY = "last_lease_sync"
+
+T = TypeVar("T")
+
+# ---- 合同写入互斥锁（U-10）----
+# 并发出账曾死锁 1213 → 500：出账 `SELECT lease … ORDER BY id FOR UPDATE` 与另一请求的
+# 状态推进批量 `UPDATE lease SET status=…`（按索引扫描顺序加锁）互相等对方持有的行锁。
+# 两条路径的加锁顺序天生不同（一个按主键、一个按状态索引），对齐不了，所以在它们外面
+# 再套一把**应用级命名锁**（MySQL GET_LOCK），状态推进与出账整体串行：后到者等前者
+# 提交后再进，结果是幂等的（出账 created_count=0），而不是 500。
+#
+# 命名锁属于**连接**而不是事务：Session 每次 commit 都会把连接还回池子，下一句可能换了
+# 连接，锁就放不掉了。所以锁单独占一条连接，用完在 finally 里释放并归还。
+# 同一请求里嵌套（出账路由里先强制推进状态）用 ContextVar 记「已持有」，不重复加锁——
+# 第二条连接去抢自己第一条连接持有的锁会把自己等到超时。
+#
+# G2（BUG-NEW-01）：签约 / 续约 / 取消 / 退租结算 / 合同导入 / 补开电费押金也进这把锁
+# （`run_lease_write`）。签约事务里 `find_overlaps` 的加锁读在 `ix_lease_tenant_id` 上拿 S 间隙锁、
+# `next_no` 拿 `sys_sequence` 行 X 锁、插 lease 要插入意向锁，两个互不相干的签约各持一把
+# 等对方 → 1213 → 500。靠调整三张表 / 索引的加锁顺序来消除，要求签约、续约、导入、退租各处
+# 永远保持同一顺序，后续改动很容易无意打破；所以写合同的入口整体串行——房东手工签约的并发量
+# 很小，排队几十毫秒换「永不 500」。
+LOCK_TIMEOUT_SECONDS = 30
+# 锁外兜底重试的 MySQL 错误码：1213 死锁（被选为牺牲者）、1205 行锁等待超时。
+# 合同写入口之间已由命名锁串行，剩下的是与锁外写路径（收款、手工开单等）的偶发交错
+LOCK_CONFLICT_CODES = (1213, 1205)
+WRITE_ATTEMPTS = 3
+_lock_held: ContextVar[bool] = ContextVar("lease_write_lock_held", default=False)
+
+
+@contextmanager
+def lease_write_lock(
+    db: Session,
+    timeout: int | None = None,
+    busy_message: str = "另一项出账或合同状态更新正在进行，请稍后重试",
+    busy_code: str = BILL_GENERATE_BUSY,
+):
+    """合同写入互斥区（出账、状态推进、签约、续约、取消、退租、合同导入）。
+
+    等锁超时抛 409，而不是让请求挂死或 500。同一请求内嵌套直接放行（ContextVar 判重入）。
+    """
+    if _lock_held.get():
+        yield
+        return
+    bind = db.get_bind()
+    # 锁名是整个 MySQL 实例共享的：带上库名，多个库（各代理的测试库）互不干扰
+    name = f"rental:{bind.url.database}:lease_write"[:64]
+    conn = bind.connect()
+    try:
+        wait = LOCK_TIMEOUT_SECONDS if timeout is None else timeout
+        got = conn.execute(text("SELECT GET_LOCK(:n, :t)"), {"n": name, "t": wait}).scalar()
+        if got != 1:
+            raise AppError(409, busy_message, busy_code)
+        token = _lock_held.set(True)
+        try:
+            yield
+        finally:
+            _lock_held.reset(token)
+            conn.execute(text("SELECT RELEASE_LOCK(:n)"), {"n": name})
+    finally:
+        conn.close()
+
+
+def is_lock_conflict(exc: OperationalError) -> bool:
+    """死锁牺牲者（1213）或行锁等待超时（1205）：事务已被 InnoDB 回滚，整段重来是安全的。"""
+    args = getattr(getattr(exc, "orig", None), "args", None) or (None,)
+    return args[0] in LOCK_CONFLICT_CODES
+
+
+def run_lease_write(
+    db: Session,
+    work: Callable[[], T],
+    *,
+    attempts: int = WRITE_ATTEMPTS,
+    busy_message: str = "另一项签约 / 续约 / 退租 / 出账正在进行，请稍后重试",
+    busy_code: str = LEASE_WRITE_BUSY,
+) -> T:
+    """合同写入口的统一外壳：命名锁串行化 + 1213 / 1205 有限次重试。
+
+    `work` 是整段业务（含 commit）：在锁内提交，下一个排队者进来时看到的是已提交数据、
+    不会撞上本请求未释放的行锁。任何异常先 rollback 再放锁，同理。
+
+    重试只在**最外层**做：已在锁内（嵌套调用）时外层事务的状态由外层负责，这里直接执行。
+    """
+    if _lock_held.get():
+        return work()
+    for attempt in range(attempts):
+        try:
+            with lease_write_lock(db, busy_message=busy_message, busy_code=busy_code):
+                try:
+                    return work()
+                except Exception:
+                    db.rollback()
+                    raise
+        except OperationalError as exc:
+            if attempt == attempts - 1 or not is_lock_conflict(exc):
+                raise
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def _advance(db: Session, today_: date, expiring_days: int) -> None:
@@ -47,7 +151,7 @@ def _advance(db: Session, today_: date, expiring_days: int) -> None:
         if successor is not None:
             lease.status = "terminated"
             lease.checkout_date = lease.end_date
-            lease.remark = ((lease.remark or "") + f"；已由 {successor.lease_no} 续约接续").lstrip("；")
+            lease.remark = append_remark(lease.remark, f"已由 {successor.lease_no} 续约接续")
         else:
             lease.status = "expired"
         touched.add(lease.room_id)
@@ -67,9 +171,13 @@ def _advance(db: Session, today_: date, expiring_days: int) -> None:
 
 
 def advance_lease_status(db: Session, today_: date, expiring_days: int | None = None) -> None:
-    """无条件推进一次。给定日期即可，不读取任何全局时间——可以直接单测。"""
-    _advance(db, today_, expiring_days if expiring_days is not None else reminder_days(db))
-    db.commit()
+    """无条件推进一次。给定日期即可，不读取任何全局时间——可以直接单测。
+
+    在合同写入互斥锁内执行（见 `lease_write_lock`），与出账不交叉加锁。
+    """
+    with lease_write_lock(db):
+        _advance(db, today_, expiring_days if expiring_days is not None else reminder_days(db))
+        db.commit()
 
 
 def sync_lease_status(db: Session, clock: Clock | None = None, force: bool = False) -> None:
