@@ -6,8 +6,10 @@ RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
 
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements.lock ./
+# 版本钉在 lock 上（-c 约束）：CI 的 pip-audit 审的就是这份 lock，镜像装的也必须是它。
+# txt 的范围与 lock 冲突时这里直接失败，而不是悄悄解析出一套没审过的版本（B-16）
+RUN pip install --no-cache-dir -r requirements.txt -c requirements.lock
 
 COPY app ./app
 COPY alembic ./alembic
@@ -21,4 +23,6 @@ ENV UPLOAD_DIR=/app/uploads
 ENV WEB_CONCURRENCY=2
 EXPOSE 8000
 ENTRYPOINT ["./docker-entrypoint.sh"]
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY} --proxy-headers --forwarded-allow-ips '*'"]
+# 不开 --proxy-headers：信任任意来源的 X-Forwarded-For 会让 request.client 取到客户端伪造的值。
+# 来源 IP 只认 nginx 覆盖写入的 X-Real-IP（services/audit.client_ip）
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY}"]

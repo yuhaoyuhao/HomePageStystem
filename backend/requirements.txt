@@ -8,5 +8,7 @@ pydantic>=2.9
 pydantic-settings>=2.6
 python-jose[cryptography]>=3.3
 bcrypt>=4.0.1,<5
+# 业务时区 Asia/Shanghai：时区加载失败会拒绝启动（utils/timez，B-19），不依赖镜像里是否带系统时区库
+tzdata>=2024.1
 openpyxl>=3.1
 python-multipart>=0.0.20
