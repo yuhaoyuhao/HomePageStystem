@@ -1,4 +1,4 @@
-"""2026-10-07 全面评审 P2「金额与业务」的后端部分（.audit/full-review-2026-10-07/final.md）。"""
+"""2026-10-07 全面评审 P2「金额与业务」的后端部分。"""
 from datetime import date
 from decimal import Decimal
 
