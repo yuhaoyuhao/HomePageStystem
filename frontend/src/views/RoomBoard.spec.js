@@ -48,8 +48,10 @@ describe('RoomBoard 房态看板', () => {
 
     wrapper.vm.rentThis(wrapper.vm.courtyards[0].rooms[1])
     expect(routerMock.push).toHaveBeenCalledWith({ path: '/leases/create', query: { room_id: 2 } })
-    wrapper.vm.goPay(wrapper.vm.courtyards[0].rooms[0])
-    expect(routerMock.push).toHaveBeenCalledWith({ path: '/bills', query: { keyword: 'A101' } })
+    // 收款按房间 id 精确筛选未结清的单，不按房号模糊搜（同号房间、已结清 / 作废的单会混进来）
+    const room = wrapper.vm.courtyards[0].rooms[0]
+    wrapper.vm.goPay(room)
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/bills', query: { room_id: String(room.id), status: 'unpaid' } })
   })
 
   it('选择院落后管理房间保留 courtyard_id 上下文', async () => {

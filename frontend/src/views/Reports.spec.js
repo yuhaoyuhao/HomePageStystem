@@ -258,8 +258,13 @@ describe('Reports 收入表合计与金额格式', () => {
     expect(text).toContain('¥800.00')
   })
 
-  it('合计行对字符串金额也正确求和，不会拼成字符串或退化成 —', async () => {
-    await mountIncome([incomeRow(), incomeRow({ month: '2026-08', rent_received: '200.50', cost: '79.50' })])
+  it('合计行取后端 total（与 KPI 同一来源，C-12），不在前端逐行浮点相加', async () => {
+    apiMocks.getIncomeReport.mockResolvedValue({
+      rows: [incomeRow(), incomeRow({ month: '2026-08', rent_received: '200.50', cost: '79.50' })],
+      total: { due: 2000, period_received: 0, received: 2000, rent: 1000.5, utility: 0, other: 0, overpaid_returned: 0, cost: 399.5, net: 1600.5 },
+    })
+    wrapper = mount(Reports, { global: { stubs: { ...mountOptions.global.stubs } } })
+    await flushPromises()
     const summary = wrapper.find('tfoot').findAll('th').map(cell => cell.text())
     expect(wrapper.find('tfoot').exists()).toBe(true)
     expect(summary[1]).toBe('¥2,000.00')
@@ -444,11 +449,28 @@ describe('Reports 本轮修复（E3 / U-30 / U-31）', () => {
     expect(markCell(rows[1])).toContain('多缴')
   })
 
+  it('C-21：押金台账显示完整日期（跨年可辨），结清的取结清日，未结清的标「应缴」；押金页不显示时间范围', async () => {
+    apiMocks.getIncomeReport.mockResolvedValue({ rows: [], total: {} })
+    apiMocks.getDepositReport.mockResolvedValue({ summary: {}, total_count: 2, rows: [
+      { bill_no: 'YJ1', kind: '收取', room_no: 'A1', overpaid: 0, amount_received: 1000, due_date: '2025-09-01', paid_at: '2025-09-03' },
+      { bill_no: 'YJ2', kind: '收取', room_no: 'A2', overpaid: 0, amount_received: 0, due_date: '2026-09-01', paid_at: null },
+    ] })
+    wrapper = mount(Reports, mountOptions)
+    await flushPromises()
+    expect(wrapper.find('[aria-label="统计时间范围"]').exists()).toBe(true)
+    wrapper.vm.tab = 'deposit'
+    await flushPromises()
+    const text = wrapper.findAll('tbody tr').map((row) => row.text()).join('|')
+    expect(text).toContain('2025-09-03')
+    expect(text).toContain('2026-09-01 应缴')
+    expect(wrapper.find('[aria-label="统计时间范围"]').exists()).toBe(false)
+  })
+
   it('维修成本合计与行一致显示为负', async () => {
     apiMocks.getIncomeReport.mockResolvedValue({ rows: [
       { month: '2026-08', due: 0, period_received: 0, received: 0, rent_received: 0, utility_received: 0, other_received: 0, cost: 100.1, net: -100.1 },
       { month: '2026-09', due: 0, period_received: 0, received: 0, rent_received: 0, utility_received: 0, other_received: 0, cost: 200.2, net: -200.2 },
-    ], total: {} })
+    ], total: { cost: 300.3, net: -300.3 } })
     wrapper = mount(Reports, mountOptions)
     await flushPromises()
     const footer = wrapper.find('tfoot').findAll('th').map((cell) => cell.text())

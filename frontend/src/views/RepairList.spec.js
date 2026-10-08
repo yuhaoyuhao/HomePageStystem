@@ -191,7 +191,7 @@ describe('RepairList 处理抽屉', () => {
     apiMocks.deleteRepair.mockResolvedValue({})
     const wrapper = await mountList()
 
-    const deleteButton = wrapper.find('.mobile-stack button[aria-label="删除报修工单"]')
+    const deleteButton = wrapper.find('.mobile-only.stack-cards button[aria-label="删除报修工单"]')
     expect(deleteButton.exists()).toBe(true)
     await deleteButton.trigger('click')
     await flushPromises()

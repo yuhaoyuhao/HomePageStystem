@@ -15,6 +15,8 @@ const routerMock = vi.hoisted(() => ({ push: vi.fn(), back: vi.fn() }))
 const metaMock = vi.hoisted(() => ({
   courtyards: [{ id: 10, name: '东院' }],
   limits: { importMaxMb: 2, moneyMax: 99999999.99, areaMax: 9999.99, readingMax: 9999999999.99 },
+  // /meta/enums 的 live_lease_statuses（后端 LIVE_LEASE_STATUSES）
+  liveLeaseStatuses: ['pending', 'active', 'expiring'],
   // GET /config 的结构：{ key: { value, remark } }
   config: { electric_deposit_default: { value: '300', remark: '新签电费押金默认' } },
   ensure: vi.fn(),
@@ -149,6 +151,21 @@ beforeEach(() => {
   apiMocks.listTenants.mockResolvedValue({ items: [tenant], total: 1 })
   apiMocks.createLease.mockResolvedValue({ id: 100, lease_no: 'HT20260930001' })
   apiMocks.uploadFile.mockReset()
+})
+
+describe('LeaseCreate 选房与金额（C-27）', () => {
+  it('再点同一间房不重置已改的月租押金，换房间才按新房间定价', async () => {
+    apiMocks.listRooms.mockResolvedValue({ items: [room(1, '101'), room(2, '102')], total: 2 })
+    const wrapper = mountView()
+    await flushPromises()
+    wrapper.vm.pickRoom(room(1, '101'))
+    wrapper.vm.form.rent_price = 888
+    wrapper.vm.form.deposit = 500
+    wrapper.vm.pickRoom(room(1, '101'))
+    expect([wrapper.vm.form.rent_price, wrapper.vm.form.deposit]).toEqual([888, 500])
+    wrapper.vm.pickRoom(room(2, '102'))
+    expect(wrapper.vm.form.rent_price).toBe(room(2).rent_price)
+  })
 })
 
 describe('LeaseCreate 房间与附件上下文', () => {

@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { noopStub, nuxtUIStubs, slotStub } from '../test/nuxtUIStubs'
+import UDropdownMenu from '@nuxt/ui/components/DropdownMenu.vue'
+import { confirmAction } from '../services/feedback'
 
 const apiMocks = vi.hoisted(() => ({
   listBills: vi.fn(),
@@ -83,6 +85,42 @@ beforeEach(() => {
   })
 })
 
+describe('BillList 更多菜单中的作废', () => {
+  it('只给管理员的未收普通账单提供作废，部分已收、退款和已结清账单不提供', async () => {
+    apiMocks.listBills.mockResolvedValue({
+      items: [rent, refund, { ...rent, id: 43, status: 'partial' }, { ...rent, id: 44, status: 'paid' }, { ...rent, id: 45, status: 'voided' }],
+      total: 5, summary: {},
+    })
+    const staff = mount(BillList, { global: { stubs: uiStubs() } })
+    await flushPromises()
+    expect(staff.findAllComponents(UDropdownMenu)).toHaveLength(0)
+    staff.unmount()
+    userMock.isAdmin = true
+    const admin = mount(BillList, { global: { stubs: uiStubs() } })
+    await flushPromises()
+    const menus = admin.findAllComponents(UDropdownMenu)
+    expect(menus).toHaveLength(2)
+    expect(menus.map(menu => menu.props('items')[0].map(item => item.label))).toEqual([['作废'], ['作废']])
+    admin.unmount()
+  })
+
+  it('选择作废仍先确认，取消不提交，确认后只作废对应账单', async () => {
+    userMock.isAdmin = true
+    const wrapper = mount(BillList, { global: { stubs: uiStubs() } })
+    await flushPromises()
+    const action = wrapper.findAllComponents(UDropdownMenu)[0].props('items')[0][0]
+    confirmAction.mockResolvedValueOnce(false)
+    await action.onSelect()
+    expect(confirmAction).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ title: '作废确认', tone: 'danger' }))
+    expect(apiMocks.voidBill).not.toHaveBeenCalled()
+    apiMocks.voidBill.mockResolvedValueOnce({ id: 42, status: 'voided' })
+    await action.onSelect()
+    expect(apiMocks.voidBill).toHaveBeenCalledExactlyOnceWith(42)
+    expect(messages.success).toHaveBeenCalledWith('已作废')
+    wrapper.unmount()
+  })
+})
+
 describe('BillList 退款入口权限', () => {
   it('房管员看不到退款入口，退款单不会进入普通收款分支', async () => {
     const wrapper = mount(BillList, {
@@ -114,12 +152,14 @@ describe('BillList 移动卡片操作', () => {
     const wrapper = mountList()
     await flushPromises()
 
+    // 未作废的单都有调整入口（改应缴日 / 备注）：退还单与租金单，桌面 + 移动各一个
     const adjustButtons = wrapper.findAll('button').filter((button) => button.text() === '调整')
-    expect(adjustButtons).toHaveLength(2)
-    await adjustButtons[1].trigger('click')
+    expect(adjustButtons).toHaveLength(4)
+    await adjustButtons[3].trigger('click')
 
     expect(wrapper.vm.editVisible).toBe(true)
     expect(wrapper.vm.editForm.id).toBe(rent.id)
+    expect(wrapper.vm.editAmountLocked).toBe(false)
     wrapper.unmount()
   })
 })
@@ -217,6 +257,10 @@ describe('BillList 汇总口径', () => {
       ['应退金额', 500], ['已退金额', 125], ['待退金额', 375],
     ])
     expect(wrapper.text()).toContain('押金收取 ¥1,200.00')
+    // 「待退还」Tab（只看没退完的退还单）用同一套退款口径的汇总
+    wrapper.vm.query.status = 'refund_pending'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.billKpis.map((card) => card.label)).toEqual(['应退金额', '已退金额', '待退金额'])
     wrapper.unmount()
   })
 })
@@ -300,12 +344,13 @@ describe('BillList 筛选回归', () => {
   })
 
   it('Tab 文案取后端枚举标签，计数缺键时不显示 undefined', async () => {
-    apiMocks.listBills.mockResolvedValue({ items: [], total: 0, summary: { status_counts: { '': 9, partial: 2, refund: 3 } } })
+    apiMocks.listBills.mockResolvedValue({ items: [], total: 0, summary: { status_counts: { '': 9, partial: 2, refund: 3, refund_pending: 1 } } })
     const wrapper = mountList()
     await flushPromises()
     const tabs = wrapper.vm.billTabs
-    expect(tabs.map((tab) => tab.label)).toEqual(['全部', '待收', '逾期', '部分已收', '已收', '已作废', '押金退还'])
+    expect(tabs.map((tab) => tab.label)).toEqual(['全部', '待收', '逾期', '部分已收', '已收', '已作废', '押金退还', '待退还'])
     expect(tabs.find((tab) => tab.value === 'refund').count).toBe(3)
+    expect(tabs.find((tab) => tab.value === 'refund_pending').count).toBe(1)
     expect(tabs.find((tab) => tab.value === 'paid').count).toBeUndefined()
     wrapper.unmount()
   })
@@ -357,17 +402,51 @@ describe('BillList 调整账单（D2 / D4）与多缴说明', () => {
   })
   const adjustCount = (wrapper) => wrapper.findAll('button').filter((button) => button.text() === '调整').length
 
-  it('D2：部分已收的经营账单也有调整入口；押金类与押金退还单只有管理员可调', async () => {
+  it('D2：部分已收的经营账单可改额；押金类与押金退还单的金额只有管理员可改（应缴日 / 备注人人可改）', async () => {
     listWith([partialRent, depositBill, refund])
     let wrapper = mountList()
     await flushPromises()
-    // 房管员：只有部分已收的租金单（桌面 + 移动各一个）
-    expect(adjustCount(wrapper)).toBe(2)
+    expect(adjustCount(wrapper)).toBe(6) // 未作废的单都能打开调整（C-11）
+    expect([partialRent, depositBill, refund].map((row) => wrapper.vm.canEditAmount(row))).toEqual([true, false, false])
     wrapper.unmount()
     userMock.isAdmin = true
     wrapper = mountList()
     await flushPromises()
-    expect(adjustCount(wrapper)).toBe(6)
+    expect([partialRent, depositBill, refund].map((row) => wrapper.vm.canEditAmount(row))).toEqual([true, true, true])
+    wrapper.unmount()
+  })
+
+  it('C-11：已结清的单也能打开调整改备注，金额锁定并说明原因', async () => {
+    const paidRent = { ...rent, id: 48, amount_received: 1200, status: 'paid', effective_status: 'paid' }
+    listWith([paidRent])
+    apiMocks.updateBill.mockResolvedValue({ id: 48 })
+    const wrapper = mountList()
+    await flushPromises()
+    expect(adjustCount(wrapper)).toBe(2)
+    wrapper.vm.openEdit(paidRent)
+    await flushPromises()
+    expect(wrapper.vm.editAmountLocked).toBe(true)
+    expect(wrapper.find('[data-test="edit-hint"]').text()).toContain('已结清，金额不能再改')
+    wrapper.vm.editForm.remark = '现金已交房东'
+    await wrapper.vm.saveEdit()
+    expect(apiMocks.updateBill).toHaveBeenCalledWith(48, expect.objectContaining({ remark: '现金已交房东', amount_due: 1200 }))
+    wrapper.unmount()
+  })
+
+  it('D4：已结清但挂着追加扣款的押金退还单，管理员仍有调整入口（改高撤销扣款）；没挂扣款的已结清退还单没有', async () => {
+    const settledWithDeduction = { ...refund, id: 46, amount_due: 0, amount_received: 0, status: 'paid', effective_status: 'paid', can_raise_settled_refund: true }
+    const settledPlain = { ...refund, id: 47, amount_due: 500, amount_received: 500, status: 'paid', effective_status: 'paid', can_raise_settled_refund: false }
+    listWith([settledWithDeduction, settledPlain])
+    userMock.isAdmin = true
+    let wrapper = mountList()
+    await flushPromises()
+    // 只有挂着扣款的那张能改额；两张都能打开调整改备注
+    expect([settledWithDeduction, settledPlain].map((row) => wrapper.vm.canEditAmount(row))).toEqual([true, false])
+    wrapper.unmount()
+    userMock.isAdmin = false
+    wrapper = mountList()
+    await flushPromises()
+    expect([settledWithDeduction, settledPlain].map((row) => wrapper.vm.canEditAmount(row))).toEqual([false, false])
     wrapper.unmount()
   })
 

@@ -181,7 +181,6 @@ defineExpose({ issues, showAlert, overviewTitle, isAdmin, checking, checkError, 
 </script>
 
 <style scoped>
-.panel-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-card); }
 .integrity-alert { padding: var(--sp-2); border-color: var(--danger-border); }
 .integrity-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); }
 .eyebrow { color: var(--danger); font-size: var(--fs-xs); font-weight: 600; }
@@ -206,10 +205,10 @@ defineExpose({ issues, showAlert, overviewTitle, isAdmin, checking, checkError, 
 .integrity-detail-toolbar { margin-bottom: var(--sp-2); }
 .integrity-detail-select { min-width: 240px; flex: 1; }
 .integrity-checked-at { color: var(--text-muted); font-size: var(--fs-xs); }
-.detail-error { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-15); border: 1px solid var(--danger-border); border-radius: 8px; background: var(--danger-soft); }
+.detail-error { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-15); border: 1px solid var(--danger-border); border-radius: var(--radius-control); background: var(--danger-soft); }
 .detail-loading, .detail-empty { padding: var(--sp-3) 0; color: var(--text-muted); text-align: center; }
-.detail-recovered { padding: var(--sp-15); border: 1px solid var(--success); border-radius: 8px; background: var(--success-soft, var(--fill)); color: var(--success); }
+.detail-recovered { padding: var(--sp-15); border: 1px solid var(--success); border-radius: var(--radius-control); background: var(--success-soft); color: var(--success); }
 .detail-recovered p { margin: var(--sp-05) 0 0; color: var(--text-secondary); font-size: var(--fs-sm); }
 .integrity-detail-footer { justify-content: space-between; margin-top: var(--sp-2); }
-@media (max-width: 680px) { .integrity-detail-select { min-width: 100%; } }
+@media (max-width: 767px) { .integrity-detail-select { min-width: 100%; } }
 </style>

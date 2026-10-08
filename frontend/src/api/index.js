@@ -4,7 +4,7 @@ export { signFileUrl }
 
 // ---------- 元数据 ----------
 // 枚举的中文标签以后端为准，前端只负责颜色与样式（见 utils/format.js 的 applyEnums）
-export const listEnums = () => request.get('/meta/enums')
+export const listEnums = (config) => request.get('/meta/enums', config)
 
 // ---------- 认证 ----------
 export const login = (data) => request.post('/auth/login', data)
@@ -19,7 +19,7 @@ export const logout = (token) =>
   })
 
 // ---------- 院落 ----------
-export const listCourtyards = () => request.get('/courtyards')
+export const listCourtyards = (config) => request.get('/courtyards', config)
 export const createCourtyard = (data) => request.post('/courtyards', data)
 export const updateCourtyard = (id, data) => request.put(`/courtyards/${id}`, data)
 export const deleteCourtyard = (id) => request.delete(`/courtyards/${id}`)
@@ -62,7 +62,6 @@ export const batchMeter = (data) => request.post('/meter-readings/batch', data)
 export const listWaterCharges = (params) => request.get('/water-charges', { params })
 // items 每条二选一：{ lease_id, adults, children } 或 { lease_id, amount }；返回 { saved, errors:[{lease_id,message,code}] }
 export const batchWaterCharges = (data) => request.post('/water-charges/batch', data)
-export const updateWaterCharge = (id, data) => request.put(`/water-charges/${id}`, data)
 export const deleteWaterCharge = (id) => request.delete(`/water-charges/${id}`)
 
 // ---------- 账单 / 收款 ----------
@@ -99,7 +98,7 @@ export const exportBills = async (params) => {
 }
 
 // ---------- 报修工单 ----------
-export const listRepairs = (params) => request.get('/repairs', { params })
+export const listRepairs = (params, config) => request.get('/repairs', { ...config, params })
 export const createRepair = (data) => request.post('/repairs', data)
 export const updateRepair = (id, data) => request.put(`/repairs/${id}`, data)
 export const deleteRepair = (id) => request.delete(`/repairs/${id}`)
@@ -122,7 +121,7 @@ export const unlockUser = (id) => request.put(`/users/${id}/unlock`)
 export const deleteUser = (id) => request.delete(`/users/${id}`)
 export const listLogs = (params) => request.get('/logs', { params })
 export const listLogModules = () => request.get('/logs/modules')
-export const getConfig = () => request.get('/config')
+export const getConfig = (config) => request.get('/config', config)
 export const updateConfig = (data) => request.put('/config', data)
 export const uploadFile = (formData) => request.post('/uploads', formData)
 export const getSystemInvariants = (params) => request.get('/system/invariants', { params })

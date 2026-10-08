@@ -96,11 +96,53 @@ beforeEach(() => {
   apiMocks.signFileUrl.mockResolvedValue('/signed/file')
 })
 
+describe('LeaseDetail 合同动态（C-15）', () => {
+  it('取消的合同写「取消合同」，不写「退租结算」；待生效写起租日', async () => {
+    apiMocks.getLease.mockResolvedValue(leaseData('A', [], { status: 'terminated', start_date: '2026-10-10', checkout_date: '2026-10-09' }))
+    const cancelled = mountView()
+    await flushPromises()
+    const timeline = () => cancelled.get('.timeline').text()
+    expect(timeline()).toContain('取消合同')
+    expect(timeline()).not.toContain('退租结算')
+    cancelled.unmount()
+
+    apiMocks.getLease.mockResolvedValue(leaseData('A', [], { status: 'pending', start_date: '2026-10-10' }))
+    const pending = mountView()
+    await flushPromises()
+    expect(pending.get('.timeline').text()).toContain('2026-10-10 起生效')
+    pending.unmount()
+  })
+})
+
 describe('LeaseDetail 合同与账单操作', () => {
+  it('合同扫描件进页面不签链接，点「查看」才签发并在新窗口打开（B-02：签发即留痕）', async () => {
+    const url = '/api/v1/uploads/202609/' + 'a'.repeat(32) + '.png'
+    apiMocks.getLease.mockResolvedValue(leaseData('A', [], { contract_files: [url] }))
+    const popup = { opener: 'x', location: { href: '' }, close: vi.fn() }
+    const open = vi.spyOn(window, 'open').mockReturnValue(popup)
+    let wrapper
+    try {
+      wrapper = mountView()
+      await flushPromises()
+      expect(apiMocks.signFileUrl).not.toHaveBeenCalled()
+
+      await wrapper.get('button.file-item').trigger('click')
+      await flushPromises()
+      expect(open).toHaveBeenCalledWith('', '_blank')
+      expect(apiMocks.signFileUrl).toHaveBeenCalledWith(url)
+      expect(popup.opener).toBe(null)
+      expect(popup.location.href).toBe('/signed/file')
+    } finally {
+      // 卸载：否则它还在监听 routeMock，下一条用例改路由时会抢走 getLease 的一次性 mock
+      wrapper?.unmount()
+      open.mockRestore()
+    }
+  })
+
   it('路由从 A 切到 B 时重新获取，迟到的 A 响应不会覆盖 B', async () => {
     const lateA = deferred()
     apiMocks.getLease.mockReset()
-    apiMocks.getLease.mockReturnValueOnce(lateA.promise).mockResolvedValueOnce(leaseData('B'))
+    apiMocks.getLease.mockReturnValueOnce(lateA.promise).mockResolvedValueOnce(leaseData('B', [], { room_no: 'B202', tenant_name: '李四' }))
     const wrapper = mountView()
     await flushPromises()
 
@@ -108,10 +150,14 @@ describe('LeaseDetail 合同与账单操作', () => {
     await flushPromises()
     expect(apiMocks.getLease).toHaveBeenNthCalledWith(2, 'B')
     expect(wrapper.vm.lease.id).toBe('B')
+    expect(wrapper.get('.lease-context-bar').text()).toContain('东院 · B202')
+    expect(wrapper.get('.lease-context-bar').text()).toContain('李四')
 
     lateA.resolve(leaseData('A'))
     await flushPromises()
     expect(wrapper.vm.lease.id).toBe('B')
+    expect(wrapper.get('.lease-context-bar').text()).toContain('东院 · B202')
+    expect(wrapper.get('.lease-context-bar').text()).not.toContain('张三')
   })
 
   it('管理员退款单只导航账单页，不打开 PaymentDrawer；房管员没有退款入口', async () => {
@@ -290,6 +336,40 @@ describe('LeaseDetail 合同与账单操作', () => {
 })
 
 describe('LeaseDetail 待生效合同与账单状态', () => {
+  it.each([
+    { status: 'active', action: '办理退租' },
+    { status: 'pending', action: '取消合同' },
+  ])('手机状态 $status 把 $action 放进摘要栏更多菜单，并保留原来的动作', async ({ status, action }) => {
+    const media = vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
+      matches: query === '(max-width: 767px)',
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }))
+    apiMocks.getLease.mockResolvedValue(leaseData('A', [], { status }))
+    confirmAction.mockResolvedValue(false)
+    const wrapper = mountView({ attachTo: document.body })
+    try {
+      await flushPromises()
+      const context = wrapper.get('.lease-context-bar')
+      expect(context.text()).toContain('东院 · 101')
+      expect(context.text()).toContain('张三')
+      expect(context.findAll('button').some(button => button.text() === action)).toBe(false)
+      await context.get('button[aria-label="合同更多操作"]').trigger('click')
+      await flushPromises()
+      const item = [...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent.trim() === action)
+      expect(item).toBeTruthy()
+      await new DOMWrapper(item).trigger('click')
+      await flushPromises()
+      if (status === 'active') expect(wrapper.vm.checkoutVisible).toBe(true)
+      else {
+        expect(confirmAction).toHaveBeenCalledWith(expect.stringContaining('押金'), expect.objectContaining({ title: '取消合同' }))
+        expect(apiMocks.cancelLease).not.toHaveBeenCalled()
+      }
+    } finally {
+      wrapper.unmount()
+      media.mockRestore()
+    }
+  })
+
   it('待生效合同只给「取消合同」，确认后调用取消接口并刷新详情', async () => {
     apiMocks.getLease.mockResolvedValue(leaseData('A', [], { status: 'pending' }))
     apiMocks.cancelLease.mockResolvedValue({})
@@ -474,5 +554,32 @@ describe('LeaseDetail 月中退租多缴', () => {
     expect(wrapper.find('[data-test="unpaid-banner"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="overpaid-note"]').text()).toBe('多缴 ¥642.86，已随押金退还/抵扣欠款')
     expect(wrapper.text()).not.toContain('−¥642.86')
+  })
+})
+
+describe('LeaseDetail 退租后添加杂费（B-05）', () => {
+  it('已退租结算的合同：杂费弹窗写明不从押金扣；后端返回提示时用警告而不是成功', async () => {
+    apiMocks.getLease.mockResolvedValue(leaseData('A', [], { status: 'terminated', checkout_date: '2026-09-15' }))
+    apiMocks.createBill.mockResolvedValue({ id: 1, warning: '合同已退租结算，这张单不会从押金里扣' })
+    const wrapper = mountView()
+    await flushPromises()
+    wrapper.vm.manualVisible = true
+    await flushPromises()
+    expect(wrapper.find('[data-test="manual-after-checkout"]').text()).toContain('不会从押金里扣')
+    wrapper.vm.manualForm.amount_due = 200
+    await wrapper.vm.saveManual()
+    await flushPromises()
+    expect(messages.warning).toHaveBeenCalledWith(expect.stringContaining('不会从押金里扣'))
+    expect(messages.success).not.toHaveBeenCalledWith('已添加')
+    wrapper.unmount()
+  })
+
+  it('履行中的合同不显示这条提示', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    wrapper.vm.manualVisible = true
+    await flushPromises()
+    expect(wrapper.find('[data-test="manual-after-checkout"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 })

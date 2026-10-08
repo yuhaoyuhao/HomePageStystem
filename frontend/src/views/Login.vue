@@ -1,16 +1,23 @@
 <template>
   <main class="login-page">
-    <section class="login-brand">
+    <section class="login-brand" aria-labelledby="login-intro-title">
       <BrandLogo />
-      <div class="login-intro"><h1>房、客、账，清楚掌握。</h1><p>让日常收租、抄表和合同管理更有条理</p><p class="login-caption">为小型院落房东量身打造的租赁管理工具。</p><div class="login-values"><span>房态清晰</span><span>收支可查</span><span>合同有序</span></div></div>
-      <svg class="courtyard-illustration" viewBox="0 0 680 370" fill="none" aria-hidden="true">
-        <g stroke="currentColor" stroke-width="1.1"><path d="M20 30h490v290H20V30Zm25 20h135v95H45V50Zm155 0h135v95H200V50Zm155 0h135v95H355V50ZM45 220h135v80H45v-80Zm155 0h135v80H200v-80Zm155 0h135v80H355v-80M180 50v70m20-70v70m135-70v70m20-70v70M510 95h130v225H510M530 115h90v85h-90v-85Zm0 105h90v80h-90v-80Z"/><path d="M88 145v-24a24 24 0 0 1 24 24m131 0v-24a24 24 0 0 1 24 24m131 0v-24a24 24 0 0 1 24 24M45 200h445M195 177h145v104H195V177Zm18 19h108v66H213v-66Z"/><circle cx="267" cy="230" r="20"/><path d="m255 216 17 26m-25-11 30-13"/></g>
-        <g fill="currentColor" font-size="11" text-anchor="middle"><text x="110" y="93">A101</text><text x="265" y="93">A102</text><text x="420" y="93">A103</text><text x="110" y="270">B101</text><text x="420" y="270">B102</text><text x="575" y="163">C101</text><text x="575" y="271">C102</text></g>
-      </svg>
+      <div class="login-intro">
+        <h1 id="login-intro-title">房、客、账，<br />清楚掌握。</h1>
+        <p>让日常收租、抄表和合同管理更有条理</p>
+      </div>
+      <div class="courtyard-scene" aria-hidden="true">
+        <img class="courtyard-illustration" src="/login-courtyard.webp" alt="" width="1200" height="800" fetchpriority="high" />
+      </div>
+      <div class="login-brand-footer">
+        <p class="login-caption">为小型院落房东量身打造的租赁管理工具。</p>
+        <div class="login-values"><span>房态清晰</span><span>收支可查</span><span>合同有序</span></div>
+      </div>
     </section>
-    <section class="login-form-panel">
+    <section class="login-form-panel" aria-labelledby="login-form-title">
       <div class="login-form-card">
-        <h2>登录管理系统</h2><p>请使用管理员分配的账号</p>
+        <div class="login-entry-icon" aria-hidden="true"><UIcon name="i-lucide-key-round" /></div>
+        <h2 id="login-form-title">登录管理系统</h2><p>请使用管理员分配的账号</p>
         <form @submit.prevent="submit">
           <UFormField label="登录名" name="username" :error="errors.username"><UInput v-model="form.username" autocomplete="username" autofocus class="w-full" :disabled="loading" /></UFormField>
           <UFormField label="密码" name="password" :error="errors.password"><UInput v-model="form.password" :type="passwordVisible ? 'text' : 'password'" autocomplete="current-password" class="w-full login-password-input" :disabled="loading"><template #trailing><UButton type="button" class="input-trailing-button" color="neutral" variant="ghost" size="sm" :icon="passwordVisible ? 'i-lucide-eye-off' : 'i-lucide-eye'" :aria-label="passwordVisible ? '隐藏密码' : '显示密码'" @click="passwordVisible = !passwordVisible" /></template></UInput></UFormField>
@@ -36,7 +43,11 @@ const route = useRoute()
 const userStore = useUserStore()
 const meta = useMetaStore()
 const loading = ref(false)
-const form = reactive({ username: 'admin', password: '' })
+// 不再预填 admin：等于把管理员账号名摆在公开页面上，房管员每次还得先删掉它（C-18）。
+// 只记住这台电脑上一次登录成功的登录名，方便同一个人下次登录
+const LAST_USERNAME_KEY = 'login:last-username'
+const readLastUsername = () => { try { return localStorage.getItem(LAST_USERNAME_KEY) || '' } catch { return '' } }
+const form = reactive({ username: readLastUsername(), password: '' })
 const errors = reactive({ username: '', password: '' })
 
 /**
@@ -66,6 +77,7 @@ const submit = async () => {
     const data = await login({ username: form.username, password: form.password })
     meta.reset()
     userStore.setAuth(data.access_token, data.user, data.refresh_token)
+    try { localStorage.setItem(LAST_USERNAME_KEY, form.username.trim()) } catch { /* 隐私模式等存不了就不记 */ }
     if (data.user.must_change_password) {
       notify.warning('首次登录，请先修改初始密码')
     } else {
@@ -80,23 +92,95 @@ const submit = async () => {
 const passwordVisible = ref(false)
 </script>
 <style scoped>
-.login-page { min-height: 100dvh; display: grid; grid-template-columns: 56% 44%; background: var(--bg); }
-.login-brand { position: relative; overflow: hidden; padding: var(--sp-6) var(--sp-5); min-height: 720px; }
-.login-brand > .brand-lockup { font-size: var(--fs-title); }
-.login-intro { margin-top: calc(var(--sp-6) * 2.6); position: relative; z-index: 1; }
-.login-intro h1 { font-size: calc(var(--fs-kpi) * 1.35); line-height: 1.4; letter-spacing: .03em; }
-.login-intro > p { font-size: calc(var(--fs-md) * 1.4); color: var(--text-secondary); margin-top: var(--sp-15); }
-.login-intro .login-caption { font-size: var(--fs-md); color: var(--text-muted); max-width: 28em; margin-top: var(--sp-3); }
-.login-values { display: flex; gap: var(--sp-3); color: var(--text-muted); margin-top: var(--sp-4); }
-.login-values span + span { border-left: 1px solid var(--border); padding-left: var(--sp-3); }
-.courtyard-illustration { position: absolute; width: 100%; left: var(--sp-0); bottom: var(--sp-0); color: var(--primary); opacity: .18; }
-.login-form-panel { display: flex; align-items: center; padding: var(--sp-5); }
-.login-form-card { width: 100%; max-width: 510px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-6) var(--sp-5); box-shadow: var(--shadow-hover); }
-.login-form-card > h2 { font-size: var(--fs-section); }.login-form-card > p { color: var(--text-muted); margin-top: var(--sp-1); font-size: var(--fs-sm); }
-.login-form-card form { display: grid; gap: var(--sp-3); margin-top: var(--sp-5); }
-.login-security { display: flex; align-items: center; gap: var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); }
-.login-submit { width: 100%; margin-top: var(--sp-1); }.login-form-card .login-deploy-hint { font-size: var(--fs-xs); margin-top: var(--sp-3); }
-@media (max-width: 1100px) { .login-intro h1 { font-size: var(--fs-kpi); } .login-form-panel { padding: var(--sp-3); } }
-@media (max-width: 767px) { .login-page { grid-template-columns: minmax(0,1fr); } .login-brand { min-height: 0; padding: var(--sp-3); } .login-intro h1 { font-size: var(--fs-title); } .login-intro > p { font-size: var(--fs-md); } .login-caption, .login-values, .courtyard-illustration { display: none; } .login-form-panel { padding: var(--sp-2) var(--sp-3) var(--sp-4); } .login-form-card { max-width: none; padding: var(--sp-4) var(--sp-3); } }
-@media (max-width: 767px) { .login-intro { margin-top: var(--sp-4); } .login-form-card form { margin-top: var(--sp-3); gap: var(--sp-2); } }
+.login-page {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sp-6);
+  max-width: 1440px;
+  margin: var(--sp-0) auto;
+  padding: var(--sp-5) var(--sp-6);
+  background: radial-gradient(ellipse at 30% 60%, var(--primary-light), transparent 65%);
+}
+.login-brand { min-width: 0; position: relative; }
+.login-brand > .brand-lockup { font-size: var(--fs-section); }
+.login-intro { margin-top: var(--sp-4); position: relative; z-index: 1; }
+.login-intro h1 { font-size: calc(var(--fs-kpi) * 1.4); line-height: 1.3; letter-spacing: .02em; }
+.login-intro h1 br { display: none; }
+.login-intro > p { font-size: var(--fs-md); color: var(--text-secondary); margin-top: var(--sp-2); }
+.courtyard-scene { position: relative; max-width: 620px; margin: var(--sp-2) calc(var(--sp-3) * -1) var(--sp-0); }
+.courtyard-illustration { display: block; width: 100%; height: auto; }
+.login-brand-footer { margin-top: var(--sp-1); }
+.login-caption { color: var(--text-secondary); font-size: var(--fs-sm); }
+.login-values { display: flex; flex-wrap: wrap; gap: var(--sp-2); color: var(--text-muted); margin-top: var(--sp-15); font-size: var(--fs-xs); }
+.login-values span + span { border-left: 1px solid var(--border); padding-left: var(--sp-2); }
+.login-form-panel { display: flex; justify-content: center; min-width: 0; padding: var(--sp-4) var(--sp-0); }
+.login-form-card {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  max-width: 440px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 2);
+  padding: var(--sp-5);
+  box-shadow: var(--shadow-overlay);
+}
+.login-form-card::before {
+  content: '';
+  position: absolute;
+  inset: var(--sp-15) calc(var(--sp-15) * -1) calc(var(--sp-15) * -1) var(--sp-15);
+  z-index: -1;
+  border-radius: inherit;
+  border: 1px solid var(--border);
+  background: var(--fill);
+}
+.login-form-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--card);
+}
+.login-entry-icon { display: grid; place-items: center; width: 52px; height: 52px; border-radius: var(--radius); background: var(--primary-light); color: var(--primary); border: 1px solid var(--primary-soft); margin-bottom: var(--sp-3); font-size: var(--fs-title); box-shadow: inset 0 1px 0 var(--card), var(--shadow-card); }
+.login-form-card > h2 { font-size: var(--fs-title); }
+.login-form-card > p { color: var(--text-muted); margin-top: var(--sp-1); font-size: var(--fs-sm); }
+.login-form-card form { display: grid; gap: var(--sp-3); margin-top: var(--sp-4); }
+.login-security { display: flex; align-items: flex-start; gap: var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); }
+.login-security :deep(.iconify) { flex-shrink: 0; margin-top: .2em; } /* token-ok: 图标与首行文字光学对齐，随字号走 em */
+.login-submit { width: 100%; margin-top: var(--sp-0); justify-content: center; box-shadow: 0 3px 0 var(--primary-hover), 0 8px 16px color-mix(in srgb, var(--primary) 18%, transparent); }
+.login-submit:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 var(--primary-hover); }
+.login-form-card .login-deploy-hint { font-size: var(--fs-xs); margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--line); line-height: 1.7; }
+@media (max-width: 1100px) {
+  .login-page { gap: var(--sp-4); padding: var(--sp-4); grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+  .login-intro h1 { font-size: calc(var(--fs-kpi) * 1.15); }
+  .login-form-card { padding: var(--sp-4) var(--sp-3); }
+  .courtyard-scene { margin-inline: calc(var(--sp-2) * -1); }
+}
+@media (max-width: 767px) {
+  .login-page { grid-template-columns: minmax(0, 1fr); align-content: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-3) var(--sp-5); }
+  .login-brand { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); align-items: center; }
+  .login-brand > .brand-lockup { grid-column: 1 / -1; font-size: var(--fs-md); }
+  .login-intro { margin-top: var(--sp-3); }
+  .login-intro h1 { font-size: calc(var(--fs-title) * .85); }
+  .login-intro h1 br { display: block; }
+  .login-intro > p { font-size: var(--fs-xs); margin-top: var(--sp-1); }
+  .courtyard-scene { margin: var(--sp-2) calc(var(--sp-2) * -1) var(--sp-0) var(--sp-0); }
+  .login-brand-footer { display: none; }
+  .login-form-panel { padding: var(--sp-0); }
+  .login-form-card { max-width: none; padding: var(--sp-3); border-radius: calc(var(--radius) * 1.5); }
+  .login-entry-icon { display: none; }
+  .login-form-card > h2 { font-size: var(--fs-section); }
+  .login-form-card form { margin-top: var(--sp-3); gap: var(--sp-2); }
+  .login-form-card :deep(.app-input) { font-size: max(var(--fs-input-mobile), var(--fs-sm)); }
+  .login-form-card .login-deploy-hint { margin-top: var(--sp-2); padding-top: var(--sp-2); }
+}
+@media (max-width: 374px) {
+  .login-brand { grid-template-columns: minmax(0, 1fr); }
+  .courtyard-scene { display: none; }
+  .login-intro h1 br { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .login-submit:active:not(:disabled) { transform: none; } }
 </style>

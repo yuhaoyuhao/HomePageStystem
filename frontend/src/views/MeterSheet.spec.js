@@ -186,6 +186,57 @@ describe('MeterSheet 抄表上下文与批量保存', () => {
   })
 })
 
+describe('MeterSheet 电表读数低于上次（C-01）', () => {
+  it('输入框下限不是上次读数（否则失焦被夹成上次读数、按 0 用量入库）；低于上次读数在状态列标红', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue(sheet())
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    const input = wrapper.find('.desktop-only input[aria-label="101本次度读数"]')
+    expect(input.attributes('min')).toBe('0')
+    await input.setValue('5') // 上次读数 19
+    await flushPromises()
+    expect(wrapper.vm.rows[0].electric.edit).toBe(5)
+    expect(wrapper.find('.desktop-only .meter-status').text()).toContain('低于上次读数')
+    wrapper.unmount()
+  })
+})
+
+describe('MeterSheet 不满一个月的段不按整月预填水费（C-10）', () => {
+  it('partial_month 的段默认按金额且留空，不计入预填；页头不把预填说成「未保存」', async () => {
+    const rows = sheet()
+    rows[0].water = waterCell({ default_adults: 2, default_children: 0, partial_month: true })
+    apiMocks.getMeterSheet.mockResolvedValue(rows)
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    const water = wrapper.vm.rows[0].water
+    expect(water.editMode).toBe('amount')
+    expect(water.editAmount).toBeNull()
+    expect(water.editAdults).toBeNull()
+    expect(wrapper.vm.pendingWaterCount).toBe(0)
+    expect(wrapper.find('.context-status').text()).not.toContain('未保存')
+    wrapper.unmount()
+  })
+})
+
+describe('MeterSheet 刷新 / 关标签页提示（C-09）', () => {
+  it('有已修改的格子时 beforeunload 被拦下；没有修改时放行', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue(sheet())
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    const fire = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    expect(fire()).toBe(false)
+    await wrapper.find('.desktop-only input[aria-label="101本次度读数"]').setValue('25')
+    await flushPromises()
+    expect(fire()).toBe(true)
+    wrapper.unmount()
+    expect(fire()).toBe(false) // 卸载后监听一并移除
+  })
+})
+
 describe('MeterSheet 深链与提示', () => {
   const twoRooms = () => [
     sheet()[0],
@@ -319,7 +370,7 @@ describe('MeterSheet 水费按大人、小孩计', () => {
     expect(wrapper.vm.saveCount).toBe(1)
     // 提示收进状态列（不再挂在输入框下面把一行撑成两三行）
     expect(wrapper.find('.desktop-only .meter-status').text()).toContain('预填 · 未保存')
-    expect(wrapper.find('.meter-save-bar').text()).toContain('1 条水费按入住人数预填，尚未保存')
+    expect(wrapper.find('.meter-save-bar').text()).toContain('1 条水费按入住人数预填，确认后随本页一起保存')
   })
 
   it('小孩缺省按 0，且为 0 时输入框弱化显示', async () => {

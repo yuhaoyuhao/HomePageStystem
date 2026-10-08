@@ -16,10 +16,10 @@
         <USelect v-model="query.category" :items="categoryItems" value-key="value" placeholder="全部分类" @update:model-value="reload" />
       </UFormField>
       <UFormField label="搜索" name="keyword" class="keyword-field">
-        <UInput v-model="query.keyword" icon="i-lucide-search" placeholder="工单号 / 问题 / 报修人" @keyup.enter="reload" />
+        <UInput v-model="query.keyword" class="w-full" icon="i-lucide-search" placeholder="工单号 / 问题 / 报修人" @keyup.enter="reload" />
       </UFormField>
       <div class="filter-actions">
-        <UButton color="neutral" variant="outline" @click="resetFilters">重置</UButton>
+        <UButton color="neutral" variant="ghost" @click="resetFilters">重置</UButton>
         <UButton color="primary" @click="reload">查询</UButton>
       </div>
     </div>
@@ -28,16 +28,18 @@
       <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-x" @click="clearRoomFilter">清除房间筛选</UButton>
     </div>
 
+    <!-- 已有数据时筛选 / 翻页不把整张表换成骨架（滚动位置会丢，D-17），表格自己显示加载中 -->
     <LoadState
-      v-if="error || loading || (loaded && !items.length)"
+      v-if="error || !items.length"
       :error="error"
       :loading="loading"
-      :empty="loaded && !items.length"
+      :empty="loaded && !loading && !items.length"
       error-description="报修工单加载失败，请检查网络后重试"
       empty-description="暂无报修工单"
       @retry="load"
     />
     <template v-else>
+      <div class="desktop-only">
       <DataTable :rows="items" :columns="columns" :loading="loading" empty-label="暂无报修工单">
         <template #order_no="{ row }"><span class="num order-no">{{ row.order_no }}</span></template>
         <template #room="{ row }">
@@ -61,13 +63,14 @@
         <template #created_at="{ row }"><span class="num text-muted">{{ (row.created_at || '').slice(0, 10) }}</span></template>
         <template #actions="{ row }">
           <div class="row-actions" @click.stop>
-            <UButton color="primary" variant="ghost" size="sm" @click="openHandle(row)">处理</UButton>
+            <UButton color="primary" variant="solid" size="sm" @click="openHandle(row)">处理</UButton>
             <UButton v-if="isAdmin && !row.bill_id" color="error" variant="ghost" size="sm" @click="remove(row)">删除</UButton>
           </div>
         </template>
       </DataTable>
+      </div>
 
-      <div class="mobile-stack">
+      <div class="mobile-only stack-cards">
         <article v-for="row in items" :key="row.id" class="stack-card">
           <button type="button" class="mobile-card-main" @click="openHandle(row)">
             <span class="mobile-card-head">
@@ -191,7 +194,7 @@ const bearerOptions = computed(() => Object.entries(REPAIR_BEARER).map(([value, 
 const statusTabs = computed(() => [
   { label: '全部', value: '', count: tabCount('') },
   // 工作台「未处理报修」跳来时 status=open：后端按 待受理+处理中 过滤
-  { label: '未处理', value: 'open', count: summary.value.open_count || '' },
+  { label: '未处理', value: 'open', count: summary.value.open_count },
   { label: REPAIR_STATUS.pending.label, value: 'pending', count: tabCount('pending') },
   { label: REPAIR_STATUS.processing.label, value: 'processing', count: tabCount('processing') },
   { label: REPAIR_STATUS.done.label, value: 'done', count: tabCount('done') },
@@ -257,10 +260,12 @@ watch(() => [route.query.status, route.query.keyword, route.query.room_id], () =
 })
 const roomFilterLabel = computed(() => items.value.find((row) => row.room_id === query.room_id)?.room_no || `编号 ${query.room_id}`)
 const clearRoomFilter = () => { query.room_id = null; reload() }
+// 与账单页同一口径：计数没加载返回 undefined（不画徽标），加载了就显示数字，0 也显示（D-14）
 const tabCount = (key) => {
-  const counts = summary.value.status_counts || {}
-  if (key === '') return Object.values(counts).reduce((sum, count) => sum + count, 0) || ''
-  return counts[key] || ''
+  const counts = summary.value.status_counts
+  if (!counts) return undefined
+  if (key === '') return Object.values(counts).reduce((sum, count) => sum + count, 0)
+  return counts[key] ?? 0
 }
 const resetFilters = () => { query.status = ''; query.category = null; query.courtyard_id = null; query.keyword = ''; query.room_id = null; reload() }
 const costBearerLabel = (value) => REPAIR_BEARER[value] || value || '—'
@@ -347,8 +352,6 @@ defineExpose({ items, total, summary, loading, loaded, error, query, load, reloa
 </script>
 
 <style scoped>
-.page-stack { display: flex; flex-direction: column; gap: var(--sp-2); }
-.panel-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-card); }
 .filter-bar { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(150px, 1fr) minmax(220px, 1.5fr) auto; align-items: end; gap: var(--sp-15); padding: var(--sp-2) var(--sp-25); }
 .keyword-field { min-width: 0; }
 .filter-actions, .row-actions { display: flex; align-items: center; gap: var(--sp-05); }
@@ -356,35 +359,30 @@ defineExpose({ items, total, summary, loading, loaded, error, query, load, reloa
 .room-cell, .cost-cell { display: flex; flex-direction: column; gap: var(--sp-05); }
 .order-no, .problem-title { color: var(--text-title); }
 .category-chip { display: inline-flex; width: fit-content; padding: var(--sp-05) var(--sp-1); border-radius: 999px; background: var(--fill); color: var(--text-secondary); font-size: var(--fs-xs); }
-.tone-warning { color: var(--warning); }
-.tone-danger { color: var(--danger); }
-.list-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
-.mobile-stack { display: none; }
 .mobile-card-main { display: flex; width: 100%; flex-direction: column; gap: var(--sp-1); padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .mobile-card-main:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 .mobile-card-actions { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .mobile-card-foot > .text-muted { min-width: 0; overflow-wrap: anywhere; }
-.form-stack { display: flex; flex-direction: column; gap: var(--sp-15); }
 .room-picker { display: flex; flex-direction: column; gap: var(--sp-1); }
-.room-options { display: flex; max-height: 240px; flex-direction: column; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+.room-options { display: flex; max-height: 240px; flex-direction: column; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-control); }
 .room-options button { display: flex; align-items: center; gap: var(--sp-1); min-height: var(--control-height); padding: 0 var(--sp-1); border: 0; border-bottom: 1px solid var(--line-soft); background: var(--card); color: var(--text-body); text-align: left; cursor: pointer; }
 .room-options button:last-child { border-bottom: 0; }
 .room-options button:hover, .room-options button.selected { background: var(--primary-light); color: var(--primary); }
 .picker-state { padding: var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); }
 .picker-state.error { color: var(--danger); }
 .picker-more { display: flex; justify-content: center; }
-.repair-summary { padding: var(--sp-15); border: 1px solid var(--line); border-radius: 8px; background: var(--fill); }
+.repair-summary { padding: var(--sp-15); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--fill); }
 .summary-line, .mobile-card-head, .mobile-card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-1); }
 .repair-summary h3 { margin: var(--sp-1) 0 var(--sp-05); color: var(--text-title); font-size: var(--fs-md); }
 .repair-summary p { margin: 0; color: var(--text-secondary); line-height: 1.6; }
 .repair-summary small { display: block; margin-top: var(--sp-1); color: var(--text-muted); }
-.bill-note { margin-top: var(--sp-1); padding: var(--sp-1); border-radius: 8px; background: var(--success-soft, var(--fill)); color: var(--success); font-size: var(--fs-xs); line-height: 1.6; }
+.bill-note { margin-top: var(--sp-1); padding: var(--sp-1); border-radius: var(--radius-control); background: var(--success-soft); color: var(--success); font-size: var(--fs-xs); line-height: 1.6; }
 .radio-grid { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
-.radio-grid label { display: inline-flex; align-items: center; gap: var(--sp-05); min-height: var(--control-height); padding: 0 var(--sp-1); border: 1px solid var(--border); border-radius: 8px; color: var(--text-secondary); cursor: pointer; }
+.radio-grid label { display: inline-flex; align-items: center; gap: var(--sp-05); min-height: var(--control-height); padding: 0 var(--sp-1); border: 1px solid var(--border); border-radius: var(--radius-control); color: var(--text-secondary); cursor: pointer; }
 .radio-grid label.selected { border-color: var(--primary); background: var(--primary-light); color: var(--primary); }
 .radio-grid label.disabled { cursor: not-allowed; opacity: .55; }
 .radio-grid input { accent-color: var(--primary); }
 .form-hint { color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.6; }
 @media (max-width: 900px) { .filter-bar { grid-template-columns: 1fr 1fr; } .keyword-field { grid-column: span 2; } .filter-actions { justify-content: flex-start; } }
-@media (max-width: 680px) { .filter-bar { grid-template-columns: 1fr; padding: var(--sp-2); } .keyword-field { grid-column: auto; } .repair-page :deep(.data-table) { display: none; } .mobile-stack { display: flex; flex-direction: column; gap: var(--sp-1); } .list-footer { align-items: flex-start; flex-direction: column; } }
+@media (max-width: 767px) { .filter-bar { grid-template-columns: 1fr; padding: var(--sp-2); } .keyword-field { grid-column: auto; } .list-footer { align-items: flex-start; flex-direction: column; } }
 </style>

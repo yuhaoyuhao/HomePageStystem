@@ -87,6 +87,17 @@ describe('PaymentDrawer（登记收款）', () => {
     return w
   }
 
+  it('输入框不夹值；收款金额超过本次待收时提示并不提交（C-08）', async () => {
+    const w = await open()
+    expect(w.find('input.payment-amount').attributes('max')).toBeUndefined()
+    w.vm.form.amount = 5000 // 想收 500 敲成 5000：以前失焦被悄悄改成待收全额
+    await w.findAll('button').find((b) => b.text() === '确认收款').trigger('click')
+    await flushPromises()
+    expect(apiMocks.payBill).not.toHaveBeenCalled()
+    expect(messages.warning).toHaveBeenCalledWith(`收款金额不能超过本次待收 ${money(500)}`)
+    w.unmount()
+  })
+
   it('打开后展示待收余额与费用明细，待收金额自动填成收款金额', async () => {
     const w = await open()
     const text = w.text()
@@ -103,11 +114,21 @@ describe('PaymentDrawer（登记收款）', () => {
     await flushPromises()
 
     // 金额默认带出待收余额，幂等键按账单生成
-    expect(apiMocks.payBill).toHaveBeenCalledWith(5, expect.objectContaining({ amount: 500, pay_method: 'wechat', remark: '前台收款' }))
+    expect(apiMocks.payBill).toHaveBeenCalledWith(5, expect.objectContaining({ amount: 500, pay_method: 'cash', remark: '前台收款' }))
     expect(apiMocks.payBill.mock.calls[0][1].idempotency_key).toMatch(/^web-5-[\da-f-]+$/)
   })
 
-  it('收款成功后关抽屉、发 success 事件并弹出电子收据', async () => {
+  it('重新打开收款弹窗时恢复默认现金', async () => {
+    const w = await open()
+    await w.find('select').setValue('wechat')
+    await w.setProps({ modelValue: false })
+    await w.setProps({ modelValue: true })
+    await flushPromises()
+    expect(w.find('select').element.value).toBe('cash')
+    w.unmount()
+  })
+
+  it('收款成功后关弹窗、发 success 事件并弹出电子收据', async () => {
     const w = await open()
     apiMocks.payBill.mockResolvedValue({ bill, payment: { id: 9, voucher_no: 'SJ20260901001' } })
     apiMocks.createReceipt.mockResolvedValue({ code: 'rcpt-abc' })

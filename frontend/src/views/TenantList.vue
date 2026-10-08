@@ -15,41 +15,50 @@
 
         <LoadState :error="error" :loading="loading" :empty="!items.length" error-description="租客加载失败，请重试" :empty-description="query.keyword || tenantFilter ? '没有符合条件的租客' : '暂无租客'" @retry="load" />
         <template v-if="!loading && !error && items.length">
+          <div class="desktop-only">
           <DataTable :rows="items" :columns="tenantColumns" :loading="loading" :empty-label="query.keyword || tenantFilter ? '没有符合条件的租客' : '暂无租客'" selectable @select="openTenantDrawer">
             <template #name="{ row }">
               <div class="name-cell"><strong>{{ row.name }}</strong><StatusBadge v-if="row.is_blacklist" :map="BLACKLIST_STATUS" status="blacklist" strong /></div>
             </template>
-            <template #gender="{ row }">{{ row.gender === 2 ? '女' : '男' }}</template>
+            <template #gender="{ row }">{{ genderLabel(row.gender) }}</template>
             <template #phone="{ row }"><span class="num">{{ row.phone || '—' }}</span></template>
             <template #id_card="{ row }">
               <span class="id-card-cell num" :title="revealed[row.id] || row.id_card_masked || '—'">{{ revealed[row.id] || row.id_card_masked || '—' }}</span>
-              <UButton v-if="isAdmin && row.has_id_card && !revealed[row.id]" color="primary" variant="ghost" @click.stop="reveal(row)">查看原文</UButton>
+              <UButton v-if="isAdmin && row.has_id_card && !revealed[row.id]" color="neutral" variant="ghost" @click.stop="reveal(row)">查看原文</UButton>
             </template>
             <template #room="{ row }">
               <template v-if="row.current_lease">
-                <RoomCode :code="row.current_lease.room_no" size="sm" />
+                <RoomCode :code="row.current_lease.room_no" />
                 <span class="table-sub" :title="row.current_lease.courtyard_name || '—'">{{ row.current_lease.courtyard_name || '—' }}</span>
               </template>
               <span v-else class="text-muted">—</span>
             </template>
-            <template #status="{ row }">
-              <StatusBadge v-if="row.is_blacklist" :map="BLACKLIST_STATUS" status="blacklist" strong />
-              <StatusBadge v-else-if="row.current_lease" :map="LEASE_STATUS" :status="row.current_lease.status" />
-              <span v-else class="text-muted">已退租</span>
-            </template>
+            <template #status="{ row }"><StatusBadge v-bind="tenantBadge(row)" /></template>
             <template #created_at="{ row }"><span class="num">{{ formatDate(row.created_at) }}</span></template>
             <template #actions="{ row }">
               <div class="row-actions" @click.stop>
-                <UButton color="primary" variant="ghost" @click="openTenantDrawer(row)">查看档案</UButton>
+                <UButton color="neutral" variant="outline" @click="openTenantDrawer(row)">查看档案</UButton>
                 <UButton color="neutral" variant="ghost" @click="openDialog(row)">编辑</UButton>
               </div>
             </template>
           </DataTable>
+          </div>
+          <!-- 手机卡片（D-11）：姓名、状态、电话、在住房间，点卡片看档案 -->
+          <div class="mobile-only stack-cards">
+            <button v-for="row in items" :key="row.id" type="button" class="stack-card tenant-card" @click="openTenantDrawer(row)">
+              <span class="flex-between"><strong>{{ row.name }}</strong><StatusBadge v-bind="tenantBadge(row)" /></span>
+              <span class="flex-between">
+                <span class="num text-muted">{{ row.phone || '—' }}</span>
+                <span v-if="row.current_lease" class="tenant-card-room"><RoomCode :code="row.current_lease.room_no" /><span class="text-muted">{{ row.current_lease.courtyard_name || '—' }}</span></span>
+              </span>
+            </button>
+          </div>
         </template>
 
         <div class="tenant-footer">
-          <span v-if="total <= query.page_size" class="text-muted">共 {{ total }} 条</span>
-          <ListPagination v-if="total > query.page_size" v-model:page="query.page" v-model:page-size="query.page_size" :total="total" @change="load" />
+          <!-- 页数、每页条数和总量统一由分页组件负责（DESIGN）。以前总数不足一页时换成纯文本，
+               每页改成 50 后条数选择器就消失、改不回去（D-17） -->
+          <ListPagination v-if="total > 0" v-model:page="query.page" v-model:page-size="query.page_size" :total="total" @change="load" />
         </div>
       </section>
 
@@ -57,23 +66,23 @@
         <template v-if="selectedTenant">
           <div class="tenant-drawer-head">
             <span class="tenant-avatar"><UIcon name="i-lucide-user-round" /></span>
-            <div><h2 :title="selectedTenant.name">{{ selectedTenant.name }}</h2><StatusBadge v-if="selectedTenant.is_blacklist" :map="BLACKLIST_STATUS" status="blacklist" strong /><StatusBadge v-else-if="selectedTenant.current_lease" :map="LEASE_STATUS" :status="selectedTenant.current_lease.status" /></div>
+            <div><h2 :title="selectedTenant.name">{{ selectedTenant.name }}</h2><StatusBadge v-bind="tenantBadge(selectedTenant)" /></div>
           </div>
           <section class="drawer-section">
-            <div class="panel-header"><h3>基本信息</h3><UButton color="primary" variant="ghost" icon="i-lucide-pencil" @click="openDialog(selectedTenant)">编辑</UButton></div>
-            <dl class="detail-list">
-              <div class="detail-row"><dt>性别</dt><dd>{{ selectedTenant.gender === 2 ? '女' : '男' }}</dd></div>
+            <div class="panel-header"><h3>基本信息</h3><UButton color="neutral" variant="ghost" icon="i-lucide-pencil" @click="openDialog(selectedTenant)">编辑</UButton></div>
+            <dl class="detail-list compact">
+              <div class="detail-row"><dt>性别</dt><dd>{{ genderLabel(selectedTenant.gender) }}</dd></div>
               <div class="detail-row"><dt>手机号</dt><dd class="num">{{ selectedTenant.phone || '—' }}</dd></div>
-              <div class="detail-row"><dt>身份证号</dt><dd><span class="num">{{ revealed[selectedTenant.id] || selectedTenant.id_card_masked || '—' }}</span><UButton v-if="isAdmin && selectedTenant.has_id_card && !revealed[selectedTenant.id]" color="primary" variant="outline" size="sm" @click="reveal(selectedTenant)">查看原文</UButton></dd></div>
+              <div class="detail-row"><dt>身份证号</dt><dd><span class="num">{{ revealed[selectedTenant.id] || selectedTenant.id_card_masked || '—' }}</span><UButton v-if="isAdmin && selectedTenant.has_id_card && !revealed[selectedTenant.id]" color="neutral" variant="ghost" size="sm" @click="reveal(selectedTenant)">查看原文</UButton></dd></div>
               <div class="detail-row"><dt>紧急联系人</dt><dd>{{ selectedTenant.emergency_contact || '—' }}</dd></div>
               <div class="detail-row"><dt>职业 / 来源</dt><dd>{{ [selectedTenant.occupation, selectedTenant.source].filter(Boolean).join(' · ') || '—' }}</dd></div>
               <div class="detail-row"><dt>备注</dt><dd>{{ selectedTenant.remark || '—' }}</dd></div>
             </dl>
           </section>
           <section v-if="selectedTenant.current_lease" class="drawer-section">
-            <div class="panel-header"><h3>当前租约</h3><UButton color="primary" variant="outline" @click="router.push(`/leases/${selectedTenant.current_lease.id}`)">查看合同</UButton></div>
-            <dl class="detail-list">
-              <div class="detail-row"><dt>房间</dt><dd><RoomCode :code="selectedTenant.current_lease.room_no" size="sm" /> {{ selectedTenant.current_lease.courtyard_name || '' }}</dd></div>
+            <div class="panel-header"><h3>当前租约</h3><UButton color="neutral" variant="outline" @click="router.push(`/leases/${selectedTenant.current_lease.id}`)">查看合同</UButton></div>
+            <dl class="detail-list compact">
+              <div class="detail-row"><dt>房间</dt><dd><RoomCode :code="selectedTenant.current_lease.room_no" /> {{ selectedTenant.current_lease.courtyard_name || '' }}</dd></div>
               <div class="detail-row"><dt>合同期限</dt><dd class="num">{{ selectedTenant.current_lease.start_date }} 至 {{ selectedTenant.current_lease.end_date }}</dd></div>
             </dl>
           </section>
@@ -90,7 +99,7 @@
       <div class="form-stack">
         <div class="form-grid">
           <UFormField label="姓名" required><UInput v-model="form.name" /></UFormField>
-          <UFormField label="性别"><USelect v-model="form.gender" :items="genderOptions" value-key="value" /></UFormField>
+          <UFormField label="性别"><USelect v-model="form.gender" :items="genderItems" value-key="value" :placeholder="GENDER.unknown" /></UFormField>
           <UFormField label="电话" required><UInput v-model="form.phone" /></UFormField>
           <UFormField label="身份证号"><UInput v-model="form.id_card_no" :placeholder="form.id ? '不修改请留空' : '选填'" /></UFormField>
           <UFormField label="职业"><UInput v-model="form.occupation" /></UFormField>
@@ -112,7 +121,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { listTenants, getTenant, createTenant, updateTenant, deleteTenant, setBlacklist } from '../api'
 import { useListPage } from '../composables/useListPage'
-import { LEASE_STATUS, formatDate } from '../utils/format'
+import { GENDER, LEASE_STATUS, formatDate, genderLabel, genderOptions } from '../utils/format'
 import { notify, confirmAction, promptAction } from '../services/feedback'
 import { useUserStore } from '../stores/user'
 import PageHeader from '../components/ui/PageHeader.vue'
@@ -135,8 +144,17 @@ const filterItems = [
   { label: '在住', value: 'in_rent' },
   { label: '黑名单', value: 'blacklist', color: 'var(--danger)' },
 ]
-const genderOptions = [{ label: '男', value: 1 }, { label: '女', value: 2 }]
+// 性别标签来自后端 /meta/enums（D-22）；不选 = 未填（C-26）
+const genderItems = computed(() => genderOptions())
 const BLACKLIST_STATUS = { blacklist: { label: '黑名单', type: 'danger' } }
+// 没有占用合同、也没真正退租过（新建档或只有被取消的合同）：不借用合同状态的「已退租」（D-04）
+const NO_LEASE_STATUS = { none: { label: '未入住', type: 'neutral' } }
+const tenantBadge = (t) => {
+  if (t.is_blacklist) return { map: BLACKLIST_STATUS, status: 'blacklist', strong: true }
+  if (t.current_lease) return { map: LEASE_STATUS, status: t.current_lease.status }
+  if (t.moved_out) return { map: LEASE_STATUS, status: 'terminated' }
+  return { map: NO_LEASE_STATUS, status: 'none' }
+}
 const tenantColumns = [
   { key: 'name', label: '姓名', width: '124px' },
   { key: 'gender', label: '性别', width: '72px' },
@@ -180,7 +198,7 @@ const openTenantDrawer = async (row) => {
 }
 
 const visible = ref(false)
-const emptyForm = () => ({ id: null, name: '', gender: 1, phone: '', id_card_no: '', occupation: '', source: '', emergency_contact: '', remark: '' })
+const emptyForm = () => ({ id: null, name: '', gender: null, phone: '', id_card_no: '', occupation: '', source: '', emergency_contact: '', remark: '' })
 const form = reactive(emptyForm())
 const openDialog = (row) => {
   if (saving.value) return
@@ -219,7 +237,7 @@ const toggleBlack = async (row) => {
 }
 
 const remove = async (row) => {
-  if (!await confirmAction(`确定删除租客「${row.name}」吗？`, { title: '删除确认', tone: 'warning', confirmLabel: '删除' })) return
+  if (!await confirmAction(`确定删除租客「${row.name}」吗？`, { title: '删除确认', tone: 'danger', confirmLabel: '删除' })) return
   await deleteTenant(row.id)
   notify.success('已删除')
   drawerVisible.value = false
@@ -230,7 +248,7 @@ const remove = async (row) => {
 <style scoped>
 .tenant-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
 .tenant-list-panel { min-width: 0; }
-.tenant-filters { display: flex; min-width: 0; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.tenant-filters { display: flex; min-width: 0; align-items: flex-end; gap: var(--sp-2); margin-bottom: var(--sp-2); }
 .tenant-filters :deep(.filter-tabs) { min-width: 0; flex: 1 1 auto; margin-bottom: 0; }
 .tenant-search-field { width: min(240px, 100%); min-width: 180px; flex: 1 1 240px; }
 .tenant-search { width: 100%; }
@@ -239,27 +257,24 @@ const remove = async (row) => {
 .id-card-cell { display: inline-block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .table-sub { display: block; margin-top: var(--sp-05); color: var(--text-muted); font-size: var(--fs-xs); }
 .row-actions { display: inline-flex; min-width: 0; align-items: center; gap: var(--sp-05); flex-wrap: wrap; }
+.tenant-card { display: grid; gap: var(--sp-1); width: 100%; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tenant-card-room { display: inline-flex; min-width: 0; align-items: baseline; gap: var(--sp-1); }
 .tenant-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-top: var(--sp-2); flex-wrap: wrap; }
 .tenant-drawer-head { display: flex; min-width: 0; align-items: center; gap: var(--sp-1); border-bottom: 1px solid var(--line-soft); padding-bottom: var(--sp-2); }
 .tenant-drawer-head > div { display: flex; min-width: 0; align-items: center; gap: var(--sp-1); flex-wrap: wrap; }
-.tenant-drawer-head h2 { min-width: 0; margin: 0; color: var(--text-title); font-size: var(--fs-section, var(--fs-md)); overflow-wrap: anywhere; }
+.tenant-drawer-head h2 { min-width: 0; margin: 0; color: var(--text-title); font-size: var(--fs-section); overflow-wrap: anywhere; }
 .tenant-avatar { display: inline-flex; width: 48px; height: 48px; align-items: center; justify-content: center; border-radius: 50%; background: var(--primary-light); color: var(--primary); }
-.drawer-section { margin-top: var(--sp-2); border: 1px solid var(--line-soft); border-radius: var(--radius-control, 8px); padding: var(--sp-15); }
+.drawer-section { margin-top: var(--sp-2); border: 1px solid var(--line-soft); border-radius: var(--radius-control); padding: var(--sp-15); }
 .drawer-section .panel-header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-1); margin-bottom: var(--sp-1); }
 .drawer-section h3 { margin: 0; color: var(--text-title); font-size: var(--fs-md); text-wrap: balance; }
-.detail-list { margin: 0; }
-.detail-row { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: var(--sp-1); border-top: 1px solid var(--line-soft); padding: var(--sp-1) 0; }
-.detail-row dt { color: var(--text-muted); font-size: var(--fs-sm); }
-.detail-row dd { display: flex; min-width: 0; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-1); margin: 0; color: var(--text-body); font-size: var(--fs-sm); text-align: right; overflow-wrap: anywhere; }
+/* 明细行样式在全局 .detail-list.compact；这里只让值一栏能放下「证件号 + 查看原文」按钮 */
+.detail-row dd { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-1); }
 .drawer-empty { display: grid; place-items: center; padding: var(--sp-5) 0; color: var(--text-muted); text-align: center; }
 .drawer-empty p { margin: var(--sp-1) 0 0; }
-.form-stack { display: grid; gap: var(--sp-2); }
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
 
-@media (max-width: 720px) {
+@media (max-width: 767px) {
   .tenant-filters { align-items: stretch; flex-direction: column; }
   .tenant-search-field { width: 100%; min-width: 0; }
   .tenant-filters :deep(.filter-tabs) { width: 100%; flex-basis: auto; }
-  .form-grid { grid-template-columns: 1fr; }
 }
 </style>

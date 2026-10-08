@@ -112,6 +112,29 @@ describe('Dashboard KPI 口径', () => {
     expect(card.text()).not.toContain('6 / 10 间')
   })
 
+  it('已收与回收率跳到该账期的全部账单，不只跳已结清（C-13）', async () => {
+    wrapper = mountView()
+    await flushPromises()
+    const links = wrapper.findAll('.kpi-card').map((c) => [c.text(), c.attributes('to') || c.attributes('href') || ''])
+    const received = links.find(([text]) => text.includes('已收') && !text.includes('/'))
+    const rate = links.find(([text]) => text.includes('回收率'))
+    expect(received[1]).toMatch(/^\/bills\?period=\d{4}-\d{2}$/)
+    expect(rate[1]).toMatch(/^\/bills\?period=\d{4}-\d{2}$/)
+  })
+
+  it('有在租房间但账期应收为 0：提示还没出账（L-1）', async () => {
+    const base = statsPayload()
+    wrapper = mountView({ ...base, kpi: { ...base.kpi, month_due: 0, month_received: 0, recovery_rate: null } })
+    await flushPromises()
+    expect(wrapper.find('[data-test="period-not-billed"]').text()).toContain('还没有出账')
+  })
+
+  it('已出账时不显示「还没出账」提示', async () => {
+    wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.find('[data-test="period-not-billed"]').exists()).toBe(false)
+  })
+
   it('待退押金主数字只含押金，多缴单独说明，与押金台账同源同值', async () => {
     wrapper = mountView()
     await flushPromises()
@@ -121,6 +144,8 @@ describe('Dashboard KPI 口径', () => {
     expect(card.text()).toContain('¥2,000')
     expect(card.text()).toContain('¥300')
     expect(card.text()).toContain('未含在上数')
+    // 点进去只看还没退完的押金退还单，与卡片数字同一批单（C-13）
+    expect(card.attributes('to') || card.attributes('href')).toBe('/bills?status=refund_pending')
   })
 
   it('没有待退押金时不显示多缴说明', async () => {

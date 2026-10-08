@@ -10,9 +10,10 @@
     <div class="context-panel" role="group" aria-label="抄表筛选与状态">
       <USelect v-model="courtyardId" :items="courtyardItems" value-key="value" placeholder="全部院落" aria-label="院落" :disabled="saving" @update:model-value="onContextChange" />
       <PeriodInput v-model="period" aria-label="账期" :disabled="saving" @change="onContextChange" />
-      <span class="context-status" :class="{ dirty: saveCount }">
-        <StateMarker :color="saveCount ? 'var(--warning)' : 'var(--success)'" />
-        {{ saveCount ? `${saveCount} 条未保存` : '已保存' }}
+      <span class="context-status" :class="{ dirty: dirtyCount }">
+        <!-- 「未保存」只指用户改过的格子（离开页面会拦）；按人数预填的水费是待确认，不算改动（C-10） -->
+        <StateMarker :color="dirtyCount ? 'var(--warning)' : pendingWaterCount ? 'var(--info)' : 'var(--success)'" />
+        {{ dirtyCount ? `${dirtyCount} 条已修改未保存` : pendingWaterCount ? `${pendingWaterCount} 条水费预填待确认` : '已保存' }}
       </span>
       <span class="meter-prices">水费 大人 {{ priceSummary.water == null ? '—' : money(priceSummary.water) }} · 小孩 {{ priceSummary.waterChild == null ? '—' : money(priceSummary.waterChild) }}/人·月 · 电价 {{ priceSummary.electric == null ? '—' : money(priceSummary.electric) }}/度</span>
       <span class="text-muted meter-enter-help">Enter 跳到下一格</span>
@@ -26,7 +27,7 @@
 
     <template v-else>
       <div class="desktop-only meter-table-wrap">
-        <DataTable :rows="visibleRows" :columns="meterColumns" :loading="loading" empty-label="该账期没有在租房间">
+        <DataTable :rows="visibleRows" :columns="meterColumns" :column-groups="meterColumnGroups" :loading="loading" empty-label="该账期没有在租房间">
           <template #room="{ row }">
             <div class="meter-room-cell"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.tenant_name || '空置' }}</span><span v-if="segmentLabel(row)" class="segment-tag num" :title="segmentHint(row)">{{ segmentLabel(row) }}</span></div>
           </template>
@@ -44,13 +45,18 @@
         <div v-if="loading" class="stack-card stack-card-loading">正在加载抄表数据…</div>
         <div v-for="row in visibleRows" v-else :key="rowKey(row)" class="stack-card meter-card">
           <div class="flex-between"><div class="meter-room-cell"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.tenant_name || '空置' }}</span><span v-if="segmentLabel(row)" class="segment-tag num" :title="segmentHint(row)">{{ segmentLabel(row) }}</span></div><MeterStatus :row="row" /></div>
-          <div class="meter-row water-row">
-            <span class="meter-name">💧 水费</span>
-            <span class="text-muted num">{{ waterPriceText(row.water) }}</span>
-            <WaterInput :row="row" />
-            <AmountValue :value="waterPreview(row.water)" tone="ok" />
-          </div>
-          <MeterMobileRow :label="'⚡ 电表'" :unit="'度'" :cell="row.electric" :row="row" @change="updateCell(row.electric, $event)" />
+          <section class="utility-block water-block" :aria-label="`${row.room_no}水费录入`">
+            <div class="utility-heading"><h3><UIcon name="i-lucide-droplets" aria-hidden="true" />水费</h3><span>按人数或金额</span></div>
+            <div class="meter-row water-row">
+              <span class="text-muted num water-price">单价 {{ waterPriceText(row.water) }}</span>
+              <WaterInput :row="row" />
+              <div class="utility-total"><span>水费金额</span><AmountValue :value="waterPreview(row.water)" tone="ok" /></div>
+            </div>
+          </section>
+          <section class="utility-block electric-block" :aria-label="`${row.room_no}电费录入`">
+            <div class="utility-heading"><h3><UIcon name="i-lucide-zap" aria-hidden="true" />电费</h3><span>按电表读数</span></div>
+            <MeterMobileRow label="本次读数" unit="度" :cell="row.electric" :row="row" @change="updateCell(row.electric, $event)" />
+          </section>
         </div>
         <div v-if="!loading && !visibleRows.length" class="empty-state">该账期没有在租房间</div>
       </div>
@@ -58,7 +64,7 @@
       <div class="meter-save-bar">
         <span>
           <strong>已修改 {{ dirtyCount }} 条</strong>
-          <span v-if="pendingWaterCount" class="pending-note"> · {{ pendingWaterCount }} 条水费按入住人数预填，尚未保存</span>
+          <span v-if="pendingWaterCount" class="pending-note"> · {{ pendingWaterCount }} 条水费按入住人数预填，确认后随本页一起保存</span>
           <span class="text-muted"> · 保存后更新未结清账单</span>
         </span>
         <div class="actions">
@@ -75,9 +81,9 @@ import { computed, defineComponent, h, onBeforeUnmount, onMounted, ref, watch } 
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import UInputNumber from '@nuxt/ui/components/InputNumber.vue'
 import { getMeterSheet, batchMeter, batchWaterCharges, deleteWaterCharge } from '../api'
-import { addDays, money, periodStr } from '../utils/format'
-import { headcountWaterAmount, meterAmount, meterUsage } from '../utils/meterMoney'
-import { ADULTS_MAX, ADULTS_MIN, CHILDREN_MAX, CHILDREN_MIN, childrenOrZero, headcountError, headcountText } from '../utils/headcount'
+import { money, periodStr } from '../utils/format'
+import { meterAmount, meterUsage } from '../utils/meterMoney'
+import { headcountLimits, headcountText } from '../utils/headcount'
 import { useMetaStore } from '../stores/meta'
 import PageHeader from '../components/ui/PageHeader.vue'
 import DataTable from '../components/ui/DataTable.vue'
@@ -88,6 +94,14 @@ import LoadState from '../components/ui/LoadState.vue'
 import PeriodInput from '../components/ui/PeriodInput.vue'
 import { notify, confirmAction } from '../services/feedback'
 import { handledByRequestLayer } from '../api/request'
+import { registerUnsaved } from '../utils/unsaved'
+import {
+  bindWater, isBlankValue, segmentHint as segmentHintIn, segmentLabel as segmentLabelIn, waterHasRecord,
+  waterItem as checkWaterItem, waterPreview, waterPriceText, waterState,
+} from '../utils/meterWater'
+
+// 入住人数上下限取自后端（GET /config 的 `_limits`，所有者 domain/limits.py）
+const hc = computed(headcountLimits)
 
 const meta = useMetaStore()
 const route = useRoute()
@@ -107,34 +121,10 @@ const visibleRows = computed(() => (roomFilter.value ? rows.value.filter((row) =
 const roomFilterLabel = computed(() => rows.value.find((row) => row.room_id === roomFilter.value)?.room_no || `编号 ${roomFilter.value}`)
 const clearRoomFilter = () => { roomFilter.value = null }
 
-// 每行是一份合同在本月的「段」：月中换租时同一房间同月有两行，靠起止日区分。
-// 后端只给 segment_start；本段止日 = 同房间下一段起始日的前一天。
+// 每行是一份合同在本月的「段」：月中换租时同一房间同月有两行。区间规则在 utils/meterWater（D-24）
 const rowKey = (row) => `${row.room_id}:${row.lease_id ?? 'none'}`
-const monthDay = (iso) => {
-  const [, month, day] = String(iso || '').split('-')
-  return month && day ? `${Number(month)}/${Number(day)}` : ''
-}
-const segmentRange = (row) => {
-  const startsMidMonth = !!row.segment_start && !String(row.segment_start).endsWith('-01')
-  const nextStart = rows.value
-    .filter((other) => other.room_id === row.room_id && other !== row && String(other.segment_start || '') > String(row.segment_start || ''))
-    .map((other) => other.segment_start)
-    .sort()[0]
-  return { start: startsMidMonth ? monthDay(row.segment_start) : '', end: nextStart ? monthDay(addDays(nextStart, -1)) : '' }
-}
-const segmentLabel = (row) => {
-  const { start, end } = segmentRange(row)
-  if (start && end) return `${start}–${end}`
-  if (start) return `${start} 起`
-  if (end) return `至 ${end}`
-  return ''
-}
-const segmentHint = (row) => {
-  const { start, end } = segmentRange(row)
-  if (start) return `本月 ${start} 起由该租客使用，上次读数为上一段的终读`
-  if (end) return `该租客本月只到 ${end}，之后为下一段`
-  return undefined
-}
+const segmentLabel = (row) => segmentLabelIn(rows.value, row)
+const segmentHint = (row) => segmentHintIn(rows.value, row)
 const loading = ref(false)
 const loadError = ref(null)
 const saving = ref(false)
@@ -146,16 +136,19 @@ let mounted = false
 const calcUsage = (cell) => meterUsage(cell.edit, cell.previous_reading)
 const calcAmount = (cell) => meterAmount(cell.edit, cell.previous_reading, cell.unit_price)
 
-// 一条记录一行：水费录入（方式切换 + 大人 + 小孩 / 金额 + 删除）排在同一行；单价不单列
-// （上方汇总条显示当前配置价，已录记录的快照价在金额上悬停可见）；提示类文字进「状态」列
+const meterColumnGroups = [
+  { key: 'water', label: '水费 · 按人数或金额', columns: ['waterEdit', 'waterAmount'], class: 'meter-water-group' },
+  { key: 'electric', label: '电费 · 按电表读数', columns: ['electricPrevious', 'electricEdit', 'electricUsage', 'electricAmount'], class: 'meter-electric-group' },
+]
+// 分组只组织表头；叶子列顺序保持不变，Enter 继续按当前行的水费、电表顺序跳格。
 const meterColumns = [
   { key: 'room', label: '房间 / 租客', width: '8.5rem' },
-  { key: 'waterEdit', label: '水费录入', width: '25rem' },
-  { key: 'waterAmount', label: '水费（元）', align: 'right', width: '4.5rem' },
-  { key: 'electricPrevious', label: '电表上次', align: 'right', width: '4rem' },
-  { key: 'electricEdit', label: '电表本次（度）', width: '8rem' },
-  { key: 'electricUsage', label: '用电量', align: 'right', width: '3rem' },
-  { key: 'electricAmount', label: '电费（元）', align: 'right', width: '4.5rem' },
+  { key: 'waterEdit', label: '人数 / 金额录入', width: '25rem', class: 'meter-water-column meter-water-start' },
+  { key: 'waterAmount', label: '水费（元）', align: 'right', width: '4.5rem', class: 'meter-water-column' },
+  { key: 'electricPrevious', label: '上次读数', align: 'right', width: '4rem', class: 'meter-electric-column meter-electric-start' },
+  { key: 'electricEdit', label: '本次读数（度）', width: '8rem', class: 'meter-electric-column meter-electric-edit' },
+  { key: 'electricUsage', label: '用电量', align: 'right', width: '3rem', class: 'meter-electric-column meter-electric-usage' },
+  { key: 'electricAmount', label: '电费（元）', align: 'right', width: '4.5rem', class: 'meter-electric-column' },
   { key: 'status', label: '状态', width: '8rem' },
 ]
 
@@ -170,90 +163,14 @@ const priceSummary = computed(() => ({
   electric: priceFor('electric'),
 }))
 
-// ---------- 水费（按大人、小孩数每月计） ----------
-// 每格二选一：按人数（金额 = 大人数 × 大人单价 + 小孩数 × 小孩单价）或按金额直接填（不满一个月等）。
-// 无记录的格按合同大人/小孩数预填，预填值视为「待保存」，随「保存本页」一起提交。
-const isBlankValue = (value) => value === null || value === undefined || value === '' || !Number.isFinite(Number(value))
-const waterHasRecord = (cell) => cell.charge_id !== null && cell.charge_id !== undefined
-// 旧账期按水表计过的段：后端带 legacy_reading_id / legacy_amount，只读展示，不预填也不新录
-const waterIsLegacy = (cell) => !waterHasRecord(cell) && cell.legacy_reading_id !== null && cell.legacy_reading_id !== undefined
-const sameNumber = (a, b) => !isBlankValue(a) && !isBlankValue(b) && Number(a) === Number(b)
-
-const bindWater = (cell) => {
-  const hasRecord = waterHasRecord(cell)
-  cell.editMode = hasRecord && cell.mode === 'amount' ? 'amount' : 'persons'
-  // 后端金额是字符串（"8.00"），输入框需要数字
-  const toNumber = (value) => (isBlankValue(value) ? null : Number(value))
-  const prefill = !hasRecord && !cell.locked && !waterIsLegacy(cell)
-  cell.editAdults = toNumber(hasRecord ? cell.adults : (prefill ? cell.default_adults : null))
-  // 小孩缺省按 0：没有小孩的房间不需要操作
-  cell.editChildren = childrenOrZero(toNumber(hasRecord ? cell.children : (prefill ? cell.default_children : null)))
-  cell.editAmount = hasRecord && cell.mode === 'amount' ? toNumber(cell.amount) : null
-  // 「取消改动」恢复到这里：有记录 = 记录值；无记录 = 预填值
-  cell.__baseline = { mode: cell.editMode, adults: cell.editAdults, children: cell.editChildren, amount: cell.editAmount }
-  cell.error = null
-}
-
-/** 水费格的状态：locked / saved（与记录一致）/ prefill（预填待保存）/ dirty（用户改动）/ empty（无记录且留空） */
-const waterState = (cell) => {
-  if (waterIsLegacy(cell)) return 'legacy'
-  if (cell.locked) return 'locked'
-  const amountMode = cell.editMode === 'amount'
-  if (!waterHasRecord(cell)) {
-    if (isBlankValue(amountMode ? cell.editAmount : cell.editAdults)) return 'empty'
-    const base = cell.__baseline || {}
-    const matchesPrefill = !amountMode && base.mode === 'persons' &&
-      sameNumber(cell.editAdults, base.adults) && childrenOrZero(cell.editChildren) === childrenOrZero(base.children)
-    return matchesPrefill ? 'prefill' : 'dirty'
-  }
-  const recordMode = cell.mode === 'amount' ? 'amount' : 'persons'
-  if (cell.editMode !== recordMode) return 'dirty'
-  if (amountMode) return sameNumber(cell.editAmount, cell.amount) ? 'saved' : 'dirty'
-  return sameNumber(cell.editAdults, cell.adults) && childrenOrZero(cell.editChildren) === childrenOrZero(cell.children) ? 'saved' : 'dirty'
-}
-
-// 已有记录按快照单价算，新录按当前配置单价
-const waterPrices = (cell) => ({
-  adult: cell.adult_price ?? cell.default_adult_price ?? null,
-  child: cell.child_price ?? cell.default_child_price ?? null,
-})
-const waterPriceText = (cell) => {
-  if (waterIsLegacy(cell)) return '按水表'
-  if (cell.editMode === 'amount') return '按金额'
-  const { adult, child } = waterPrices(cell)
-  return `${adult === null ? '—' : money(adult)} / ${child === null ? '—' : money(child)}`
-}
-/** 金额预览：按人数用定点计算；未改动的已有记录直接显示后端金额 */
-const waterPreview = (cell) => {
-  const state = waterState(cell)
-  if (state === 'legacy') return cell.legacy_amount ?? null
-  if ((state === 'saved' || state === 'locked') && waterHasRecord(cell)) return cell.amount
-  if (cell.editMode === 'amount') return isBlankValue(cell.editAmount) ? null : cell.editAmount
-  const { adult, child } = waterPrices(cell)
-  return headcountWaterAmount(cell.editAdults, cell.editChildren, adult, child)
-}
-
+// ---------- 水费（按大人、小孩数每月计）：格子状态与金额预览的规则在 utils/meterWater ----------
 const updateWater = (cell, patch) => {
   if (cell.locked || loading.value || saving.value) return
   Object.assign(cell, patch)
   cell.error = null
 }
 
-/** 提交前校验一格水费，返回 { item } 或 { error } */
-const waterItem = (row) => {
-  const cell = row.water
-  if (cell.editMode === 'amount') {
-    const amount = cell.editAmount
-    const max = Number(meta.limits?.moneyMax ?? 99999999.99)
-    if (isBlankValue(amount)) return { error: '请填写水费金额；不录请点删除或改回按人数' }
-    if (Number(amount) < 0 || Number(amount) > max) return { error: `水费金额需在 0 到 ${max} 元之间` }
-    if (!/^\d+(\.\d{1,2})?$/.test(String(Number(amount)))) return { error: '水费金额最多两位小数' }
-    return { item: { lease_id: row.lease_id, amount: Number(amount) } }
-  }
-  const invalid = headcountError(cell.editAdults, cell.editChildren)
-  if (invalid) return { error: invalid }
-  return { item: { lease_id: row.lease_id, adults: Number(cell.editAdults), children: childrenOrZero(cell.editChildren) } }
-}
+const waterItem = (row) => checkWaterItem(row, meta.limits?.moneyMax)
 
 // 紧凑的「大人 [n]」「小孩 [n]」输入：标签贴在输入框左侧，参与 Enter 跳格
 const headcountInput = (cell, key, text, min, max, ariaLabel, disabled, muted = false) => h('label', { class: ['headcount-input', { muted }] }, [
@@ -321,9 +238,9 @@ const WaterInput = defineComponent({
               onKeyup: (event) => { if (event.key === 'Enter') onMeterEnter(event) },
             })
             : [
-              headcountInput(cell, 'editAdults', '大人', ADULTS_MIN, ADULTS_MAX, `${label}本月水费大人数`, disabled),
+              headcountInput(cell, 'editAdults', '大人', hc.value.adultsMin, hc.value.adultsMax, `${label}本月水费大人数`, disabled),
               // 小孩为 0 时弱化显示，不抢视线；有小孩时与大人同等显示
-              headcountInput(cell, 'editChildren', '小孩', CHILDREN_MIN, CHILDREN_MAX, `${label}本月水费小孩数`, disabled, !Number(cell.editChildren)),
+              headcountInput(cell, 'editChildren', '小孩', hc.value.childrenMin, hc.value.childrenMax, `${label}本月水费小孩数`, disabled, !Number(cell.editChildren)),
             ],
           waterHasRecord(cell)
             ? h('button', {
@@ -346,7 +263,7 @@ const removeWater = async (row) => {
   if (!waterHasRecord(cell) || cell.locked || saving.value || loading.value) return
   const confirmed = await confirmAction(`确定删除 ${row.room_no} 本月水费记录（${money(cell.amount)}）吗？已出账的会同步从账单里扣除。`, {
     title: '删除水费记录',
-    tone: 'warning',
+    tone: 'danger',
     confirmLabel: '删除',
   })
   if (!confirmed || !mounted) return
@@ -410,7 +327,9 @@ const MeterInput = defineComponent({
       h(UInputNumber, {
         modelValue: props.cell.edit,
         'onUpdate:modelValue': (value) => emit('change', value),
-        min: props.cell.previous_reading ?? 0,
+        // 下限只给 0：电表不会倒转，但下限设成上次读数的话，NumberField 失焦时会把手误的 120
+        // 悄悄夹成上次读数 1250，按 0 用量入库（C-01）。低于上次读数在状态列标红，保存时后端拒绝这一格
+        min: 0,
         max: meta.limits.readingMax,
         step: 0.01,
         stepSnapping: false,
@@ -440,10 +359,11 @@ const MeterStatus = defineComponent({
       const onlyPrefill = !isCellChanged(electric) && waterSt === 'prefill'
       const allLocked = cells.every((cell) => cell.locked)
       const firstReading = electric.previous_reading === null || electric.previous_reading === undefined
+      const belowLast = isCellChanged(electric) && !firstReading && !isBlankValue(electric.edit) && calcUsage(electric) === null
       const waterUnset = waterSt === 'empty'
-      const color = hasError ? 'var(--danger)' : hasDirty ? 'var(--warning)' : allLocked ? 'var(--neutral)' : waterUnset ? 'var(--neutral)' : 'var(--success)'
+      const color = hasError || belowLast ? 'var(--danger)' : hasDirty ? 'var(--warning)' : allLocked ? 'var(--neutral)' : waterUnset ? 'var(--neutral)' : 'var(--success)'
       // 提示原来挂在水费输入框下面，把每行撑成两三行；现在统一收进状态列
-      const label = hasError ? '有错误' : onlyPrefill ? '预填 · 未保存' : hasDirty ? '未保存' : allLocked ? '已结算 · 锁定' : waterUnset ? '本月不录水费' : firstReading ? '首次抄表' : '已录入'
+      const label = hasError ? '有错误' : belowLast ? '低于上次读数' : onlyPrefill ? '预填 · 未保存' : hasDirty ? '未保存' : allLocked ? '已结算 · 锁定' : waterUnset ? '本月不录水费' : firstReading ? '首次抄表' : '已录入'
       return h('span', { class: 'meter-status', title: cells.find((cell) => cell.error)?.error || undefined }, [
         h(StateMarker, { color }),
         h('span', label),
@@ -710,14 +630,26 @@ onMounted(async () => {
   if (mounted) await load()
 })
 
+// 刷新、关标签页、接受版本更新也要拦：抄表是现场批量录入，一页几十格，最容易丢的就是这种场景（C-09）
+const hasUnsaved = () => saving.value || dirtyCount.value > 0
+const beforeUnload = (event) => {
+  if (!hasUnsaved()) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+window.addEventListener('beforeunload', beforeUnload)
+const unregisterUnsaved = registerUnsaved(hasUnsaved)
+
 onBeforeUnmount(() => {
   mounted = false
   loadVersion += 1
+  window.removeEventListener('beforeunload', beforeUnload)
+  unregisterUnsaved()
 })
 </script>
 
 <style scoped>
-:deep(.meter-table-wrap) { min-width: 0; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-control); }
+:deep(.meter-table-wrap) { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-control); }
 :deep(.usage) { font-size:var(--fs-xs); color: var(--success); font-weight: 600; }
 :deep(.segment-tag) { padding: var(--sp-0) var(--sp-05); border-radius: var(--radius-control); background: var(--info-soft); color: var(--info); font-size: var(--fs-xs); white-space: nowrap; }
 :deep(.meter-error) { flex-basis: 100%; color: var(--danger); font-size: var(--fs-xs); text-align: left; }
@@ -745,24 +677,49 @@ onBeforeUnmount(() => {
 :deep(.headcount-label) { flex-shrink: 0; color: var(--text-secondary); font-size: var(--fs-xs); white-space: nowrap; }
 :deep(.water-input-line .water-count) { width: 6.75rem; min-width: 6rem; }
 /* 步进按钮默认把输入框左右各占 48px，6rem 宽的框里数字被挤没了；这里把按钮收到 28px */
-:deep(.water-count input), :deep(.meter-table-wrap .meter-input input) { padding-inline: 1.75rem; text-align: center; }
+:deep(.water-count input), :deep(.meter-table-wrap .meter-input input) { padding-inline: 1.75rem; text-align: center; } /* token-ok: 内边距必须等于下一行压缩后的步进按钮宽 1.75rem */
 :deep(.water-count [data-slot="increment"] .app-button), :deep(.water-count [data-slot="decrement"] .app-button),
 :deep(.meter-table-wrap .meter-input [data-slot="increment"] .app-button), :deep(.meter-table-wrap .meter-input [data-slot="decrement"] .app-button) { width: 1.75rem; min-width: 1.75rem; }
 /* 表格行更紧凑：一条记录一行，行高从 73px 收到 ~56px，水平内边距 16 → 8px 让整张表放进卡片 */
 :deep(.meter-table-wrap th), :deep(.meter-table-wrap td) { padding-inline: var(--sp-1); }
 :deep(.meter-table-wrap td) { padding-block: var(--sp-1); }
-/* 电表那一组列（上次 / 本次 / 用电量）数字靠右、输入框居中，8px 的内边距让它们挨在一起，表头几乎连成一串：单独把间距拉开 */
-:deep(.meter-table-wrap th:nth-child(4)), :deep(.meter-table-wrap td:nth-child(4)) { padding-inline: var(--sp-1) var(--sp-2); }
-:deep(.meter-table-wrap th:nth-child(5)), :deep(.meter-table-wrap td:nth-child(5)) { padding-inline: var(--sp-2); }
-:deep(.meter-table-wrap th:nth-child(6)), :deep(.meter-table-wrap td:nth-child(6)) { padding-inline: var(--sp-2) var(--sp-1); }
+:deep(.meter-table-wrap .meter-water-group) { color: var(--info); background: var(--info-soft); font-weight: 650; }
+:deep(.meter-table-wrap .meter-electric-group) { color: var(--primary); background: var(--primary-light); font-weight: 650; }
+:deep(.meter-table-wrap th.meter-water-column), :deep(.meter-table-wrap td.meter-water-column) { background: color-mix(in srgb, var(--info-soft) 35%, var(--card)); }
+:deep(.meter-table-wrap th.meter-electric-column), :deep(.meter-table-wrap td.meter-electric-column) { background: color-mix(in srgb, var(--primary-light) 35%, var(--card)); }
+:deep(.meter-table-wrap .meter-water-group), :deep(.meter-table-wrap .meter-water-start), :deep(.meter-table-wrap .meter-electric-group), :deep(.meter-table-wrap .meter-electric-start) { border-inline-start: 1px solid var(--border); padding-inline-start: var(--sp-2); }
+:deep(.meter-table-wrap .meter-electric-start) { padding-inline-end: var(--sp-2); }
+:deep(.meter-table-wrap .meter-electric-edit) { padding-inline: var(--sp-2); }
+:deep(.meter-table-wrap .meter-electric-usage) { padding-inline: var(--sp-2) var(--sp-1); }
+:deep(.meter-table-wrap tbody tr:hover .meter-water-column), :deep(.meter-table-wrap tbody tr:focus-within .meter-water-column) { background: var(--info-soft); }
+:deep(.meter-table-wrap tbody tr:hover .meter-electric-column), :deep(.meter-table-wrap tbody tr:focus-within .meter-electric-column) { background: var(--primary-light); }
+:deep(.meter-table-wrap tbody tr:focus-within td) { border-bottom-color: var(--primary-soft); box-shadow: inset 0 1px 0 var(--primary-soft); }
+:deep(.meter-table-wrap tbody tr:focus-within td:first-child) { background: var(--primary-light); box-shadow: inset 3px 0 0 var(--primary), inset 0 1px 0 var(--primary-soft); }
 :deep(.headcount-input.muted .headcount-label), :deep(.headcount-input.muted input) { color: var(--text-muted); font-weight: 400; }
 :deep(.water-delete) { flex-shrink: 0; min-height: 2.25rem; white-space: nowrap; padding: 0 var(--sp-1); border: 0; border-radius: var(--radius-control); background: transparent; color: var(--danger); font-size: var(--fs-xs); cursor: pointer; }
 :deep(.water-delete:hover:not(:disabled)) { background: var(--danger-soft); }
+/* 触屏上步进按钮、水费模式切换、删除都恢复 44px 点击目标（D-18）；压缩到 1.75rem / 2.25rem 只给鼠标用 */
+@media (pointer: coarse) {
+  :deep(.water-mode), :deep(.water-delete) { min-height: 44px; }
+  :deep(.water-count input), :deep(.meter-table-wrap .meter-input input) { padding-inline: 44px; } /* token-ok: 与触屏下的步进按钮同宽 */
+  :deep(.water-count [data-slot="increment"] .app-button), :deep(.water-count [data-slot="decrement"] .app-button),
+  :deep(.meter-table-wrap .meter-input [data-slot="increment"] .app-button), :deep(.meter-table-wrap .meter-input [data-slot="decrement"] .app-button) { width: 44px; min-width: 44px; min-height: 44px; }
+}
 :deep(.water-flag) { font-size: var(--fs-xs); text-align: left; }
 :deep(.water-flag.pending), .pending-note { color: var(--warning); font-weight: 600; }
 .water-row { grid-template-columns: minmax(0, 1fr) auto; }
+.water-price { grid-column: 1 / -1; font-size: var(--fs-xs); }
 :deep(.water-row .water-cell) { grid-column: 1 / -1; }
-:deep(.water-row .amount-value) { grid-column: 1 / -1; justify-self: end; }
+.utility-block { min-width: 0; margin-top: var(--sp-2); padding: var(--sp-15); border: 1px solid var(--border); border-radius: var(--radius-control); }
+.water-block { background: color-mix(in srgb, var(--info-soft) 35%, var(--card)); }
+.electric-block { background: color-mix(in srgb, var(--primary-light) 35%, var(--card)); }
+.utility-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-05) var(--sp-1); }
+.utility-heading h3 { display: inline-flex; align-items: center; gap: var(--sp-05); font-size: var(--fs-sm); }
+.water-block .utility-heading h3 { color: var(--info); }
+.electric-block .utility-heading h3 { color: var(--primary); }
+.utility-heading > span { color: var(--text-secondary); font-size: var(--fs-xs); }
+.utility-total { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-1); padding-top: var(--sp-1); border-top: 1px solid var(--line); font-size: var(--fs-xs); color: var(--text-secondary); }
+.meter-card:focus-within { border-color: var(--primary); box-shadow: var(--shadow-hover); }
 .meter-row {
   display: grid;
   grid-template-columns: minmax(5rem, 1fr) minmax(5rem, auto) minmax(8.5rem, 1.15fr);
@@ -783,11 +740,12 @@ onBeforeUnmount(() => {
 .context-panel { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-15); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius-control); }
 .context-panel > * { min-width: 0; }
 .context-panel > :nth-child(1) { flex: 0 0 13rem; }
-.context-panel > :nth-child(2) { flex: 0 0 11rem; }
-.meter-save-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-top: var(--sp-2); padding: var(--sp-15) var(--sp-2); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.context-panel > :nth-child(2) { flex: 0 1 var(--period-control-width); }
+.meter-save-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-top: var(--sp-2); padding: var(--sp-15) var(--sp-2); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-card); }
 @media (max-width: 767px) {
   :deep(.meter-input input) { min-height: 2.75rem; font-size: max(var(--fs-input-mobile), var(--fs-md)); }
   :deep(.water-mode), :deep(.water-delete) { min-height: 2.75rem; }
+  :deep(.water-input-line) { flex-wrap: wrap; gap: var(--sp-1); }
   .context-panel > :nth-child(1), .context-panel > :nth-child(2) { flex: 1 1 8rem; }
   .meter-row { grid-template-columns: minmax(5rem, 1fr) minmax(0, 1fr); }
   :deep(.meter-row .meter-input-wrap) { grid-column: 2; }

@@ -7,11 +7,7 @@
       </template>
     </PageHeader>
 
-    <nav class="system-tabs" role="group" aria-label="系统设置分类">
-      <button v-for="item in tabs" :key="item.value" type="button" :aria-pressed="tab === item.value" :class="{ active: tab === item.value }" @click="tab = item.value">
-        <UIcon :name="item.icon" />{{ item.label }}
-      </button>
-    </nav>
+    <SectionTabs v-model="tab" :items="tabs" label="系统设置分类" class="system-tabs" />
 
     <!-- 用户管理 -->
     <template v-if="tab === 'users'">
@@ -37,11 +33,15 @@
             <template #last_login_at="{ row }"><span class="num">{{ formatDateTime(row.last_login_at) }}</span></template>
             <template #actions="{ row }">
               <div class="row-actions" @click.stop>
-                <UButton color="primary" variant="ghost" @click="openUserDialog(row)">编辑</UButton>
+                <UButton color="neutral" variant="ghost" @click="openUserDialog(row)">编辑</UButton>
                 <UButton color="neutral" variant="ghost" @click="resetPwd(row)">重置密码</UButton>
-                <UButton v-if="row.locked" color="warning" variant="ghost" @click="unlock(row)">解除锁定</UButton>
-                <UButton v-else color="neutral" variant="ghost" @click="toggleUser(row)">{{ row.status === 1 ? '停用' : '启用' }}</UButton>
-                <UButton color="error" variant="ghost" @click="removeUser(row)">删除</UButton>
+                <!-- 自己的账号不给停用 / 删除：后端一律拒绝（不能管理或删除自己），点了必然 400（C-19） -->
+                <template v-if="!isSelf(row)">
+                  <UButton v-if="row.locked" color="warning" variant="ghost" @click="unlock(row)">解除锁定</UButton>
+                  <UButton v-else color="neutral" variant="ghost" @click="toggleUser(row)">{{ row.status === 1 ? '停用' : '启用' }}</UButton>
+                  <UButton color="error" variant="ghost" @click="removeUser(row)">删除</UButton>
+                </template>
+                <span v-else class="text-muted self-note">当前登录</span>
               </div>
             </template>
           </DataTable>
@@ -50,7 +50,7 @@
 
       <div class="system-bottom-grid">
         <section class="page-card summary-card">
-          <div class="panel-header"><div><h2>业务参数</h2><p class="text-muted">设置与租赁相关的业务规则</p></div><UButton color="primary" variant="outline" @click="tab = 'config'">编辑参数</UButton></div>
+          <div class="panel-header"><div><h2>业务参数</h2><p class="text-muted">设置与租赁相关的业务规则</p></div><UButton color="neutral" variant="outline" @click="tab = 'config'">编辑参数</UButton></div>
           <div class="summary-list">
             <div><UIcon name="i-lucide-clock-3" /><span><strong>到期提前提醒</strong><small>在合同到期前提醒</small></span><b class="num">{{ configForm.reminder_days }} 天</b></div>
             <div><UIcon name="i-lucide-calendar-days" /><span><strong>逾期宽限天数</strong><small>逾期后仍视为正常的宽限期</small></span><b class="num">{{ configForm.overdue_grace_days }} 天</b></div>
@@ -95,13 +95,13 @@
               <UInputNumber v-model="configForm.overdue_grace_days" :min="0" :max="90" :step="1" />
             </UFormField>
             <UFormField label="大人每月水费（元）" help="抄表页按人数计水费：金额 = 大人数 × 大人单价 + 小孩数 × 小孩单价。调价只影响之后新录的水费，已录记录保留当时单价。">
-              <UInputNumber v-model="configForm.water_fee_per_adult" aria-label="大人每月水费（元）" :min="MONEY_CONFIG.water_fee_per_adult.min" :max="MONEY_CONFIG.water_fee_per_adult.max" :step="1" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
+              <UInputNumber v-model="configForm.water_fee_per_adult" aria-label="大人每月水费（元）" :min="MONEY_CONFIG.water_fee_per_adult?.min" :max="MONEY_CONFIG.water_fee_per_adult?.max" :step="1" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
             </UFormField>
             <UFormField label="小孩每月水费（元）" help="小孩由录入人判断，系统不按年龄自动区分。">
-              <UInputNumber v-model="configForm.water_fee_per_child" aria-label="小孩每月水费（元）" :min="MONEY_CONFIG.water_fee_per_child.min" :max="MONEY_CONFIG.water_fee_per_child.max" :step="1" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
+              <UInputNumber v-model="configForm.water_fee_per_child" aria-label="小孩每月水费（元）" :min="MONEY_CONFIG.water_fee_per_child?.min" :max="MONEY_CONFIG.water_fee_per_child?.max" :step="1" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
             </UFormField>
             <UFormField label="新签电费押金默认（元）" help="签约页电费押金默认带出该金额，可在签约时修改；填 0 表示默认不收。">
-              <UInputNumber v-model="configForm.electric_deposit_default" aria-label="新签电费押金默认（元）" :min="MONEY_CONFIG.electric_deposit_default.min" :max="MONEY_CONFIG.electric_deposit_default.max" :step="50" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
+              <UInputNumber v-model="configForm.electric_deposit_default" aria-label="新签电费押金默认（元）" :min="MONEY_CONFIG.electric_deposit_default?.min" :max="MONEY_CONFIG.electric_deposit_default?.max" :step="50" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
             </UFormField>
           </div>
           <div class="form-footer"><UButton color="primary" :loading="configSaving" @click="saveConfig">保存参数</UButton></div>
@@ -114,7 +114,7 @@
             <h2>为在租合同补开电费押金</h2>
             <p class="text-muted">给仍占用房间、还没有电费押金的合同各开一张待收的电费押金单（续约链只给最新那份），金额取「新签电费押金默认」。可重复执行，已开过的不会重复开。</p>
           </div>
-          <UButton color="primary" variant="outline" icon="i-lucide-search" :loading="backfillPreviewing" :disabled="backfillRunning" @click="previewBackfill">预览</UButton>
+          <UButton color="neutral" variant="outline" icon="i-lucide-search" :loading="backfillPreviewing" :disabled="backfillRunning" @click="previewBackfill">预览</UButton>
         </div>
         <div v-if="backfillPreview" class="backfill-preview" role="status">
           <p v-if="!backfillPreview.count" class="text-muted">没有需要补开电费押金的合同。</p>
@@ -162,7 +162,7 @@
             <input :ref="el => (fileInputs[cfg.kind] = el)" type="file" accept=".xlsx" :disabled="busy[cfg.kind]" class="file-input" @change="e => onFilePicked(cfg.kind, e)" />
             <div class="actions">
               <UButton color="neutral" variant="outline" :disabled="busy[cfg.kind]" @click="fileInputs[cfg.kind]?.click()">选择文件</UButton>
-              <UButton color="primary" :disabled="!picked[cfg.kind]" :loading="busy[cfg.kind]" @click="doPreview(cfg.kind)">预览校验</UButton>
+              <UButton :color="hasImportPreview(cfg.kind) ? 'neutral' : 'primary'" :variant="hasImportPreview(cfg.kind) ? 'outline' : 'solid'" :disabled="!picked[cfg.kind]" :loading="busy[cfg.kind]" @click="doPreview(cfg.kind)">预览校验</UButton>
             </div>
             <div v-if="picked[cfg.kind]" class="picked-file num">{{ picked[cfg.kind].name }}</div>
             <div v-if="reports[cfg.kind]" class="import-report">
@@ -172,7 +172,7 @@
                 <template #name="{ row }">{{ row.name }}</template>
                 <template #errors="{ row }"><span class="error-list">{{ row.errors.map((item) => `${item.field}：${item.message}`).join('；') }}</span></template>
               </DataTable>
-              <UButton v-if="reports[cfg.kind].label === '预览校验' && reports[cfg.kind].summary.valid > 0" color="primary" :loading="busy[cfg.kind]" class="commit-button" @click="doCommit(cfg.kind)">确认导入 {{ reports[cfg.kind].summary.valid }} 行</UButton>
+              <UButton v-if="hasImportPreview(cfg.kind)" color="primary" :loading="busy[cfg.kind]" class="commit-button" @click="doCommit(cfg.kind)">确认导入 {{ reports[cfg.kind].summary.valid }} 行</UButton>
             </div>
           </article>
         </div>
@@ -204,7 +204,7 @@
         <UFormField label="姓名" required><UInput v-model="userForm.real_name" /></UFormField>
         <UFormField v-if="!userForm.id" label="初始密码" required><UInput v-model="userForm.password" type="password" placeholder="至少 8 位" /></UFormField>
         <UFormField label="电话"><UInput v-model="userForm.phone" /></UFormField>
-        <UFormField label="角色"><USelect v-model="userForm.role" :items="roleOptions" value-key="value" /></UFormField>
+        <UFormField label="角色" :description="editingSelf ? '不能修改自己的角色' : undefined"><USelect v-model="userForm.role" :items="roleOptions" value-key="value" :disabled="editingSelf" /></UFormField>
       </div>
       <template #footer>
         <UButton color="neutral" variant="outline" :disabled="userSaving" @click="userVisible = false">取消</UButton>
@@ -222,12 +222,14 @@ import { useMetaStore } from '../stores/meta'
 import { useUserStore } from '../stores/user'
 import { notify, confirmAction, promptAction } from '../services/feedback'
 import { money } from '../utils/format'
+import { saveBlob } from '../utils/download'
 import PageHeader from '../components/ui/PageHeader.vue'
 import DataTable from '../components/ui/DataTable.vue'
 import DialogPanel from '../components/ui/DialogPanel.vue'
 import ListPagination from '../components/ui/ListPagination.vue'
 import LoadState from '../components/ui/LoadState.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
+import SectionTabs from '../components/ui/SectionTabs.vue'
 
 const meta = useMetaStore()
 const userStore = useUserStore()
@@ -287,17 +289,23 @@ const saveUser = async () => {
   if (!userForm.id && userForm.password.length < 8) return notify.warning('初始密码至少 8 位')
   userSaving.value = true
   try {
-    if (userForm.id) await updateUser(userForm.id, { real_name: userForm.real_name, phone: userForm.phone, role: userForm.role })
+    if (userForm.id) await updateUser(userForm.id, { real_name: userForm.real_name, phone: userForm.phone, ...(editingSelf.value ? {} : { role: userForm.role }) })
     else await createUser({ ...userForm })
     notify.success('已保存')
     userVisible.value = false
     await loadUsers()
   } finally { userSaving.value = false }
 }
+const isSelf = (row) => row?.id != null && row.id === userStore.user?.id
+const editingSelf = computed(() => userForm.id != null && userForm.id === userStore.user?.id)
 const resetPwd = async (row) => {
   const value = await promptAction(`为「${row.real_name}」设置新密码（至少 8 位）`, { title: '重置密码', inputType: 'password' })
   if (value === null) return
   if (!value || value.length < 8) return notify.warning('密码至少 8 位')
+  // 密码框是掩码，只输一次输错了只能再重置一遍：再输一次确认（C-19）
+  const again = await promptAction('请再输入一次新密码', { title: '确认新密码', inputType: 'password' })
+  if (again === null) return
+  if (again !== value) return notify.warning('两次输入的密码不一致，未重置')
   await resetUserPassword(row.id, { new_password: value })
   notify.success('已重置，该用户下次登录需自行修改密码')
   await loadUsers()
@@ -305,7 +313,7 @@ const resetPwd = async (row) => {
 const toggleUser = async (row) => { await updateUser(row.id, { status: row.status === 1 ? 0 : 1 }); notify.success('已更新'); await loadUsers() }
 const unlock = async (row) => { await unlockUser(row.id); notify.success('已解除登录锁定'); await loadUsers() }
 const removeUser = async (row) => {
-  if (!await confirmAction(`确定删除用户「${row.real_name}」吗？`, { title: '删除确认', tone: 'warning', confirmLabel: '删除' })) return
+  if (!await confirmAction(`确定删除用户「${row.real_name}」吗？`, { title: '删除确认', tone: 'danger', confirmLabel: '删除' })) return
   await deleteUser(row.id)
   notify.success('已删除')
   await loadUsers()
@@ -322,6 +330,7 @@ const loadConfig = async () => {
   configError.value = null
   try {
     const cfg = await getConfig()
+    configRanges.value = cfg._limits?.config_ranges || {}
     configForm.company_name = cfg.company_name?.value || ''
     configForm.reminder_days = configInt(cfg.reminder_days?.value, 30)
     configForm.overdue_grace_days = configInt(cfg.overdue_grace_days?.value, 0)
@@ -332,30 +341,38 @@ const loadConfig = async () => {
   } catch (error) { configError.value = error }
   finally { configLoading.value = false }
 }
-// 业务参数的合法范围与后端 services/settings.py 一致；库里存的是字符串，历史上可能已经是 "undefined"
-const CONFIG_RANGES = { reminder_days: { label: '到期提前提醒天数', min: 1, max: 365 }, overdue_grace_days: { label: '逾期宽限天数', min: 0, max: 90 } }
+// 业务参数的合法范围由后端下发（GET /config 的 `_limits.config_ranges`，所有者 services/settings.py）：
+// 以前这里照抄一份数字，后端改范围前端不跟（C-12）。这里只留页面上的短标签。
+// 库里存的是字符串，历史上可能已经是 "undefined"
+const configRanges = ref({})
+const rangesOf = (kind, labels) => Object.fromEntries(
+  Object.entries(labels)
+    .filter(([key]) => configRanges.value[key]?.kind === kind)
+    .map(([key, label]) => [key, { label, min: configRanges.value[key].min, max: configRanges.value[key].max }]),
+)
+const CONFIG_RANGES = computed(() => rangesOf('int', { reminder_days: '到期提前提醒天数', overdue_grace_days: '逾期宽限天数' }))
 const configInt = (raw, fallback) => {
   const parsed = Number(raw)
   return raw !== null && raw !== undefined && raw !== '' && Number.isInteger(parsed) ? parsed : fallback
 }
-// 金额参数的范围与后端约定一致（非法值后端回 400 config_value_invalid）
-const MONEY_CONFIG = {
-  water_fee_per_adult: { label: '大人每月水费', min: 0, max: 1000 },
-  water_fee_per_child: { label: '小孩每月水费', min: 0, max: 1000 },
-  electric_deposit_default: { label: '新签电费押金默认', min: 0, max: 100000 },
-}
+// 金额参数（非法值后端回 400 config_value_invalid）
+const MONEY_CONFIG = computed(() => rangesOf('money', {
+  water_fee_per_adult: '大人每月水费',
+  water_fee_per_child: '小孩每月水费',
+  electric_deposit_default: '新签电费押金默认',
+}))
 const configMoney = (raw) => {
   if (raw === null || raw === undefined || raw === '') return null
   const parsed = Number(raw)
   return Number.isFinite(parsed) ? parsed : null
 }
 const validateConfig = () => {
-  for (const [key, { label, min, max }] of Object.entries(CONFIG_RANGES)) {
+  for (const [key, { label, min, max }] of Object.entries(CONFIG_RANGES.value)) {
     const value = configForm[key]
     if (value === null || value === undefined || value === '' || !Number.isInteger(Number(value))) return `请填写${label}（${min}-${max} 的整数）`
     if (Number(value) < min || Number(value) > max) return `${label}需在 ${min}-${max} 之间`
   }
-  for (const [key, { label, min, max }] of Object.entries(MONEY_CONFIG)) {
+  for (const [key, { label, min, max }] of Object.entries(MONEY_CONFIG.value)) {
     const value = configForm[key]
     if (value === null || value === undefined || value === '' || !Number.isFinite(Number(value))) return `请填写${label}（${min}-${max} 元）`
     if (Number(value) < min || Number(value) > max) return `${label}需在 ${min}-${max} 元之间`
@@ -369,7 +386,7 @@ const saveConfig = async () => {
   if (invalid) return notify.warning(invalid)
   configSaving.value = true
   try {
-    await updateConfig({ items: {
+    const saved = await updateConfig({ items: {
       company_name: configForm.company_name,
       reminder_days: String(configForm.reminder_days),
       overdue_grace_days: String(configForm.overdue_grace_days),
@@ -378,7 +395,9 @@ const saveConfig = async () => {
       electric_deposit_default: String(Number(configForm.electric_deposit_default)),
     } })
     meta.setConfig(await getConfig())
-    notify.success('已保存')
+    // 后端在合同写入锁忙时仍会保存参数，只是状态稍后推进：如实告诉用户（B-19）
+    if (saved?.warning) notify.warning(saved.warning)
+    else notify.success('已保存')
   } finally { configSaving.value = false }
 }
 
@@ -445,12 +464,12 @@ const fileInputs = reactive({})
 const picked = reactive({})
 const busy = reactive({})
 const reports = reactive({})
+const hasImportPreview = (kind) => reports[kind]?.label === '预览校验' && reports[kind].summary.valid > 0
 const selectionVersions = reactive({})
 const failedRows = (kind) => (reports[kind]?.rows || []).filter((row) => row.status === 'failed')
 const downloadTemplate = async () => {
   const blob = await downloadImportTemplate()
-  const url = URL.createObjectURL(new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
-  const anchor = document.createElement('a'); anchor.href = url; anchor.download = '导入模板.xlsx'; anchor.click(); URL.revokeObjectURL(url)
+  saveBlob(new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), '导入模板.xlsx')
 }
 const onFilePicked = (kind, event) => {
   const file = event.target.files?.[0]
@@ -471,7 +490,15 @@ const runImport = async (kind, mode) => {
   } catch { /* 请求层负责显示接口错误 */ } finally { busy[kind] = false }
 }
 const doPreview = (kind) => runImport(kind, 'preview')
-const doCommit = (kind) => runImport(kind, 'commit')
+// 导入落库前再确认一次：合同导入会批量建合同、开押金单，点错了只能逐份取消（C-19）
+const doCommit = async (kind) => {
+  const valid = reports[kind]?.summary?.valid ?? 0
+  const label = { rooms: '房源', tenants: '租客', leases: '合同' }[kind] || '数据'
+  const accepted = await confirmAction(`将导入${label} ${valid} 行，导入后会直接写入系统。确定导入吗？`, {
+    title: '确认导入', confirmLabel: `导入 ${valid} 行`, tone: 'warning',
+  })
+  if (accepted) await runImport(kind, 'commit')
+}
 
 // ---------------- 数据自检 ----------------
 const integrity = ref(null)
@@ -503,10 +530,8 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.system-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); border-bottom: 1px solid var(--line); margin-bottom: var(--sp-2); }
-.system-tabs button { display: inline-flex; align-items: center; gap: var(--sp-05); flex-shrink: 0; border: 0; border-bottom: 2px solid transparent; background: transparent; padding: var(--sp-15) var(--sp-1); color: var(--text-muted); font-size: var(--fs-md); cursor: pointer; }
-.system-tabs button:hover, .system-tabs button.active { border-bottom-color: var(--primary); color: var(--primary); }
-.system-head-note { display: inline-flex; align-items: center; gap: var(--sp-05); border: 1px solid var(--border); border-radius: var(--radius-control, 8px); padding: var(--sp-1) var(--sp-15); color: var(--text-muted); font-size: var(--fs-xs); }
+.system-tabs { margin-bottom: var(--sp-2); }
+.system-head-note { display: inline-flex; align-items: center; gap: var(--sp-05); border: 1px solid var(--border); border-radius: var(--radius-control); padding: var(--sp-1) var(--sp-15); color: var(--text-muted); font-size: var(--fs-xs); }
 .section-card { min-width: 0; }
 .narrow-card { max-width: 720px; }
 .backfill-card { margin-top: var(--sp-2); }
@@ -515,17 +540,15 @@ onMounted(async () => {
 .backfill-list { display: grid; gap: 0; max-height: 18rem; margin: 0; padding: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-control); list-style: none; }
 .backfill-list li { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-1); padding: var(--sp-1) var(--sp-15); border-bottom: 1px solid var(--line-soft); font-size: var(--fs-sm); }
 .backfill-list li:last-child { border-bottom: 0; }
-.panel-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
-.panel-header h2 { margin: 0; color: var(--text-title); font-size: var(--fs-section); }
+.panel-header { align-items: flex-start; }
 .panel-header h3 { margin: 0; color: var(--text-title); font-size: var(--fs-md); }
-.panel-header p { margin: var(--sp-05) 0 0; font-size: var(--fs-sm); }
 .section-hint { color: var(--text-muted); font-size: var(--fs-sm); }
 .status-stack { display: flex; flex-wrap: wrap; gap: var(--sp-05); }
 .row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--sp-05); flex-wrap: wrap; }
 .empty-copy { padding: var(--sp-4) 0; color: var(--text-muted); text-align: center; }
 .system-bottom-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); margin-top: var(--sp-2); }
 .summary-card { min-width: 0; }
-.summary-list { border: 1px solid var(--line-soft); border-radius: var(--radius-control, 8px); overflow: hidden; }
+.summary-list { border: 1px solid var(--line-soft); border-radius: var(--radius-control); overflow: hidden; }
 .summary-list > div { display: flex; align-items: center; gap: var(--sp-1); border-bottom: 1px solid var(--line-soft); padding: var(--sp-15); }
 .summary-list > div:last-child { border-bottom: 0; }
 .summary-list svg { color: var(--primary); }
@@ -540,27 +563,25 @@ onMounted(async () => {
 .security-list li > span:last-child { display: grid; gap: var(--sp-05); }
 .security-list strong { color: var(--text-body); font-size: var(--fs-sm); }
 .security-list small { color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.5; }
-.integrity-summary { display: flex; min-height: 92px; align-items: center; gap: var(--sp-1); border-radius: var(--radius-control, 8px); padding: var(--sp-2); }
-.integrity-summary.healthy, .integrity-banner.healthy { background: var(--success-soft, var(--fill)); color: var(--success); }
-.integrity-summary.broken, .integrity-banner.broken { background: var(--danger-soft, var(--fill)); color: var(--danger); }
+.integrity-summary { display: flex; min-height: 92px; align-items: center; gap: var(--sp-1); border-radius: var(--radius-control); padding: var(--sp-2); }
+.integrity-summary.healthy, .integrity-banner.healthy { background: var(--success-soft); color: var(--success); }
+.integrity-summary.broken, .integrity-banner.broken { background: var(--danger-soft); color: var(--danger); }
 .integrity-summary > svg { width: 36px; height: 36px; }
 .integrity-summary div { display: grid; gap: var(--sp-05); }
 .integrity-summary strong { color: currentColor; font-size: var(--fs-title); }
 .integrity-summary span { color: var(--text-muted); font-size: var(--fs-sm); }
-.integrity-skeleton { width: 100%; height: 56px; }
-.error-line { margin-top: var(--sp-1); font-size: var(--fs-sm); }
-.form-stack { display: grid; gap: var(--sp-2); }
 .form-footer { margin-top: var(--sp-3); }
 .log-filters { display: flex; align-items: flex-end; flex-wrap: wrap; margin-bottom: var(--sp-2); }
 .log-filters > :deep(*) { min-width: 180px; }
 .date-range { display: flex; align-items: flex-end; gap: var(--sp-1); }
-.date-range :deep(input) { min-width: 156px; }
+.date-range > * { width: var(--period-control-width); max-width: 100%; min-width: 0; }
+.date-range :deep(.app-input-root) { width: 100%; }
 .module-chip { display: inline-flex; border-radius: 999px; background: var(--primary-light); padding: var(--sp-05) var(--sp-1); color: var(--primary); font-size: var(--fs-xs); }
 .log-detail { display: block; max-width: 420px; overflow-wrap: anywhere; white-space: normal; }
-.import-help { display: flex; align-items: flex-start; gap: var(--sp-1); border: 1px solid var(--info-border, var(--border)); border-radius: var(--radius-control, 8px); background: var(--info-soft, var(--fill)); padding: var(--sp-15); color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.5; }
+.import-help { display: flex; align-items: flex-start; gap: var(--sp-1); border: 1px solid var(--info-border); border-radius: var(--radius-control); background: var(--info-soft); padding: var(--sp-15); color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.5; }
 .template-button { margin-top: var(--sp-2); }
 .import-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); margin-top: var(--sp-2); }
-.import-card { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); padding: var(--sp-2); }
+.import-card { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); padding: var(--sp-2); box-shadow: var(--shadow-card); }
 .import-card-title { color: var(--text-title); font-size: var(--fs-md); font-weight: 700; }
 .import-card-desc { min-height: 44px; margin: var(--sp-1) 0 var(--sp-2); font-size: var(--fs-sm); line-height: 1.5; }
 .file-input { display: none; }
@@ -575,10 +596,10 @@ onMounted(async () => {
 .integrity-banner strong { font-size: var(--fs-title); }
 .integrity-banner span { color: var(--text-muted); font-size: var(--fs-sm); }
 .integrity-issues { display: grid; gap: var(--sp-1); margin-top: var(--sp-2); }
-.integrity-issue { border: 1px solid var(--danger-border, var(--line)); border-radius: var(--radius-control, 8px); padding: var(--sp-15); }
+.integrity-issue { border: 1px solid var(--danger-border); border-radius: var(--radius-control); padding: var(--sp-15); }
 .integrity-issue p { margin: 0 0 var(--sp-1); }
 .integrity-issue ul { margin: 0; padding-left: var(--sp-2); color: var(--text-secondary); font-size: var(--fs-sm); }
 
 @media (max-width: 1100px) { .system-bottom-grid { grid-template-columns: 1fr; } .import-grid { grid-template-columns: 1fr; } }
-@media (max-width: 720px) { .system-head-note { display: none; } .panel-header { flex-direction: column; } .log-filters, .date-range { align-items: stretch; flex-direction: column; } .date-range { width: 100%; } .date-range :deep(input) { width: 100%; } }
+@media (max-width: 767px) { .system-head-note { display: none; } .panel-header { flex-direction: column; } .log-filters, .date-range { align-items: stretch; flex-direction: column; } .date-range { width: 100%; } .date-range :deep(input) { width: 100%; } }
 </style>

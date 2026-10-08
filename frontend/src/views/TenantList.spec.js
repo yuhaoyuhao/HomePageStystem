@@ -67,6 +67,19 @@ describe('TenantList 租客档案', () => {
     expect(wrapper.vm.revealed[1]).toBe('110101199001010021')
   })
 
+  it('没有占用合同时，真退租过显示「已退租」，从没入住过显示「未入住」（D-04）', async () => {
+    apiMocks.listTenants.mockResolvedValue({ items: [
+      tenant({ id: 2, name: '已搬走', current_lease: null, moved_out: true }),
+      tenant({ id: 3, name: '新建档', current_lease: null, moved_out: false }),
+    ], total: 2 })
+    const wrapper = mount(TenantList, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    const rowText = (name) => wrapper.findAll('tr').find((row) => row.text().includes(name))?.text() || ''
+    expect(rowText('已搬走')).toContain('已退租')
+    expect(rowText('新建档')).toContain('未入住')
+    expect(rowText('新建档')).not.toContain('已退租')
+  })
+
   it('状态筛选回到第一页，并只把后端支持的过滤参数发出', async () => {
     const wrapper = mount(TenantList, { global: { stubs: nuxtUIStubs() } })
     await flushPromises()

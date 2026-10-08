@@ -2,8 +2,9 @@
   <div class="page-card reports-page">
     <PageHeader title="统计报表" description="按收入、入住与押金分别核对经营情况">
       <template #actions>
-        <USelect v-model="months" :items="monthItems" value-key="value" aria-label="统计时间范围" @update:model-value="loadAll" />
-        <UButton v-if="tab === 'income'" color="primary" icon="i-lucide-download" :loading="exporting" @click="exportIncome">导出报表</UButton>
+        <!-- 押金台账是全量历史，不按时间范围：在押金页隐藏，免得以为筛选生效了 -->
+        <USelect v-if="tab !== 'deposit'" v-model="months" :items="monthItems" value-key="value" aria-label="统计时间范围" @update:model-value="loadAll" />
+        <UButton v-if="tab === 'income'" color="neutral" variant="outline" icon="i-lucide-download" :loading="exporting" @click="exportIncome">导出报表</UButton>
       </template>
     </PageHeader>
 
@@ -15,7 +16,7 @@
     <template v-else>
       <section v-show="tab === 'income'" class="report-section">
         <div class="kpi-strip report-kpis income-kpis" aria-label="收入摘要">
-          <div v-for="card in incomeCards" :key="card.label" class="kpi-item" :data-tone="card.color">
+          <div v-for="card in incomeCards" :key="card.label" class="kpi-item">
             <span class="kpi-label">{{ card.label }}</span>
             <AmountValue class="report-kpi-value" :value="card.value" :tone="card.label === '维修成本' ? 'bad' : card.label === '净收入' ? netTone(card.value) : 'default'" strong />
           </div>
@@ -95,7 +96,8 @@
           <template #room="{ row }"><div class="room-stack"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.tenant_name || '—' }}</span><span class="text-muted">{{ row.courtyard_name }}</span></div></template>
           <template #overpaid="{ row }"><StatusBadge v-if="row.overpaid" :map="OVERPAID_STATUS" status="overpaid" /><span v-else class="text-muted" aria-label="无标记">—</span></template>
           <template #amount="{ row }"><AmountValue :value="row.amount_received" :tone="row.kind === '退还' ? 'bad' : 'ok'" /></template>
-          <template #date="{ row }"><span class="text-muted num">{{ (row.due_date || '').slice(5) }}</span></template>
+          <!-- 台账是全量历史、会跨年：显示完整日期；结清的显示结清日期，没结清的显示应缴日并注明（C-21） -->
+          <template #date="{ row }"><span class="text-muted num">{{ row.paid_at || row.due_date || '—' }}<template v-if="!row.paid_at && row.due_date"> 应缴</template></span></template>
         </DataTable>
       </section>
     </template>
@@ -106,7 +108,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { getIncomeReport, getOccupancyReport, getVacancyReport, getCostReport, getDepositReport, exportIncomeReport } from '../api'
 import { useUserStore } from '../stores/user'
-import { money, ROOM_STATUS, SEMANTIC } from '../utils/format'
+import { money, percentText, ROOM_STATUS, SEMANTIC } from '../utils/format'
+import { saveBlob } from '../utils/download'
 import echarts from '../utils/echarts'
 import PageHeader from '../components/ui/PageHeader.vue'
 import FilterTabs from '../components/ui/FilterTabs.vue'
@@ -181,7 +184,7 @@ const depositColumns = [
   { key: 'room', label: '房间 / 租客' },
   { key: 'overpaid', label: '标记', width: '6rem' },
   { key: 'amount', label: '金额', align: 'right', width: '9rem' },
-  { key: 'date', label: '日期', align: 'right', width: '7rem' },
+  { key: 'date', label: '日期', align: 'right', width: '9rem' },
 ]
 const DEPOSIT_KIND = {
   收取: { label: '收取', type: 'success' },
@@ -224,13 +227,7 @@ const vacancy = computed(() => getState('vacancy', months.value).data)
 const cost = computed(() => getState('cost', months.value).data)
 const deposit = computed(() => getState('deposit', months.value).data)
 
-/** 押金记录按月份分组：接口给完整日期，账簿需要 YYYY-MM。
- *  在模板里 slice 会每次渲染重算，且分组字段散在视图里。 */
-const depositRows = computed(() =>
-  (deposit.value.rows || []).map((r) => ({
-    ...r,
-    depositMonth: (r.due_date || '').slice(0, 7) || '日期未知',
-  })))
+const depositRows = computed(() => deposit.value.rows || [])
 
 watch(tab, (name) => onTabChange(name))
 
@@ -256,8 +253,6 @@ const incomeCards = computed(() => {
 const netTone = (value) => Number(value) < 0 ? 'bad' : 'ok'
 // 入住率 / 空置率：总房日为 0 时后端给 null，显示「—」而不是 0%（U-31）
 const hasRate = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
-// 后端入住率/空置率保留 1 位小数；JSON 里 3.0 会变成 3，统一补齐 1 位，免得同列 3% 与 3.5% 混排
-const percentText = (value) => (hasRate(value) ? `${Number(value).toFixed(1)}%` : '—')
 const barWidth = (value) => (hasRate(value) ? Math.min(100, Math.max(0, Number(value))) : 0)
 
 let chart1 = null
@@ -269,24 +264,27 @@ const costChartRef = ref()
 const chartNodes = { income: null, occupancy: null, cost: null }
 let resizeObserver = null
 
+// 合计行只读后端的 total（Decimal 累加），与上面的 KPI 卡片同一个来源。
+// 以前前端用浮点逐行相加，KPI 用后端合计，两个数没有保证一致（C-12）
 // 退回的多缴：已在租金列冲减，这里单列只为对账（口径见 CONTEXT.md「多缴」）
-const overpaidReturnedTotal = computed(() => Number(income.value.total?.overpaid_returned) || income.value.rows.reduce((sum, row) => sum + (Number(row.overpaid_returned) || 0), 0))
-const costTotal = computed(() => income.value.rows.reduce((cents, row) => cents + Math.round((Number(row.cost) || 0) * 100), 0) / 100)
-const incomeSummaryValue = (key) => money(income.value.rows.reduce((sum, row) => sum + (Number(row[key]) || 0), 0))
+const overpaidReturnedTotal = computed(() => Number(income.value.total?.overpaid_returned) || 0)
 const incomeFooter = computed(() => {
   if (!income.value.rows.length) return null
+  const t = income.value.total || {}
+  const overpaid = overpaidReturnedTotal.value
+  const cost = Number(t.cost) || 0
   return {
     month: '合计',
-    due: incomeSummaryValue('due'),
-    periodReceived: incomeSummaryValue('period_received'),
-    received: incomeSummaryValue('received'),
-    rent: incomeSummaryValue('rent_received'),
-    utility: incomeSummaryValue('utility_received'),
-    other: incomeSummaryValue('other_received'),
-    overpaid: overpaidReturnedTotal.value > 0 ? money(-overpaidReturnedTotal.value) : '—',
+    due: money(t.due),
+    periodReceived: money(t.period_received),
+    received: money(t.received),
+    rent: money(t.rent),
+    utility: money(t.utility),
+    other: money(t.other),
+    overpaid: overpaid > 0 ? money(-overpaid) : '—',
     // 维修成本在行里显示为负（冲减），合计同样显示为负
-    cost: costTotal.value > 0 ? money(-costTotal.value) : '—',
-    net: incomeSummaryValue('net'),
+    cost: cost > 0 ? money(-cost) : '—',
+    net: money(t.net),
   }
 })
 
@@ -499,12 +497,7 @@ const exportIncome = async () => {
   const selectedMonths = months.value
   try {
     const blob = await exportIncomeReport(selectedMonths)
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `收入报表_近${selectedMonths}个月.xlsx`
-    a.click()
-    URL.revokeObjectURL(url)
+    saveBlob(blob, `收入报表_近${selectedMonths}个月.xlsx`)
   } catch {
     // 请求层已解析并提示后端错误（含 blob 响应里的中文 message）
   } finally {
@@ -548,7 +541,7 @@ onBeforeUnmount(() => {
 .deposit-kpis { grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr)); }
 .income-overpaid-note { margin-bottom: var(--sp-15); }
 /* container-type 让金额字号可以按「卡片自己的宽度」缩放（下面的 cqi），金额再长也不会撑出方框 */
-.report-kpis .kpi-item { min-width: 0; container-type: inline-size; padding: var(--sp-15) var(--sp-2); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius-control); }
+.report-kpis .kpi-item { min-width: 0; container-type: inline-size; padding: var(--sp-15) var(--sp-2); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-control); box-shadow: var(--shadow-kpi); }
 .report-kpis .kpi-label { display: block; color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.35; margin-bottom: var(--sp-05); white-space: normal; }
 .report-kpi-value { display: block; max-width: 100%; overflow: visible; overflow-wrap: anywhere; font-size: min(var(--fs-title), 8.5cqi); font-variant-numeric: tabular-nums; font-weight: 700; line-height: 1.25; letter-spacing: -.02em; }
 .income-formula { margin: calc(var(--sp-1) * -1) 0 0; font-size: var(--fs-xs); line-height: 1.6; }
@@ -562,9 +555,10 @@ onBeforeUnmount(() => {
   .cost-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .deposit-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-.report-chart-panel { padding: var(--sp-2); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
-.panel-header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-1); margin-bottom: var(--sp-1); }
-.panel-header h2 { margin: 0; color: var(--text-title); font-size: var(--fs-section, var(--fs-md)); line-height: 1.35; }
+.report-chart-panel { padding: var(--sp-2); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-card); }
+/* 图表卡的标题行比全局 .panel-header 紧凑 */
+.panel-header { gap: var(--sp-1); margin-bottom: var(--sp-1); }
+.panel-header h2 { line-height: 1.35; }
 .report-chart { width: 100%; }
 .report-chart-lg { min-height: 18rem; }
 .report-chart-md { min-height: 15rem; }

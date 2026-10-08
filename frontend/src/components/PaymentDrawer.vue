@@ -1,7 +1,8 @@
 <template>
-  <DialogPanel v-model="visible" title="登记收款" description="登记本次收款，自动更新账单已收与待收金额。" :drawer="true" width="28rem" :busy="saving">
+  <DialogPanel v-model="visible" title="登记收款" description="核对账单后登记本次收款，可分次收款。" width="54rem" :busy="saving">
     <LoadState v-if="loadError" :error="loadError" :error-description="loadError?.message || '账单加载失败，请重试'" @retry="loadBill" />
-    <div v-else-if="loading" class="drawer-loading">正在加载账单…</div>
+    <LoadState v-else-if="loading" loading />
+
     <div v-else-if="bill" class="payment-content">
       <div class="bill-summary">
         <div class="summary-top"><span class="summary-title">{{ bill.courtyard_name }} · {{ bill.room_no }} · {{ bill.tenant_name }}</span></div>
@@ -11,21 +12,17 @@
           <span class="summary-no num">{{ bill.bill_no }}</span>
         </div>
 
-        <div class="due-hero">
-          <div class="due-label">本次待收</div>
-          <AmountValue class="due-value" :value="remaining" tone="bad" strong />
-        </div>
-
         <div class="amounts">
           <div class="cell"><span class="k">应收</span><AmountValue :value="bill.amount_due" /></div>
           <div class="cell"><span class="k">已收</span><AmountValue :value="bill.amount_received" tone="ok" /></div>
-          <div class="cell"><span class="k">待收</span><AmountValue :value="remaining" tone="bad" /></div>
+          <div class="cell"><span class="k">本次待收</span><AmountValue :value="remaining" tone="bad" strong /></div>
         </div>
         <p v-if="billOverpaid(bill) > 0" class="overpaid-note" data-test="overpaid-note">{{ overpaidNote(billOverpaid(bill)) }}</p>
 
         <ChargeBreakdown v-if="detailRows.length" :lines="detailRows" title="费用明细" />
       </div>
 
+      <section class="payment-form" aria-label="收款信息">
       <section v-if="paymentRecords.length" class="payment-records" aria-label="已有收款记录">
         <div class="section-title-bar">已有收款记录</div>
         <ul>
@@ -42,17 +39,18 @@
 
       <div class="section-title-bar">收款信息</div>
       <div class="form-grid">
-        <UFormField label="收款金额" name="payment-amount">
-          <UInputNumber v-model="form.amount" :min="0.01" :max="remaining" :step="100" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
+        <UFormField label="收款金额（元）" name="payment-amount" required>
+          <UInputNumber v-model="form.amount" class="w-full payment-amount" :disabled="saving" :increment="false" :decrement="false" disable-wheel-change :min="0" :step="0.01" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
         </UFormField>
         <UFormField label="收款方式" name="payment-method">
-          <USelect v-model="form.pay_method" :items="payMethodItems" value-key="value" />
+          <USelect v-model="form.pay_method" :items="payMethodItems" value-key="value" class="w-full" :disabled="saving" />
         </UFormField>
         <UFormField label="备注（选填）" name="payment-remark">
-          <UTextarea v-model="form.remark" :rows="3" placeholder="填写收款说明" />
+          <UTextarea v-model="form.remark" :rows="2" class="w-full" :disabled="saving" placeholder="例如：房东代收、分次缴纳" />
         </UFormField>
       </div>
       <div class="text-muted payment-help">可分次收款，每次收款都会更新账单余额。</div>
+      </section>
     </div>
 
     <template #footer>
@@ -73,7 +71,7 @@ import DialogPanel from './ui/DialogPanel.vue'
 import AmountValue from './ui/AmountValue.vue'
 import LoadState from './ui/LoadState.vue'
 import ChargeBreakdown from './ui/ChargeBreakdown.vue'
-import { PAY_METHOD, billOverpaid, manualPayMethodItems, overpaidNote } from '../utils/format'
+import { PAY_METHOD, billOverpaid, manualPayMethodItems, money, overpaidNote } from '../utils/format'
 import { newIdempotencyKey } from '../utils/idempotency'
 import { notify } from '../services/feedback'
 
@@ -85,7 +83,7 @@ const bill = ref(null)
 const loading = ref(false)
 const loadError = ref(null)
 const saving = ref(false)
-const form = reactive({ amount: null, pay_method: 'wechat', remark: '' })
+const form = reactive({ amount: null, pay_method: 'cash', remark: '' })
 const idempotencyKey = ref('')
 const receiptVisible = ref(false)
 const receiptCode = ref('')
@@ -123,7 +121,7 @@ const loadBill = async () => {
     if (data.is_refund) throw new Error('退款单请使用登记退款')
     bill.value = data
     form.amount = remaining.value
-    form.pay_method = 'wechat'
+    form.pay_method = 'cash'
     form.remark = ''
   } catch (error) {
     if (!disposed && version === loadVersion) loadError.value = error
@@ -141,6 +139,8 @@ onBeforeUnmount(() => { disposed = true; ++loadVersion })
 const submit = async () => {
   if (saving.value || loading.value || loadError.value || !visible.value || !bill.value || bill.value.id !== props.billId) return
   if (!form.amount || form.amount <= 0) return notify.warning('请输入收款金额')
+  // 不靠输入框 max 夹值：想收 500 敲成 5000，失焦后悄悄变成全部待收额，用户照样点确认（C-08）
+  if (Math.round(form.amount * 100) > Math.round(remaining.value * 100)) return notify.warning(`收款金额不能超过本次待收 ${money(remaining.value)}`)
   const id = bill.value.id
   const version = loadVersion
   const payload = { ...form, idempotency_key: idempotencyKey.value }
@@ -169,11 +169,13 @@ const submit = async () => {
 </script>
 
 <style scoped>
-.payment-content { display: grid; gap: var(--sp-2); }
+.payment-content { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; gap: var(--sp-2); }
+.payment-form { display: grid; min-width: 0; gap: var(--sp-15); }
+.section-title-bar { padding-bottom: var(--sp-05); border-bottom: 1px solid var(--line-soft); color: var(--text-title); font-size: var(--fs-sm); font-weight: 600; }
 .bill-summary {
   background: var(--fill);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   padding: var(--sp-2);
 }
 .summary-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-1); }
@@ -181,32 +183,26 @@ const submit = async () => {
 .summary-tags { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-1); }
 .summary-no { margin-left: auto; max-width: 100%; font-size:var(--fs-xs); color: var(--text-muted); overflow-wrap: anywhere; text-align: right; }
 
-.due-hero {
-  margin-top: var(--sp-15);
-  text-align: center;
-  background: var(--card);
-  border: 1px dashed var(--border);
-  border-radius: 10px;
-  padding: var(--sp-15) 0 var(--sp-1);
-}
-.due-label { font-size:var(--fs-xs); color: var(--text-secondary); }
-:deep(.due-value) { display: block; font-size: var(--fs-kpi); font-weight: 700; color: var(--danger); line-height: 1.35; }
-
 .amounts {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
   margin-top: var(--sp-1);
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   overflow: hidden;
 }
 .cell { display: flex; flex-direction: column; align-items: center; gap: var(--sp-05); padding: var(--sp-1) 0; }
 .cell + .cell { border-left: 1px solid var(--border); }
 .cell .k { font-size:var(--fs-xs); color: var(--text-muted); }
-.cell :deep(.amount-value) { font-size:var(--fs-md); font-weight: 600; color: var(--text-title); }
+.cell :deep(.amount-value) { font-size:var(--fs-section); font-weight: 600; color: var(--text-title); }
+.cell:last-child :deep(.amount-value) { font-size: var(--fs-title); }
 .cell :deep(.amount-value.tone-ok) { color: var(--success); }
 .cell :deep(.amount-value.tone-bad) { color: var(--danger); }
+.bill-summary :deep(.charge-breakdown) { margin-top: var(--sp-15); }
+.bill-summary :deep(.charge-row) { padding-block: var(--sp-1); font-size: var(--fs-sm); }
+.bill-summary :deep(.charge-row .amount-value) { font-size: var(--fs-section); font-weight: 600; }
+.payment-amount :deep(input) { padding-inline: var(--sp-15); text-align: left; font-size: var(--fs-section); }
 
 .payment-records ul { display: grid; gap: var(--sp-1); margin: var(--sp-1) 0 0; padding: 0; list-style: none; }
 .payment-record { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-05) var(--sp-1); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--card); font-size: var(--fs-xs); }
@@ -216,11 +212,11 @@ const submit = async () => {
 .payment-content .form-grid > :last-child { grid-column: 1 / -1; }
 .payment-help { padding: var(--sp-1) var(--sp-15); background: var(--fill); border-radius: var(--radius-control); font-size: var(--fs-xs); }
 
-/* .detail-box / .detail-row 已收口到 index.css */
-.detail-box { margin-top: var(--sp-1); }
-.detail-title { font-size:var(--fs-xs); color: var(--text-muted); padding: var(--sp-05) 0 var(--sp-05); }
-
+@media (max-width: 767px) {
+  .payment-content { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 430px) {
+  .payment-content .form-grid { grid-template-columns: minmax(0, 1fr); }
   .amounts { grid-template-columns: 1fr; }
   .cell + .cell { border-left: 0; border-top: 1px solid var(--border); }
   .cell { flex-direction: row; justify-content: space-between; padding-inline: var(--sp-1); }

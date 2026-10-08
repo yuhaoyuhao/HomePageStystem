@@ -16,7 +16,7 @@
         <div class="courtyard-card-header">
           <button type="button" class="courtyard-card-title-button" :aria-pressed="currentCourtyard === courtyard.id" @click="currentCourtyard = courtyard.id">
             <span class="courtyard-card-title">
-              <span class="courtyard-icon"><UIcon name="i-lucide-house" /></span>
+              <span class="courtyard-icon"><CourtyardMark /></span>
               <strong :title="courtyard.name">{{ courtyard.name }}</strong>
               <span class="room-count num">{{ cyStats(courtyard.id).total }} 间</span>
             </span>
@@ -48,7 +48,9 @@
       error-description="房间数据加载失败，请检查网络后重试"
       :empty-description="courtyards.length ? '该院落下暂无房间，点击右上角新增' : '请先新增院落'"
       @retry="loadRooms"
-    />
+    >
+      <template #empty-illustration><img class="courtyard-empty-art" src="/login-courtyard.webp" alt="" width="1200" height="800" /></template>
+    </LoadState>
     <template v-if="!loading && !loadError && courtyards.length && current">
       <div class="manage-layout">
         <section class="page-card room-panel">
@@ -91,9 +93,10 @@
             </template>
             <template #actions="{ row }">
               <div class="row-actions" @click.stop>
-                <UButton color="primary" variant="ghost" @click="viewRoom(row)">详情</UButton>
+                <UButton color="neutral" variant="outline" @click="viewRoom(row)">详情</UButton>
                 <UButton color="neutral" variant="ghost" @click="openRoomDialog(row)">编辑</UButton>
-                <UButton v-if="['rented', 'booked'].includes(row.status) && row.current_lease" color="warning" variant="ghost" @click="router.push(`/leases/${row.current_lease.id}`)">办退租</UButton>
+                <!-- 已预订对应待生效合同：只能取消，不能退租（C-14）；两者都进合同详情办理 -->
+                <UButton v-if="['rented', 'booked'].includes(row.status) && row.current_lease" color="warning" variant="ghost" @click="router.push(`/leases/${row.current_lease.id}`)">{{ row.current_lease.status === 'pending' ? '取消预订' : '办退租' }}</UButton>
                 <UDropdownMenu v-else :items="roomMenuItems(row)" :content="{ side: 'bottom', align: 'end', collisionPadding: 8 }">
                   <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis-vertical" aria-label="更多操作" />
                 </UDropdownMenu>
@@ -107,9 +110,9 @@
         <aside v-if="current" class="context-panel">
           <div class="panel-header">
             <div><h2>院落设置</h2><p class="text-muted">当前院落的默认参数</p></div>
-            <UButton color="primary" variant="ghost" icon="i-lucide-pencil" @click="openCourtyardDialog(current)">编辑</UButton>
+            <UButton color="neutral" variant="ghost" icon="i-lucide-pencil" @click="openCourtyardDialog(current)">编辑</UButton>
           </div>
-          <dl class="detail-list">
+          <dl class="detail-list compact">
             <div class="detail-row"><dt>院落名称</dt><dd>{{ current.name }}</dd></div>
             <div class="detail-row"><dt>院落地址</dt><dd>{{ current.address }}</dd></div>
             <div class="detail-row"><dt>水费</dt><dd>按大人、小孩数每月计，单价见系统设置</dd></div>
@@ -171,6 +174,7 @@ import DataTable from '../components/ui/DataTable.vue'
 import DialogPanel from '../components/ui/DialogPanel.vue'
 import ListPagination from '../components/ui/ListPagination.vue'
 import LoadState from '../components/ui/LoadState.vue'
+import CourtyardMark from '../components/ui/CourtyardMark.vue'
 import AmountValue from '../components/ui/AmountValue.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import RoomCode from '../components/ui/RoomCode.vue'
@@ -301,7 +305,7 @@ const saveCourtyard = async () => {
   }
 }
 const removeCourtyard = async (courtyard) => {
-  if (!await confirmAction(`确定删除院落「${courtyard.name}」吗？`, { title: '删除确认', tone: 'warning', confirmLabel: '删除' })) return
+  if (!await confirmAction(`确定删除院落「${courtyard.name}」吗？`, { title: '删除确认', tone: 'danger', confirmLabel: '删除' })) return
   await deleteCourtyard(courtyard.id)
   notify.success('已删除')
   currentCourtyard.value = null
@@ -330,7 +334,7 @@ const saveRoom = async () => {
   }
 }
 const removeRoom = async (room) => {
-  if (!await confirmAction(`确定删除房间「${room.room_no}」吗？`, { title: '删除确认', tone: 'warning', confirmLabel: '删除' })) return
+  if (!await confirmAction(`确定删除房间「${room.room_no}」吗？`, { title: '删除确认', tone: 'danger', confirmLabel: '删除' })) return
   await deleteRoom(room.id)
   notify.success('已删除')
   await loadRooms()
@@ -369,7 +373,10 @@ watch(() => route.query?.courtyard_id, () => {
 </script>
 
 <style scoped>
-.courtyard-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); margin-bottom: var(--sp-3); }
+/* 院落卡片只占一行：卡片定宽，超出时横向滑动（院落多了不再把房间列表挤到屏幕外） */
+.courtyard-grid { display: flex; gap: var(--sp-2); margin-bottom: var(--sp-3); overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; padding-bottom: var(--sp-1); }
+.courtyard-grid > .courtyard-card { flex: 0 0 22rem; scroll-snap-align: start; }
+.courtyard-grid > .courtyard-add { flex-basis: 11rem; }
 .courtyard-card { display: flex; min-width: 0; min-height: 164px; flex-direction: column; gap: var(--sp-1); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); padding: var(--sp-2); color: var(--text-body); text-align: left; transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease; }
 .courtyard-card:hover { border-color: var(--primary); box-shadow: var(--shadow-hover); transform: translateY(-1px); }
 .courtyard-card.active { border-color: var(--primary); background: var(--primary-light); }
@@ -377,8 +384,10 @@ watch(() => route.query?.courtyard_id, () => {
 .courtyard-card-title-button, .courtyard-card-details { min-width: 0; border: 0; background: transparent; color: inherit; padding: 0; text-align: left; }
 .courtyard-card-title-button { flex: 1; cursor: pointer; }
 .courtyard-card-details { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: var(--sp-1); cursor: pointer; }
-.courtyard-card-title { display: flex; width: 100%; min-width: 0; align-items: center; gap: var(--sp-1); color: var(--text-title); font-size: var(--fs-section, var(--fs-md)); }
-.courtyard-icon { display: inline-flex; width: 36px; height: 36px; align-items: center; justify-content: center; border-radius: 50%; background: var(--primary-light); color: var(--primary); }
+.courtyard-card-title { display: flex; width: 100%; min-width: 0; align-items: center; gap: var(--sp-1); color: var(--text-title); font-size: var(--fs-section); }
+.courtyard-icon { display: inline-flex; width: 36px; height: 36px; flex-shrink: 0; align-items: center; justify-content: center; border: 1px solid var(--primary-soft); border-radius: var(--radius-control); background: var(--primary-light); color: var(--primary); box-shadow: inset 0 1px 0 var(--card); }
+.courtyard-icon :deep(.courtyard-mark) { width: 28px; height: 28px; }
+.courtyard-empty-art { display: block; width: min(14rem, 100%); height: auto; }
 .courtyard-card-title strong { min-width: 0; max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-count { margin-left: auto; color: var(--text-muted); font-size: var(--fs-sm); font-weight: 500; }
 .courtyard-address, .courtyard-prices, .courtyard-stats { display: flex; min-width: 0; align-items: center; gap: var(--sp-05); color: var(--text-muted); font-size: var(--fs-sm); }
@@ -391,10 +400,8 @@ watch(() => route.query?.courtyard_id, () => {
 .courtyard-add:hover { background: var(--primary-light); color: var(--primary); }
 .manage-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--sp-2); align-items: start; }
 .room-panel { min-width: 0; }
-.panel-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
-.panel-header h2 { margin: 0; color: var(--text-title); font-size: var(--fs-section, var(--fs-md)); font-weight: 700; text-wrap: balance; }
-.panel-header p { margin: var(--sp-05) 0 0; font-size: var(--fs-sm); }
-.panel-header .actions { align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.panel-header { align-items: flex-start; }
+.panel-header .actions { align-items: flex-end; flex-wrap: wrap; justify-content: flex-end; }
 @media (min-width: 768px) {
   .room-panel .panel-header { flex-wrap: wrap; }
   .room-panel .panel-header > div:first-child { flex: 1 1 16rem; min-width: 0; }
@@ -409,23 +416,14 @@ watch(() => route.query?.courtyard_id, () => {
 .context-panel { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); padding: var(--sp-2); }
 .context-panel .panel-header { margin-bottom: var(--sp-1); }
 .context-note { display: flex; align-items: flex-start; gap: var(--sp-05); margin: var(--sp-2) 0 0; color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.5; }
-.detail-list { margin: 0; }
-.detail-row { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: var(--sp-1); border-top: 1px solid var(--line-soft); padding: var(--sp-1) 0; }
-.detail-row dt { color: var(--text-muted); font-size: var(--fs-sm); }
-.detail-row dd { min-width: 0; margin: 0; color: var(--text-body); font-size: var(--fs-sm); text-align: right; overflow-wrap: anywhere; }
-.form-stack { display: grid; gap: var(--sp-2); }
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
 
 @media (max-width: 1100px) {
-  .courtyard-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .manage-layout { grid-template-columns: 1fr; }
 }
-@media (max-width: 720px) {
-  .courtyard-grid { grid-template-columns: 1fr; }
+@media (max-width: 767px) {
   .panel-header { flex-direction: column; }
   .panel-header .actions { width: 100%; justify-content: stretch; }
   .room-keyword-field { width: 100%; }
   .room-status-select { flex: 1; }
-  .form-grid { grid-template-columns: 1fr; }
 }
 </style>

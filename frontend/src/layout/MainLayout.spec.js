@@ -110,6 +110,26 @@ afterEach(() => {
 const navLinks = (wrapper) => wrapper.findAll('a.navigation-item')
 
 describe('MainLayout 新导航与权限', () => {
+  it('左侧导航可收起、记住偏好，收起后链接仍可导航并能展开', async () => {
+    const { wrapper, router } = await mountLayout()
+    await wrapper.find('.application-sidebar [aria-label="收起左侧导航"]').trigger('click')
+    expect(wrapper.classes()).toContain('sidebar-collapsed')
+    expect(localStorage.getItem('sidebar-collapsed')).toBe('true')
+    const roomsLink = wrapper.find('a.navigation-item[aria-label="院落与房间"]')
+    expect(roomsLink.attributes('title')).toBe('院落与房间')
+    await roomsLink.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/rooms')
+    wrapper.unmount()
+
+    const restored = await mountLayout()
+    expect(restored.wrapper.classes()).toContain('sidebar-collapsed')
+    await restored.wrapper.find('.application-sidebar [aria-label="展开左侧导航"]').trigger('click')
+    expect(restored.wrapper.classes()).not.toContain('sidebar-collapsed')
+    expect(localStorage.getItem('sidebar-collapsed')).toBe('false')
+    restored.wrapper.unmount()
+  })
+
   it('房管员只看到 PAGES 中的非管理员入口，管理员能看到系统设置', async () => {
     const staff = await mountLayout()
     const staffPaths = navLinks(staff.wrapper).map((link) => link.attributes('href'))

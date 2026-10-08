@@ -62,12 +62,9 @@ describe('RenewDialog 续约表单', () => {
     expect(maxes).toContain(String(metaMock.limits.moneyMax))
   })
 
-  it('续至日期不能选到原合同结束日当天及以前', async () => {
+  it('续至日期最早只能选原合同结束日的次日', async () => {
     const wrapper = await mountView()
-    const at = (y, m, d) => wrapper.vm.beforeEndDate(new Date(y, m - 1, d))
-    expect(at(2027, 8, 31)).toBe(true)  // 当天：新合同会与原合同同日结束
-    expect(at(2027, 8, 30)).toBe(true)  // 早于原结束日
-    expect(at(2027, 9, 1)).toBe(false)  // 次日起，合法
+    expect(wrapper.vm.nextStartDate).toBe('2027-09-01')
   })
 
   it('续约失败时不弹成功提示、不关闭弹窗，loading 会复位', async () => {
@@ -90,10 +87,11 @@ describe('RenewDialog 续约表单', () => {
     expect(wrapper.vm.saving).toBe(true)
     expect(apiMocks.renewLease).toHaveBeenCalledWith(5, expect.objectContaining({ rent_price: 1500 }))
 
-    pending.resolve({ id: 6 })
+    pending.resolve({ id: 6, lease_no: 'HT20270901001', start_date: '2027-09-01' })
     await saving
-    expect(messages.success).toHaveBeenCalled()
-    expect(wrapper.emitted('success')).toHaveLength(1)
+    // C-20：告诉用户新合同号和生效日
+    expect(messages.success).toHaveBeenCalledWith(expect.stringContaining('HT20270901001'))
+    expect(wrapper.emitted('success')).toEqual([[{ id: 6, lease_no: 'HT20270901001', start_date: '2027-09-01' }]])
     expect(wrapper.vm.visible).toBe(false)
   })
 

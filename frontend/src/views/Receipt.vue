@@ -60,7 +60,15 @@ const companyName = computed(() => data.value?.company_name && data.value.compan
 const printReceipt = () => window.print()
 </script>
 <style scoped>
-.receipt-page { --rc-canvas: #f5f6f4; --rc-bg: #f5f6f4; --rc-card: #ffffff; --rc-ink: #172b36; --rc-sub: #5b707c; --rc-line: #e0e7e8; --rc-brand: #0b596a; --rc-success: #07865a; --primary: var(--rc-brand); --text-title: var(--rc-ink); --text-body: var(--rc-ink); --text-muted: var(--rc-sub); --card: var(--rc-card); --line: var(--rc-line); --ui-primary: var(--rc-brand); min-height: 100dvh; background: var(--rc-canvas); color: var(--rc-ink); padding-bottom: var(--sp-4); }
+.receipt-page { --rc-canvas: #f5f6f4; --rc-bg: #f5f6f4; --rc-card: #ffffff; --rc-ink: #172b36; --rc-sub: #5b707c; --rc-line: #e0e7e8; --rc-brand: #0b596a; --rc-success: #07865a; --primary: var(--rc-brand); --text-title: var(--rc-ink); --text-body: var(--rc-ink); --text-muted: var(--rc-sub); --card: var(--rc-card); --line: var(--rc-line); --ui-primary: var(--rc-brand);
+  /* 纸面始终浅色：Nuxt UI 的 --ui-* 在 :root 已按暗色代入（自定义属性在声明处解析），改 --card 管不到它们，
+     暗色下「打印收据」按钮仍是暗底浅字；品牌标识用的 --primary-light / --primary-soft 同理（D-19） */
+  --rc-brand-light: #e8f2f4; --rc-brand-soft: #b4d8de; --rc-fill: #f0f4f5; --rc-border: #d3dfe3;
+  --primary-light: var(--rc-brand-light); --primary-soft: var(--rc-brand-soft); --fill: var(--rc-fill); --border: var(--rc-border);
+  --ui-bg: var(--rc-card); --ui-bg-muted: var(--rc-fill); --ui-bg-elevated: var(--rc-card); --ui-bg-accented: var(--rc-fill);
+  --ui-text: var(--rc-ink); --ui-text-highlighted: var(--rc-ink); --ui-text-muted: var(--rc-sub); --ui-text-dimmed: var(--rc-sub);
+  --ui-border: var(--rc-border); --ui-border-muted: var(--rc-line); --ui-border-accented: var(--rc-border);
+  min-height: 100dvh; background: var(--rc-canvas); color: var(--rc-ink); padding-bottom: var(--sp-4); }
 :global(html.dark .receipt-page) { --rc-canvas: #10212a; }
 .receipt-toolbar { background: var(--rc-card); display: flex; align-items: center; justify-content: space-between; padding: var(--sp-15) var(--sp-4); border-bottom: 1px solid var(--rc-line); }
 .receipt-paper { position: relative; width: min(780px, calc(100% - var(--sp-4))); margin: var(--sp-4) auto var(--sp-0); background: var(--rc-card); border: 1px solid var(--rc-line); border-radius: var(--radius); padding: var(--sp-5) var(--sp-4); box-shadow: var(--shadow-card); }

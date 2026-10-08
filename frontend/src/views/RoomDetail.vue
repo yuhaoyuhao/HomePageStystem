@@ -8,8 +8,8 @@
             <div class="actions">
               <UButton v-if="canSignLease" color="primary" icon="i-lucide-file-plus-2" @click="goSignLease">新签合同</UButton>
               <UButton color="neutral" variant="outline" icon="i-lucide-file-text" :disabled="!detail.room.current_lease" @click="goCurrentLease">查看合同</UButton>
-              <UButton v-if="paymentCandidates.length === 1" color="primary" icon="i-lucide-circle-dollar-sign" @click="openPayment(paymentCandidates[0])">登记收款</UButton>
-              <UButton v-else color="neutral" variant="outline" icon="i-lucide-list-checks" @click="paymentCandidates.length > 1 ? paymentChooserVisible = true : goBills()">{{ paymentCandidates.length > 1 ? '选择待收账单' : '查看待收账单' }}</UButton>
+              <UButton v-if="paymentCandidates.length === 1" :color="canSignLease ? 'neutral' : 'primary'" :variant="canSignLease ? 'outline' : 'solid'" icon="i-lucide-circle-dollar-sign" @click="openPayment(paymentCandidates[0])">登记收款</UButton>
+              <UButton v-else :color="!canSignLease && paymentCandidates.length > 1 ? 'primary' : 'neutral'" :variant="!canSignLease && paymentCandidates.length > 1 ? 'solid' : 'outline'" icon="i-lucide-list-checks" @click="paymentCandidates.length > 1 ? paymentChooserVisible = true : goBills()">{{ paymentCandidates.length > 1 ? '选择待收账单' : '查看待收账单' }}</UButton>
             </div>
           </template>
         </PageHeader>
@@ -31,11 +31,7 @@
         <div class="detail-grid room-content-grid">
           <div class="room-records-column">
             <section class="page-card records-panel">
-              <nav class="detail-tabs" aria-label="房间记录" role="group">
-                <button v-for="item in tabs" :key="item.value" type="button" :aria-pressed="tab === item.value" :class="{ active: tab === item.value }" @click="tab = item.value">
-                  <UIcon :name="item.icon" />{{ item.label }}
-                </button>
-              </nav>
+              <SectionTabs v-model="tab" :items="tabs" label="房间记录" />
 
               <div v-if="tab === 'leases'" class="record-section">
                 <div class="panel-header"><h2>租约历史</h2><span class="text-muted">共 {{ detail.leases.length }} 份</span></div>
@@ -46,7 +42,7 @@
                   <template #rent_price="{ row }"><AmountValue :value="row.rent_price" /></template>
                   <template #deposit="{ row }"><span class="deposit-cell"><AmountValue :value="row.deposit" /><small v-if="row.electric_deposit !== null && row.electric_deposit !== undefined" class="text-muted num">电费 {{ money(row.electric_deposit) }}</small></span></template>
                   <template #status="{ row }"><StatusBadge :map="LEASE_STATUS" :status="row.status" /></template>
-                  <template #actions="{ row }"><UButton color="primary" variant="outline" @click="router.push(`/leases/${row.id}`)">查看</UButton></template>
+                  <template #actions="{ row }"><UButton color="neutral" variant="outline" @click="router.push(`/leases/${row.id}`)">查看</UButton></template>
                 </DataTable>
               </div>
 
@@ -67,7 +63,7 @@
                 </template>
                   <template #status="{ row }"><StatusBadge :map="BILL_STATUS" :status="row.effective_status || row.status" :label="row.effective_status_label || row.status_label" :strong="(row.effective_status || row.status) === 'overdue'" /></template>
                   <template #due_date="{ row }"><span class="num">{{ row.due_date || '—' }}</span></template>
-                  <template #actions="{ row }"><UButton v-if="isPayableBill(row)" color="primary" variant="ghost" size="sm" @click="openPayment(row)">收款</UButton></template>
+                  <template #actions="{ row }"><UButton v-if="isPayableBill(row)" color="primary" variant="solid" size="sm" @click="openPayment(row)">收款</UButton></template>
                 </DataTable>
               </div>
 
@@ -104,14 +100,14 @@
             <section class="context-panel" v-if="detail.room.current_lease">
               <div class="panel-header"><h2>当前租客</h2><UButton color="neutral" variant="outline" icon="i-lucide-pencil" @click="goCurrentLease">编辑</UButton></div>
               <div class="tenant-summary"><span class="tenant-avatar"><UIcon name="i-lucide-user-round" /></span><div><strong>{{ detail.room.current_lease.tenant_name || '未命名租客' }}</strong><StatusBadge :map="LEASE_STATUS" :status="detail.room.current_lease.status" /></div></div>
-              <dl class="detail-list">
+              <dl class="detail-list compact">
                 <div class="detail-row"><dt>电话</dt><dd>{{ detail.room.current_lease.tenant_phone || '—' }}</dd></div>
                 <div class="detail-row"><dt>合同期限</dt><dd class="num">{{ detail.room.current_lease.start_date }} 至 {{ detail.room.current_lease.end_date }}</dd></div>
               </dl>
             </section>
             <section class="context-panel">
-              <div class="panel-header"><h2>房间信息</h2><UButton color="primary" variant="ghost" icon="i-lucide-house" @click="router.push('/rooms')">返回房源</UButton></div>
-              <dl class="detail-list">
+              <div class="panel-header"><h2>房间信息</h2><UButton color="neutral" variant="ghost" icon="i-lucide-house" @click="router.push('/rooms')">返回房源</UButton></div>
+              <dl class="detail-list compact">
                 <div class="detail-row"><dt>所属院落</dt><dd>{{ detail.room.courtyard_name || '—' }}</dd></div>
                 <div class="detail-row"><dt>房间号</dt><dd class="num">{{ detail.room.room_no }}</dd></div>
                 <div class="detail-row"><dt>设施</dt><dd>{{ detail.room.facilities?.length ? detail.room.facilities.join('、') : '—' }}</dd></div>
@@ -129,7 +125,7 @@
           </div>
           <template #footer><UButton color="neutral" variant="outline" @click="paymentChooserVisible = false">取消</UButton></template>
         </DialogPanel>
-        <PaymentDrawer v-model="payVisible" :bill-id="payTarget" @success="load" />
+        <PaymentDrawer v-model="payVisible" :bill-id="payTarget" @success="load({ silent: true })" />
       </template>
   </div>
 </template>
@@ -138,13 +134,14 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getRoomDetail } from '../api'
-import { BILL_STATUS, billOverpaid, billRemaining, billTypeLabelOf, LEASE_STATUS, money, overpaidNote, periodStr, REPAIR_BEARER, REPAIR_CATEGORY, REPAIR_STATUS, ROOM_STATUS } from '../utils/format'
+import { BILL_STATUS, billOverpaid, billRemaining, billTypeLabelOf, LEASE_STATUS, money, overpaidNote, REPAIR_BEARER, REPAIR_CATEGORY, REPAIR_STATUS, ROOM_STATUS } from '../utils/format'
 import PageHeader from '../components/ui/PageHeader.vue'
 import LoadState from '../components/ui/LoadState.vue'
 import DataTable from '../components/ui/DataTable.vue'
 import AmountValue from '../components/ui/AmountValue.vue'
 import DialogPanel from '../components/ui/DialogPanel.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
+import SectionTabs from '../components/ui/SectionTabs.vue'
 import RoomCode from '../components/ui/RoomCode.vue'
 import PaymentDrawer from '../components/PaymentDrawer.vue'
 
@@ -200,10 +197,8 @@ const paymentChooserVisible = ref(false)
 const isPayableBill = (bill) => !bill?.is_refund && !['paid', 'voided'].includes(bill?.status) && Number(bill?.amount_due) > Number(bill?.amount_received)
 // 待收按分计算，见 utils/format.billRemaining
 const unpaidBills = computed(() => (detail.value.bills || []).filter(isPayableBill))
-const paymentCandidates = computed(() => {
-  const current = unpaidBills.value.filter((bill) => bill.period === periodStr())
-  return current.length ? current : unpaidBills.value
-})
+// 全部待收单都是候选，最早应缴的排前面：以前只要有当月单就只给当月单，更早的逾期被「登记收款」直接跳过（C-24）
+const paymentCandidates = computed(() => [...unpaidBills.value].sort((a, b) => String(a.due_date || '').localeCompare(String(b.due_date || ''))))
 const readingColumns = [
   { key: 'billing_month', label: '账期', width: '96px' },
   { key: 'meter_type', label: '表类型', width: '96px' },
@@ -215,10 +210,12 @@ const readingColumns = [
 ]
 
 let loadVersion = 0
-const load = async () => {
+// silent：收款成功后的刷新不切骨架屏。骨架屏会卸掉整页（连同收款弹窗与它随后弹出的电子收据），
+// 收据链接生成了却永远弹不出来，滚动位置也丢了（C-04）
+const load = async ({ silent = false } = {}) => {
   const version = ++loadVersion
   const id = route.params.id
-  loading.value = true
+  if (!silent) loading.value = true
   error.value = null
   try {
     const data = await getRoomDetail(id)
@@ -257,6 +254,7 @@ onBeforeUnmount(() => { ++loadVersion })
 </script>
 
 <style scoped>
+.room-summary-card { box-shadow: var(--shadow-kpi); }
 .room-summary-card { margin-top: var(--sp-2); }
 .detail-back { margin-bottom: var(--sp-1); }
 .room-summary-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
@@ -275,30 +273,20 @@ onBeforeUnmount(() => { ++loadVersion })
 .room-content-grid { align-items: start; margin-top: var(--sp-2); }
 .room-records-column, .room-content-grid .records-panel { min-width: 0; }
 .records-panel { min-width: 0; padding-top: var(--sp-0); }
-.detail-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--line-soft); }
-.detail-tabs button { display: inline-flex; min-height: var(--control-height); align-items: center; gap: var(--sp-05); flex-shrink: 0; border: 0; border-bottom: 2px solid transparent; background: transparent; padding: var(--sp-2) var(--sp-05) var(--sp-15); color: var(--text-muted); font-size: var(--fs-md); cursor: pointer; }
-.detail-tabs button:hover, .detail-tabs button.active { border-bottom-color: var(--primary); color: var(--primary); }
 .record-section { padding-top: var(--sp-2); }
 .record-section .panel-header { align-items: flex-start; flex-wrap: wrap; margin-bottom: var(--sp-15); }
 .record-section .panel-header > :first-child { min-width: 0; }
-.panel-header { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); }
-.panel-header h2 { margin: 0; color: var(--text-title); font-size: var(--fs-section, var(--fs-md)); text-wrap: balance; }
-.panel-header p { margin: var(--sp-05) 0 0; font-size: var(--fs-sm); }
+.panel-header { align-items: baseline; }
 .room-side-column { display: grid; gap: var(--sp-2); }
 .context-panel { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); padding: var(--sp-2); }
 .context-panel .panel-header { margin-bottom: var(--sp-2); }
-.context-panel .panel-header h2 { font-size: var(--fs-section, var(--fs-md)); }
 .tenant-summary { display: flex; align-items: center; gap: var(--sp-1); border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); padding: var(--sp-15) 0; }
 .tenant-summary > div { display: flex; min-width: 0; align-items: center; gap: var(--sp-1); flex-wrap: wrap; }
 .tenant-summary strong { min-width: 0; color: var(--text-title); font-size: var(--fs-md); overflow-wrap: anywhere; }
 .tenant-avatar { display: inline-flex; width: 42px; height: 42px; align-items: center; justify-content: center; border-radius: 50%; background: var(--primary-light); color: var(--primary); }
-.detail-list { margin: 0; }
-.detail-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: var(--sp-1); border-bottom: 1px solid var(--line-soft); padding: var(--sp-1) 0; }
-.detail-row:last-child { border-bottom: 0; }
-.detail-row dt { color: var(--text-muted); font-size: var(--fs-sm); }
-.detail-row dd { min-width: 0; margin: 0; color: var(--text-body); font-size: var(--fs-sm); text-align: right; overflow-wrap: anywhere; }
+.detail-list.compact { --detail-label-width: 76px; }
 .meter-kind { display: inline-flex; align-items: center; border-radius: 999px; background: var(--primary-light); padding: var(--sp-05) var(--sp-1); color: var(--primary); font-size: var(--fs-xs); }
-.meter-kind.electric { background: var(--warning-soft, var(--fill)); color: var(--warning); }
+.meter-kind.electric { background: var(--warning-soft); color: var(--warning); }
 .payment-choices { display: grid; gap: var(--sp-1); }
 .payment-choice { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); width: 100%; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--card); padding: var(--sp-15) var(--sp-2); color: var(--text-body); text-align: left; }
 .payment-choice:hover, .payment-choice:focus-visible { border-color: var(--primary); background: var(--primary-light); }

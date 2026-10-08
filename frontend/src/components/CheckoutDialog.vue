@@ -23,9 +23,12 @@
           <span class="summary-value"><AmountValue :value="depositTotalPaid" strong /></span>
           <small class="text-muted deposit-split">房屋 {{ money(houseDepositPaid) }} + 电费 {{ money(electricDepositPaid) }}</small>
         </div>
-        <div class="summary-money">
-          <span class="summary-label">当前欠款</span>
-          <strong class="num" :class="{ 'tone-danger': Number(lease.unpaid_amount) > 0 }">{{ money(lease.unpaid_amount || 0) }}</strong>
+        <!-- 欠款按结算口径：退租账期及之前的欠缴 + 退租前手工单，取自预览。合同上的 unpaid_amount 还含未收押金和
+             未来账期的单，它们退租时作废、不从押金扣，放在这里会让人以为租客欠得更多（C-06） -->
+        <div class="summary-money" data-test="summary-arrears">
+          <span class="summary-label">结算欠缴</span>
+          <strong v-if="preview" class="num" :class="{ 'tone-danger': Number(preview.unpaid_total) > 0 }">{{ money(Math.max(Number(preview.unpaid_total) || 0, 0)) }}</strong>
+          <span v-else class="text-muted">按退租日计算</span>
         </div>
       </div>
 
@@ -39,11 +42,11 @@
         <UFormField label="本月水费" name="water" :hint="waterHint">
           <div class="water-fields">
             <div class="segmented-control" role="group" aria-label="本月水费录入方式">
-              <button v-for="option in waterModes" :key="option.value" type="button" :class="{ active: waterMode === option.value }" :aria-pressed="waterMode === option.value" :disabled="saving" @click="waterMode = option.value">{{ option.label }}</button>
+              <button v-for="option in waterModes" :key="option.value" type="button" :class="{ active: waterMode === option.value }" :aria-pressed="waterMode === option.value" :disabled="saving" @click="waterMode = option.value; waterTouched = true">{{ option.label }}</button>
             </div>
             <div v-if="waterMode === 'persons'" class="headcount-fields">
-              <UFormField label="大人" name="water_adults"><UInputNumber v-model="waterAdults" aria-label="本月水费大人数" :min="ADULTS_MIN" :max="ADULTS_MAX" :step="1" /></UFormField>
-              <UFormField label="小孩" name="water_children"><UInputNumber v-model="waterChildren" aria-label="本月水费小孩数" :min="CHILDREN_MIN" :max="CHILDREN_MAX" :step="1" /></UFormField>
+              <UFormField label="大人" name="water_adults"><UInputNumber v-model="waterAdults" aria-label="本月水费大人数" :min="hc.adultsMin" :max="hc.adultsMax" :step="1" /></UFormField>
+              <UFormField label="小孩" name="water_children"><UInputNumber v-model="waterChildren" aria-label="本月水费小孩数" :min="hc.childrenMin" :max="hc.childrenMax" :step="1" /></UFormField>
             </div>
             <UInputNumber v-else-if="waterMode === 'amount'" v-model="waterAmount" aria-label="本月水费金额（元）" :min="0" :max="limits.moneyMax" :step="1" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" placeholder="本月水费金额" />
           </div>
@@ -77,6 +80,7 @@
               <span>{{ preview.refund >= 0 ? '应退租客' : '租客需补缴' }}</span>
               <b class="num" :class="preview.refund >= 0 ? 'tone-success' : 'tone-danger'">{{ money(Math.abs(preview.refund)) }}</b>
             </div>
+            <div v-if="preview.water !== undefined && preview.water !== null" class="text-muted result-note" data-test="preview-water">本月水费 {{ money(preview.water) }} · {{ WATER_SOURCE_LABELS[preview.water_source] || '' }}</div>
             <div v-if="preview.occupied_days !== undefined && preview.occupied_days !== null" class="text-muted result-note">当期租金按日折算：{{ preview.occupied_days }} 天 = {{ money(preview.prorated_rent) }}</div>
             <div v-if="preview.note" class="result-warning">{{ preview.note }}</div>
           </div>
@@ -130,15 +134,18 @@
 
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { checkoutLease, previewCheckout } from '../api'
+import { checkoutLease, listWaterCharges, previewCheckout } from '../api'
 import { notify } from '../services/feedback'
 import { money, todayStr } from '../utils/format'
 import { sumAmounts } from '../utils/meterMoney'
-import { ADULTS_MAX, ADULTS_MIN, CHILDREN_MAX, CHILDREN_MIN, childrenOrZero, headcountError } from '../utils/headcount'
+import { headcountLimits, childrenOrZero, headcountError } from '../utils/headcount'
 import { useMetaStore } from '../stores/meta'
 import AmountValue from './ui/AmountValue.vue'
 import CheckoutOffsetBills from './CheckoutOffsetBills.vue'
 import DialogPanel from './ui/DialogPanel.vue'
+
+// 入住人数上下限取自后端（GET /config 的 `_limits`，所有者 domain/limits.py）
+const hc = computed(headcountLimits)
 
 const props = defineProps({ lease: { type: Object, default: null } })
 const emit = defineEmits(['success'])
@@ -163,6 +170,9 @@ const waterModes = [
   { value: 'none', label: '不另录' },
 ]
 const waterMode = ref('persons')
+// 用户自己点过录入方式之后，换退租日期不再按「当月已录没录」改默认
+const waterTouched = ref(false)
+const WATER_SOURCE_LABELS = { input: '按本次填写', recorded: '抄表页已录', none: '本月未录水费' }
 const waterAdults = ref(null)
 const waterChildren = ref(0)
 const waterAmount = ref(null)
@@ -185,6 +195,29 @@ watch(visible, (open) => {
   waterChildren.value = props.lease?.children ?? 0
   waterMode.value = waterAdults.value ? 'persons' : 'none'
   waterAmount.value = null
+  waterTouched.value = false
+  applyRecordedWaterDefault()
+})
+
+// 退租当月抄表页已经录过水费（常见的是月中退租按金额录的半个月）：默认「不另录」沿用它。
+// 以前一律默认按合同人数 × 整月单价，用户不碰这一栏也会把已录的金额覆盖掉（C-03）
+let waterLookup = 0
+const applyRecordedWaterDefault = async () => {
+  const period = (form.checkout_date || '').slice(0, 7)
+  const leaseId = props.lease?.id
+  if (!period || !leaseId) return
+  const version = ++waterLookup
+  try {
+    const rows = await listWaterCharges({ lease_id: leaseId, period })
+    if (version !== waterLookup || waterTouched.value || !visible.value) return
+    const recorded = Array.isArray(rows) && rows.some((row) => row.billing_month === period)
+    waterMode.value = recorded ? 'none' : (waterAdults.value ? 'persons' : 'none')
+  } catch {
+    // 查不到就保持原默认；预览里会列出本月水费金额与来源
+  }
+}
+watch(() => (form.checkout_date || '').slice(0, 7), (month, previous) => {
+  if (visible.value && month !== previous && !waterTouched.value) applyRecordedWaterDefault()
 })
 
 const isBlank = (value) => value === null || value === undefined || value === '' || !Number.isFinite(Number(value))
@@ -233,12 +266,15 @@ const runPreview = async () => {
   if (!visible.value || result.value || !props.lease?.id) return
   if (!form.checkout_date) {
     previewInvalid.value = '请先选择退租日期，再查看结算预览'
+    preview.value = null
     previewLoading.value = false
     return
   }
   const built = buildPayload()
   if (built.error) {
     previewInvalid.value = `${built.error}，填好后自动更新预览`
+    // 旧预览按上一次的输入算出来，留着会让人照着一个已经不对的应退金额签字（C-07）
+    preview.value = null
     previewLoading.value = false
     return
   }
@@ -252,6 +288,7 @@ const runPreview = async () => {
   } catch (error) {
     if (version !== previewVersion) return
     const message = errorMessageOf(error)
+    preview.value = null
     previewError.value = `结算预览暂时算不出来${message ? `（${message}）` : ''}，仍可直接提交，结果以提交后为准`
   } finally {
     if (version === previewVersion) previewLoading.value = false
@@ -309,9 +346,9 @@ defineExpose({ visible, saving, result, form, submit, preview, previewLoading, p
 </script>
 
 <style scoped>
-.checkout-warning { display: flex; align-items: flex-start; gap: var(--sp-1); margin-bottom: var(--sp-2); padding: var(--sp-15); border: 1px solid var(--warning-border); border-radius: 8px; background: var(--warning-soft); color: var(--warning); font-size: var(--fs-sm); line-height: 1.6; }
+.checkout-warning { display: flex; align-items: flex-start; gap: var(--sp-1); margin-bottom: var(--sp-2); padding: var(--sp-15); border: 1px solid var(--warning-border); border-radius: var(--radius-control); background: var(--warning-soft); color: var(--warning); font-size: var(--fs-sm); line-height: 1.6; }
 .warning-icon { display: grid; place-items: center; flex: 0 0 var(--sp-2); width: var(--sp-2); height: var(--sp-2); border: 1px solid currentColor; border-radius: 50%; font-weight: 700; }
-.checkout-summary { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: var(--sp-2); margin-bottom: var(--sp-2); padding: var(--sp-15) var(--sp-2); border: 1px solid var(--line); border-radius: 8px; background: var(--fill); }
+.checkout-summary { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: var(--sp-2); margin-bottom: var(--sp-2); padding: var(--sp-15) var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--fill); }
 .checkout-summary > div + div { padding-left: var(--sp-2); border-left: 1px solid var(--line-soft); }
 .summary-person, .summary-money { display: flex; flex-direction: column; gap: var(--sp-05); }
 .summary-label { color: var(--text-muted); font-size: var(--fs-xs); }
@@ -326,8 +363,6 @@ defineExpose({ visible, saving, result, form, submit, preview, previewLoading, p
 .segmented-control button.active { background: var(--primary); color: var(--on-primary); }
 .segmented-control button:disabled { cursor: not-allowed; opacity: .6; }
 .headcount-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: var(--sp-1); }
-.headcount-field { display: flex; align-items: center; gap: var(--sp-05); min-width: 0; }
-.headcount-field > span { flex-shrink: 0; color: var(--text-secondary); font-size: var(--fs-sm); }
 .deposit-split { white-space: nowrap; }
 .settle-row.sub { padding-left: var(--sp-15); color: var(--text-muted); font-size: var(--fs-xs); }
 .tone-danger { color: var(--danger) !important; }
@@ -341,8 +376,7 @@ defineExpose({ visible, saving, result, form, submit, preview, previewLoading, p
 .settle-row b { color: var(--text-title); }
 .settle-row.total { color: var(--text-title); font-size: var(--fs-md); font-weight: 600; }
 .settle-divider { margin: var(--sp-1) 0; border-top: 1px dashed var(--border); }
-.result-note, .result-positive, .result-warning { margin-top: var(--sp-1); font-size: var(--fs-xs); line-height: 1.6; }
-.result-positive { color: var(--success); }
+.result-note, .result-warning { margin-top: var(--sp-1); font-size: var(--fs-xs); line-height: 1.6; }
 .checkout-preview { display: flex; flex-direction: column; gap: var(--sp-1); margin-top: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--line-soft); }
 .preview-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-1); }
 .preview-heading h3 { margin: 0; color: var(--text-title); font-size: var(--fs-md); }

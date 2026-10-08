@@ -57,9 +57,18 @@ const pick = (wrapper, kind, file) => {
 
 const mountView = () => mount(System, { global: { stubs: nuxtUIStubs() } })
 // GET /config 的结构：{ key: { value, remark } }，金额参数是字符串
+// 参数范围由后端下发（C-12），这里按 services/settings.py 的现值构造
+const CONFIG_RANGES = {
+  reminder_days: { kind: 'int', min: 1, max: 365 },
+  overdue_grace_days: { kind: 'int', min: 0, max: 90 },
+  water_fee_per_adult: { kind: 'money', min: 0, max: 1000 },
+  water_fee_per_child: { kind: 'money', min: 0, max: 1000 },
+  electric_deposit_default: { kind: 'money', min: 0, max: 100000 },
+}
 const fullConfig = () => ({
   company_name: { value: '槐树院' }, reminder_days: { value: '14' }, overdue_grace_days: { value: '2' },
   water_fee_per_adult: { value: '15' }, water_fee_per_child: { value: '5' }, electric_deposit_default: { value: '300' },
+  _limits: { config_ranges: CONFIG_RANGES },
 })
 
 beforeEach(() => {
@@ -111,6 +120,40 @@ describe('System 用户、参数与日志', () => {
     await wrapper.vm.removeUser(row)
     expect(feedback.confirmAction).toHaveBeenCalled()
     expect(apiMocks.deleteUser).toHaveBeenCalledWith(2)
+  })
+
+  it('C-19：自己那一行不给停用 / 删除 / 改角色；两次密码不一致不重置；导入落库前二次确认', async () => {
+    storeMocks.user.user = { id: 1 }
+    const me = { id: 1, username: 'admin', real_name: '房东', role: 'admin', status: 1, locked: false }
+    const other = { id: 2, username: 'staff01', real_name: '小王', role: 'staff', status: 1, locked: false }
+    apiMocks.listUsers.mockResolvedValue([me, other])
+    apiMocks.updateUser.mockResolvedValue({})
+    try {
+      const wrapper = mountView()
+      await flushPromises()
+      const rowText = (name) => wrapper.findAll('tr').find((tr) => tr.text().includes(name))?.text() || ''
+      expect(rowText('房东')).toContain('当前登录')
+      expect(rowText('房东')).not.toContain('删除')
+      expect(rowText('小王')).toContain('删除')
+
+      wrapper.vm.openUserDialog(me)
+      wrapper.vm.userForm.role = 'staff'
+      await wrapper.vm.saveUser()
+      expect(apiMocks.updateUser).toHaveBeenCalledWith(1, { real_name: '房东', phone: '' })
+
+      feedback.promptAction.mockResolvedValueOnce('password-1').mockResolvedValueOnce('password-2')
+      await wrapper.vm.resetPwd(other)
+      expect(apiMocks.resetUserPassword).not.toHaveBeenCalled()
+      expect(feedback.notify.warning).toHaveBeenLastCalledWith('两次输入的密码不一致，未重置')
+
+      apiMocks.importPreview.mockResolvedValue(previewReport())
+      pick(wrapper, 'rooms', new File(['A'], 'a.xlsx'))
+      await wrapper.vm.doPreview('rooms')
+      feedback.confirmAction.mockResolvedValueOnce(false)
+      await wrapper.vm.doCommit('rooms')
+      expect(feedback.confirmAction).toHaveBeenLastCalledWith(expect.stringContaining('将导入房源'), expect.objectContaining({ title: '确认导入' }))
+      expect(apiMocks.importCommit).not.toHaveBeenCalled()
+    } finally { delete storeMocks.user.user }
   })
 
   it('保存业务参数后同步 meta 配置，并按服务端分页查询日志', async () => {

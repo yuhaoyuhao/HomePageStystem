@@ -27,6 +27,7 @@ const loginAs = async (redirect, password = 'secret-123') => {
     user: { role: 'admin', real_name: '房东', must_change_password: false },
   })
   const wrapper = mountView()
+  wrapper.vm.form.username = 'xiaowang'
   wrapper.vm.form.password = password
   await wrapper.vm.submit()
   return wrapper
@@ -36,15 +37,27 @@ beforeEach(() => {
   vi.clearAllMocks()
   routeMock.query = {}
   apiMocks.login.mockReset()
+  localStorage.clear()
 })
 
 describe('Login 登录后去向', () => {
+  it('不预填 admin；只记住这台电脑上次登录成功的登录名（C-18）', async () => {
+    const fresh = mountView()
+    expect(fresh.vm.form.username).toBe('')
+    fresh.unmount()
+    ;(await loginAs()).unmount()
+    const again = mountView()
+    expect(again.vm.form.username).toBe('xiaowang')
+    again.unmount()
+  })
+
   it('空密码在字段处提示，保留登录名且不发送请求', async () => {
+    localStorage.setItem('login:last-username', 'xiaowang')
     const wrapper = mountView()
     await wrapper.find('form').trigger('submit')
     await flushPromises()
     expect(wrapper.vm.errors).toEqual({ username: '', password: '请输入密码' })
-    expect(wrapper.vm.form.username).toBe('admin')
+    expect(wrapper.vm.form.username).toBe('xiaowang')
     expect(apiMocks.login).not.toHaveBeenCalled()
     expect(routerMock.push).not.toHaveBeenCalled()
     wrapper.unmount()

@@ -128,6 +128,26 @@ describe('RoomDetail 水电价与截断提示', () => {
     expect(wrapper.text()).toContain('共 21 条')
   })
 
+  it('收款成功后静默刷新：收款弹窗不被卸载（否则电子收据弹不出来），也不闪回骨架屏（C-04）', async () => {
+    apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A', {}, {
+      bills: [{ id: 11, bill_no: 'ZD11', type: 'rent', period: '2026-10', status: 'unpaid', amount_due: 1200, amount_received: 0, is_refund: false }],
+    }))
+    const wrapper = mountDetail()
+    await flushPromises()
+    const drawer = wrapper.findComponent(PaymentDrawerStub)
+    let resolveReload
+    apiMocks.getRoomDetail.mockReturnValueOnce(new Promise((resolve) => { resolveReload = resolve }))
+    drawer.vm.$emit('success')
+    await flushPromises()
+    // 刷新请求还在途中：页面与收款弹窗都还在
+    expect(wrapper.findComponent(PaymentDrawerStub).exists()).toBe(true)
+    expect(wrapper.vm.loading).toBe(false)
+    resolveReload(roomDetail('A', {}, { bills: [] }))
+    await flushPromises()
+    expect(apiMocks.getRoomDetail).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
   it('单笔待收账单直接打开对应 PaymentDrawer，多笔则先选择', async () => {
     apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A', {}, {
       bills: [
@@ -157,6 +177,20 @@ describe('RoomDetail 水电价与截断提示', () => {
     const collect = single.findAll('button').find((button) => button.text() === '登记收款')
     await collect.trigger('click')
     expect(single.findComponent(PaymentDrawerStub).attributes('data-bill-id')).toBe('21')
+  })
+
+  it('C-24：有当月单时更早的逾期单也在候选里，且最早应缴的排第一', async () => {
+    apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A', {}, {
+      bills: [
+        { id: 31, bill_no: 'ZD31', type: 'rent', period: '2026-10', due_date: '2026-10-01', status: 'unpaid', amount_due: 1200, amount_received: 0, is_refund: false },
+        { id: 30, bill_no: 'ZD30', type: 'rent', period: '2026-08', due_date: '2026-08-01', status: 'unpaid', amount_due: 1200, amount_received: 0, is_refund: false },
+      ],
+    }))
+    const wrapper = mountDetail()
+    await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text() === '选择待收账单').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.payment-choice').map((choice) => choice.text().slice(0, 4))).toEqual(['ZD30', 'ZD31'])
   })
 })
 

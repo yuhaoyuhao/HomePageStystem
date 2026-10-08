@@ -1,6 +1,6 @@
 <template>
   <div class="room-board-page">
-    <PageHeader title="房态看板" description="按院落查看入住、欠缴与即将到期房间">
+    <PageHeader title="房态看板" description="按院落查看入住、空置与即将到期房间">
       <template #actions>
         <div class="actions">
           <UButton color="primary" icon="i-lucide-plus" @click="router.push('/leases/create')">新签合同</UButton>
@@ -16,7 +16,9 @@
       error-description="房态数据加载失败，请检查网络后重试"
       empty-description="暂无院落，请先新增院落"
       @retry="load"
-    />
+    >
+      <template #empty-illustration><img class="courtyard-empty-art" src="/login-courtyard.webp" alt="" width="1200" height="800" /></template>
+    </LoadState>
     <template v-if="!loading && !loadError && courtyards.length">
       <section class="page-card filter-bar board-filters" aria-label="房态筛选">
         <span class="filter-label">院落</span>
@@ -44,6 +46,7 @@
               @click="toggleCourtyard(courtyard.id)"
             >
               <UIcon :name="collapsed[courtyard.id] ? 'i-lucide-chevron-right' : 'i-lucide-chevron-down'" />
+              <span class="courtyard-heading-mark"><CourtyardMark /></span>
               <span>{{ courtyard.name }}</span>
             </button>
           </h2>
@@ -52,41 +55,46 @@
 
         <div v-if="!collapsed[courtyard.id]" class="room-grid">
           <article v-for="room in filteredRooms(courtyard)" :key="room.id" class="room-card">
-            <button type="button" class="room-card-main" :aria-label="`查看房间 ${courtyard.name} ${room.room_no}`" @click="router.push(`/rooms/${room.id}`)">
-              <div class="room-card-head">
+            <!-- button 里只放 span（只允许短语内容，D-23）；不设 aria-label，读屏能读到卡内的状态、租客与到期信息 -->
+            <button type="button" class="room-card-main" @click="router.push(`/rooms/${room.id}`)">
+              <span class="room-card-head">
                 <RoomCode :code="room.room_no" />
                 <StatusBadge :map="ROOM_STATUS" :status="room.status" />
-              </div>
+              </span>
 
               <template v-if="room.current_lease">
-                <div class="room-tenant">
+                <span class="room-tenant">
                   <strong :title="room.current_lease.tenant_name || '未命名租客'">{{ room.current_lease.tenant_name || '未命名租客' }}</strong>
                   <span v-if="room.current_lease.tenant_phone" class="text-muted">{{ room.current_lease.tenant_phone }}</span>
-                </div>
-                <div v-if="room.current_lease.expired" class="room-alert text-danger">
+                </span>
+                <span v-if="room.current_lease.expired" class="room-alert text-danger">
                   <UIcon name="i-lucide-circle-alert" />
                   合同已于 {{ room.current_lease.end_date }} 到期，请办理退租或续约
-                </div>
-                <div v-else class="room-lease-line">
+                </span>
+                <span v-else class="room-lease-line">
                   <span>到期</span>
-                  <strong>{{ room.current_lease.end_date }}<template v-if="daysLeft(room) !== null"> · {{ daysLeft(room) }}天</template></strong>
-                </div>
+                  <strong>
+                    <span class="lease-end-date">{{ room.current_lease.end_date }}</span>
+                    <span v-if="daysLeft(room) !== null" class="lease-days-left">剩余 {{ daysLeft(room) }} 天</span>
+                  </strong>
+                </span>
               </template>
+              <!-- 不再写「干净整洁，随时可安排看房」：系统并不知道房间的卫生状况（C-16）；有备注就显示备注 -->
               <template v-else-if="room.status === 'vacant'">
-                <div class="vacant-copy">可立即出租</div>
-                <div class="text-muted">干净整洁，随时可安排看房</div>
+                <span class="vacant-copy">可立即出租</span>
+                <span v-if="room.remark" class="text-muted">{{ room.remark }}</span>
               </template>
               <template v-else>
-                <div class="vacant-copy">{{ ROOM_STATUS[room.status]?.label || room.status }}</div>
-                <div class="text-muted">{{ room.remark || '暂无补充说明' }}</div>
+                <span class="vacant-copy">{{ ROOM_STATUS[room.status]?.label || room.status }}</span>
+                <span class="text-muted">{{ room.remark || '暂无补充说明' }}</span>
               </template>
 
-              <div class="room-divider" />
-              <div class="room-metrics">
+              <span class="room-divider" />
+              <span class="room-metrics">
                 <span>月租</span>
                 <AmountValue :value="room.current_lease?.rent_price ?? room.rent_price" strong />
                 <span v-if="room.area" class="room-area">{{ room.area }} m²</span>
-              </div>
+              </span>
             </button>
 
             <div class="room-card-actions" @click.stop>
@@ -94,13 +102,13 @@
                 <UButton color="neutral" variant="ghost" icon="i-lucide-file-text" @click="goLease(room)">看合同</UButton>
                 <UButton color="primary" icon="i-lucide-circle-dollar-sign" @click="goPay(room)">收款</UButton>
               </template>
-              <UButton v-else-if="room.status === 'vacant'" color="primary" variant="outline" icon="i-lucide-house" @click="rentThis(room)">立即出租</UButton>
+              <UButton v-else-if="room.status === 'vacant'" color="primary" variant="solid" icon="i-lucide-house" @click="rentThis(room)">立即出租</UButton>
               <UButton v-else-if="room.status === 'repairing'" color="neutral" variant="outline" icon="i-lucide-wrench" @click="router.push({ path: '/repairs', query: { room_id: room.id } })">查看工单</UButton>
               <UButton v-else color="neutral" variant="outline" icon="i-lucide-file-text" @click="router.push(`/rooms/${room.id}`)">房间详情</UButton>
             </div>
           </article>
 
-          <div v-if="!filteredRooms(courtyard).length" class="board-empty">该筛选条件下没有房间</div>
+          <div v-if="!filteredRooms(courtyard).length" class="board-empty"><img class="courtyard-empty-art" src="/login-courtyard.webp" alt="" width="1200" height="800" /><p>该筛选条件下没有房间</p></div>
         </div>
       </section>
     </template>
@@ -118,6 +126,7 @@ import FilterTabs from '../components/ui/FilterTabs.vue'
 import AmountValue from '../components/ui/AmountValue.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import RoomCode from '../components/ui/RoomCode.vue'
+import CourtyardMark from '../components/ui/CourtyardMark.vue'
 
 const router = useRouter()
 const courtyards = ref([])
@@ -158,7 +167,8 @@ const goManageRooms = () => {
     : '/rooms')
 }
 const rentThis = (room) => router.push({ path: '/leases/create', query: { room_id: room.id } })
-const goPay = (room) => router.push({ path: '/bills', query: { keyword: room.room_no } })
+// 按房间 id 精确筛选未结清的单：按房号模糊搜索会混进别的院落同号房间、已结清和已作废的单（C-05）
+const goPay = (room) => router.push({ path: '/bills', query: { room_id: String(room.id), status: 'unpaid' } })
 const goLease = (room) => router.push(`/leases/${room.current_lease.id}`)
 
 const daysLeft = (room) => {
@@ -189,17 +199,19 @@ onBeforeUnmount(() => { ++loadVersion })
 </script>
 
 <style scoped>
-.board-filters { display: flex; align-items: center; flex-wrap: wrap; }
-.filter-label { color: var(--text-muted); font-size: var(--fs-sm); flex-shrink: 0; }
+.board-filters { display: flex; align-items: flex-end; flex-wrap: wrap; }
+.filter-label { display: flex; align-items: center; min-height: var(--control-height); color: var(--text-muted); font-size: var(--fs-sm); flex-shrink: 0; }
 .courtyard-select { width: 180px; }
-.board-status-tabs { flex: 1; min-width: 0; }
+.board-status-tabs { flex: 1; min-width: 0; margin-bottom: 0; }
 .room-search-field { width: 220px; }
 .room-search { width: 100%; }
 .courtyard-section { margin-top: var(--sp-3); }
-.courtyard-heading { display: flex; align-items: flex-start; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin-bottom: var(--sp-15); }
+.courtyard-heading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin-bottom: var(--sp-15); }
 .courtyard-heading-title { min-width: 0; max-width: 100%; margin: 0; }
-.courtyard-title { display: inline-flex; min-width: 0; max-width: 100%; align-items: center; gap: var(--sp-05); border: 0; background: transparent; color: var(--text-title); font-size: var(--fs-section, var(--fs-md)); font-weight: 700; cursor: pointer; }
+.courtyard-title { display: inline-flex; min-width: 0; max-width: 100%; align-items: center; gap: var(--sp-05); border: 0; background: transparent; color: var(--text-title); font-size: var(--fs-section); font-weight: 700; cursor: pointer; }
 .courtyard-title > span { min-width: 0; overflow-wrap: anywhere; text-wrap: balance; }
+.courtyard-heading-mark { display: grid; place-items: center; width: 36px; height: 36px; flex-shrink: 0; border: 1px solid var(--primary-soft); border-radius: var(--radius-control); background: var(--primary-light); box-shadow: inset 0 1px 0 var(--card); }
+.courtyard-heading-mark :deep(.courtyard-mark) { width: 28px; height: 28px; }
 .courtyard-summary { min-width: 0; flex: 1 1 14rem; color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.45; }
 .room-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12.5rem, 100%), 1fr)); gap: var(--sp-1); }
 .room-card { display: flex; min-width: 0; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease; }
@@ -212,21 +224,25 @@ onBeforeUnmount(() => { ++loadVersion })
 .room-tenant strong { min-width: 0; overflow-wrap: anywhere; }
 .room-tenant .text-muted { font-size: var(--fs-sm); }
 .room-lease-line { margin-top: var(--sp-15); color: var(--text-muted); font-size: var(--fs-sm); }
-.room-lease-line strong { min-width: 0; color: var(--text-body); font-weight: 500; overflow-wrap: anywhere; text-align: end; }
+.room-lease-line { align-items: flex-start; }
+.room-lease-line > span { flex: none; white-space: nowrap; }
+.room-lease-line strong { display: grid; min-width: 0; color: var(--text-body); font-weight: 500; text-align: end; white-space: nowrap; }
+.lease-days-left { color: var(--text-muted); font-size: var(--fs-xs); }
 .room-alert { display: flex; align-items: flex-start; gap: var(--sp-05); margin-top: var(--sp-15); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; }
-.vacant-copy { margin-top: var(--sp-2); color: var(--text-title); font-size: var(--fs-md); font-weight: 600; }
+.vacant-copy { display: block; margin-top: var(--sp-2); color: var(--text-title); font-size: var(--fs-md); font-weight: 600; }
 .room-card-main > .text-muted { display: block; min-width: 0; margin-top: var(--sp-05); font-size: var(--fs-sm); overflow-wrap: anywhere; }
-.room-divider { height: 1px; margin: var(--sp-2) 0 var(--sp-15); background: var(--line-soft); }
+.room-divider { display: block; height: 1px; margin: var(--sp-2) 0 var(--sp-15); background: var(--line-soft); }
 .room-metrics { flex-wrap: wrap; color: var(--text-muted); font-size: var(--fs-sm); }
 .room-metrics :deep(.amount-value) { flex-shrink: 0; margin-inline-start: auto; color: var(--text-title); font-size: calc(var(--fs-md) * 1.1); }
 .room-area { margin-inline-start: auto; color: var(--text-muted); white-space: nowrap; }
 .room-card-actions { display: flex; flex-wrap: wrap; gap: var(--sp-1); padding: 0 var(--sp-2) var(--sp-2); }
 .room-card-actions > * { min-width: 0; flex: 1 1 7rem; }
-.board-empty { grid-column: 1 / -1; padding: var(--sp-4); color: var(--text-muted); text-align: center; }
+.board-empty { display: grid; justify-items: center; gap: var(--sp-1); grid-column: 1 / -1; padding: var(--sp-3); color: var(--text-muted); text-align: center; }
+.courtyard-empty-art { display: block; width: min(14rem, 100%); height: auto; }
 
 @media (max-width: 1100px) {
 }
-@media (max-width: 760px) {
+@media (max-width: 767px) {
   .board-filters { align-items: stretch; }
   .courtyard-select, .room-search-field { width: 100%; }
   .board-status-tabs { order: 3; flex-basis: 100%; }

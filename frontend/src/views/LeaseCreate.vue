@@ -26,7 +26,7 @@
           <div class="panel-heading">
             <div>
               <h2 tabindex="-1">选择房间</h2>
-              <p>只展示当前可出租的空置房间</p>
+              <p>只展示空置房间；已预订但时段不冲突的房间，请从房间详情页的「新签合同」进入</p>
             </div>
             <UFormField label="院落" name="courtyard_id" class="courtyard-field">
               <USelect
@@ -127,10 +127,10 @@
               <UFormField label="姓名" name="name" data-field="name" :error="fieldError('name')" required>
                 <UInput v-model="newTenant.name" placeholder="请输入租客姓名" />
               </UFormField>
-              <UFormField label="性别" name="gender">
+              <!-- 默认「未填」，不再预选男（C-26）；再点一次已选中的可取消 -->
+              <UFormField label="性别" name="gender" hint="选填">
                 <div class="segmented-control field-control" role="group" aria-label="性别">
-                  <button type="button" :aria-pressed="newTenant.gender === 1" :class="{ active: newTenant.gender === 1 }" @click="newTenant.gender = 1">男</button>
-                  <button type="button" :aria-pressed="newTenant.gender === 2" :class="{ active: newTenant.gender === 2 }" @click="newTenant.gender = 2">女</button>
+                  <button v-for="option in genderOptions()" :key="option.value" type="button" :aria-pressed="newTenant.gender === option.value" :class="{ active: newTenant.gender === option.value }" @click="newTenant.gender = newTenant.gender === option.value ? null : option.value">{{ option.label }}</button>
                 </div>
               </UFormField>
               <UFormField label="电话" name="phone" data-field="phone" :error="fieldError('phone')" required>
@@ -171,7 +171,7 @@
                 <UInput v-model="form.end_date" type="date" :min="form.start_date" />
               </UFormField>
               <UFormField label="月租（元）" name="rent_price" data-field="rent_price" :error="fieldError('rent_price')" required>
-                <UInputNumber v-model="form.rent_price" :min="1" :max="limits.moneyMax" :step="50" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" @update:model-value="markDraftEdited" />
+                <UInputNumber v-model="form.rent_price" :min="0" :max="limits.moneyMax" :step="50" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" @update:model-value="markDraftEdited" />
               </UFormField>
               <UFormField label="房屋押金（元）" name="deposit" data-field="deposit" :error="fieldError('deposit')" required help="押金单独收取，不计入收入；不收押金请填 0">
                 <UInputNumber v-model="form.deposit" :min="0" :max="limits.moneyMax" :step="100" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" @update:model-value="markDraftEdited" />
@@ -189,10 +189,10 @@
                 <div v-if="lastReading" class="fixed-value reading-note" data-test="initial-reading-existing">{{ existingReadingNote }}</div>
                 <UInputNumber v-else v-model="form.initial_electric_reading" aria-label="入住电表读数（度）" placeholder="可留空" :min="0" :max="limits.readingMax" :step="1" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" @update:model-value="markDraftEdited" />
               </UFormField>
-              <UFormField label="入住人数" required :help="`抄表页按此预填每月水费；大人 ${ADULTS_MIN}-${ADULTS_MAX}，小孩 ${CHILDREN_MIN}-${CHILDREN_MAX}，没有小孩保持 0`">
+              <UFormField label="入住人数" required :help="`抄表页按此预填每月水费；大人 ${hc.adultsMin}-${hc.adultsMax}，小孩 ${hc.childrenMin}-${hc.childrenMax}，没有小孩保持 0`">
                 <div class="headcount-fields">
-                  <UFormField label="大人" name="adults" data-field="adults" :error="fieldError('adults')"><UInputNumber v-model="form.adults" aria-label="大人数" :min="ADULTS_MIN" :max="ADULTS_MAX" :step="1" @update:model-value="markDraftEdited" /></UFormField>
-                  <UFormField label="小孩" name="children" data-field="children" :error="fieldError('children')"><UInputNumber v-model="form.children" aria-label="小孩数" :min="CHILDREN_MIN" :max="CHILDREN_MAX" :step="1" @update:model-value="markDraftEdited" /></UFormField>
+                  <UFormField label="大人" name="adults" data-field="adults" :error="fieldError('adults')"><UInputNumber v-model="form.adults" aria-label="大人数" :min="hc.adultsMin" :max="hc.adultsMax" :step="1" @update:model-value="markDraftEdited" /></UFormField>
+                  <UFormField label="小孩" name="children" data-field="children" :error="fieldError('children')"><UInputNumber v-model="form.children" aria-label="小孩数" :min="hc.childrenMin" :max="hc.childrenMax" :step="1" @update:model-value="markDraftEdited" /></UFormField>
                 </div>
               </UFormField>
               <UFormField label="付款周期" name="payment_cycle" help="平房只支持月付，租金与水电均按月结算">
@@ -328,13 +328,17 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { listRooms, getRoomDetail, listTenants, createLease, uploadFile } from '../api'
 import { confirmAction, notify } from '../services/feedback'
 import { useMetaStore } from '../stores/meta'
-import { addDays, addMonths, configValueOf, money, todayStr, PAY_CYCLE, ROOM_STATUS } from '../utils/format'
+import { addDays, addMonths, configValueOf, genderOptions, money, todayStr, PAY_CYCLE, ROOM_STATUS } from '../utils/format'
 import { sumAmounts } from '../utils/meterMoney'
-import { ADULTS_MAX, ADULTS_MIN, CHILDREN_MAX, CHILDREN_MIN, childrenOrZero, headcountError, headcountText } from '../utils/headcount'
+import { headcountLimits, childrenOrZero, headcountError, headcountText } from '../utils/headcount'
 import ListPagination from '../components/ui/ListPagination.vue'
 import LoadState from '../components/ui/LoadState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import DialogPanel from '../components/ui/DialogPanel.vue'
+import { registerUnsaved } from '../utils/unsaved'
+
+// 入住人数上下限取自后端（GET /config 的 `_limits`，所有者 domain/limits.py）
+const hc = computed(headcountLimits)
 
 const route = useRoute()
 const router = useRouter()
@@ -461,7 +465,7 @@ const initialReadingText = computed(() => {
   if (isBlank(form.initial_electric_reading)) return '未填（首次抄表只作基数，不收电费）'
   return `${readingNumber(form.initial_electric_reading)} 度`
 })
-const newTenant = reactive({ name: '', gender: 1, phone: '', id_card_no: '', occupation: '', source: '' })
+const newTenant = reactive({ name: '', gender: null, phone: '', id_card_no: '', occupation: '', source: '' })
 const pickedRoom = computed(() => pickedRoomSnapshot.value?.id === form.room_id ? pickedRoomSnapshot.value : null)
 const pickedSnapshot = ref(null)
 const pickedTenant = computed(() => tenantOptions.value.find((tenant) => tenant.id === form.tenant_id) || (pickedSnapshot.value?.id === form.tenant_id ? pickedSnapshot.value : null))
@@ -516,18 +520,21 @@ const searchTenants = () => {
 }
 
 const pickRoom = (room) => {
-  // 换房间：之前填的入住读数是另一块表的数字，不带过来
-  if (form.room_id !== room.id) form.initial_electric_reading = null
+  // 再点同一间房不动已填的金额：以前每次点都重置月租和押金，第三步改过的月租回到第一步确认一下就被覆盖（C-27）
+  const changed = form.room_id !== room.id
   pickedRoomSnapshot.value = room
   form.room_id = room.id
+  if (!changed) return
+  // 换房间：之前填的入住读数是另一块表的数字，不带过来；月租押金按新房间定价重填
+  form.initial_electric_reading = null
   form.rent_price = room.rent_price
   form.deposit = room.rent_price
   if (!form.end_date) form.end_date = addDays(addMonths(form.start_date, 12), -1)
 }
 
-// 该集合必须与后端 LIVE_LEASE_STATUSES 保持一致；expired 到期未退租后可先签新合同。
-const LIVE_LEASE = ['pending', 'active', 'expiring']
-const hasLiveLease = (tenant) => !!tenant.current_lease && LIVE_LEASE.includes(tenant.current_lease.status)
+// 「生效中」的状态集合取自后端（/meta/enums 的 live_lease_statuses）；expired 到期未退租后可先签新合同。
+// 只是提前标出来，真正的拦截在后端 lease_creation
+const hasLiveLease = (tenant) => !!tenant.current_lease && meta.liveLeaseStatuses.includes(tenant.current_lease.status)
 
 const pickTenant = (tenant) => {
   if (hasLiveLease(tenant)) {
@@ -606,7 +613,7 @@ const validateTerms = () => {
     if (reading < 0 || reading > readingMax) return issue('initial_electric_reading', `入住电表读数需在 0 到 ${readingMax} 度之间`)
   }
   const headcount = headcountError(form.adults, form.children, '入住')
-  if (headcount) return issue(headcountError(form.adults, CHILDREN_MIN, '入住') ? 'adults' : 'children', headcount)
+  if (headcount) return issue(headcountError(form.adults, hc.value.childrenMin, '入住') ? 'adults' : 'children', headcount)
   const day = Number(form.payment_day)
   if (isBlank(form.payment_day) || !Number.isInteger(day) || day < 1 || day > 28) return issue('payment_day', '请填写交租日，范围 1-28 号')
   return null
@@ -739,8 +746,10 @@ onMounted(async () => {
     }
   }
 })
+const unregisterUnsaved = registerUnsaved(() => draft.status === 'edited' || submitting.value || uploading.value)
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', beforeUnload)
+  unregisterUnsaved()
   disposed = true
   ++roomVersion
   ++tenantVersion
@@ -749,23 +758,23 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.page-stack { display: flex; flex-direction: column; gap: var(--sp-2); }
 .create-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); align-items: start; gap: var(--sp-2); }
 .create-main { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
-.panel-card, .context-panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-card); }
+/* 外壳同全局 .panel-card；侧栏 .context-panel 在全局是布局类，这里给它卡片外观 */
+.context-panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-card); }
 .form-panel { padding: var(--sp-25); }
 .panel-heading, .context-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
-.panel-heading h2, .context-heading h2 { margin: 0; color: var(--text-title); font-size: var(--fs-section, var(--fs-md)); }
+.panel-heading h2, .context-heading h2 { margin: 0; color: var(--text-title); font-size: var(--fs-section); }
 .panel-heading p, .context-heading p { margin: var(--sp-05) 0 0; color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.4; }
 .compact-heading { align-items: center; }
-.courtyard-field { min-width: 180px; }
-.compact-select { min-width: 180px; }
+.courtyard-field { width: 280px; max-width: 100%; min-width: 0; } /* token-ok: 桌面院落筛选框加宽，窄屏仍可收缩 */
+.courtyard-field :deep(.compact-select) { width: 100%; min-width: 0; }
 /* 步骤条：一张横条，「圆圈 + 文案 → 连接线 → 圆圈 + 文案」依次排开，线自动填满两步之间的空隙，
    并与圆圈垂直居中（以前按单元格中点绝对定位，线飘在标题文字旁边、和圆圈脱节） */
 .wizard-steps { display: flex; align-items: center; margin: 0; padding: var(--sp-2) var(--sp-3); list-style: none; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); }
 .wizard-steps li { display: flex; flex: 0 0 auto; align-items: center; min-width: 0; }
 .wizard-steps li:not(:last-child) { flex: 1 1 0; }
-.wizard-steps li:not(:last-child)::after { flex: 1 1 auto; min-width: var(--sp-3); height: 2px; margin: 0 var(--sp-2); border-radius: 1px; background: var(--line); content: ''; }
+.wizard-steps li:not(:last-child)::after { flex: 1 1 auto; min-width: var(--sp-3); height: 2px; margin: 0 var(--sp-2); border-radius: 999px; background: var(--line); content: ''; }
 .wizard-steps li.done:not(:last-child)::after { background: var(--primary); }
 .wizard-steps button { display: flex; align-items: center; gap: var(--sp-15); flex: 0 0 auto; padding: 0; border: 0; background: transparent; color: var(--text-muted); text-align: left; }
 .wizard-steps button:not(:disabled) { cursor: pointer; }
@@ -786,7 +795,7 @@ onBeforeUnmount(() => {
 .room-price small { color: var(--text-muted); font-size: var(--fs-xs); font-weight: 400; }
 .room-meta { min-height: var(--sp-2); color: var(--text-muted); font-size: var(--fs-xs); }
 .embedded-pagination { display: flex; justify-content: flex-end; margin-top: var(--sp-2); }
-.segmented-control { display: inline-flex; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; }
+.segmented-control { display: inline-flex; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-control); }
 .segmented-control button { min-height: var(--control-height); padding: 0 var(--sp-15); border: 0; border-right: 1px solid var(--border); background: var(--card); color: var(--text-secondary); cursor: pointer; }
 .segmented-control button:last-child { border-right: 0; }
 .segmented-control button.active { background: var(--primary); color: var(--on-primary); }
@@ -810,11 +819,11 @@ onBeforeUnmount(() => {
 .file-list { display: flex; flex-direction: column; gap: var(--sp-1); }
 .fixed-value { display: flex; align-items: center; min-height: var(--control-height); padding: 0 var(--sp-15); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--fill); color: var(--text-body); }
 .reading-note { height: auto; padding-top: var(--sp-1); padding-bottom: var(--sp-1); font-size: var(--fs-sm); line-height: 1.5; }
-.upload-trigger { display: inline-flex; align-items: center; gap: var(--sp-05); min-height: var(--control-height); padding: 0 var(--sp-15); border: 1px dashed var(--primary-soft); border-radius: 8px; color: var(--primary); cursor: pointer; }
+.upload-trigger { display: inline-flex; align-items: center; gap: var(--sp-05); min-height: var(--control-height); padding: 0 var(--sp-15); border: 1px dashed var(--primary-soft); border-radius: var(--radius-control); color: var(--primary); cursor: pointer; }
 .upload-trigger input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
 .upload-icon { font-size: var(--fs-title); line-height: 1; }
-.file-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: var(--sp-1); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--line); border-radius: 8px; }
-.file-type { display: grid; place-items: center; min-width: var(--sp-3); height: var(--sp-3); border-radius: 6px; background: var(--danger-soft); color: var(--danger); font-size: var(--fs-2xs); font-weight: 600; }
+.file-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: var(--sp-1); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--line); border-radius: var(--radius-control); }
+.file-type { display: grid; place-items: center; min-width: var(--sp-3); height: var(--sp-3); border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); font-size: var(--fs-2xs); font-weight: 600; }
 .file-name { min-width: 0; color: var(--text-title); overflow-wrap: anywhere; }
 .file-size, .file-state { font-size: var(--fs-xs); }
 .file-state.success { color: var(--success); }
@@ -843,9 +852,6 @@ onBeforeUnmount(() => {
 .summary-section dd { margin: 0; color: var(--text-body); font-size: var(--fs-sm); }
 /* 大人 / 小孩两个步进框：列窄时自动换成上下两行，框本身可收缩，不再伸出卡片 */
 .headcount-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr)); gap: var(--sp-1); }
-.headcount-field { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
-.headcount-field > :last-child { flex: 1 1 0; min-width: 0; }
-.headcount-field > span { flex-shrink: 0; color: var(--text-secondary); font-size: var(--fs-sm); }
 .deposit-total { color: var(--text-title); font-weight: 600; }
 .deposit-note { margin: var(--sp-1) 0 0; color: var(--text-muted); font-size: var(--fs-xs); }
 
@@ -853,7 +859,7 @@ onBeforeUnmount(() => {
   .create-layout { grid-template-columns: 1fr; }
   .confirmation-panel { position: static; }
 }
-@media (max-width: 680px) {
+@media (max-width: 767px) {
   .wizard-steps { padding: var(--sp-15) var(--sp-2); }
   .wizard-steps li:not(:last-child)::after { min-width: var(--sp-15); margin: 0 var(--sp-1); }
   .wizard-steps button { gap: var(--sp-1); }

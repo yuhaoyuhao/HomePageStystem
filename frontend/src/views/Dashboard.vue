@@ -7,6 +7,7 @@
     <LoadState :error="loadError" :loading="!ready && !loadError" error-description="工作台数据加载失败，请检查网络后重试" @retry="retryLoad" />
     <template v-if="ready && !loadError">
       <IntegrityAlert v-if="stats.integrity" :integrity="stats.integrity" @checked="onIntegrityChecked" />
+      <p v-if="periodNotBilled" class="period-not-billed" data-test="period-not-billed">{{ selectedPeriod }} 还没有出账，应收、已收与回收率暂时都是 0；在租房间的租金单要先在<RouterLink :to="'/bills?period=' + selectedPeriod">账单管理</RouterLink>里生成。</p>
       <div class="kpi-strip">
         <RouterLink v-for="card in primaryCards" :key="card.label" :to="card.to" class="kpi-item kpi-card"><div class="kpi-label"><UIcon :name="card.icon" />{{ card.label }}</div><div class="kpi-value num" :class="{ 'kpi-long': isLongKpiText(card.value) }" data-test="kpi-value">{{ card.value }}</div><div class="kpi-note">{{ card.sub }}<span v-if="card.delta != null" class="kpi-delta"> · {{ card.delta > 0 ? '+' : '' }}{{ card.delta }}% 较上期</span></div></RouterLink>
       </div>
@@ -27,7 +28,7 @@
               <template #room="{ row }"><RoomCode :code="row.room_no" /><div class="text-muted text-12">{{ row.courtyard_name }}</div></template>
               <template #amount_remaining="{ row }"><AmountValue :value="row.amount_remaining" tone="bad" /></template>
               <template #days_overdue="{ row }"><span class="status-badge status-error">逾期 {{ row.days_overdue }} 天</span></template>
-              <template #actions="{ row }"><UButton color="neutral" variant="outline" @click="paymentBill = row.id">收款</UButton></template>
+              <template #actions="{ row }"><UButton color="primary" variant="solid" @click="paymentBill = row.id">收款</UButton></template>
             </DataTable>
           </section>
           <section class="page-card"><div class="panel-header"><h2>近12个月收入趋势</h2><FilterTabs v-model="trendMode" label="收入趋势显示方式" :items="[{ label: '分项', value: 'stack' },{ label: '总额', value: 'total' }]" /></div><div ref="trendRef" class="dashboard-trend" role="img" aria-label="近12个月收入趋势，可在统计报表查看月度金额明细" /></section>
@@ -55,7 +56,7 @@
           </section>
         </div>
       </div>
-      <div class="dashboard-extra mt-16"><section class="page-card"><h2>房间状态分布</h2><div ref="roomRef" class="dashboard-chart" role="img" aria-label="房间状态分布，可在房态看板查看各房间状态" /></section><section class="page-card"><h2>近6个月应收与实收</h2><div ref="dueRef" class="dashboard-chart" role="img" aria-label="近6个月应收与实收对比，可在统计报表查看月度金额明细" /></section></div>
+      <div class="dashboard-extra"><section class="page-card"><h2>房间状态分布</h2><div ref="roomRef" class="dashboard-chart" role="img" aria-label="房间状态分布，可在房态看板查看各房间状态" /></section><section class="page-card"><h2>近6个月应收与实收</h2><div ref="dueRef" class="dashboard-chart" role="img" aria-label="近6个月应收与实收对比，可在统计报表查看月度金额明细" /></section></div>
     </template>
     <PaymentDrawer v-model="paymentOpen" :bill-id="paymentBill" @success="retryLoad" />
   </div>
@@ -63,7 +64,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { getDashboardStats } from '../api'
-import { isLongKpiText, money, periodStr, rateText, PAY_METHOD, REPAIR_STATUS, ROOM_STATUS } from '../utils/format'
+import { isLongKpiText, money, percentText, periodStr, rateText, PAY_METHOD, REPAIR_STATUS, ROOM_STATUS } from '../utils/format'
 import echarts, { chartTokens, baseTooltip, axisX, axisY, legend, emptyChartOption, bindThemeChange, withAlpha } from '../utils/echarts'
 import PageHeader from '../components/ui/PageHeader.vue'
 import DataTable from '../components/ui/DataTable.vue'
@@ -85,13 +86,17 @@ function monthDelta(key) {
   const previous = Number(data[key]?.at(-2) || 0)
   return previous ? Math.round((Number(data[key]?.at(-1) || 0) - previous) / previous * 1000) / 10 : null
 }
+// 已收与回收率都按账期统计（含部分收款的单），跳到该账期的全部账单，列表汇总的「经营已收」与卡片是同一口径。
+// 以前「已收」跳 status=paid，部分收款的单不见了、押金单反而出现（C-13）
+// 账期还没出账：有在租房间却一张单都没有，应收与回收率全是 0，旁边又挂着几十笔逾期，看着像系统坏了（L-1）
+const periodNotBilled = computed(() => Number(stats.kpi?.month_due || 0) === 0 && (stats.room_status?.rented ?? 0) > 0)
 const primaryCards = computed(() => {
   const k = stats.kpi || {}
   return [
     { label: selectedPeriod.value === periodStr() ? '本月应收' : '账期应收', value: money(k.month_due), icon: 'i-lucide-wallet', sub: (selectedPeriod.value || periodStr()) + '账期账单', delta: monthDelta('due'), to: '/bills?period=' + (selectedPeriod.value || periodStr()) },
-    { label: selectedPeriod.value === periodStr() ? '本月已收' : '账期已收', value: money(k.month_received), icon: 'i-lucide-badge-check', sub: '本账期已收金额', delta: monthDelta('received'), to: '/bills?status=paid&period=' + (selectedPeriod.value || periodStr()) },
-    { label: '回收率', value: rateText(k.recovery_rate), icon: 'i-lucide-chart-pie', sub: k.recovery_rate == null ? '暂无应收' : '已收 / 应收', to: '/bills' },
-    { label: '入住率', value: k.occupancy_rate == null ? '—' : k.occupancy_rate + '%', icon: 'i-lucide-house', sub: '在租 ' + (stats.room_status?.rented ?? 0) + ' / ' + (k.rentable_rooms ?? '—') + ' 间可租', to: '/board' },
+    { label: selectedPeriod.value === periodStr() ? '本月已收' : '账期已收', value: money(k.month_received), icon: 'i-lucide-badge-check', sub: '本账期已收金额', delta: monthDelta('received'), to: '/bills?period=' + (selectedPeriod.value || periodStr()) },
+    { label: '回收率', value: rateText(k.recovery_rate), icon: 'i-lucide-chart-pie', sub: k.recovery_rate == null ? '暂无应收' : '已收 / 应收', to: '/bills?period=' + (selectedPeriod.value || periodStr()) },
+    { label: '入住率', value: percentText(k.occupancy_rate), icon: 'i-lucide-house', sub: '在租 ' + (stats.room_status?.rented ?? 0) + ' / ' + (k.rentable_rooms ?? '—') + ' 间可租', to: '/board' },
   ]
 })
 const tasks = computed(() => {
@@ -101,7 +106,7 @@ const tasks = computed(() => {
     { label: '到期待退租', value: (k.expired_pending ?? 0) + '份', sub: '仍占用房间，需办理续约或退租', tone: 'warning', icon: 'i-lucide-calendar-clock', to: '/leases?status=expired' },
     { label: (k.reminder_days ?? 30) + '天内到期', value: (k.expiring_30 ?? 0) + '份', sub: '跟进续约与租期安排', tone: 'info', icon: 'i-lucide-calendar', to: '/leases?expiring=1' },
     { label: '未处理报修', value: (k.repair_open ?? 0) + '项', sub: '今年维修支出 ' + money(k.repair_year_cost), tone: 'info', icon: 'i-lucide-wrench', to: '/repairs?status=open' },
-    { label: '待退押金', value: money(k.deposit_refund_pending), sub: Number(k.deposit_overpaid_pending) > 0 ? '另有待退多缴 ' + money(k.deposit_overpaid_pending) + '，未含在上数' : Number(k.deposit_refund_pending) > 0 ? '退租已结算，待登记退款' : '没有待退押金', tone: 'info', icon: 'i-lucide-shield-check', to: '/bills?status=refund' },
+    { label: '待退押金', value: money(k.deposit_refund_pending), sub: Number(k.deposit_overpaid_pending) > 0 ? '另有待退多缴 ' + money(k.deposit_overpaid_pending) + '，未含在上数' : Number(k.deposit_refund_pending) > 0 ? '退租已结算，待登记退款' : '没有待退押金', tone: 'info', icon: 'i-lucide-shield-check', to: '/bills?status=refund_pending' },
   ]
 })
 const billColumns = [{ key: 'room', label: '房间' },{ key: 'tenant_name', label: '租客' },{ key: 'period', label: '账期' },{ key: 'amount_remaining', label: '待收金额', align: 'right' },{ key: 'days_overdue', label: '状态' },{ key: 'actions', label: '操作' }]
@@ -154,13 +159,12 @@ onMounted(() => { window.addEventListener('resize', resize); unbindTheme = bindT
 onBeforeUnmount(() => { disposed = true; ++loadVersion; disposeCharts(); window.removeEventListener('resize', resize); unbindTheme?.() })
 </script>
 <style scoped>
-.dashboard-period .app-input-root { width: 170px; }
 .dashboard-columns { display: grid; grid-template-columns: minmax(0,1.85fr) minmax(280px,1fr); gap: var(--sp-2); }
 .dashboard-main, .dashboard-context { display: grid; min-width: 0; gap: var(--sp-2); align-content: start; }
 .collection-list { display: grid; gap: var(--sp-3); padding: var(--sp-15) var(--sp-0); }
 .collection-row { display: grid; grid-template-columns: 90px minmax(0,1fr) 72px; gap: var(--sp-15); align-items: start; font-size: var(--fs-xs); }
 .collection-name { color: var(--text-title); }.collection-row > strong { text-align: right; font-weight: 500; }
-.collection-track { height: 9px; background: var(--primary-light); border-radius: 4px; overflow: hidden; margin-top: var(--sp-05); }.collection-track span { display: block; height: 100%; background: var(--primary-mid); }
+.collection-track { height: 9px; background: var(--primary-light); border-radius: var(--radius-xs); overflow: hidden; margin-top: var(--sp-05); }.collection-track span { display: block; height: 100%; background: var(--primary-mid); }
 .collection-amount { margin-top: var(--sp-05); text-align: right; color: var(--text-muted); }
 .task-row { display: flex; align-items: center; gap: var(--sp-15); padding: var(--sp-2) var(--sp-0); border-top: 1px solid var(--line-soft); color: var(--text-body); }.task-row:hover { text-decoration: none; color: var(--primary); }
 .task-icon, .activity-icon { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--info-soft); color: var(--info); flex-shrink: 0; }
@@ -174,11 +178,17 @@ onBeforeUnmount(() => { disposed = true; ++loadVersion; disposeCharts(); window.
 .payment-activity .payment-remark { overflow-wrap: anywhere; }
 .payment-activity .num { grid-column: 2; grid-row: 1 / 3; align-self: center; text-align: right; white-space: nowrap; font-size: var(--fs-sm); }
 .activity-in { color: var(--success); background: var(--success-soft); }.activity-out { color: var(--danger); background: var(--danger-soft); }
-.dashboard-trend { height: 230px; width: 100%; }.dashboard-chart { height: 240px; width: 100%; }.dashboard-extra { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
+.dashboard-trend { height: 230px; width: 100%; }.dashboard-chart { height: 240px; width: 100%; }.dashboard-extra { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); margin-top: var(--sp-2); }
 .kpi-card:hover { text-decoration: none; }
-.kpi-strip .kpi-card { padding-inline: var(--sp-2); }
-.kpi-strip { grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); }
-@media (max-width: 767px) { .kpi-strip { grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr)); } .kpi-value { font-size: var(--fs-section); } }
+.kpi-strip .kpi-card { container-type: inline-size; padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-kpi); }
+.kpi-strip .kpi-card:hover { border-color: var(--primary-soft); box-shadow: var(--shadow-hover); }
+.kpi-strip .kpi-value.kpi-long { font-size: clamp(var(--fs-md), 10cqi, var(--fs-kpi)); white-space: normal; overflow-wrap: anywhere; }
+/* 4 张卡只排 4 / 2 列：auto-fit 在 800px 左右会排成 3+1，最后一张孤零零一行（L-2） */
+.kpi-strip { gap: var(--sp-2); grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 767px) { .kpi-value { font-size: var(--fs-section); } }
+@media (max-width: 374px) { .kpi-strip { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 1050px) { .dashboard-columns { grid-template-columns: 1fr; }.dashboard-context { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 767px) { .dashboard-context, .dashboard-extra { grid-template-columns: 1fr; }.collection-row { grid-template-columns: 68px minmax(0,1fr) 58px; }.task-value { font-size: var(--fs-xs); } }
+.period-not-billed { margin: 0 0 var(--sp-2); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--warning-border); border-radius: var(--radius-control); background: var(--warning-soft); color: var(--warning); font-size: var(--fs-sm); }
 </style>

@@ -1,8 +1,8 @@
 <template>
-  <section class="lease-detail page-stack">
+  <section class="lease-detail page-stack" :style="{ '--lease-context-height': `${contextHeight}px` }">
     <LoadState v-if="error || (loading && !lease.id)" :error="error" :loading="loading && !lease.id" error-description="合同详情加载失败，请检查网络后重试" empty-description="暂无合同详情" @retry="load" />
     <template v-else-if="lease.id">
-        <PageHeader :title="`${lease.courtyard_name || '—'} · ${lease.room_no || '—'}`">
+        <PageHeader ref="contextHeader" class="lease-context-bar" role="region" aria-label="合同对象摘要与操作" :title="`${lease.courtyard_name || '—'} · ${lease.room_no || '—'}`">
           <template #description>
             <div class="header-meta">
               <span>{{ lease.tenant_name || '—' }}</span>
@@ -10,15 +10,11 @@
             </div>
           </template>
           <template #actions>
-            <UButton color="neutral" variant="ghost" @click="router.push('/leases')">返回合同列表</UButton>
-            <UButton v-if="canRenew" color="primary" variant="outline" @click="renewVisible = true">续约</UButton>
-            <UButton v-if="canCheckout" color="error" variant="outline" @click="checkoutVisible = true">办理退租</UButton>
-            <UButton v-if="canCancel" color="error" variant="outline" :loading="cancelling" @click="cancelPending">取消合同</UButton>
-            <UDropdownMenu :items="[[
-              { label: '查看账单记录', icon: 'i-lucide-wallet', onSelect: () => selectTab('bills') },
-              { label: '查看附件记录', icon: 'i-lucide-files', onSelect: () => selectTab('files') },
-              { label: '添加杂费账单', icon: 'i-lucide-plus', onSelect: () => manualVisible = true },
-            ]]" :content="{ align: 'end', collisionPadding: 8 }">
+            <UButton class="lease-context-back" color="neutral" variant="ghost" icon="i-lucide-arrow-left" aria-label="返回合同列表" title="返回合同列表" @click="router.push('/leases')"><span class="lease-back-label">返回合同列表</span></UButton>
+            <UButton v-if="canRenew" color="primary" variant="solid" @click="renewVisible = true">续约</UButton>
+            <UButton v-if="canCheckout && !compactContext" color="error" variant="outline" @click="checkoutVisible = true">办理退租</UButton>
+            <UButton v-if="canCancel && !compactContext" color="error" variant="outline" :loading="cancelling" @click="cancelPending">取消合同</UButton>
+            <UDropdownMenu :items="contextMenuItems" :content="{ align: 'end', collisionPadding: 8 }">
               <UButton color="neutral" variant="outline" icon="i-lucide-ellipsis" aria-label="合同更多操作" />
             </UDropdownMenu>
           </template>
@@ -55,11 +51,7 @@
           <span>请及时催缴。</span>
         </div>
 
-        <nav class="detail-tabs" role="group" aria-label="合同详情分区">
-          <button type="button" :aria-pressed="activeTab === 'terms'" :class="{ active: activeTab === 'terms' }" @click="selectTab('terms')">合同条款</button>
-          <button type="button" :aria-pressed="activeTab === 'bills'" :class="{ active: activeTab === 'bills' }" @click="selectTab('bills')">账单与收付</button>
-          <button type="button" :aria-pressed="activeTab === 'files'" :class="{ active: activeTab === 'files' }" @click="selectTab('files')">附件记录</button>
-        </nav>
+        <SectionTabs :model-value="activeTab" :items="SECTION_ITEMS" label="合同详情分区" class="detail-tabs" @update:model-value="selectTab" />
 
         <div class="detail-grid">
           <section class="detail-main">
@@ -69,7 +61,7 @@
                   <h2>租赁条款</h2>
                   <p>合同约定与费用规则</p>
                 </div>
-                <UButton v-if="canRenew" color="primary" variant="outline" icon="i-lucide-repeat-2" @click="renewVisible = true">续约条款</UButton>
+                <UButton v-if="canRenew" color="neutral" variant="ghost" icon="i-lucide-repeat-2" @click="renewVisible = true">续约条款</UButton>
               </div>
               <div class="detail-list two-col-list">
                 <div class="detail-row"><span>合同编号</span><strong class="num">{{ lease.lease_no }}</strong></div>
@@ -82,7 +74,7 @@
                   <span>入住人数</span>
                   <strong class="occupants-value">
                     <span class="num">{{ headcountText(lease.adults, lease.children) }}</span>
-                    <UButton v-if="canEditOccupants" color="primary" variant="link" size="sm" icon="i-lucide-pencil" aria-label="修改入住人数" @click="openOccupants">修改</UButton>
+                    <UButton v-if="canEditOccupants" color="neutral" variant="ghost" size="sm" icon="i-lucide-pencil" aria-label="修改入住人数" @click="openOccupants">修改</UButton>
                   </strong>
                 </div>
                 <div class="detail-row"><span>电费押金</span><strong class="num">{{ electricDepositText }}</strong></div>
@@ -105,7 +97,7 @@
                     <AmountValue class="money" :value="currentDue" tone="bad" strong />
                     <small class="text-muted">本合同未结清经营费用，押金单列</small>
                   </div>
-                  <UButton color="primary" variant="outline" @click="selectTab('bills')">查看账单</UButton>
+                  <UButton color="neutral" variant="outline" @click="selectTab('bills')">查看账单</UButton>
                 </div>
                 <div class="finance-card deposit-card">
                   <div>
@@ -128,9 +120,10 @@
                   <h2>账单与收付</h2>
                   <p>租金、水电、杂费和押金单据</p>
                 </div>
-                <UButton color="primary" variant="outline" icon="i-lucide-plus" :disabled="manualSaving" @click="manualVisible = true">添加杂费</UButton>
+                <UButton color="primary" variant="solid" icon="i-lucide-plus" :disabled="manualSaving" @click="manualVisible = true">添加杂费</UButton>
               </div>
-              <DataTable :rows="lease.bills || []" :columns="billColumns" :loading="loading" empty-label="暂无账单记录">
+              <div class="desktop-only">
+              <DataTable :rows="lease.bills || []" :columns="billColumns" :loading="loading" sticky-offset="calc(var(--lease-context-height, 0px) + max(var(--sp-1), env(safe-area-inset-top)) + var(--sp-1))" empty-label="暂无账单记录">
                 <template #bill_no="{ row }"><span class="num bill-no">{{ row.bill_no }}</span></template>
                 <template #type="{ row }">
                   <span class="bill-type" :class="{ refund: row.is_refund }">{{ row.type_label || billTypeLabelOf(row) }}</span>
@@ -152,38 +145,55 @@
                 <template #status="{ row }"><StatusBadge :map="BILL_STATUS" :status="row.effective_status || row.status" :label="row.effective_status_label || row.status_label" :strong="(row.effective_status || row.status) === 'overdue'" /></template>
                 <template #actions="{ row }">
                   <div class="row-actions" @click.stop>
-                    <UButton v-if="row.is_refund && isAdmin && !['paid', 'voided'].includes(row.status)" color="error" variant="ghost" size="sm" @click="openRefund(row)">登记退款</UButton>
-                    <UButton v-else-if="!row.is_refund && !['paid', 'voided'].includes(row.status)" color="primary" variant="ghost" size="sm" @click="openPayment(row)">收款</UButton>
+                    <UButton v-if="row.is_refund && isAdmin && !['paid', 'voided'].includes(row.status)" color="primary" variant="solid" size="sm" @click="openRefund(row)">登记退款</UButton>
+                    <UButton v-else-if="!row.is_refund && !['paid', 'voided'].includes(row.status)" color="primary" variant="solid" size="sm" @click="openPayment(row)">收款</UButton>
                   </div>
                 </template>
               </DataTable>
+              </div>
+              <!-- 手机卡片（C-25）：账期、类型、状态、应收已收与收款按钮，不用横滑 9 列 -->
+              <div class="mobile-only stack-cards">
+                <p v-if="!(lease.bills || []).length" class="text-muted">暂无账单记录</p>
+                <article v-for="row in lease.bills || []" :key="row.id" class="stack-card bill-card">
+                  <div class="flex-between">
+                    <span><span class="num">{{ row.period || '—' }}</span> · <span class="bill-type" :class="{ refund: row.is_refund }">{{ row.type_label || billTypeLabelOf(row) }}</span></span>
+                    <StatusBadge :map="BILL_STATUS" :status="row.effective_status || row.status" :label="row.effective_status_label || row.status_label" :strong="(row.effective_status || row.status) === 'overdue'" />
+                  </div>
+                  <div class="flex-between">
+                    <span class="text-muted">{{ row.is_refund ? '应退' : '应收' }} <AmountValue :value="row.amount_due" strong /></span>
+                    <span class="text-muted">{{ row.is_refund ? '已退' : '已收' }} <AmountValue :value="row.amount_received" tone="ok" /></span>
+                  </div>
+                  <small v-if="billOverpaid(row) > 0" class="overpaid-note">{{ overpaidNote(billOverpaid(row)) }}</small>
+                  <div class="flex-between">
+                    <span class="num text-muted">{{ row.bill_no }}</span>
+                    <UButton v-if="row.is_refund && isAdmin && !['paid', 'voided'].includes(row.status)" color="primary" variant="solid" size="sm" @click="openRefund(row)">登记退款</UButton>
+                    <UButton v-else-if="!row.is_refund && !['paid', 'voided'].includes(row.status)" color="primary" variant="solid" size="sm" @click="openPayment(row)">收款</UButton>
+                  </div>
+                </article>
+              </div>
             </section>
 
             <section v-show="activeTab === 'files'" id="lease-section-files" class="panel-card detail-panel">
               <div class="panel-header">
                 <div>
                   <h2>合同附件</h2>
-                  <p>附件链接有有效期，无法打开时请刷新页面后重试</p>
+                  <p>扫描件含身份证，每次查看都会记入操作日志</p>
                 </div>
               </div>
               <div v-if="lease.contract_files?.length" class="file-list">
-                <a
+                <button
                   v-for="(url, index) in lease.contract_files"
                   :key="url + '-' + index"
+                  type="button"
                   class="file-item"
-                  :class="{ disabled: !fileHrefs[url] }"
-                  :href="fileHrefs[url] || undefined"
-                  :aria-disabled="!fileHrefs[url]"
-                  :tabindex="fileHrefs[url] ? 0 : -1"
-                  target="_blank"
-                  rel="noopener"
-                  @click="!fileHrefs[url] && $event.preventDefault()"
+                  :disabled="openingFile === url"
+                  @click="openFile(url)"
                 >
                   <span class="file-type">{{ url.split('.').pop()?.toUpperCase() || 'FILE' }}</span>
                   <span class="file-name">租赁合同扫描件 {{ index + 1 }}</span>
                   <span class="text-muted">{{ url.split('.').pop()?.toUpperCase() }}</span>
-                  <span class="file-action">查看</span>
-                </a>
+                  <span class="file-action">{{ openingFile === url ? '打开中' : '查看' }}</span>
+                </button>
               </div>
               <div v-else class="empty-inline">暂无合同附件</div>
             </section>
@@ -196,7 +206,7 @@
                   <h2>租客档案</h2>
                   <p>基础联系信息与脱敏证件</p>
                 </div>
-                <UButton color="primary" variant="outline" @click="router.push('/tenants')">查看档案</UButton>
+                <UButton color="neutral" variant="outline" @click="router.push('/tenants')">查看档案</UButton>
               </div>
               <div class="profile-list">
                 <div class="profile-row"><span>姓名</span><strong>{{ lease.tenant.name || '—' }}</strong></div>
@@ -214,12 +224,12 @@
                   <h2>合同动态</h2>
                   <p>关键业务记录</p>
                 </div>
-                <UButton color="primary" variant="ghost" @click="selectTab('bills')">全部记录</UButton>
+                <UButton color="neutral" variant="ghost" @click="selectTab('bills')">全部记录</UButton>
               </div>
               <ol class="timeline">
                 <li>
                   <span class="timeline-dot"></span>
-                  <div><strong>签订合同</strong><span class="text-muted">合同已签订，租期开始生效。</span></div>
+                  <div><strong>签订合同</strong><span class="text-muted">{{ lease.status === 'pending' ? `合同已签订，${lease.start_date} 起生效。` : '合同已签订，租期开始生效。' }}</span></div>
                   <time class="num">{{ lease.sign_date || lease.start_date }}</time>
                 </li>
                 <li v-if="lastPaidBill">
@@ -227,7 +237,13 @@
                   <div><strong>已收经营账单</strong><span class="text-muted">{{ lastPaidBill.type_label || '经营费用' }} {{ lastPaidBill.bill_no }}，已收 {{ money(lastPaidBill.amount_received) }}。</span></div>
                   <time class="num">{{ formatDateTime(lastPaidBill.paid_at) }}</time>
                 </li>
-                <li v-if="lease.checkout_date">
+                <!-- 取消的合同退租日记在起租日前一天（从未入住），不是退租结算（C-15） -->
+                <li v-if="lease.checkout_date && !settledLease">
+                  <span class="timeline-dot"></span>
+                  <div><strong>取消合同</strong><span class="text-muted">合同在生效前取消，租客未入住。</span></div>
+                  <time class="num">{{ lease.checkout_date }}</time>
+                </li>
+                <li v-else-if="lease.checkout_date">
                   <span class="timeline-dot"></span>
                   <div><strong>办理退租</strong><span class="text-muted">合同已完成退租结算。</span></div>
                   <time class="num">{{ lease.checkout_date }}</time>
@@ -249,11 +265,11 @@
 
     <DialogPanel v-model="occupantsVisible" title="修改入住人数" description="抄表页按大人、小孩数预填每月水费，已录的水费不受影响" width="420px" :busy="occupantsSaving">
       <div class="manual-form">
-        <UFormField label="大人" name="adults" required :hint="`${ADULTS_MIN}-${ADULTS_MAX} 人`">
-          <UInputNumber v-model="occupantsDraft.adults" aria-label="大人数" :min="ADULTS_MIN" :max="ADULTS_MAX" :step="1" />
+        <UFormField label="大人" name="adults" required :hint="`${hc.adultsMin}-${hc.adultsMax} 人`">
+          <UInputNumber v-model="occupantsDraft.adults" aria-label="大人数" :min="hc.adultsMin" :max="hc.adultsMax" :step="1" />
         </UFormField>
-        <UFormField label="小孩" name="children" :hint="`${CHILDREN_MIN}-${CHILDREN_MAX} 人，没有小孩填 0`">
-          <UInputNumber v-model="occupantsDraft.children" aria-label="小孩数" :min="CHILDREN_MIN" :max="CHILDREN_MAX" :step="1" />
+        <UFormField label="小孩" name="children" :hint="`${hc.childrenMin}-${hc.childrenMax} 人，没有小孩填 0`">
+          <UInputNumber v-model="occupantsDraft.children" aria-label="小孩数" :min="hc.childrenMin" :max="hc.childrenMax" :step="1" />
         </UFormField>
       </div>
       <template #footer>
@@ -263,18 +279,19 @@
     </DialogPanel>
 
     <DialogPanel v-model="manualVisible" title="添加杂费账单" description="这里只登记额外杂费，租金与水电由月度出账流程生成" width="560px" :busy="manualSaving">
-      <div class="manual-form">
+      <p v-if="settledLease" class="manual-after-checkout" data-test="manual-after-checkout">合同已退租结算：这里开的单不会从押金里扣，会作为欠款单独追缴。发现损坏要从押金多扣，请管理员调低押金退还单的金额（退租后追加扣款）。</p>
+      <div class="form-grid misc-bill-form">
         <UFormField label="类型" name="type">
-          <USelect v-model="manualForm.type" :items="manualBillItems" value-key="value" />
-        </UFormField>
-        <UFormField label="金额（元）" name="amount_due" required>
-          <UInputNumber v-model="manualForm.amount_due" :min="0.01" :max="limits.moneyMax" :step="10" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
+          <USelect v-model="manualForm.type" :items="manualBillItems" value-key="value" class="w-full" :disabled="manualSaving" />
         </UFormField>
         <UFormField label="应缴日" name="due_date">
-          <UInput v-model="manualForm.due_date" type="date" />
+          <UInput v-model="manualForm.due_date" type="date" class="w-full" :disabled="manualSaving" />
         </UFormField>
-        <UFormField label="备注" name="remark">
-          <UTextarea v-model="manualForm.remark" :rows="3" />
+        <UFormField label="金额（元）" name="amount_due" required class="misc-full-row">
+          <UInputNumber v-model="manualForm.amount_due" class="w-full misc-amount" placeholder="请输入金额" aria-label="杂费金额（元）" :disabled="manualSaving" :increment="false" :decrement="false" disable-wheel-change :min="0.01" :max="limits.moneyMax" :step="0.01" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
+        </UFormField>
+        <UFormField label="备注" name="remark" class="misc-full-row">
+          <UTextarea v-model="manualForm.remark" class="w-full" placeholder="例如：换锁费用、维修材料费" :rows="4" :disabled="manualSaving" />
         </UFormField>
       </div>
       <template #footer>
@@ -302,9 +319,13 @@ import DialogPanel from '../components/ui/DialogPanel.vue'
 import LoadState from '../components/ui/LoadState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
+import SectionTabs from '../components/ui/SectionTabs.vue'
 import { useLeaseCancel } from '../composables/useLeaseCancel'
 import { sumAmounts } from '../utils/meterMoney'
-import { ADULTS_MAX, ADULTS_MIN, CHILDREN_MAX, CHILDREN_MIN, childrenOrZero, headcountError, headcountText } from '../utils/headcount'
+import { headcountLimits, childrenOrZero, headcountError, headcountText } from '../utils/headcount'
+
+// 入住人数上下限取自后端（GET /config 的 `_limits`，所有者 domain/limits.py）
+const hc = computed(headcountLimits)
 
 const route = useRoute()
 const router = useRouter()
@@ -316,6 +337,25 @@ const lease = ref({})
 const loading = ref(true)
 const error = ref(null)
 const activeTab = ref('terms')
+const SECTION_ITEMS = [{ label: '合同条款', value: 'terms' }, { label: '账单与收付', value: 'bills' }, { label: '附件记录', value: 'files' }]
+const contextHeader = ref(null)
+const contextHeight = ref(0)
+const contextMedia = window.matchMedia('(max-width: 767px)')
+const compactContext = ref(contextMedia.matches)
+const updateCompactContext = (event) => { compactContext.value = event.matches }
+contextMedia.addEventListener('change', updateCompactContext)
+let contextObserver
+watch(contextHeader, (header) => {
+  contextObserver?.disconnect()
+  if (!header) return
+  const element = header.$el
+  const measure = () => { contextHeight.value = element.getBoundingClientRect().height }
+  measure()
+  if (typeof ResizeObserver !== 'undefined') {
+    contextObserver = new ResizeObserver(measure)
+    contextObserver.observe(element)
+  }
+})
 const canRenew = computed(() => ['active', 'expiring', 'expired'].includes(lease.value.status))
 // 待生效合同还没开始履行，只能取消，不能走退租结算
 const canCheckout = computed(() => ['active', 'expiring', 'expired'].includes(lease.value.status))
@@ -324,6 +364,13 @@ const { cancelling, cancelPendingLease } = useLeaseCancel()
 const cancelPending = async () => {
   if (await cancelPendingLease(lease.value)) load()
 }
+const contextMenuItems = computed(() => [[
+  { label: '查看账单记录', icon: 'i-lucide-wallet', onSelect: () => selectTab('bills') },
+  { label: '查看附件记录', icon: 'i-lucide-files', onSelect: () => selectTab('files') },
+  { label: '添加杂费账单', icon: 'i-lucide-plus', onSelect: () => { manualVisible.value = true } },
+  ...(compactContext.value && canCheckout.value ? [{ label: '办理退租', icon: 'i-lucide-log-out', color: 'error', onSelect: () => { checkoutVisible.value = true } }] : []),
+  ...(compactContext.value && canCancel.value ? [{ label: '取消合同', icon: 'i-lucide-ban', color: 'error', disabled: cancelling.value, onSelect: cancelPending }] : []),
+]])
 const cycleText = computed(() => {
   const label = lease.value.payment_cycle_label || PAY_CYCLE[lease.value.payment_cycle] || PAY_CYCLE.monthly
   return `${label} · 每月 ${lease.value.payment_day} 日交租`
@@ -412,7 +459,6 @@ const load = async () => {
     const data = await getLease(id)
     if (version !== loadVersion) return
     lease.value = data
-    resolveFileLinks(data.contract_files || [], version)
   } catch (loadError) {
     if (version === loadVersion) error.value = loadError
   } finally {
@@ -420,12 +466,23 @@ const load = async () => {
   }
 }
 
-const fileHrefs = ref({})
-const resolveFileLinks = async (files, version) => {
-  const results = await Promise.allSettled(files.map((url) => signFileUrl(url)))
-  const map = {}
-  files.forEach((url, index) => { map[url] = results[index].status === 'fulfilled' ? results[index].value : '' })
-  if (version === loadVersion) fileHrefs.value = map
+// 点「查看」时才换发签名直链：换发即留痕（B-02），进页面不再批量签出。
+// 先同步开空白窗口再填地址，避免 await 之后的 window.open 被浏览器当弹窗拦掉
+const openingFile = ref('')
+const openFile = async (url) => {
+  const win = window.open('', '_blank')
+  if (win) win.opener = null
+  openingFile.value = url
+  try {
+    const href = await signFileUrl(url)
+    if (win) win.location.href = href
+    else window.location.assign(href)
+  } catch {
+    win?.close()
+    notify.error('附件打开失败，请稍后重试')
+  } finally {
+    openingFile.value = ''
+  }
 }
 
 const openRefund = (bill) => router.push({ path: '/bills', query: { status: 'refund', keyword: bill.bill_no } })
@@ -437,18 +494,21 @@ const selectTab = (tab) => {
   activeTab.value = tab
   nextTick(() => {
     const target = document.getElementById(`lease-section-${tab}`)
-    if (typeof target?.scrollIntoView === 'function') target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    if (typeof target?.scrollIntoView === 'function') target.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })
   })
 }
 
+// 已退租结算（取消的合同退租日早于起租日，不算）：手工单不再参与押金抵扣（B-05）
+const settledLease = computed(() => !!lease.value?.checkout_date && lease.value.checkout_date >= lease.value.start_date)
 const saveManual = async () => {
   if (manualSaving.value || loading.value || String(lease.value.id) !== String(route.params.id)) return
   if (!manualForm.amount_due) return notify.warning('请填写金额')
   const payload = { lease_id: lease.value.id, ...manualForm }
   manualSaving.value = true
   try {
-    await createBill(payload)
-    notify.success('已添加')
+    const created = await createBill(payload)
+    if (created?.warning) notify.warning(`已添加。${created.warning}`)
+    else notify.success('已添加')
     resetManualForm()
     manualVisible.value = false
     load()
@@ -461,7 +521,6 @@ const saveManual = async () => {
 
 watch(() => route.params.id, () => {
   lease.value = {}
-  fileHrefs.value = {}
   activeTab.value = 'terms'
   payVisible.value = false
   checkoutVisible.value = false
@@ -471,16 +530,19 @@ watch(() => route.params.id, () => {
   resetManualForm()
   load()
 }, { immediate: true })
-onBeforeUnmount(() => { ++loadVersion })
+onBeforeUnmount(() => { ++loadVersion; contextObserver?.disconnect(); contextMedia.removeEventListener('change', updateCompactContext) })
 
 defineExpose({ lease, loading, error, occupantsVisible, occupantsDraft, canEditOccupants, openOccupants, saveOccupants, houseDepositPaid, electricDepositPaid, depositTotalPaid, payVisible, payTarget, manualVisible, manualSaving, manualForm, load, saveManual, cycleText, currentDue, depositUnpaid, lastPaidBill, selectTab })
 </script>
 
 <style scoped>
-.page-stack { display: flex; flex-direction: column; gap: var(--sp-2); }
-.panel-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-card); }
+.lease-context-bar { position: sticky; inset-block-start: max(var(--sp-1), env(safe-area-inset-top)); z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); margin-bottom: var(--sp-0); padding: var(--sp-15) var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); }
+.lease-context-bar :deep(h1) { font-size: var(--fs-section); }
+.lease-context-bar :deep(.actions) { gap: var(--sp-1); }
+.lease-detail :deep(button), .lease-detail :deep(a), .lease-detail :deep(input), .detail-panel, .detail-tabs { scroll-margin-block-start: calc(var(--lease-context-height, 0px) + var(--sp-2) + max(var(--sp-1), env(safe-area-inset-top))); }
 .header-meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1); }
-.summary-strip { display: grid; grid-template-columns: 1.5fr repeat(3, 1fr); overflow: hidden; }
+.header-meta > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.summary-strip { display: grid; grid-template-columns: 1.5fr repeat(3, 1fr); overflow: hidden; box-shadow: var(--shadow-kpi); }
 .summary-item { display: flex; flex-direction: column; justify-content: center; gap: var(--sp-05); min-height: var(--sp-6); padding: var(--sp-15) var(--sp-2); }
 .summary-item + .summary-item { border-left: 1px solid var(--line-soft); }
 .summary-label { color: var(--text-muted); font-size: var(--fs-xs); }
@@ -488,20 +550,16 @@ defineExpose({ lease, loading, error, occupantsVisible, occupantsDraft, canEditO
 .summary-item small { color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.5; }
 .tone-danger { color: var(--danger) !important; }
 .tone-success { color: var(--success) !important; }
-.state-alert { padding: var(--sp-15) var(--sp-2); border-radius: 8px; font-size: var(--fs-sm); }
+.state-alert { padding: var(--sp-15) var(--sp-2); border-radius: var(--radius-control); font-size: var(--fs-sm); }
 .danger-alert { border: 1px solid var(--danger-border); background: var(--danger-soft); color: var(--danger); }
 .warning-alert { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-05) var(--sp-1); border: 1px solid var(--warning-border); background: var(--warning-soft); color: var(--warning); }
 .warning-alert > span { min-width: 0; }
 .warning-alert :deep(.amount-value) { white-space: normal; overflow-wrap: anywhere; }
-.detail-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--line-soft); }
-.detail-tabs button { display: inline-flex; min-height: var(--control-height); align-items: center; flex-shrink: 0; padding: var(--sp-2) var(--sp-05) var(--sp-15); border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-muted); font-size: var(--fs-md); cursor: pointer; }
-.detail-tabs button:hover, .detail-tabs button.active { border-bottom-color: var(--primary); color: var(--primary); }
 .detail-grid { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(280px, 1fr); align-items: start; gap: var(--sp-2); }
 .detail-main, .detail-side { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
 .detail-panel { padding: var(--sp-2); }
-.panel-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
-.panel-header h2 { margin: 0; color: var(--text-title); font-size: var(--fs-section, var(--fs-md)); }
-.panel-header p { margin: var(--sp-05) 0 0; color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.4; }
+.panel-header { align-items: flex-start; }
+.panel-header p { line-height: 1.4; }
 .detail-list { display: grid; border-top: 1px solid var(--line-soft); }
 .two-col-list { grid-template-columns: 1fr 1fr; }
 .detail-row { display: grid; grid-template-columns: minmax(80px, .7fr) minmax(0, 1.3fr); gap: var(--sp-2); padding: var(--sp-15) var(--sp-1); border-bottom: 1px solid var(--line-soft); }
@@ -509,9 +567,9 @@ defineExpose({ lease, loading, error, occupantsVisible, occupantsDraft, canEditO
 .detail-row span, .profile-row span { color: var(--text-muted); font-size: var(--fs-xs); }
 .detail-row strong, .profile-row strong { min-width: 0; overflow-wrap: anywhere; color: var(--text-body); font-size: var(--fs-sm); font-weight: 500; }
 .finance-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-1); }
-.finance-card { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; justify-content: space-between; gap: var(--sp-1); min-height: var(--sp-5); padding: var(--sp-15); border: 1px solid var(--line); border-radius: 8px; }
+.finance-card { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; justify-content: space-between; gap: var(--sp-1); min-height: var(--sp-5); padding: var(--sp-15); border: 1px solid var(--line); border-radius: var(--radius-control); }
 .due-card { background: var(--info-soft); }
-.deposit-card { background: var(--success-soft, var(--fill)); }
+.deposit-card { background: var(--success-soft); }
 .finance-card > div { display: flex; min-width: 0; flex-direction: column; gap: var(--sp-05); }
 .finance-card .money { font-size: var(--fs-kpi); white-space: normal; overflow-wrap: anywhere; }
 .bill-no { color: var(--text-title); }
@@ -520,13 +578,13 @@ defineExpose({ lease, loading, error, occupantsVisible, occupantsDraft, canEditO
 .utility-cell { display: flex; flex-direction: column; gap: var(--sp-05); font-size: var(--fs-xs); }
 .row-actions { display: flex; justify-content: flex-end; gap: var(--sp-05); }
 .file-list { display: flex; flex-direction: column; gap: var(--sp-1); }
-.file-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-1); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--border); border-radius: 8px; color: var(--text-body); text-decoration: none; }
+.file-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-1); width: 100%; padding: var(--sp-1) var(--sp-15); border: 1px solid var(--border); border-radius: var(--radius-control); background: transparent; color: var(--text-body); font: inherit; text-align: left; cursor: pointer; }
 .file-item:hover { border-color: var(--primary); background: var(--primary-light); }
-.file-item.disabled { opacity: .55; pointer-events: none; }
-.file-type { display: grid; place-items: center; min-width: var(--sp-3); height: var(--sp-3); border-radius: 6px; background: var(--danger-soft); color: var(--danger); font-size: var(--fs-2xs); font-weight: 600; }
+.file-item:disabled { opacity: .55; cursor: progress; }
+.file-type { display: grid; place-items: center; min-width: var(--sp-3); height: var(--sp-3); border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); font-size: var(--fs-2xs); font-weight: 600; }
 .file-name { min-width: 0; overflow-wrap: anywhere; }
 .file-action { color: var(--primary); font-size: var(--fs-xs); }
-.empty-inline { padding: var(--sp-15); border: 1px dashed var(--border); border-radius: 8px; color: var(--text-muted); text-align: center; }
+.empty-inline { padding: var(--sp-15); border: 1px dashed var(--border); border-radius: var(--radius-control); color: var(--text-muted); text-align: center; }
 .profile-list { display: flex; flex-direction: column; }
 .profile-row { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: var(--sp-1); padding: var(--sp-1) 0; border-bottom: 1px solid var(--line-soft); }
 .timeline { position: relative; display: flex; flex-direction: column; gap: 0; margin: 0; padding: 0; list-style: none; }
@@ -545,12 +603,22 @@ defineExpose({ lease, loading, error, occupantsVisible, occupantsDraft, canEditO
 .deposit-line dd { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-05) var(--sp-2); margin: 0; font-size: var(--fs-sm); }
 .deposit-explain { margin: var(--sp-1) 0 0; font-size: var(--fs-xs); line-height: 1.5; }
 .manual-form { display: flex; flex-direction: column; gap: var(--sp-15); }
+.misc-bill-form { gap: var(--sp-2); }
+.misc-full-row { grid-column: 1 / -1; }
+.misc-amount :deep(input) { padding-inline: var(--sp-15); text-align: left; }
+
+@media (max-width: 767px) {
+  .lease-context-bar { align-items: stretch; }
+  .lease-back-label { display: none; }
+  .lease-context-back { width: var(--control-height); min-width: var(--control-height); padding: var(--sp-0); justify-content: center; }
+}
 
 @media (max-width: 1000px) {
   .detail-grid { grid-template-columns: 1fr; }
   .detail-side { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
 }
-@media (max-width: 720px) {
+@media (max-width: 767px) {
+  .misc-bill-form { grid-template-columns: minmax(0, 1fr); }
   .summary-strip, .finance-cards, .detail-side { grid-template-columns: minmax(0, 1fr); }
   .finance-card .money { font-size: var(--fs-md); }
   .summary-item + .summary-item { border-top: 1px solid var(--line-soft); border-left: 0; }
@@ -560,6 +628,9 @@ defineExpose({ lease, loading, error, occupantsVisible, occupantsDraft, canEditO
   .file-item { grid-template-columns: auto minmax(0, 1fr) auto; }
   .file-item > .text-muted { display: none; }
 }
+.bill-card { display: grid; gap: var(--sp-1); }
+.bill-card .overpaid-note { text-align: left; }
 .received-cell { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-05); }
 .overpaid-note { color: var(--text-muted); font-size: var(--fs-2xs); line-height: 1.4; white-space: normal; text-align: right; }
+.manual-after-checkout { margin: 0 0 var(--sp-15); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--warning-border); border-radius: var(--radius-control); background: var(--warning-soft); color: var(--warning); font-size: var(--fs-sm); line-height: 1.6; }
 </style>

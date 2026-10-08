@@ -16,9 +16,9 @@
           <UInput v-model="form.end_date" type="date" :min="nextStartDate" />
         </UFormField>
         <UFormField label="月租（元）" name="rent_price">
-          <UInputNumber v-model="form.rent_price" :min="1" :max="limits.moneyMax" :step="50" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
+          <UInputNumber v-model="form.rent_price" :min="0" :max="limits.moneyMax" :step="50" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
         </UFormField>
-        <UFormField label="房屋押金（元）" name="deposit" hint="续约不会改变原合同的实收押金">
+        <UFormField label="房屋押金（元）" name="deposit" hint="原合同已收的押金转到新合同；上调会就差额开一张房屋押金单，下调不自动退">
           <UInputNumber v-model="form.deposit" :min="0" :max="limits.moneyMax" :step="100" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
         </UFormField>
         <UFormField label="电费押金（元）" name="electric_deposit" :hint="lease.electric_deposit === null || lease.electric_deposit === undefined ? '原合同未设定电费押金（待管理员补开）；留空即沿用' : '默认沿用原合同；上调会就差额开电费押金单，下调不自动退，留空即沿用'">
@@ -26,8 +26,8 @@
         </UFormField>
         <UFormField label="入住人数" hint="默认沿用原合同；大人留空即沿用，小孩留空按 0">
           <div class="headcount-fields">
-            <UFormField label="大人" name="adults"><UInputNumber v-model="form.adults" aria-label="大人数" :min="ADULTS_MIN" :max="ADULTS_MAX" :step="1" /></UFormField>
-            <UFormField label="小孩" name="children"><UInputNumber v-model="form.children" aria-label="小孩数" :min="CHILDREN_MIN" :max="CHILDREN_MAX" :step="1" /></UFormField>
+            <UFormField label="大人" name="adults"><UInputNumber v-model="form.adults" aria-label="大人数" :min="hc.adultsMin" :max="hc.adultsMax" :step="1" /></UFormField>
+            <UFormField label="小孩" name="children"><UInputNumber v-model="form.children" aria-label="小孩数" :min="hc.childrenMin" :max="hc.childrenMax" :step="1" /></UFormField>
           </div>
         </UFormField>
         <UFormField label="付款周期" name="payment_cycle" hint="平房只支持月付，续约合同固定为月付">
@@ -52,8 +52,11 @@ import { renewLease } from '../api'
 import { notify } from '../services/feedback'
 import { addDays, addMonths, PAY_CYCLE } from '../utils/format'
 import { useMetaStore } from '../stores/meta'
-import { ADULTS_MAX, ADULTS_MIN, CHILDREN_MAX, CHILDREN_MIN, childrenOrZero, headcountError } from '../utils/headcount'
+import { headcountLimits, childrenOrZero, headcountError } from '../utils/headcount'
 import DialogPanel from './ui/DialogPanel.vue'
+
+// 入住人数上下限取自后端（GET /config 的 `_limits`，所有者 domain/limits.py）
+const hc = computed(headcountLimits)
 
 const props = defineProps({ lease: { type: Object, default: null } })
 const emit = defineEmits(['success'])
@@ -64,12 +67,6 @@ const form = reactive({ end_date: '', rent_price: 0, deposit: 0, electric_deposi
 const meta = useMetaStore()
 const limits = computed(() => meta.limits || {})
 const nextStartDate = computed(() => (props.lease?.end_date ? addDays(props.lease.end_date, 1) : ''))
-
-const beforeEndDate = (date) => {
-  if (!date || !props.lease?.end_date) return false
-  const picked = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-  return picked <= String(props.lease.end_date).slice(0, 10)
-}
 
 watch(visible, (open) => {
   if (!open || !props.lease) return
@@ -113,10 +110,11 @@ const submit = async () => {
   }
   saving.value = true
   try {
-    await renewLease(props.lease.id, payload)
-    notify.success('续约成功，新合同已生成')
+    const created = await renewLease(props.lease.id, payload)
+    // 说出新合同号与生效日：以前只说「新合同已生成」，用户不知道去哪找它（C-20）
+    notify.success(created?.lease_no ? `续约成功：新合同 ${created.lease_no}，${created.start_date} 起生效，可在合同管理里查看` : '续约成功，新合同已生成')
     visible.value = false
-    emit('success')
+    emit('success', created)
   } catch {
     // 请求层负责展示服务端错误，保留表单以便直接修改后重试。
   } finally {
@@ -124,15 +122,13 @@ const submit = async () => {
   }
 }
 
-defineExpose({ visible, saving, form, beforeEndDate, submit })
+defineExpose({ visible, saving, form, nextStartDate, submit })
 </script>
 
 <style scoped>
-.renew-note { display: flex; align-items: flex-start; gap: var(--sp-1); margin-bottom: var(--sp-2); padding: var(--sp-15); border: 1px solid var(--info-border); border-radius: 8px; background: var(--info-soft); color: var(--info); font-size: var(--fs-sm); line-height: 1.6; }
+.renew-note { display: flex; align-items: flex-start; gap: var(--sp-1); margin-bottom: var(--sp-2); padding: var(--sp-15); border: 1px solid var(--info-border); border-radius: var(--radius-control); background: var(--info-soft); color: var(--info); font-size: var(--fs-sm); line-height: 1.6; }
 .note-icon { display: grid; place-items: center; flex: 0 0 var(--sp-2); width: var(--sp-2); height: var(--sp-2); border: 1px solid currentColor; border-radius: 50%; font-size: var(--fs-xs); font-weight: 700; }
 .renew-form { display: flex; flex-direction: column; gap: var(--sp-15); }
 .headcount-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: var(--sp-1); width: 100%; }
-.headcount-field { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
-.headcount-field > span { flex-shrink: 0; color: var(--text-secondary); font-size: var(--fs-sm); }
 .fixed-value { display: flex; align-items: center; width: 100%; min-height: var(--control-height); padding: 0 var(--sp-15); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--fill); color: var(--text-body); }
 </style>

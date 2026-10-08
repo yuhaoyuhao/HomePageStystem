@@ -8,6 +8,8 @@
 
     <FilterTabs v-model="query.status" :items="statusTabs" @update:model-value="reload" />
 
+    <!-- 筛选条与摘要条连成一张卡：包一层，避开 page-stack 的 flex gap（D-06） -->
+    <div class="filter-summary">
     <div class="filter-bar panel-card">
       <UFormField label="院落" name="courtyard_id">
         <USelect
@@ -21,6 +23,7 @@
       <UFormField label="房间 / 租客" name="keyword" class="filter-keyword">
         <UInput
           v-model="query.keyword"
+          class="w-full"
           placeholder="搜索房间号、租客姓名或合同号"
           icon="i-lucide-search"
           @keyup.enter="reload"
@@ -36,7 +39,7 @@
         />
       </UFormField>
       <div class="filter-actions">
-        <UButton color="neutral" variant="outline" @click="resetFilters">重置</UButton>
+        <UButton color="neutral" variant="ghost" @click="resetFilters">重置</UButton>
         <UButton color="primary" @click="reload">查询</UButton>
       </div>
     </div>
@@ -58,18 +61,21 @@
         <span class="kpi-unit">仍占用房间</span>
       </div>
     </div>
+    </div>
 
+    <!-- 已有数据时筛选 / 翻页不把整张表换成骨架（滚动位置会丢，D-17），表格自己显示加载中 -->
     <LoadState
-      v-if="error || loading || (loaded && !items.length)"
+      v-if="error || !items.length"
       :error="error"
       :loading="loading"
-      :empty="loaded && !items.length"
+      :empty="loaded && !loading && !items.length"
       error-description="合同加载失败，请重试"
       :empty-description="query.status ? '该状态下暂无合同' : '暂无合同，先签一份新合同吧'"
       @retry="load"
     />
+    <template v-else>
+    <div class="desktop-only">
     <DataTable
-      v-else
       :rows="items"
       :columns="columns"
       selectable
@@ -113,11 +119,11 @@
         </template>
         <template #actions="{ row }">
           <div class="row-actions" @click.stop>
-            <UButton color="primary" variant="ghost" size="sm" @click="openDetail(row)">详情</UButton>
+            <UButton color="neutral" variant="outline" size="sm" @click="openDetail(row)">详情</UButton>
             <UButton
               v-if="canRenew(row)"
-              color="neutral"
-              variant="ghost"
+              color="primary"
+              variant="solid"
               size="sm"
               @click="openRenew(row)"
             >续约</UButton>
@@ -139,6 +145,31 @@
           </div>
         </template>
     </DataTable>
+    </div>
+
+    <!-- 手机上 9 列宽表只能横滑：改成卡片（D-11，DESIGN「高频列表保留移动卡片」） -->
+    <div class="mobile-only stack-cards">
+      <article v-for="row in items" :key="row.id" class="stack-card lease-card">
+        <button type="button" class="lease-card-main" @click="openDetail(row)">
+          <span class="flex-between">
+            <span class="room-cell-inline"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.courtyard_name || '—' }}</span></span>
+            <StatusBadge :map="LEASE_STATUS" :status="row.status" />
+          </span>
+          <span class="flex-between">
+            <strong>{{ row.tenant_name || '—' }}</strong>
+            <AmountValue :value="row.rent_price" strong />
+          </span>
+          <span class="num text-muted">{{ row.start_date }} → {{ row.end_date }}</span>
+          <span v-if="Number(row.unpaid_amount) > 0" class="flex-between"><span class="text-muted">待缴</span><AmountValue :value="row.unpaid_amount" tone="bad" strong /></span>
+        </button>
+        <div class="row-actions">
+          <UButton v-if="canRenew(row)" color="primary" variant="solid" size="sm" @click="openRenew(row)">续约</UButton>
+          <UButton v-if="canCheckout(row)" color="error" variant="ghost" size="sm" @click="openCheckout(row)">退租</UButton>
+          <UButton v-if="row.status === 'pending'" color="error" variant="ghost" size="sm" :loading="cancelling && cancelTarget === row.id" @click="cancelPending(row)">取消合同</UButton>
+        </div>
+      </article>
+    </div>
+    </template>
 
     <div class="list-footer">
       <ListPagination v-model:page="query.page" v-model:page-size="query.page_size" :total="total" @change="load" />
@@ -282,25 +313,30 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
 </script>
 
 <style scoped>
-.page-stack { display: flex; flex-direction: column; gap: var(--sp-2); }
-.panel-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-card); }
 .filter-bar { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(240px, 1.6fr) minmax(150px, 1fr) auto; align-items: end; gap: var(--sp-15); padding: var(--sp-2) var(--sp-25); }
 .filter-keyword { min-width: 0; }
 .filter-actions, .row-actions { display: flex; align-items: center; gap: var(--sp-05); }
 .filter-actions { justify-content: flex-end; }
-.kpi-strip { display: grid; grid-template-columns: repeat(3, 1fr); overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-card); }
+/* 筛选条与摘要条上下相连成一张卡：包在 .filter-summary 里，没有 gap，只留一条分隔线；阴影给整张卡 */
+.filter-summary { border-radius: var(--radius); box-shadow: var(--shadow-card); }
+.filter-summary .filter-bar { margin-bottom: var(--sp-0); border-bottom-left-radius: var(--sp-0); border-bottom-right-radius: var(--sp-0); box-shadow: none; }
+.filter-summary .kpi-strip { margin: var(--sp-0); border-top: 0; border-top-left-radius: var(--sp-0); border-top-right-radius: var(--sp-0); box-shadow: none; }
+.kpi-strip { display: grid; grid-template-columns: repeat(3, 1fr); overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-kpi); }
 .kpi-item { display: flex; align-items: baseline; gap: var(--sp-1); min-height: var(--sp-5); padding: var(--sp-15) var(--sp-25); }
 .kpi-item + .kpi-item { border-left: 1px solid var(--line-soft); }
 .kpi-label { color: var(--text-secondary); font-size: var(--fs-sm); }
 .kpi-item strong { margin-left: auto; color: var(--text-title); font-size: var(--fs-kpi); line-height: 1; }
 .kpi-unit { color: var(--text-muted); font-size: var(--fs-xs); }
-.tone-warning { color: var(--warning) !important; }
-.tone-danger { color: var(--danger) !important; }
+.kpi-item strong.tone-warning { color: var(--warning); }
+.kpi-item strong.tone-danger { color: var(--danger); }
 .room-cell, .tenant-cell, .status-cell { display: flex; flex-direction: column; gap: var(--sp-05); }
 .tenant-cell strong, .lease-no { color: var(--text-title); }
 .status-cell { align-items: flex-start; }
 .text-danger { color: var(--danger); font-size: var(--fs-xs); }
-.list-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: 0 var(--sp-05); }
+.list-footer { padding: 0 var(--sp-05); }
+.lease-card { display: grid; gap: var(--sp-15); }
+.lease-card-main { display: grid; gap: var(--sp-1); width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.lease-card .row-actions:empty { display: none; }
 
 @media (max-width: 900px) {
   .filter-bar { grid-template-columns: 1fr 1fr; }
