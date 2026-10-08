@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { nextTick } from 'vue'
 
 // 字号四档：sm 标准 / lg 大字（默认，适老）/ xl 特大 / max 最大
 const TIERS = ['sm', 'lg', 'xl', 'max']
@@ -17,12 +18,17 @@ export const useAppStore = defineStore('app', {
     const saved = localStorage.getItem('font')
     const font = TIERS.includes(saved) ? saved : 'lg'
     applyClass(font)
-    return { font }
+    return { font, sidebarCollapsed: localStorage.getItem('sidebar-collapsed') === 'true' }
   },
   getters: {
     label: (s) => LABELS[s.font],
   },
   actions: {
+    toggleSidebar() {
+      this.sidebarCollapsed = !this.sidebarCollapsed
+      localStorage.setItem('sidebar-collapsed', String(this.sidebarCollapsed))
+      nextTick(() => window.dispatchEvent(new Event('resize')))
+    },
     set(tier) {
       if (!TIERS.includes(tier)) return
       this.font = tier

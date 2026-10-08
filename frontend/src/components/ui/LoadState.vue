@@ -7,7 +7,7 @@
     <USkeleton v-for="i in 4" :key="i" class="skeleton-line" aria-hidden="true" />
   </div>
   <div v-else-if="empty" class="load-state">
-    <UIcon name="i-lucide-inbox" /><p>{{ emptyDescription }}</p><slot />
+    <slot name="empty-illustration"><UIcon name="i-lucide-inbox" /></slot><p>{{ emptyDescription }}</p><slot />
   </div>
 </template>
 <script setup>

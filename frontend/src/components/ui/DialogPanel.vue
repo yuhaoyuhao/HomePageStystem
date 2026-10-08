@@ -17,4 +17,3 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue'])
 const open = computed({ get: () => props.modelValue, set: value => { if (!value && props.busy) return; emit('update:modelValue', value) } })
 </script>
-

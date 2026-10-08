@@ -1,6 +1,10 @@
 import { defineStore } from 'pinia'
 import { listCourtyards, listEnums, getConfig } from '../api'
-import { applyEnums } from '../utils/format'
+import { applyEnums, syncBusinessClock } from '../utils/format'
+import { notify } from '../services/feedback'
+
+// 三份元数据合并成一句提示；同文案的错误提示会去重，切页重试失败也不会再叠一条
+export const META_LOAD_FAILED = '基础数据加载失败，院落列表与参数可能不完整，请检查网络后刷新'
 
 /**
  * 全站共享的静态数据：枚举、院落、业务参数。
@@ -27,6 +31,8 @@ export const useMetaStore = defineStore('meta', {
   getters: {
     companyName: (s) => s.config.company_name?.value || '平房租房管理系统',
     manualBillKinds: (s) => s.enums.manual_bill_kinds || [],
+    /** 「合同生效中」的状态集合（后端 LIVE_LEASE_STATUSES）：签约页据此禁选老租客 */
+    liveLeaseStatuses: (s) => s.enums.live_lease_statuses || [],
     courtyardName: (s) => (id) => s.courtyards.find((c) => c.id === id)?.name || '',
     enumsReady: (s) => s.resourceReady.enums,
     courtyardsReady: (s) => s.resourceReady.courtyards,
@@ -36,13 +42,19 @@ export const useMetaStore = defineStore('meta', {
      * 入库上限（ADR-0008：上限的唯一所有者是后端，前端只 import 不重抄）。
      * 来自 GET /config 的 `_limits`：金额/面积/读数取自 domain/limits.py，
      * 导入文件大小取自环境变量 IMPORT_MAX_MB。拿不到时回落到后端的默认值，
-     * 保证 meta 未加载完时 el-input-number 也不会把 :max 变成 undefined。
+     * 保证 meta 未加载完时数字输入框（UInputNumber）也不会把 :max 变成 undefined。
      */
     limits: (s) => ({
       importMaxMb: s.config._limits?.import_max_mb ?? 2,
       moneyMax: s.config._limits?.money_max ?? 99999999.99,
       areaMax: s.config._limits?.area_max ?? 9999.99,
       readingMax: s.config._limits?.reading_max ?? 9999999999.99,
+      // 入住人数（水费按人计）：domain/limits.py 的 ADULTS_* / CHILDREN_*
+      // 回落值在 utils/headcount.js（headcountLimits），这里只透传
+      adultsMin: s.config._limits?.adults_min,
+      adultsMax: s.config._limits?.adults_max,
+      childrenMin: s.config._limits?.children_min,
+      childrenMax: s.config._limits?.children_max,
     }),
   },
 
@@ -66,8 +78,9 @@ export const useMetaStore = defineStore('meta', {
       for (const name of requested) this.resourceReady[name] = false
       this._syncReady()
 
+      // 后台元数据静默加载：失败不各弹一条常驻红字（D-03），由 ready / resourceReady 交给页面表达
       const promise = Promise.allSettled(
-        requested.map((name) => Promise.resolve().then(() => loaders[name]()))
+        requested.map((name) => Promise.resolve().then(() => loaders[name]({ silent: true })))
       ).then((results) => {
         // reset 或新的 force 已经开始时，旧响应不能回写任何资源。
         if (this._generation !== generation) return
@@ -81,10 +94,12 @@ export const useMetaStore = defineStore('meta', {
             this.courtyards = result.value
           } else {
             this.config = result.value
+            syncBusinessClock(result.value?._now)
           }
           this.resourceReady[name] = true
         })
         this._syncReady()
+        if (results.some((result) => result.status !== 'fulfilled')) notify.error(META_LOAD_FAILED)
       })
       this._inflight = promise
       promise.then(
@@ -122,6 +137,7 @@ export const useMetaStore = defineStore('meta', {
     /** 业务参数保存后调用，避免「刷新页面生效」。 */
     setConfig(config) {
       this.config = config
+      syncBusinessClock(config?._now)
       this.resourceReady.config = true
       this._syncReady()
     },

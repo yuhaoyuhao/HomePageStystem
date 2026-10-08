@@ -1,11 +1,27 @@
 // 入住人数（大人 / 小孩）：水费按「大人数 × 大人单价 + 小孩数 × 小孩单价」每月计。
-// 范围与后端 LeaseCreateIn / RenewIn / PATCH /leases / CheckoutIn / 水费批量录入一致：
-// 大人 1-20、小孩 0-20。小孩由录入人判断，系统不按年龄自动算。
+// 上下限的唯一所有者是后端 domain/limits.py，经 GET /config 的 `_limits` 下发（meta store 的
+// limits），这里不抄字面量。小孩由录入人判断，系统不按年龄自动算。
+import { useMetaStore } from '../stores/meta'
 
-export const ADULTS_MIN = 1
-export const ADULTS_MAX = 20
-export const CHILDREN_MIN = 0
-export const CHILDREN_MAX = 20
+// 配置还没取回（或没有 Pinia 的单元测试）时的回落值，与后端默认一致；取回后以后端为准
+const FALLBACK = { adultsMin: 1, adultsMax: 20, childrenMin: 0, childrenMax: 20 }
+
+/** 当前的人数上下限 { adultsMin, adultsMax, childrenMin, childrenMax }（组件里包一层 computed 用） */
+export const headcountLimits = () => {
+  let limits = {}
+  try {
+    limits = useMetaStore().limits || {}
+  } catch {
+    // 没有激活的 Pinia：只用回落值
+  }
+  const pick = (key) => (Number.isInteger(limits[key]) ? limits[key] : FALLBACK[key])
+  return {
+    adultsMin: pick('adultsMin'),
+    adultsMax: pick('adultsMax'),
+    childrenMin: pick('childrenMin'),
+    childrenMax: pick('childrenMax'),
+  }
+}
 
 const isBlank = (value) => value === null || value === undefined || value === ''
 const inRange = (value, min, max) => {
@@ -18,8 +34,9 @@ const inRange = (value, min, max) => {
  * 小孩留空按 0 处理（没有小孩的房间不需要用户操作）。
  */
 export const headcountError = (adults, children, prefix = '') => {
-  if (isBlank(adults) || !inRange(adults, ADULTS_MIN, ADULTS_MAX)) return `${prefix}大人数需为 ${ADULTS_MIN}-${ADULTS_MAX} 的整数`
-  if (!isBlank(children) && !inRange(children, CHILDREN_MIN, CHILDREN_MAX)) return `${prefix}小孩数需为 ${CHILDREN_MIN}-${CHILDREN_MAX} 的整数`
+  const { adultsMin, adultsMax, childrenMin, childrenMax } = headcountLimits()
+  if (isBlank(adults) || !inRange(adults, adultsMin, adultsMax)) return `${prefix}大人数需为 ${adultsMin}-${adultsMax} 的整数`
+  if (!isBlank(children) && !inRange(children, childrenMin, childrenMax)) return `${prefix}小孩数需为 ${childrenMin}-${childrenMax} 的整数`
   return null
 }
 

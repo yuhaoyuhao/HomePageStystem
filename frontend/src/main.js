@@ -9,6 +9,7 @@ import { handleAuthLost, handlePasswordGate, handledByRequestLayer, useTokenStor
 import { useUserStore } from './stores/user'
 import { useMetaStore } from './stores/meta'
 import { confirmAction, notify } from './services/feedback'
+import { hasUnsavedChanges } from './utils/unsaved'
 
 const app = createApp(App)
 app.use(createPinia())
@@ -26,7 +27,11 @@ handlePasswordGate(() => window.dispatchEvent(new CustomEvent('app:force-passwor
 const updateSW = registerSW({
   immediate: true,
   async onNeedRefresh() {
-    if (await confirmAction('有新版本可用，刷新后生效。', { title: '版本更新', confirmLabel: '立即刷新', cancelLabel: '稍后再说' })) updateSW(true)
+    // 当前页面有没存的修改（抄表、签约草稿）时说清楚，默认按钮仍是「稍后再说」
+    const message = hasUnsavedChanges()
+      ? '有新版本可用。当前页面有未保存的修改，立即刷新会丢失，建议先保存再刷新。'
+      : '有新版本可用，刷新后生效。'
+    if (await confirmAction(message, { title: '版本更新', confirmLabel: '立即刷新', cancelLabel: '稍后再说' })) updateSW(true)
   },
 })
 

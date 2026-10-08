@@ -12,13 +12,17 @@
  *      一旦出现在**消费处**（`color: #4F46E5`）即失败。
  *      这样「在哪里定色」和「用色」被强制分开，换品牌色时只需改令牌。
  *   2. 字号：`font-size` 不允许裸 px，必须走 `--fs-*` 四档（适老字号，见 DESIGN.md §3）。
- *   3. 间距：margin/padding/gap/inset 不允许裸 px，必须走 `--sp-*` 刻度。
+ *   3. 间距：margin/padding/gap/inset（含 -inline / -block 逻辑属性）不允许裸 px/rem/em，必须走 `--sp-*` 刻度。
  *      间距游离值不会让功能坏掉，但会让「同类元素的呼吸感」全站不一致——
  *      卡片内边距 12/14/16/20 各处不同这种事，正是靠这类红线挡住的。
+ *   4. 圆角：必须走 `--radius*`；只放行 0、百分比（圆形）、999px（胶囊）。
+ *   5. 层级：z-index ≥ 10 必须走 `--z-*`（弹层 / 提示的全局层级）；组件内部 0–9 的局部叠放放行。
+ *   6. 模板 class 里的 Tailwind 任意值（`text-[13px]`、`p-[10px]`、`bg-[#fff]`）一律拦截。
+ *   值后面带 `!important` 不影响判定（以前带上它就能绕过）。
  *
  * 覆盖范围：`src/**` 的 .vue 与 .css。
- * 图表（ECharts 画在 canvas 上，认不了 var()）走 `utils/echarts.js` 的 chartTokens()，
- * 整文件放行；页面私有的固定调色板（收据页）用 `--rc-*` 声明，同样合法。
+ * 图表（ECharts 画在 canvas 上，认不了 var()）的颜色集中在 `utils/echarts.js` 的 chartTokens()，
+ * 那是 .js，本脚本不扫；页面私有的固定调色板（收据页）用 `--rc-*` 声明，同样合法。
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, dirname, relative, resolve } from 'node:path'
@@ -30,25 +34,34 @@ const scriptDir = dirname(scriptFile)
 const root = resolve(scriptDir, '..')
 const srcRoot = join(root, 'src')
 
-/** 整文件放行：颜色必须集中在这里，不允许散落到页面 */
-const FILE_WHITELIST = new Set(['utils/echarts.js', 'utils/format.js'])
 /** 放行的品牌渐变：logo / 头像等标识性元素共用同一条渐变 */
 const COLOR_OK = /var\(--|brand-gradient|currentColor|transparent|inherit|url\(/
 
 const HEX = /#[0-9a-fA-F]{3,8}\b/
-const RGB = /\brgba?\(|\bhsla?\(/
+const RGB = /\brgba?\(|\bhsla?\(|\boklch\(|\boklab\(|\bhwb\(/
+/** 常见具名颜色：`color: red` 和 `#f00` 一样是写死 */
+const NAMED_COLOR = /(?:^|[\s,(])(red|green|blue|white|black|gray|grey|yellow|orange|purple|pink|brown|silver|navy|teal|maroon|olive|lime|aqua|fuchsia|cyan|magenta)(?=$|[\s,)])/i
+/** 带单位的长度字面量（px / rem / em），可带负号 */
+const LENGTH = /^-?(?:\d+|\d*\.\d+)(?:px|rem|em)$/
+const stripImportant = (value) => value.replace(/\s*!important\s*$/i, '').trim()
 /** `color: #fff` / `background: rgb(...)` —— 属性名后直接跟字面量。
  *  `border` 与 `background-image` 在列：只查 `border-*-color` 漏掉了
  *  `border: 1px solid #e2e8f0` 这种简写，漏掉 `background-image` 则渐变里的
  *  颜色完全不受约束——两者都实测能绕过本检查器（各写过一个探针文件验证过）。 */
 const COLOR_DECL =
-  /(?:^|[;{\s])(color|background|background-color|background-image|border|border(?:-[a-z]+)?-color|fill|stroke|box-shadow|text-shadow|outline-color|caret-color|accent-color)\s*:\s*([^;{}]+)/g
+  /(?:^|[;{\s])(color|background|background-color|background-image|border|border-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?|border(?:-[a-z]+)*-color|outline|fill|stroke|box-shadow|text-shadow|outline-color|caret-color|accent-color|text-decoration-color)\s*:\s*([^;{}]+)/g
 const FONT_SIZE = /font-size\s*:\s*([^;{}]+)/g
 
 /* 间距规则：只查「让元素彼此离开多远」的属性。
-   不含 width/height/border-radius/字号——尺寸与圆角是另一套刻度，不归这里管。 */
+   不含 width/height/字号——尺寸是另一套刻度，不归这里管。 */
 const SPACE_DECL =
-  /(?:^|[;{\s])(margin|margin-top|margin-right|margin-bottom|margin-left|padding|padding-top|padding-right|padding-bottom|padding-left|gap|row-gap|column-gap|top|right|bottom|left)\s*:\s*([^;{}]+)/g
+  /(?:^|[;{\s])((?:margin|padding)(?:-(?:top|right|bottom|left|inline|block)(?:-(?:start|end))?)?|gap|row-gap|column-gap|top|right|bottom|left|inset(?:-(?:inline|block)(?:-(?:start|end))?)?)\s*:\s*([^;{}]+)/g
+/** 多分量写法：margin/padding/gap 简写、-inline / -block 两值、inset 四值 */
+const SPACE_MULTI = /^(margin|padding|gap|row-gap|column-gap|inset|(?:margin|padding|inset)-(?:inline|block))$/
+const RADIUS_DECL = /(?:^|[;{\s])(border(?:-[a-z]+)*-radius)\s*:\s*([^;{}]+)/g
+const Z_INDEX = /(?:^|[;{\s])z-index\s*:\s*([^;{}]+)/g
+/** 模板 class 里的 Tailwind 任意值：text-[13px] / p-[10px] / bg-[#fff] / rounded-[6px] */
+const ARBITRARY_CLASS = /(?:^|\s)((?:[a-z-]+:)*-?[a-z][a-z-]*-\[[^\]\s]+\])/g
 /** shorthand 里的四值/两值写法：padding: 8px 0 / margin: 4px 12px —— 逐个分量拆开判 */
 const SPACE_SHORTHAND_VALUES = (value) => value.split(/\s+/)
 
@@ -153,38 +166,82 @@ export function templateStyleRegions(src, file) {
   return regions
 }
 
+/** 模板静态 class 里的 Tailwind 任意值（它们直接生成写死的 CSS，绕开所有令牌）。 */
+export function templateClassProblems(src, file) {
+  if (!file.endsWith('.vue')) return []
+  let descriptor
+  try {
+    descriptor = parseSfc(src, { filename: file }).descriptor
+  } catch {
+    return []
+  }
+  const sourceLines = src.split('\n')
+  const problems = []
+  const visit = (node) => {
+    if (!node || typeof node !== 'object') return
+    if (node.type === 1) {
+      for (const prop of node.props || []) {
+        if (prop.type !== 6 || prop.name !== 'class' || !prop.value) continue
+        const lineNo = prop.value.loc.start.line
+        if (isTokenOk(sourceLines[lineNo - 1] || '')) continue
+        for (const m of prop.value.content.matchAll(ARBITRARY_CLASS)) {
+          problems.push(`${file}:${lineNo} Tailwind 任意值 ${m[1]} → 改用令牌（scoped 样式里写 var(--*)）\n    任意值直接生成写死的 CSS，四档字号与主题切换在这里失效`)
+        }
+      }
+    }
+    for (const child of node.children || []) visit(child)
+  }
+  visit(descriptor.template?.ast)
+  return problems
+}
+
 const scanLine = (code, line, rel, lineNo, problems) => {
   // 逐行豁免：必须写明 token-ok 理由；CSS 注释和模板注释都支持。
   if (isTokenOk(line)) return
 
   for (const m of code.matchAll(COLOR_DECL)) {
-    const [, prop, value] = m
+    const [, prop, rawValue] = m
     if (isCustomPropDecl(prop)) continue // 定义处：合法
+    const value = stripImportant(rawValue)
     if (COLOR_OK.test(value)) continue // 走变量：合法
-    if (HEX.test(value) || RGB.test(value)) {
-      problems.push(`${rel}:${lineNo} 颜色写死在消费处 → ${prop}: ${value.trim()}\n    改用 var(--token)；确需新色就先在 styles/index.css 里定义令牌`)
+    if (HEX.test(value) || RGB.test(value) || NAMED_COLOR.test(value)) {
+      problems.push(`${rel}:${lineNo} 颜色写死在消费处 → ${prop}: ${value}\n    改用 var(--token)；确需新色就先在 styles/index.css 里定义令牌`)
     }
   }
 
   for (const m of code.matchAll(FONT_SIZE)) {
-    const value = m[1].trim()
+    const value = stripImportant(m[1])
     if (value.includes('var(') || value.includes('calc(') || value === 'inherit' || value === 'unset') continue
-    if (/^[\d.]+px$/.test(value)) {
-      problems.push(`${rel}:${lineNo} 字号写死 ${value} → 改用 var(--fs-2xs|xs|sm|md|title|kpi)\n    裸 px 会让四档适老字号在这一块失效（DESIGN.md §3）`)
+    if (LENGTH.test(value)) {
+      problems.push(`${rel}:${lineNo} 字号写死 ${value} → 改用 var(--fs-2xs|xs|sm|md|title|kpi)\n    裸 px/rem 会让四档适老字号在这一块失效（DESIGN.md §3）`)
+    }
+  }
+
+  for (const m of code.matchAll(RADIUS_DECL)) {
+    const value = stripImportant(m[2])
+    if (value.includes('var(') || value.includes('calc(') || /^(0|inherit|unset|initial)$/.test(value)) continue
+    // 圆形与胶囊是形状不是刻度：50% / 999px
+    if (value.split(/\s+/).every((part) => /%$/.test(part) || part === '999px' || part === '0')) continue
+    problems.push(`${rel}:${lineNo} 圆角写死 ${m[1]}: ${value} → 改用 var(--radius|radius-control|radius-sm|radius-xs)\n    改圆角令牌时写死的这处不会跟着变`)
+  }
+
+  for (const m of code.matchAll(Z_INDEX)) {
+    const value = stripImportant(m[1])
+    if (/^-?\d+$/.test(value) && Number(value) >= 10) {
+      problems.push(`${rel}:${lineNo} 层级写死 z-index: ${value} → 改用 var(--z-overlay|z-popper|z-toast)\n    全局层级只在 styles/index.css 定义，组件内部叠放用 0–9`)
     }
   }
 
   for (const m of code.matchAll(SPACE_DECL)) {
     const [, prop, rawValue] = m
     if (isCustomPropDecl(prop)) continue
-    // shorthand（margin/padding/gap）可能有多个分量，逐个判；长写法（margin-top）只有一个
-    const isShorthand = /^(margin|padding|gap|row-gap|column-gap)$/.test(prop)
-    for (const part of isShorthand ? SPACE_SHORTHAND_VALUES(rawValue) : [rawValue]) {
+    // 多分量写法（margin/padding/gap/inset 简写、-inline/-block）逐个判；长写法（margin-top）只有一个
+    for (const part of SPACE_MULTI.test(prop) ? SPACE_SHORTHAND_VALUES(stripImportant(rawValue)) : [stripImportant(rawValue)]) {
       const value = part.trim()
       if (!value) continue
       if (value === '0' || value === 'auto' || value === 'inherit' || value === 'unset' || value === 'initial') continue
       if (value.includes('var(') || value.includes('calc(')) continue
-      if (/^-?(?:\d+|\d*\.\d+)px$/.test(value)) {
+      if (LENGTH.test(value)) {
         problems.push(
           `${rel}:${lineNo} 间距写死 ${prop}: ${value} → 改用 var(--sp-0|05|1|15|2|25|3|4|5|6)\n` +
           `    刻度定义在 styles/index.css：--sp-1=8(紧凑) --sp-2=16(卡片内) --sp-3=24(区块间) --sp-4=32(大留白)。\n` +
@@ -210,15 +267,14 @@ export function scanSource(src, file = 'src/unknown.vue') {
       scanLine(code, line, rel, lineNo, found)
     })
   }
+  found.push(...templateClassProblems(src, file))
   return found
 }
 
 export function scanFiles() {
   const problems = []
   for (const file of walk(srcRoot)) {
-    const rel = relative(root, file)
-    if (FILE_WHITELIST.has(rel)) continue
-    problems.push(...scanSource(readFileSync(file, 'utf8'), rel))
+    problems.push(...scanSource(readFileSync(file, 'utf8'), relative(root, file)))
   }
   return problems
 }
@@ -235,7 +291,7 @@ export function runCli() {
     console.error('间距若确实不在刻度上（如 1px 发丝线、-38px 叠压），同样用 /* token-ok: 理由 */ 豁免并写明原因')
     return 1
   }
-  console.log('✓ 令牌检查通过：无写死的颜色消费、无裸 px 字号、无写死的间距')
+  console.log('✓ 令牌检查通过：无写死的颜色消费、字号、间距、圆角、全局层级，模板无 Tailwind 任意值')
   return 0
 }
 

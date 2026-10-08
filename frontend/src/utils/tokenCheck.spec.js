@@ -51,10 +51,40 @@ describe('check-tokens', () => {
 
   it('border 走变量不算违规，border-radius 也不该被当成 border', () => {
     const problems = scanSource(
-      `.card {\n  border: 1px solid var(--line);\n  border-radius: 8px;\n  background-image: linear-gradient(var(--grad-a), var(--grad-b));\n}\n`,
+      `.card {\n  border: 1px solid var(--line);\n  border-radius: var(--radius-control);\n  background-image: linear-gradient(var(--grad-a), var(--grad-b));\n}\n`,
       'src/Ok.css',
     )
 
     expect(problems).toEqual([])
+  })
+
+  // 回归（D-09）：评审用探针实测这些写法都能绕过旧检查器
+  it('!important、rem/em、逻辑属性、border-top、outline、具名颜色、圆角、z-index 都要拦', () => {
+    const probes = [
+      'font-size: 13px !important;', 'font-size: 0.8rem;', 'top: 8px !important;', 'padding-inline: 12px;',
+      'margin-block: 12px;', 'inset: 8px;', 'gap: 0.75rem;', 'border-top: 1px solid #e2e8f0;',
+      'outline: 2px solid #f00;', 'color: red;', 'border-radius: 8px;', 'z-index: 999;',
+    ]
+    for (const probe of probes) {
+      expect(scanSource(`.probe { ${probe} }\n`, 'src/Probe.css'), probe).toHaveLength(1)
+    }
+  })
+
+  it('圆形 / 胶囊圆角与组件内部的低层级放行', () => {
+    const problems = scanSource(
+      `.a { border-radius: 50%; z-index: 2; }\n.b { border-radius: 999px; z-index: var(--z-toast); }\n.c { inset: 0; padding-inline: var(--sp-1); }\n`,
+      'src/Ok.css',
+    )
+    expect(problems).toEqual([])
+  })
+
+  it('模板 class 里的 Tailwind 任意值要拦，普通工具类不拦', () => {
+    const problems = scanSource(
+      `<template>\n  <div class="flex text-[13px] p-[10px] bg-[#fff] md:mt-[3px] items-center" />\n</template>`,
+      'src/Arbitrary.vue',
+    )
+    expect(problems).toHaveLength(4)
+    expect(problems.join('\n')).toContain('text-[13px]')
+    expect(problems.join('\n')).toContain('md:mt-[3px]')
   })
 })

@@ -7,10 +7,13 @@ const api = vi.hoisted(() => ({
   getConfig: vi.fn(),
 }))
 
-vi.mock('../api', () => api)
-vi.mock('../utils/format', () => ({ applyEnums: vi.fn() }))
+const feedback = vi.hoisted(() => ({ notify: { error: vi.fn() } }))
 
-const { useMetaStore } = await import('./meta')
+vi.mock('../api', () => api)
+vi.mock('../utils/format', () => ({ applyEnums: vi.fn(), syncBusinessClock: vi.fn() }))
+vi.mock('../services/feedback', () => feedback)
+
+const { useMetaStore, META_LOAD_FAILED } = await import('./meta')
 
 const deferred = () => {
   const result = {}
@@ -36,6 +39,12 @@ describe('useMetaStore', () => {
     const store = useMetaStore()
 
     await store.ensure()
+    // D-03：后台请求静默，失败合并成一句提示，而不是每个请求各弹一条
+    for (const loader of [api.listEnums, api.listCourtyards, api.getConfig]) {
+      expect(loader).toHaveBeenCalledWith({ silent: true })
+    }
+    expect(feedback.notify.error).toHaveBeenCalledTimes(1)
+    expect(feedback.notify.error).toHaveBeenCalledWith(META_LOAD_FAILED)
     expect(store.courtyards).toEqual([{ id: 1, name: '已成功' }])
     expect(store.courtyardsReady).toBe(true)
     expect(store.configReady).toBe(false)

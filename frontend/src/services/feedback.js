@@ -12,7 +12,10 @@ export function connectToasts(sink) {
 }
 
 function publish(color, message) {
-  const entry = { id: String(++sequence), color, title: String(message), duration: color === 'error' ? 0 : 5000 }
+  const title = String(message)
+  // 错误提示常驻不消失：同一句话用同一个 id，Nuxt UI 会合并成一条，网络抖动时不叠出一列（D-03）
+  const id = color === 'error' ? `error:${title}` : String(++sequence)
+  const entry = { id, color, title, duration: color === 'error' ? 0 : 5000 }
   if (toastSink) toastSink(entry)
   else {
     pendingToasts.push(entry)

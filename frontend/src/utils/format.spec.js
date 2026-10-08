@@ -22,7 +22,23 @@ import {
   MANUAL_BILL_TYPE,
   PAY_CYCLE,
   ROOM_STATUS,
+  syncBusinessClock,
+  todayStr,
+  periodStr,
 } from './format'
+
+describe('业务时钟（C-17）', () => {
+  it('按后端业务时间换算今天与账期，不取浏览器本地日期；拿不到 _now 时退回本机', () => {
+    try {
+      syncBusinessClock('2026-09-29T23:30:00')
+      expect(todayStr()).toBe('2026-09-29')
+      expect(periodStr()).toBe('2026-09')
+      syncBusinessClock(null)
+      const d = new Date()
+      expect(todayStr()).toBe(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`)
+    } finally { syncBusinessClock(null) }
+  })
+})
 
 describe('日期工具', () => {
   // 这几个函数存在的理由：原来用 toISOString()（UTC），东八区 0-8 点会整体差一天

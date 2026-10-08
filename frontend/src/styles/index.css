@@ -17,6 +17,8 @@
   --color-petrol-950: #0b2028;
 }
 :root {
+  --period-control-width: 20rem;
+  --sidebar-collapsed-width: 76px;
   --primary: #0b596a; --primary-hover: #104957; --primary-light: #e8f2f4; --primary-soft: #b4d8de; --primary-mid: #4795a8;
   --bg: #f5f6f4; --card: #ffffff; --fill: #f0f4f5; --fill-hover: #e8eff1;
   --text-title: #172b36; --text-body: #2e4350; --text-secondary: #526a76; --text-muted: #5b707c;
@@ -26,13 +28,23 @@
   --on-primary: #ffffff; --danger-border: #f1c8ce; --warning-border: #ead2a9; --info-border: #bfd9ee;
   --footer-bg: #ffffff; --header-bg: #ffffff; --menu-text: #2e4350; --menu-icon: #1d4f60; --group-label: var(--text-muted);
   --chart-axis: #c7d6dc; --chart-split: #edf1f2;
-  --radius: 12px; --radius-control: 8px; --shadow-card: 0 1px 2px #172b3605; --shadow-hover: 0 5px 18px #172b3610;
-  --overlay: #0b20281a; --sidebar-width: 212px; --control-height: 44px; --input-stepper-width: min(var(--control-height), 44px);
+  --radius: 12px; --radius-control: 8px; --radius-sm: 6px; --radius-xs: 4px;
+  --input-bg: #f7f9f9;
+  --shadow-card: inset 0 1px 0 #ffffffcc, 0 1px 2px #172b3608, 0 4px 12px #172b3608;
+  --shadow-hover: inset 0 1px 0 #ffffff, 0 2px 4px #172b360a, 0 8px 20px #172b3614;
+  --shadow-kpi: inset 0 1px 0 #ffffff, 0 2px 4px #172b360a, 0 6px 18px #172b360d;
+  --shadow-input: inset 0 2px 3px #172b360d, inset 0 -1px 0 #ffffff88;
+  --shadow-control: inset 0 1px 0 #ffffff33, 0 1px 2px #172b361a;
+  --shadow-chrome: 0 2px 6px #172b3605;
+  --shadow-overlay: inset 0 1px 0 #ffffffcc, 0 12px 32px #172b361a, 0 28px 64px #172b3620;
+  --sidebar-width: 212px; --control-height: 44px; --input-stepper-width: min(var(--control-height), 44px);
   --fs-2xs: 12.5px; --fs-xs: 14px; --fs-sm: 15px; --fs-md: 16px; --fs-section: 20px; --fs-title: 28px; --fs-kpi: 34px; --fs-icon: 19px; --fs-input-mobile: 16px;
   --fs-chart: var(--fs-xs);
   --sp-0: 0; --sp-05: 4px; --sp-1: 8px; --sp-15: 12px; --sp-2: 16px; --sp-25: 20px;
   --sp-3: 24px; --sp-4: 32px; --sp-5: 40px; --sp-6: 48px;
-  --ui-primary: var(--primary); --ui-error: var(--danger); --ui-bg: var(--card); --ui-bg-muted: var(--fill); --ui-bg-elevated: var(--card);
+  /* Nuxt UI 的语义色全部接到设计令牌：没接的会用 Tailwind 默认色（warning 是 yellow-500，白底上读不清，D-10） */
+  --ui-primary: var(--primary); --ui-error: var(--danger); --ui-success: var(--success); --ui-warning: var(--warning); --ui-info: var(--info);
+  --ui-bg: var(--card); --ui-bg-muted: var(--fill); --ui-bg-elevated: var(--card);
   --ui-bg-accented: var(--fill-hover); --ui-text: var(--text-body); --ui-text-highlighted: var(--text-title);
   --ui-text-muted: var(--text-muted); --ui-text-dimmed: var(--text-muted); --ui-border: var(--border);
   --ui-border-muted: var(--line); --ui-border-accented: var(--border); --ui-radius: var(--radius-control);
@@ -49,8 +61,15 @@ html.dark {
   --success-soft: #1b4034; --warning-soft: #473b23; --danger-soft: #492c36; --info-soft: #223c59;
   --on-primary: #132a35; --danger-border: #754652; --warning-border: #745e3d; --info-border: #476b8c;
   --footer-bg: #182e38; --header-bg: #182e38; --menu-text: #d0e0e6; --menu-icon: #92afbc; --group-label: #92afbc;
-  --chart-axis: #456371; --chart-split: #2d4854; --shadow-card: 0 1px 2px #0000000a; --shadow-hover: 0 5px 18px #00000020;
-  --overlay: #04141c66;
+  --chart-axis: #456371; --chart-split: #2d4854;
+  --input-bg: #142832;
+  --shadow-card: inset 0 1px 0 #ffffff08, 0 2px 4px #0000001a, 0 6px 16px #00000014;
+  --shadow-hover: inset 0 1px 0 #ffffff0d, 0 4px 8px #00000024, 0 10px 24px #00000024;
+  --shadow-kpi: inset 0 1px 0 #ffffff0d, 0 2px 4px #00000020, 0 6px 18px #00000029;
+  --shadow-input: inset 0 2px 3px #0000003d, inset 0 -1px 0 #ffffff08;
+  --shadow-control: inset 0 1px 0 #ffffff33, 0 1px 2px #00000040;
+  --shadow-chrome: 0 2px 6px #00000018;
+  --shadow-overlay: inset 0 1px 0 #ffffff0d, 0 12px 32px #00000038, 0 28px 64px #00000052;
 }
 * { box-sizing: border-box; }
 html { font-size: var(--fs-md); color-scheme: light; }
@@ -70,36 +89,52 @@ h1 { font-size: var(--fs-title); line-height: 1.35; }
 h2 { font-size: var(--fs-section); line-height: 1.4; }
 h3 { font-size: var(--fs-md); line-height: 1.4; }
 .num { font-variant-numeric: tabular-nums; }
-.strong, .fw-600 { font-weight: 600; } .fw-500 { font-weight: 500; } .fw-400 { font-weight: 400; }
-.text-muted { color: var(--text-muted); } .text-danger, .text-bad { color: var(--danger); } .text-success, .text-ok { color: var(--success); }
-.text-primary { color: var(--primary); } .text-warning { color: var(--warning); } .text-title { color: var(--text-title); }
-.text-secondary { color: var(--text-secondary); } .text-12, .text-13 { font-size: var(--fs-xs); } .text-14, .text-15 { font-size: var(--fs-sm); }
-.text-right, .align-right { text-align: right !important; }
-.flex { display: flex; } .flex-center { display: flex; align-items: center; justify-content: center; } .flex-between { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
-.gap-4 { gap: var(--sp-05); } .gap-8 { gap: var(--sp-1); } .gap-12 { gap: var(--sp-15); } .gap-16 { gap: var(--sp-2); } .gap-24 { gap: var(--sp-3); }
-.mt-8 { margin-top: var(--sp-1); } .mt-12 { margin-top: var(--sp-15); } .mt-16 { margin-top: var(--sp-2); } .mt-24 { margin-top: var(--sp-3); }
-.mb-8 { margin-bottom: var(--sp-1); } .mb-12 { margin-bottom: var(--sp-15); } .mb-16 { margin-bottom: var(--sp-2); } .mb-24 { margin-bottom: var(--sp-3); }
-.mr-05 { margin-right: var(--sp-05); } .ml-8 { margin-left: var(--sp-1); }
+/* 这里的类不放进 @layer、会压过 Tailwind 的 utilities：所以不得与 Tailwind 类同名（mt-16 / gap-4 / flex 这类
+   以前在这里被改写成 16px / 4px，D-12）。间距直接在页面 scoped 样式里用 --sp-* 写 */
+.strong, .fw-600 { font-weight: 600; }
+.text-muted { color: var(--text-muted); } .text-danger { color: var(--danger); } .text-success { color: var(--success); }
+.text-12 { font-size: var(--fs-xs); }
+.align-right { text-align: right !important; }
+.flex-between { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .actions { display: flex; gap: var(--sp-15); align-items: center; flex-wrap: wrap; }
 .page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--sp-3); margin-bottom: var(--sp-3); }
 .page-header > div { min-width: 0; }
 .page-header p { color: var(--text-muted); margin-top: var(--sp-1); font-size: var(--fs-sm); line-height: 1.6; text-wrap: pretty; }
 .page-header .actions { flex-shrink: 0; }
 .page-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-25); min-width: 0; box-shadow: var(--shadow-card); }
+/* 页面外壳的第二种写法：无内边距的卡片（内部是表格 / 筛选条，自己管 padding）。以前 5 个页面各抄一份（D-08） */
+.panel-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-card); min-width: 0; }
+.page-stack { display: flex; flex-direction: column; gap: var(--sp-2); }
+.form-stack { display: grid; gap: var(--sp-2); }
+.list-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .panel-header { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.panel-header h2 { margin: var(--sp-0); color: var(--text-title); font-size: var(--fs-section); }
+.panel-header p { margin-top: var(--sp-05); color: var(--text-muted); font-size: var(--fs-sm); }
 .panel-title, .section-title { font-size: var(--fs-md); color: var(--text-title); font-weight: 650; }
 .filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-15); margin-bottom: var(--sp-2); }
 .filter-bar > .app-input-root { min-width: 180px; } .filter-bar .app-select { min-width: 150px; }
+.app-period-input { width: var(--period-control-width); max-width: 100%; min-width: 0; }
+.period-popover { width: var(--reka-popper-anchor-width, var(--period-control-width)); max-width: calc(100vw - var(--sp-2)); --tw-shadow: var(--shadow-overlay); }
+.app-input-root:has(input[type="date"]) { width: 100%; min-width: 0; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
+/* 表单里的输入框 / 下拉 / 文本域一律撑满所在列：Nuxt UI 的根节点是 inline-flex，不撑满时同一列里宽窄不一 */
+.form-grid [data-slot="root"] > div > *, .form-stack > [data-slot="root"] > div > * { width: 100%; }
 .form-wide { grid-column: 1 / -1; }
 .detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--sp-2); align-items: start; }
 .detail-list { display: grid; gap: var(--sp-15); }
 .detail-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); padding-bottom: var(--sp-15); border-bottom: 1px solid var(--line-soft); }
 .detail-row > :first-child { color: var(--text-muted); }
 .detail-row > :last-child { text-align: right; color: var(--text-title); }
+/* 抽屉 / 侧栏里的紧凑定义列表（dl > .detail-row > dt + dd）：行间只有一条分隔线。以前租客抽屉、院落信息在 scoped
+   里加 border-top，又没清掉上面的 border-bottom 和 gap，两行之间出现两条线（D-07） */
+.detail-list.compact { gap: var(--sp-0); margin: var(--sp-0); }
+.detail-list.compact .detail-row { display: grid; grid-template-columns: var(--detail-label-width, 88px) minmax(0, 1fr); align-items: baseline; gap: var(--sp-1); padding: var(--sp-1) var(--sp-0); }
+.detail-list.compact .detail-row:last-child { border-bottom: 0; }
+.detail-list.compact dt { color: var(--text-muted); font-size: var(--fs-sm); }
+.detail-list.compact dd { min-width: 0; margin: var(--sp-0); color: var(--text-body); font-size: var(--fs-sm); text-align: right; overflow-wrap: anywhere; }
 .context-panel { display: grid; gap: var(--sp-2); }
 .inline-sub { font-size: var(--fs-xs); color: var(--text-muted); margin-left: var(--sp-1); }
-.stack-cards { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-15); } .stack-card { min-width: 0; padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+.stack-cards { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-15); } .stack-card { min-width: 0; padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); }
 .stack-card > .flex-between { min-width: 0; flex-wrap: wrap; row-gap: var(--sp-1); }
 .kpi-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-0); margin: var(--sp-3) var(--sp-0); }
 .kpi-item { padding: var(--sp-15) var(--sp-3); border-right: 1px solid var(--line); min-width: 0; }
@@ -109,6 +144,7 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 .kpi-note { font-size: var(--fs-xs); color: var(--text-muted); margin-top: var(--sp-05); }
 .app-button { min-height: var(--control-height); border-radius: var(--radius-control); font-size: var(--fs-sm); font-weight: 550; transition: background-color 150ms, box-shadow 150ms, scale 150ms ease-out; }
 .app-button > [data-slot="leadingIcon"], .app-button > [data-slot="trailingIcon"] { font-size: var(--fs-icon); }
+.app-button.bg-primary:not(:disabled), .app-button.bg-error:not(:disabled) { box-shadow: var(--shadow-control); }
 .app-button.bg-primary:active { background-color: var(--primary-hover); }
 .app-button.bg-error:active { background-color: var(--danger); }
 @media (hover: hover) {
@@ -116,7 +152,11 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
   .app-button.bg-error:hover { background-color: var(--danger); }
 }
 @media (prefers-reduced-motion: no-preference) { .app-button:active:not(:disabled):not(.input-trailing-button) { scale: .96; } .app-input-number-root .app-button:active:not(:disabled) { scale: 1; } }
-.app-input, .app-select { min-height: var(--control-height); font-size: var(--fs-sm); border-radius: var(--radius-control); }
+/* 注入 Tailwind 的内阴影层，保留 Nuxt UI 原有的聚焦环与错误色环。 */
+.app-input, .app-select { min-height: var(--control-height); font-size: var(--fs-sm); border-radius: var(--radius-control); background: var(--input-bg); --tw-inset-shadow: var(--shadow-input); }
+.app-input:focus-visible, .app-select:focus-visible { background: var(--card); }
+.app-select:hover:not(:disabled) { background: var(--card); }
+.app-input:disabled, .app-select:disabled { background: var(--fill); --tw-inset-shadow: 0 0 transparent; }
 .app-input-root { min-width: 0; } .app-input-root:has(input[type="number"]) { font-variant-numeric: tabular-nums; }
 .app-input-root:has(input[type="date"]), .app-input-root:has(input[type="month"]) { width: 100%; }
 .app-input-number-root .app-input { padding-inline-start: calc(var(--input-stepper-width) + var(--sp-05)); padding-inline-end: calc(var(--input-stepper-width) + var(--sp-05)); }
@@ -129,36 +169,54 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 .app-field-label { font-size: var(--fs-sm); font-weight: 550; color: var(--text-secondary); }
 .app-field-error { color: var(--danger); font-size: var(--fs-xs); } .app-field-description { color: var(--text-muted); font-size: var(--fs-xs); }
 .app-textarea { min-height: 92px; }
-.native-select { background: var(--card); border: 1px solid var(--border); color: var(--text-body); border-radius: var(--radius-control); min-height: var(--control-height); padding: var(--sp-1) var(--sp-15); }
+.native-select { background: var(--input-bg); border: 1px solid var(--border); color: var(--text-body); border-radius: var(--radius-control); min-height: var(--control-height); padding: var(--sp-1) var(--sp-15); box-shadow: var(--shadow-input); }
 .data-table-scroll { overflow-x: auto; }
 .business-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm); }
 .business-th { background: var(--table-header); color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.5; font-weight: 550; padding: var(--sp-15) var(--sp-2); border-bottom: 1px solid var(--line); white-space: nowrap; }
 .business-td { padding: var(--sp-2); border-bottom: 1px solid var(--line-soft); color: var(--text-body); font-size: var(--fs-sm); line-height: 1.5; vertical-align: middle; }
 .business-table tbody tr:hover { background: var(--fill); } .business-table tbody tr:last-child td { border-bottom: 0; }
 .business-td .app-button { min-height: 34px; padding: var(--sp-05) var(--sp-1); }
+/* 触屏（含平板横屏的宽表格）点击目标至少 44px（DESIGN）；鼠标操作的桌面密集表格才允许 34px 紧凑按钮（D-18） */
+@media (pointer: coarse) { .business-td .app-button { min-height: max(var(--control-height), 44px); } }
 .list-pagination { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-top: var(--sp-3); font-size: var(--fs-xs); }
 .filter-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-05); align-items: center; margin-bottom: var(--sp-2); }
 .filter-tabs button { min-height: var(--control-height); display: inline-flex; align-items: center; gap: var(--sp-1); background: transparent; border: 1px solid transparent; border-radius: var(--radius-control); padding: var(--sp-1) var(--sp-2); color: var(--text-secondary); font-size: var(--fs-sm); }
 .filter-tabs button.active { background: var(--primary-light); color: var(--primary); border-color: var(--primary-soft); font-weight: 600; }
+/* 页面内分区切换（components/ui/SectionTabs） */
+.section-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--line-soft); }
+.section-tabs button { display: inline-flex; min-height: var(--control-height); align-items: center; gap: var(--sp-05); flex-shrink: 0; border: 0; border-bottom: 2px solid transparent; background: transparent; padding: var(--sp-15) var(--sp-05); color: var(--text-muted); font-size: var(--fs-md); cursor: pointer; }
+.section-tabs button:hover, .section-tabs button.active { border-bottom-color: var(--primary); color: var(--primary); }
 /* 隐藏筛选条件（深链带来的房间等）的可见提示与清除入口 */
 .active-filter { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1); margin-bottom: var(--sp-2); padding: var(--sp-05) var(--sp-15); border-radius: var(--radius-control); background: var(--primary-light); color: var(--primary); font-size: var(--fs-sm); }
-.filter-count { background: var(--fill); color: var(--text-muted); border-radius: 4px; min-width: 22px; padding: var(--sp-0) var(--sp-05); font-size: var(--fs-xs); }
-.status-badge { display: inline-flex; align-items: center; gap: var(--sp-05); border-radius: 6px; padding: var(--sp-05) var(--sp-1); font-size: var(--fs-xs); font-weight: 500; color: var(--text-muted); background: var(--fill); white-space: nowrap; }
+.filter-count { background: var(--fill); color: var(--text-muted); border-radius: var(--radius-xs); min-width: 22px; padding: var(--sp-0) var(--sp-05); font-size: var(--fs-xs); }
+.status-badge { display: inline-flex; align-items: center; gap: var(--sp-05); border-radius: var(--radius-sm); padding: var(--sp-05) var(--sp-1); font-size: var(--fs-xs); font-weight: 500; color: var(--text-muted); background: var(--fill); white-space: nowrap; }
 .status-marker, .state-marker { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 .status-success { color: var(--success); background: var(--success-soft); } .status-warning { color: var(--warning); background: var(--warning-soft); }
 .status-error, .status-danger { color: var(--danger); background: var(--danger-soft); } .status-info { color: var(--info); background: var(--info-soft); }
 .status-strong { font-weight: 650; } .room-code { color: var(--text-title); font-weight: 650; font-size: var(--fs-md); }
-.amount-value { white-space: nowrap; } .tone-ok { color: var(--success); } .tone-bad { color: var(--danger); } .tone-muted { color: var(--text-muted); }
+.amount-value { white-space: nowrap; } .tone-ok { color: var(--success); } .tone-bad, .tone-danger { color: var(--danger); } .tone-muted { color: var(--text-muted); } .tone-warning { color: var(--warning); }
 .charge-breakdown { width: 100%; } .charge-row { display: flex; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-15) var(--sp-0); border-bottom: 1px solid var(--line-soft); }
 .charge-row:last-child { border-bottom: 0; }
+/* 账单类型小标签与行内空态：以前只定义在 BillList 的 scoped 里，收款弹窗、抄表页用了同名类却没有样式（D-15） */
+.bill-type-badge { display: inline-flex; align-items: center; padding: var(--sp-05) var(--sp-1); color: var(--primary); background: var(--primary-light); border-radius: 999px; font-size: var(--fs-xs); white-space: nowrap; }
+.bill-type-badge.refund { color: var(--warning); background: var(--warning-soft); }
+.empty-state { display: grid; justify-items: center; gap: var(--sp-05); padding: var(--sp-5) var(--sp-3); color: var(--text-muted); text-align: center; }
+.empty-state .iconify { color: var(--primary-mid); font-size: var(--fs-title); margin-bottom: var(--sp-05); }
+.empty-state strong { color: var(--text-title); font-size: var(--fs-sm); }
+.empty-state span { font-size: var(--fs-xs); }
+/* 卡片里「房号 + 院落名」一行：报修页以前没有样式，显示成「A101东院」（D-15） */
+.room-cell-inline { display: inline-flex; min-width: 0; align-items: baseline; gap: var(--sp-1); }
 /* 弹层层级：弹窗、抽屉、下拉框、气泡都 portal 到 body 末尾，而 Nuxt UI 没给它们设 z-index（靠 DOM 顺序）。
    页面里只要有元素带层级（表格表头的分隔线 z-1、粘性表头等），就会压在弹窗上面——表现为一条线横穿弹窗。
-   统一规定：页面内容 < 弹窗/抽屉 < 下拉与气泡（它们可能开在弹窗里）。选择器只命中 body 的直接子元素，不影响页面内部。 */
-:root { --z-overlay: 100; --z-popper: 110; }
+   统一规定：页面内容 < 弹窗/抽屉 < 下拉与气泡（它们可能开在弹窗里）。选择器只命中 body 的直接子元素，不影响页面内部。
+   提示（toast）在最上层：弹窗里的校验失败、接口报错都走 toast，压在遮罩下面就看不见、也点不掉（D-01）。
+   Nuxt UI 的 toast 视口自带 z-[100]，与遮罩同级、又排在 DOM 前面，所以必须显式抬高。 */
+:root { --z-overlay: 100; --z-popper: 110; --z-toast: 120; }
 body > [data-state], body > [role="dialog"] { z-index: var(--z-overlay); }
 body > [data-reka-popper-content-wrapper] { z-index: var(--z-popper) !important; }
-.app-modal { width: min(var(--dialog-width, 36rem), calc(100vw - var(--sp-4))) !important; max-width: none !important; background: var(--card); color: var(--text-body); border: 1px solid var(--line); border-radius: var(--radius); max-height: 90dvh; display: flex; flex-direction: column; }
-.app-drawer { width: min(var(--dialog-width, 440px), 100vw) !important; max-width: none !important; background: var(--card); color: var(--text-body); display: flex; flex-direction: column; }
+body > [role="region"] > ol { z-index: var(--z-toast) !important; }
+.app-modal { width: min(var(--dialog-width, 36rem), calc(100vw - var(--sp-4))) !important; max-width: none !important; background: var(--card); color: var(--text-body); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-overlay); max-height: 90dvh; display: flex; flex-direction: column; }
+.app-drawer { width: min(var(--dialog-width, 440px), 100vw) !important; max-width: none !important; background: var(--card); color: var(--text-body); box-shadow: var(--shadow-overlay); display: flex; flex-direction: column; }
 .overlay-header { padding: var(--sp-3); border-bottom: 1px solid var(--line); flex-shrink: 0; }
 .overlay-title { font-size: var(--fs-section); line-height: 1.4; color: var(--text-title); font-weight: 650; }
 .overlay-description { color: var(--text-muted); font-size: var(--fs-xs); margin-top: var(--sp-05); }

@@ -13,4 +13,20 @@ describe('反馈提示的可阅读时长', () => {
       ])
     } finally { disconnect() }
   })
+
+  it('同一句错误提示用同一个 id（Nuxt UI 合并），成功提示各自独立（D-03）', () => {
+    const entries = []
+    const disconnect = connectToasts(entry => entries.push(entry))
+    try {
+      notify.error('请求失败（404）')
+      notify.error('请求失败（404）')
+      notify.error('另一句')
+      notify.success('好')
+      notify.success('好')
+      const [a, b, c, d, e] = entries.map(entry => entry.id)
+      expect(a).toBe(b)
+      expect(c).not.toBe(a)
+      expect(d).not.toBe(e)
+    } finally { disconnect() }
+  })
 })

@@ -4,7 +4,7 @@ import { getCurrentInstance, onBeforeUnmount, onMounted, reactive, ref } from 'v
  * 分页列表的统一形态。
  *
  * 改造前这套 items/total/loading/query/load/分页绑定 在 5 个页面各写一遍，
- * el-pagination 的绑定有 4 处逐字符相同；加载与失败态更是有 6 种互不相同的表达
+ * 分页组件的绑定有 4 处逐字符相同；加载与失败态更是有 6 种互不相同的表达
  * （只有 loaded / loaded+loadFailed / 只有 loadFailed / ready+loadError / loading+error / 全无），
  * 想给全站列表加一个失败重试要改 5 处。
  *

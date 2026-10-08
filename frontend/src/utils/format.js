@@ -42,6 +42,15 @@ export const rateText = (value, digits = 2) => {
   return `${floored.toFixed(digits)}%`
 }
 
+/**
+ * 入住率 / 空置率：后端保留 1 位小数，JSON 里 87.0 会变成 87，这里统一补齐 1 位；缺失（总房日为 0）显示「—」（U-31）。
+ * 工作台与报表共用（D-22：以前工作台直接拼 `87%`、报表 `87.0%`，同一个数两种写法）
+ */
+export const percentText = (value) => {
+  const n = toAmount(value)
+  return n === null ? '—' : `${n.toFixed(1)}%`
+}
+
 /** KPI 金额文字是否偏长（≥13 字符，如 ¥10,000,000.00），手机上需要降一档字号（U-34） */
 export const isLongKpiText = (text) => String(text ?? '').length >= 13
 
@@ -70,10 +79,21 @@ export const billOverpaid = (bill) => {
 export const overpaidNote = (amount) => `多缴 ${money(amount)}，已随押金退还/抵扣欠款`
 
 // ---------- 日期 ----------
-// 本地时区日期（不能用 toISOString：那是 UTC，每天 0-8 点会返回"昨天"）
+// 业务日期跟后端时钟走（C-17）：GET /config 的 `_now` 是后端业务时间（Asia/Shanghai，含 TEST_TODAY
+// 模拟）。记下它与本机时钟的差，之后每次按「本机现在 + 差值」换算——设备不在东八区、本机时间不准、
+// 后端模拟日期、页面开着跨过零点，默认账期 / 退租日 / 剩余天数都和后端一致。
+// 没拿到 `_now`（未登录、旧后端）时差值为 0，退回本机时间。
+// 不能用 toISOString：那是 UTC，每天 0-8 点会返回"昨天"
 const pad2 = (n) => String(n).padStart(2, '0')
+let businessOffsetMs = 0
+export const syncBusinessClock = (serverNow) => {
+  // 按本机时区解析不带时区的业务时间：两者的差就是「业务墙上时间 − 本机墙上时间」
+  const parsed = serverNow ? new Date(String(serverNow)) : null
+  businessOffsetMs = parsed && !Number.isNaN(parsed.getTime()) ? parsed.getTime() - Date.now() : 0
+}
+export const businessNow = () => new Date(Date.now() + businessOffsetMs)
 export const todayStr = () => {
-  const d = new Date()
+  const d = businessNow()
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 }
 export const periodStr = () => todayStr().slice(0, 7)
@@ -114,7 +134,7 @@ export const addMonths = (dateStr, n) => {
 
 // ---------- 语义色 ----------
 /**
- * 传给 Element Plus 组件属性（:color）与内联 style 的语义色。
+ * 传给组件属性（:color、FilterTabs 的 color）与内联 style 的语义色。
  * 值是 CSS 变量引用，因此跟随明暗主题；DESIGN.md 禁止在页面里硬编码十六进制。
  * 注意：ECharts 画在 canvas 上，认不了 var()，图表颜色请走 utils/echarts.js 的 chartTokens()。
  */
@@ -130,7 +150,7 @@ export const SEMANTIC = {
 
 // ---------- 状态映射 ----------
 // 中文标签以后端 /meta/enums 为准（applyEnums 覆盖），这里的值是首屏兜底；
-// 颜色与 Element Plus 的 type 属于前端表现，后端不管。
+// 颜色与 type（StatusBadge 的色调）属于前端表现，后端不管。
 //
 // color 走 CSS 变量而不是写死十六进制：换品牌色/语义色时只改 :root 一处，
 // 这里跟着走。写死的后果是品牌色换了、状态色没换，两套色系并排出现在同一屏。
@@ -250,8 +270,15 @@ export const PAY_CYCLE = reactive({
  * 用后端返回的枚举覆盖本地标签。
  * 纯文本表直接替换；带样式的表只换 label，保留前端的 color / type。
  */
+// 性别：后端 domain/enums.GENDER 下发（key 是字符串 "1" / "2"，另有 unknown 的标签）。
+// null = 未填（C-26：以前默认记成男）。这里只是首屏兜底
+export const GENDER = reactive({ 1: '男', 2: '女', unknown: '未填' })
+export const genderLabel = (gender) => GENDER[gender] || GENDER.unknown
+export const genderOptions = () => [1, 2].map((value) => ({ label: GENDER[value], value }))
+
 export function applyEnums(meta) {
   if (!meta) return
+  if (meta.gender) Object.assign(GENDER, meta.gender)
   const mergeLabels = (target, source) => {
     if (!source) return
     for (const [code, label] of Object.entries(source)) {
