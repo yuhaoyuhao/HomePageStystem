@@ -35,6 +35,8 @@ os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL", DEFAULT_TEST_DB_URL)
 os.environ.setdefault("JWT_SECRET", "test-secret-only-for-pytest-0123456789")
 os.environ.setdefault("AES_KEY", "test-aes-key-only-for-pytest-0123456789")
 os.environ.setdefault("TIMEZONE", "Asia/Shanghai")
+# 用例之间整库重建，工作台自检结果不能跨用例复用
+os.environ.setdefault("INTEGRITY_CACHE_SECONDS", "0")
 
 from contextlib import contextmanager  # noqa: E402
 

@@ -13,12 +13,14 @@ def log_op(db: Session, user_id: int, module: str, action: str, detail: dict | N
 
 
 def client_ip(request) -> str | None:
-    """真实来源 IP：容器内直连拿到的是 nginx 容器地址，优先取代理透传的头。"""
+    """真实来源 IP：容器内直连拿到的是 nginx 容器地址，取 nginx 写入的 X-Real-IP。
+
+    不读 X-Forwarded-For：nginx 用 $proxy_add_x_forwarded_for 只在末尾追加，最左段是
+    客户端自己填的，审计 IP 会被伪造。X-Real-IP 由 nginx 用 $remote_addr 覆盖写入，
+    api 容器不对外暴露端口，客户端碰不到它。
+    """
     if request is None:
         return None
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()[:45]
     real = request.headers.get("x-real-ip")
     if real:
         return real.strip()[:45]

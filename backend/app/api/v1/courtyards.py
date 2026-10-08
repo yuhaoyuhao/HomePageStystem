@@ -43,10 +43,10 @@ def list_courtyards(db: Session = Depends(get_db), user=Depends(get_current_user
 def create_courtyard(body: CourtyardIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     c = Courtyard(**body.model_dump())
     db.add(c)
-    db.commit()
-    db.refresh(c)
+    db.flush()  # 拿到 id 写日志，和实体同一次提交（B-07）
     log_op(db, user.id, "院落", "新建", {"id": c.id, "name": c.name}, ip=client_ip(request))
     db.commit()
+    db.refresh(c)
     return ok(_serialize(c))
 
 
@@ -55,7 +55,8 @@ def update_courtyard(courtyard_id: int, body: CourtyardIn, request: Request, db:
     c = db.get(Courtyard, courtyard_id)
     if c is None:
         raise AppError(404, "院落不存在", COURTYARD_NOT_FOUND)
-    for k, v in body.model_dump().items():
+    # images 没传就不动：页面表单不带这个字段，以前每编辑一次就被清成 []（B-14）
+    for k, v in body.model_dump(exclude=set() if "images" in body.model_fields_set else {"images"}).items():
         setattr(c, k, v)
     log_op(db, user.id, "院落", "编辑", {"id": c.id, "name": c.name}, ip=client_ip(request))
     db.commit()

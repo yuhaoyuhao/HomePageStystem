@@ -9,8 +9,10 @@
 押金沿接续链继承的查找在 `services/deposit_settlement.DepositIndex`（它要的是「前驱」，
 且刻意包含所有状态，口径不同，不共用）。
 """
+from datetime import timedelta
+
 from sqlalchemy import exists, func
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import Session, aliased
 
 from ..models.models import Lease
 from .enums import OCCUPYING_LEASE_STATUSES
@@ -25,4 +27,19 @@ def has_successor_clause():
         nxt.tenant_id == Lease.tenant_id,
         nxt.start_date == func.adddate(Lease.end_date, 1),
         nxt.status.in_(OCCUPYING_LEASE_STATUSES),
+    )
+
+
+def successor_of(db: Session, lease: Lease) -> Lease | None:
+    """这份合同的接续合同（仍占着或将占着房间的那一份）；没有返回 None。口径同 `has_successor_clause`。"""
+    return (
+        db.query(Lease)
+        .filter(
+            Lease.id != lease.id,
+            Lease.room_id == lease.room_id,
+            Lease.tenant_id == lease.tenant_id,
+            Lease.start_date == lease.end_date + timedelta(days=1),
+            Lease.status.in_(OCCUPYING_LEASE_STATUSES),
+        )
+        .first()
     )

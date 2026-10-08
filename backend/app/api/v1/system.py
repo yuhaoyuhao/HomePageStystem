@@ -1,3 +1,4 @@
+import json
 import re
 import uuid
 from datetime import date, datetime, time, timedelta
@@ -5,6 +6,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query, Request, UploadFile
 from fastapi.responses import FileResponse
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...core.config import settings
@@ -12,6 +15,7 @@ from ...core.database import get_db
 from ...core.deps import bearer, get_current_user, require_admin, resolve_user
 from ...core.errors import (
     AppError,
+    BILL_GENERATE_BUSY,
     CONFIG_KEY_UNKNOWN,
     CONFIG_VALUE_INVALID,
     FILE_LINK_EXPIRED,
@@ -19,19 +23,28 @@ from ...core.errors import (
     LAST_ADMIN,
     SELF_DELETION_FORBIDDEN,
     SELF_MANAGE_FORBIDDEN,
+    UPLOAD_CONTENT_MISMATCH,
     UPLOAD_INVALID_TYPE,
     UPLOAD_TOO_LARGE,
     USER_EXISTS,
+    USER_HAS_RECORDS,
     USER_NOT_FOUND,
 )
 from ...core.security import hash_password, sign_download_path, verify_download_path
-from ...models.models import OperationLog, SysConfig, SysUser
+from ...models.models import Lease, MeterReading, OperationLog, PaymentRecord, RepairOrder, SysConfig, SysUser, WaterCharge
 from ...schemas.schemas import ConfigUpdateIn, ResetPasswordIn, SignFileIn, UserCreateIn, UserUpdateIn
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
-from ...services.invariants import CHECK_GUIDANCE, alert_once, run_checks
+from ...services.invariants import CHECK_GUIDANCE, alert_once, forget_summary, run_checks
 from ...services.lease_lifecycle import run_lease_write, sync_lease_status
-from ...services.settings import KNOWN_CONFIG_KEYS, normalize_config_value
+from ...services.settings import (
+    CONFIG_LABELS,
+    INT_CONFIG_RANGES,
+    KNOWN_CONFIG_KEYS,
+    MONEY_CONFIG_RANGES,
+    normalize_config_value,
+)
+from ...utils.timez import now
 from ...domain import limits
 
 router = APIRouter(tags=["系统管理"])
@@ -78,10 +91,15 @@ def create_user(body: UserCreateIn, request: Request, db: Session = Depends(get_
         must_change_password=1,
     )
     db.add(u)
-    db.commit()
-    db.refresh(u)
+    try:
+        db.flush()  # 拿 id 写日志，同一次提交（B-07）
+    except IntegrityError:
+        # 并发建同名用户撞 username 唯一键：查重在事务外，这里兜底（B-13）
+        db.rollback()
+        raise AppError(400, "登录名已存在", USER_EXISTS)
     log_op(db, user.id, "用户", "新建用户", {"id": u.id, "username": u.username}, ip=client_ip(request))
     db.commit()
+    db.refresh(u)
     return ok(_user_serialize(u))
 
 
@@ -154,6 +172,16 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db), u
         and db.query(SysUser).filter(SysUser.role == "admin", SysUser.status == 1, SysUser.id != u.id).count() == 0
     ):
         raise AppError(400, "至少保留一名启用状态的管理员", LAST_ADMIN)
+    # 操作人只存 ID、没有外键：删掉留过痕的用户，日志与收款流水就查不到是谁做的（ADR-0006 有关联即拒绝）
+    traces = (
+        (OperationLog, OperationLog.user_id),
+        (PaymentRecord, PaymentRecord.operator_id),
+        (MeterReading, MeterReading.operator_id),
+        (WaterCharge, WaterCharge.operator_id),
+        (RepairOrder, RepairOrder.created_by),
+    )
+    if any(db.query(model.id).filter(column == u.id).first() is not None for model, column in traces):
+        raise AppError(400, "该用户已有操作记录（日志、收款、抄表等），删除后无法追溯操作人，请改为停用", USER_HAS_RECORDS)
     log_op(db, user.id, "用户", "删除用户", {"id": u.id, "username": u.username}, ip=client_ip(request))
     db.delete(u)
     db.commit()
@@ -232,7 +260,19 @@ def get_config(db: Session = Depends(get_db), user=Depends(get_current_user)):
             "money_max": float(limits.MONEY_MAX),
             "area_max": float(limits.AREA_MAX),
             "reading_max": float(limits.READING_MAX),
+            "adults_min": limits.ADULTS_MIN,
+            "adults_max": limits.ADULTS_MAX,
+            "children_min": limits.CHILDREN_MIN,
+            "children_max": limits.CHILDREN_MAX,
+            # 系统设置页的参数范围：以前前端照抄一份 CONFIG_RANGES / MONEY_CONFIG（C-12）
+            "config_ranges": {
+                **{k: {"label": CONFIG_LABELS[k], "min": lo, "max": hi, "kind": "int"} for k, (lo, hi) in INT_CONFIG_RANGES.items()},
+                **{k: {"label": CONFIG_LABELS[k], "min": float(lo), "max": float(hi), "kind": "money"} for k, (lo, hi) in MONEY_CONFIG_RANGES.items()},
+            },
         },
+        # 业务时钟（Asia/Shanghai，含 TEST_TODAY 模拟）：前端默认账期、签约日、退租日、剩余天数
+        # 都按它换算，不再取浏览器本地时钟（C-17）
+        "_now": now().strftime("%Y-%m-%dT%H:%M:%S"),
     })
 
 
@@ -258,7 +298,14 @@ def update_config(body: ConfigUpdateIn, request: Request, db: Session = Depends(
     if "reminder_days" in cleaned:
         # 提醒天数决定 active/expiring 的分界。状态机按天收敛，不强制推进的话
         # 今天已经推进过，改完要等明天才生效
-        sync_lease_status(db, force=True)
+        try:
+            sync_lease_status(db, force=True)
+        except AppError as exc:
+            if exc.error != BILL_GENERATE_BUSY:
+                raise
+            # 参数上面已经提交：写入锁忙时不能回 409，用户会以为没保存（B-19）。sync_lease_status
+            # 失败时已把当天标记回退，下一个业务请求会按新参数重新推进
+            return ok({"warning": "参数已保存；合同到期提醒状态将在稍后自动更新"})
     return ok()
 
 
@@ -276,6 +323,8 @@ def check_invariants(
     """账务与房态不变量自检：只报告不修数，发现违规每天记一条操作日志告警。"""
     result = run_checks(db, sample_limit=page_size, sample_offset=(page - 1) * page_size, check_key=check_key)
     result.update({"page": page, "page_size": page_size})
+    if check_key is None:
+        forget_summary(db)  # 「重新检查」之后工作台立刻反映新结论，不等缓存过期（B-20）
     # 单项查询只看到被查那一项，告警只认全量结论，否则当天额度被不完整清单占掉
     if check_key is None and not result["ok"]:
         alert_once(db, user.id, result, ip=client_ip(request))
@@ -329,8 +378,10 @@ def _backfill(request: Request, dry_run: bool, db: Session, user) -> dict:
 upload_router = APIRouter(prefix="/uploads", tags=["文件"])
 
 ALLOWED_EXTS = {".jpg", ".jpeg", ".png", ".pdf"}
-SUB_PATTERN = re.compile(r"^\d{6}$")
-NAME_PATTERN = re.compile(r"^[0-9a-f]{32}\.(jpg|jpeg|png|pdf)$")
+MAGIC_BYTES = {".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".png": b"\x89PNG\r\n\x1a\n", ".pdf": b"%PDF-"}
+# 路径形状只在 domain/limits 定义一份：schemas 校验附件字段（B-10）与这里的受控下载用同一个
+SUB_PATTERN = re.compile(limits.UPLOAD_SUB_PATTERN)
+NAME_PATTERN = re.compile(limits.UPLOAD_NAME_PATTERN)
 UPLOAD_PREFIX = "/api/v1/uploads/"
 CONTENT_TYPES = {
     ".jpg": "image/jpeg",
@@ -341,13 +392,22 @@ CONTENT_TYPES = {
 
 
 @upload_router.post("")
-async def upload_file(file: UploadFile, user=Depends(get_current_user)):
+async def upload_file(file: UploadFile, request: Request, user=Depends(get_current_user), db: Session = Depends(get_db)):
     ext = Path(file.filename or "").suffix.lower()
     if ext not in ALLOWED_EXTS:
         raise AppError(400, f"不支持的文件类型 {ext}，仅支持 jpg/png/pdf", UPLOAD_INVALID_TYPE)
-    content = await file.read()
-    if len(content) > settings.UPLOAD_MAX_MB * 1024 * 1024:
-        raise AppError(400, f"文件不能超过 {settings.UPLOAD_MAX_MB}MB", UPLOAD_TOO_LARGE)
+    # 边读边判体积：以前整个读进内存再比大小（B-21）
+    limit = settings.UPLOAD_MAX_MB * 1024 * 1024
+    chunks, size = [], 0
+    while chunk := await file.read(1024 * 1024):
+        size += len(chunk)
+        if size > limit:
+            raise AppError(400, f"文件不能超过 {settings.UPLOAD_MAX_MB}MB", UPLOAD_TOO_LARGE)
+        chunks.append(chunk)
+    content = b"".join(chunks)
+    # 文件头要和扩展名对得上：以前只看扩展名，任意内容改个 .pdf 就能落盘（B-21）
+    if not content.startswith(MAGIC_BYTES[ext]):
+        raise AppError(400, f"文件内容不是 {ext.lstrip('.')} 格式，请上传原始图片或 PDF", UPLOAD_CONTENT_MISMATCH)
     from ...utils.timez import today
 
     sub = today().strftime("%Y%m")
@@ -355,8 +415,11 @@ async def upload_file(file: UploadFile, user=Depends(get_current_user)):
     target_dir.mkdir(parents=True, exist_ok=True)
     name = f"{uuid.uuid4().hex}{ext}"
     (target_dir / name).write_bytes(content)
-    # 走鉴权下载接口，不再由 nginx / StaticFiles 裸露目录
-    return ok({"url": f"/api/v1/uploads/{sub}/{name}", "filename": file.filename})
+    url = f"/api/v1/uploads/{sub}/{name}"
+    log_op(db, user.id, "合同", "上传文件", {"url": url, "filename": (file.filename or "")[:100], "bytes": size}, ip=client_ip(request))
+    db.commit()
+    # 走鉴权下载接口，不再由 nginx / StaticFiles 裸露目录。没被合同引用的文件由 scripts/cleanup_uploads.py 清理
+    return ok({"url": url, "filename": file.filename})
 
 
 def _resolve_upload_rel(url: str) -> tuple[str, str] | None:
@@ -369,23 +432,33 @@ def _resolve_upload_rel(url: str) -> tuple[str, str] | None:
     return parts[0], parts[1]
 
 
+def _log_file_view(db: Session, user, url: str, request: Request) -> None:
+    """查看上传文件留痕：合同扫描件里有身份证，和「查看证件号」同一条审计口径。"""
+    lease = db.query(Lease.id).filter(func.json_contains(Lease.contract_files, json.dumps(url))).first()
+    log_op(db, user.id, "合同", "查看合同扫描件", {"url": url, "lease_id": lease.id if lease else None}, ip=client_ip(request))
+    db.commit()
+
+
 @upload_router.post("/sign")
-def sign_upload_url(body: SignFileIn, user=Depends(get_current_user)):
+def sign_upload_url(body: SignFileIn, request: Request, user=Depends(get_current_user), db: Session = Depends(get_db)):
     """为已上传文件签发短期直链（默认 10 分钟）。
 
     合同扫描件里有身份证，<img>/<a> 带不了请求头，以前把 access token 拼进
     ?token= 会落进 nginx 日志与浏览器历史；现在只暴露一个短期签名。
+    签名只在用户点「查看」时才换发，每次换发写一条操作日志（谁、哪份、从哪个 IP）。
     """
     rel = _resolve_upload_rel(body.url)
     if rel is None or not (Path(settings.UPLOAD_DIR) / rel[0] / rel[1]).is_file():
         # 不存在的文件不签：签了只能换来一个 404 JSON 页，还平白多发一个可用直链
         raise AppError(404, "文件不存在", FILE_NOT_FOUND)
+    _log_file_view(db, user, body.url, request)
     sig, exp = sign_download_path(body.url, settings.FILE_SIGN_TTL_SECONDS)
     return ok({"url": f"{body.url}?exp={exp}&sig={sig}", "expires_in": settings.FILE_SIGN_TTL_SECONDS})
 
 
 @upload_router.get("/{sub}/{name}")
 def download_file(
+    request: Request,
     sub: str,
     name: str,
     sig: str | None = Query(default=None, description="短期签名，见 POST /uploads/sign"),
@@ -398,10 +471,12 @@ def download_file(
     带请求头的直接走登录解析；<img>/<a> 场景没有请求头，校验 ?exp=&sig= 短期签名。
     以前接受的 ?token=<access_token> 已移除——长效令牌进 URL 会被日志和历史记录留痕。
     """
+    url = f"{UPLOAD_PREFIX}{sub}/{name}"
+    viewer = None
     if credentials is not None:
-        resolve_user(credentials.credentials, db)
+        viewer = resolve_user(credentials.credentials, db)
     else:
-        url = f"{UPLOAD_PREFIX}{sub}/{name}"
+        # 签名直链的留痕在换发签名时已经写过（sign_upload_url）
         if not sig or exp is None or not verify_download_path(url, sig, exp):
             raise AppError(401, "下载链接无效或已过期，请刷新页面重试", FILE_LINK_EXPIRED)
 
@@ -411,6 +486,8 @@ def download_file(
     root = Path(settings.UPLOAD_DIR).resolve()
     if root not in path.parents or not path.is_file():
         raise AppError(404, "文件不存在", FILE_NOT_FOUND)
+    if viewer is not None:
+        _log_file_view(db, viewer, url, request)
     return FileResponse(
         path,
         media_type=CONTENT_TYPES.get(path.suffix.lower(), "application/octet-stream"),

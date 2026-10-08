@@ -3,8 +3,25 @@ from collections.abc import Iterable
 
 from sqlalchemy.orm import Session
 
-from ..domain.occupancy import MANUAL_STATUSES, derive
+from ..domain.enums import OCCUPYING_LEASE_STATUSES
+from ..domain.occupancy import MANUAL_STATUSES, derive, pick_current
 from ..models.models import Lease, Room
+
+
+def current_leases(db: Session, by: str, ids: Iterable[int], *options) -> dict[int, Lease]:
+    """{房间 id 或租客 id: 当前合同}（by = "room_id" / "tenant_id"），挑法见 `domain.occupancy.pick_current`。
+
+    options 是 joinedload 之类的加载选项，调用方按需传。
+    """
+    keys = {key for key in ids if key}
+    if not keys:
+        return {}
+    column = getattr(Lease, by)
+    rows = db.query(Lease).options(*options).filter(column.in_(keys), Lease.status.in_(OCCUPYING_LEASE_STATUSES)).all()
+    grouped: dict[int, list[Lease]] = {}
+    for lease in rows:
+        grouped.setdefault(getattr(lease, by), []).append(lease)
+    return {key: pick_current(group) for key, group in grouped.items()}
 
 
 def sync_rooms(db: Session, room_ids: Iterable[int]) -> None:

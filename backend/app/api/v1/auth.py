@@ -1,3 +1,4 @@
+import secrets
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Request
@@ -33,6 +34,9 @@ from ...utils.timez import now
 
 router = APIRouter(prefix="/auth", tags=["认证"])
 
+# 用户名不存在时也跑一次 bcrypt：以前直接返回，响应快一个数量级，看耗时就能枚举用户名（B-09）
+_DUMMY_HASH = hash_password(secrets.token_hex(16))
+
 
 def _user_info(user: SysUser) -> dict:
     return {
@@ -48,7 +52,8 @@ def _user_info(user: SysUser) -> dict:
 @router.post("/login")
 def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     ip = client_ip(request)
-    user = db.query(SysUser).filter(SysUser.username == body.username.strip()).first()
+    # 行锁：多个请求并发猜同一账号时，失败计数 +1 不能各算各的（丢更新会放宽 5 次上限，B-09）
+    user = db.query(SysUser).filter(SysUser.username == body.username.strip()).with_for_update().first()
     current = now()
 
     # 账号锁定优先于密码校验，避免锁定期间还能靠密码正确性做探测
@@ -58,7 +63,8 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
         left = max(1, (left_seconds + 59) // 60)
         raise AppError(429, f"登录失败次数过多，请 {left} 分钟后再试", ACCOUNT_LOCKED)
 
-    if user is None or not verify_password(body.password, user.password_hash):
+    password_ok = verify_password(body.password, user.password_hash if user is not None else _DUMMY_HASH)
+    if user is None or not password_ok:
         if user is not None:
             user.failed_attempts = (user.failed_attempts or 0) + 1
             if user.failed_attempts >= settings.LOGIN_MAX_ATTEMPTS:

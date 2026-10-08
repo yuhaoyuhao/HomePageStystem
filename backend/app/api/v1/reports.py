@@ -11,8 +11,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
-from ...core.deps import get_current_user, require_admin
-from ...domain import bill_kind, enums, overdue
+from ...core.deps import get_current_user
+from ...domain import bill_kind, enums, periods
 from ...domain import occupancy as occupancy_rules  # 路由函数也叫 occupancy，模块需别名
 from ...domain.charges import q2
 from ...models.models import Bill, Lease, RepairOrder, Room
@@ -31,18 +31,8 @@ REPAIR_CATEGORY_LABELS = enums.REPAIR_CATEGORY
 
 def _month_window(n: int) -> tuple[list[str], date, date]:
     """返回最近 n 个月（含当月）的账期列表与窗口起止日期。"""
-    anchor = today().replace(day=1)
-    months = []
-    cursor = anchor
-    for _ in range(n):
-        months.append(cursor.strftime("%Y-%m"))
-        prev = cursor.month - 1 or 12
-        cursor = date(cursor.year if cursor.month > 1 else cursor.year - 1, prev, 1)
-    months.reverse()
-    start = date.fromisoformat(months[0] + "-01")
-    y, m = map(int, months[-1].split("-"))
-    end = date(y, m, calendar.monthrange(y, m)[1])
-    return months, start, end
+    months = periods.last_months(n, today().strftime("%Y-%m"))
+    return months, periods.period_range(months[0])[0], periods.period_range(months[-1])[1]
 
 
 def _window_days(months: list[str]) -> int:
@@ -165,11 +155,7 @@ def deposit_report(db: Session = Depends(get_db), user=Depends(get_current_user)
     多缴不是押金。台账把它们拆开，否则在手押金会被多缴扣成负数。
     """
     ledger = deposit_ledger(db)
-    unpaid_deposit = (
-        db.query(func.coalesce(func.sum(Bill.amount_due - Bill.amount_received), 0))
-        .filter(Bill.type == bill_kind.DEPOSIT_CODE, Bill.status.in_(overdue.UNSETTLED))
-        .scalar()
-    )
+    unpaid_deposit = deposit_settlement.uncollected(db)
     # 明细只给最近 200 条而汇总是全量：把总数一并返回，页面能提示是否被截断
     total_count = (
         db.query(func.count(Bill.id))
@@ -214,6 +200,8 @@ def deposit_report(db: Session = Depends(get_db), user=Depends(get_current_user)
                     "overpaid": float(refund_overpaid(b.detail)) if bill_kind.is_refund(b.type) else 0.0,
                     "status": b.status,
                     "due_date": str(b.due_date),
+                    # 收付日期取账单的结清时间；没结清的为 null，页面退回显示应缴日
+                    "paid_at": b.paid_at.date().isoformat() if b.paid_at else None,
                 }
                 for b in rows
             ],
@@ -222,8 +210,12 @@ def deposit_report(db: Session = Depends(get_db), user=Depends(get_current_user)
 
 
 @router.get("/cost")
-def cost_report(months: int = 12, db: Session = Depends(get_db), user=Depends(require_admin)):
-    """维修成本报表：按分类与按月统计房东承担的维修支出。"""
+def cost_report(months: int = 12, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    """维修成本报表：按分类与按月统计房东承担的维修支出。
+
+    不再只给管理员（B-18）：同一份维修成本在收入报表（cost / net）、工作台、报修列表都对房管员开放，
+    这道闸门挡不住任何东西，只会让人误以为成本数据受保护。
+    """
     months_list, start, end = _month_window(min(max(months, 1), 36))
     # 上界不能丢：分类合计收了窗口之外的工单、总计只收窗口内的，两者天然对不上
     orders = (
@@ -237,17 +229,20 @@ def cost_report(months: int = 12, db: Session = Depends(get_db), user=Depends(re
         )
         .all()
     )
+    # 金额用 Decimal 累加、出口再转 float（U-28；以前 float + round 逐笔累加，B-22）
     by_category: dict[str, dict] = {}
-    by_month = {m: 0.0 for m in months_list}
+    by_month = {m: Decimal("0") for m in months_list}
     for o in orders:
-        cost = float(o.cost or 0)
-        entry = by_category.setdefault(o.category, {"category": o.category, "label": REPAIR_CATEGORY_LABELS.get(o.category, o.category), "count": 0, "amount": 0.0})
+        cost = q2(o.cost or 0)
+        entry = by_category.setdefault(o.category, {"category": o.category, "label": REPAIR_CATEGORY_LABELS.get(o.category, o.category), "count": 0, "amount": Decimal("0")})
         entry["count"] += 1
-        entry["amount"] = round(entry["amount"] + cost, 2)
+        entry["amount"] += cost
         if o.finished_at:
             m = o.finished_at.strftime("%Y-%m")
             if m in by_month:
-                by_month[m] = round(by_month[m] + cost, 2)
+                by_month[m] += cost
+    for entry in by_category.values():
+        entry["amount"] = float(entry["amount"])
     tenant_billed = (
         db.query(func.coalesce(func.sum(RepairOrder.cost), 0))
         .filter(
@@ -261,9 +256,9 @@ def cost_report(months: int = 12, db: Session = Depends(get_db), user=Depends(re
     return ok(
         {
             "months": months_list,
-            "by_month": [by_month[m] for m in months_list],
+            "by_month": [float(by_month[m]) for m in months_list],
             "by_category": sorted(by_category.values(), key=lambda x: x["amount"], reverse=True),
-            "total": round(sum(by_month.values()), 2),
+            "total": float(sum(by_month.values(), Decimal("0"))),
             "tenant_billed": float(tenant_billed or 0),
             "order_count": len(orders),
         }

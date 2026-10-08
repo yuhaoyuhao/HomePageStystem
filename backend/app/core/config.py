@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     # 登录失败锁定：连续 N 次失败锁定 M 分钟
     LOGIN_MAX_ATTEMPTS: int = 5
     LOGIN_LOCK_MINUTES: int = 15
+    # 工作台自检结果的缓存秒数：工作台每次刷新都跑一遍全量自检（全表扫合同、建押金索引），
+    # 每人每次刷新都付这份开销（B-20）。0 = 不缓存（测试用）；管理员「重新检查」会刷新缓存
+    INTEGRITY_CACHE_SECONDS: int = 60
     # 生产模式：拒绝以默认密钥启动，并关闭接口文档
     ENV: str = "dev"
     LOG_LEVEL: str = "INFO"

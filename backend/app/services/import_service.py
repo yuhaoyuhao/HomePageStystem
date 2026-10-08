@@ -12,11 +12,11 @@ import zipfile
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
-from fastapi import HTTPException
 from openpyxl import load_workbook
 from sqlalchemy import func
 
 from ..core.config import settings
+from ..core.errors import IMPORT_FILE_INVALID, AppError
 from ..domain import enums, limits, occupancy, periods
 from ..domain.charges import positive_q2
 from ..models.models import Courtyard, Room, Tenant
@@ -63,11 +63,11 @@ MAX_SHEETS = 10
 MAX_COLUMNS = 30
 
 
-class ImportFileError(HTTPException):
-    """文件本身的问题（打不开/sheet 缺失/超行数），与单行数据错误分开。"""
+class ImportFileError(AppError):
+    """文件本身的问题（打不开/sheet 缺失/超行数），与单行数据错误分开；带错误码 import_file_invalid（B-12）。"""
 
     def __init__(self, message: str):
-        super().__init__(status_code=400, detail=message)
+        super().__init__(400, message, IMPORT_FILE_INVALID)
 
 
 def _guard_file(file) -> None:
@@ -383,7 +383,8 @@ def validate_tenants(db, rows: list[dict]) -> tuple[list[dict], list[dict]]:
         valid.append({
             "row": row_no, "name": name, "phone": phone,
             "id_card": id_card or None,
-            "gender": 2 if gender_txt == "女" else 1,
+            # 留空 = 未填，不再默认记成男（C-26）；性别标签只在 domain/enums
+            "gender": {label: code for code, label in enums.GENDER.items()}.get(gender_txt, enums.GENDER_UNKNOWN),
             "emergency": emergency_text or None,
             "occupation": occupation_text or None,
             "source": source_text or None,

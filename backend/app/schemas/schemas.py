@@ -20,6 +20,21 @@ def opt_text(max_len: int):
     return Annotated[str, StringConstraints(max_length=max_len)]
 
 
+def _check_password_bytes(value: str) -> str:
+    """bcrypt 只取前 72 字节：64 个字符的全中文密码有 192 字节，后面的部分静默不参与校验（B-09）。"""
+    if len(value.encode("utf-8")) > 72:
+        raise PydanticCustomError("password_too_long", "密码不能超过 72 字节（约 24 个汉字或 72 个英文字符）")
+    return value
+
+
+# 附件 / 图片：只认本系统上传接口生成的路径，最多 FILES_MAX 个（B-10）
+UploadUrl = Annotated[str, StringConstraints(pattern=limits.UPLOAD_URL_PATTERN)]
+UploadList = Annotated[list[UploadUrl], Field(max_length=limits.FILES_MAX)]
+
+# 新设的密码：8–64 个字符，且不超过 bcrypt 的 72 字节
+NewPassword = Annotated[str, Field(min_length=8, max_length=64), AfterValidator(_check_password_bytes)]
+
+
 def _check_biz_date(value: date) -> date:
     """日期必须落在业务合理范围（limits.DATE_MIN ~ DATE_MAX），否则 422。
 
@@ -86,7 +101,7 @@ class RefreshIn(BaseModel):
 
 class ChangePasswordIn(BaseModel):
     old_password: str
-    new_password: str = Field(min_length=8, max_length=64)
+    new_password: NewPassword
 
 
 # ---------- 院落 ----------
@@ -96,7 +111,7 @@ class ChangePasswordIn(BaseModel):
 class CourtyardIn(BaseModel):
     name: req_text(100)
     address: req_text(255)
-    images: list[str] = []
+    images: UploadList = []
     water_price: Decimal = Field(default=Decimal("5.00"), ge=0, le=limits.MONEY_MAX)
     electric_price: Decimal = Field(default=Decimal("1.50"), ge=0, le=limits.MONEY_MAX)
     remark: Optional[opt_text(500)] = None
@@ -111,7 +126,7 @@ class RoomIn(BaseModel):
     # rent_price 有 CHECK(>=0)：负数不拦会炸 3819 而不是 422
     rent_price: Decimal = Field(ge=0, le=limits.MONEY_MAX)
     facilities: list[str] = []
-    images: list[str] = []
+    images: UploadList = []
     water_price: Optional[Decimal] = Field(default=None, ge=0, le=limits.MONEY_MAX)
     electric_price: Optional[Decimal] = Field(default=None, ge=0, le=limits.MONEY_MAX)
     remark: Optional[opt_text(500)] = None
@@ -126,10 +141,19 @@ class RoomStatusIn(BaseModel):
 # 电话不强制非空：Excel 导入允许无电话档案（存空串），手工建档与之对齐。
 class TenantIn(BaseModel):
     name: req_text(50)
-    gender: Literal[1, 2] = 1
+    # 0 = 未填：以前默认 1，签约时没留意就一律记成男（C-26）。不用 NULL：列上有默认值 1，
+    # ORM 遇到 None 会改用默认值，存进去还是「男」。空值在下面的校验里转成 0
+    gender: Optional[Literal[0, 1, 2]] = 0
+
+    @model_validator(mode="after")
+    def _gender_unknown(self):
+        if self.gender is None:
+            self.gender = 0
+        return self
     phone: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)]
-    # 证件号加密后存 Text，明文长度按 18 位身份证留余量，挡掉超长垃圾输入
-    id_card_no: Optional[opt_text(32)] = None
+    # 证件号加密后存 Text，明文长度按 18 位身份证留余量，挡掉超长垃圾输入。
+    # 去空白：编辑时填一个空格以前是真值，会把原证件号覆盖成空格、摘要清空（B-13）
+    id_card_no: Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=32)]] = None
     emergency_contact: Optional[opt_text(100)] = None
     occupation: Optional[opt_text(50)] = None
     source: Optional[opt_text(50)] = None
@@ -159,14 +183,14 @@ class LeaseCreateIn(BaseModel):
     fixed_fees: Annotated[list, AfterValidator(_no_fixed_fees)] = []
     sign_date: Optional[BizDate] = None
     remark: Optional[opt_text(500)] = None  # Lease.remark String(500)
-    contract_files: list[str] = []
+    contract_files: UploadList = []
     # 租客在黑名单时需显式确认
     force: bool = False
     # 电费押金（ADR-0010）：不传 = 系统参数 electric_deposit_default；0 = 不收、不开单
     electric_deposit: Optional[Decimal] = Field(default=None, ge=0, le=limits.MONEY_MAX)
     # 入住人数（大人 / 小孩分开）：水费按人计时抄表页按它预填
-    adults: int = Field(default=1, ge=1, le=20)
-    children: int = Field(default=0, ge=0, le=20)
+    adults: int = Field(default=1, ge=limits.ADULTS_MIN, le=limits.ADULTS_MAX)
+    children: int = Field(default=0, ge=limits.CHILDREN_MIN, le=limits.CHILDREN_MAX)
     # 入住电表读数（度）：这间房读数链上的第一条读数，只当基数、不计费，让入住后第一次抄表有「上次读数」。
     # 不传 = 不记；房间读数链上已有读数时传了会被拒（initial_reading_not_needed）。只用于新签
     initial_electric_reading: Optional[Reading] = None
@@ -183,15 +207,15 @@ class RenewIn(BaseModel):
     remark: Optional[opt_text(500)] = None  # 新合同的 Lease.remark String(500)
     # 不传沿用原合同；电费押金上调就差额开单，下调不自动退（与房屋押金同规则）
     electric_deposit: Optional[Decimal] = Field(default=None, ge=0, le=limits.MONEY_MAX)
-    adults: Optional[int] = Field(default=None, ge=1, le=20)
-    children: Optional[int] = Field(default=None, ge=0, le=20)
+    adults: Optional[int] = Field(default=None, ge=limits.ADULTS_MIN, le=limits.ADULTS_MAX)
+    children: Optional[int] = Field(default=None, ge=limits.CHILDREN_MIN, le=limits.CHILDREN_MAX)
 
 
 class LeasePatchIn(BaseModel):
     """合同可直接修改的字段：目前只有入住人数（水费按人计的预填依据），至少给一个。"""
 
-    adults: Optional[int] = Field(default=None, ge=1, le=20)
-    children: Optional[int] = Field(default=None, ge=0, le=20)
+    adults: Optional[int] = Field(default=None, ge=limits.ADULTS_MIN, le=limits.ADULTS_MAX)
+    children: Optional[int] = Field(default=None, ge=limits.CHILDREN_MIN, le=limits.CHILDREN_MAX)
 
     @model_validator(mode="after")
     def _any(self):
@@ -205,8 +229,8 @@ class CheckoutIn(BaseModel):
     compensation: Decimal = Field(default=Decimal("0"), ge=0, le=limits.MONEY_MAX)
     # 水费不再抄表（ADR-0010）：退租账期的水费按人数（大人 + 可省略的小孩）或直接填金额，
     # 二选一；都不传 = 本月不另录水费（已录过的仍计入）。原 water_reading 已删除
-    water_adults: Optional[int] = Field(default=None, ge=1, le=20)
-    water_children: Optional[int] = Field(default=None, ge=0, le=20)
+    water_adults: Optional[int] = Field(default=None, ge=limits.ADULTS_MIN, le=limits.ADULTS_MAX)
+    water_children: Optional[int] = Field(default=None, ge=limits.CHILDREN_MIN, le=limits.CHILDREN_MAX)
     water_amount: Optional[Decimal] = Field(default=None, ge=0, le=limits.MONEY_MAX)
     # 与抄表同一读数类型：先量化到两位再参与终读校验与金额计算（U-15）
     electric_reading: Optional[Reading] = None
@@ -241,7 +265,7 @@ class MeterReadingIn(BaseModel):
 
 class MeterBatchIn(BaseModel):
     period: str = Field(pattern=PERIOD_PATTERN)
-    items: list[MeterReadingIn]
+    items: list[MeterReadingIn] = Field(max_length=limits.BATCH_MAX)
 
 
 class MeterUpdateIn(BaseModel):
@@ -252,8 +276,8 @@ class MeterUpdateIn(BaseModel):
 class WaterChargeIn(BaseModel):
     """改一条水费：人数与金额二选一。"""
 
-    adults: Optional[int] = Field(default=None, ge=1, le=20)
-    children: Optional[int] = Field(default=None, ge=0, le=20)  # 可省略 = 0
+    adults: Optional[int] = Field(default=None, ge=limits.ADULTS_MIN, le=limits.ADULTS_MAX)
+    children: Optional[int] = Field(default=None, ge=limits.CHILDREN_MIN, le=limits.CHILDREN_MAX)  # 可省略 = 0
     amount: Optional[Decimal] = Field(default=None, ge=0, le=limits.MONEY_MAX)
 
     @model_validator(mode="after")
@@ -277,7 +301,7 @@ class WaterChargeItemIn(BaseModel):
 
 class WaterChargeBatchIn(BaseModel):
     period: str = Field(pattern=PERIOD_PATTERN)
-    items: list[WaterChargeItemIn]
+    items: list[WaterChargeItemIn] = Field(max_length=limits.BATCH_MAX)
 
 
 # ---------- 账单 / 收款 ----------
@@ -333,9 +357,10 @@ class RefundIn(BaseModel):
 class RepairCreateIn(BaseModel):
     room_id: int
     category: str = Field(default="other", pattern="^(water_electric|door_window|appliance|furniture|other)$")
-    title: str = Field(min_length=1, max_length=100)
+    # 去空白后不能为空：以前 "   " 过了 min_length，strip 后落成空标题（B-13）
+    title: req_text(100)
     description: Optional[str] = Field(default=None, max_length=1000)
-    images: list[str] = []
+    images: UploadList = []
     reporter: Optional[str] = Field(default=None, max_length=50)
 
 
@@ -347,16 +372,16 @@ class RepairUpdateIn(BaseModel):
     cost_bearer: Optional[str] = Field(default=None, pattern="^(landlord|tenant)$")
     result: Optional[str] = Field(default=None, max_length=500)
     category: Optional[str] = Field(default=None, pattern="^(water_electric|door_window|appliance|furniture|other)$")
-    title: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    title: Optional[req_text(100)] = None
     description: Optional[str] = Field(default=None, max_length=1000)
-    images: Optional[list[str]] = None
+    images: Optional[UploadList] = None
 
 
 # ---------- 系统 ----------
 class UserCreateIn(BaseModel):
     username: req_text(50)
     real_name: req_text(50)
-    password: str = Field(min_length=8, max_length=64)
+    password: NewPassword
     phone: Optional[opt_text(20)] = None
     role: str = Field(default="staff", pattern="^(admin|staff)$")
 
@@ -369,7 +394,7 @@ class UserUpdateIn(BaseModel):
 
 
 class ResetPasswordIn(BaseModel):
-    new_password: str = Field(min_length=8, max_length=64)
+    new_password: NewPassword
 
 
 class ConfigUpdateIn(BaseModel):

@@ -435,7 +435,7 @@ def test_checkout_final_reading_before_existing_next_reading(client, admin, base
     """先录了新租客的读数、再写上一任终读（日期更早）：链上下一条的上次读数/用量/金额随之重算。"""
     from app.core.database import SessionLocal
     from app.models.models import MeterReading
-    from app.services.bill_service import _record_final_reading
+    from app.services.utility_billing import record_final_reading
 
     _electric_price_as_old_water(client, admin, base_data)
     room = base_data["room2"]
@@ -452,14 +452,52 @@ def test_checkout_final_reading_before_existing_next_reading(client, admin, base
 
     db = SessionLocal()
     try:
-        amount = _record_final_reading(db, db.get(Lease, a["id"]), date(2026, 9, 10), "electric", Decimal("110"), 1)
+        amount = record_final_reading(db, db.get(Lease, a["id"]), date(2026, 9, 10), "electric", Decimal("110"), 1)
         db.commit()
         c_reading = db.query(MeterReading).filter(MeterReading.lease_id == c["id"]).one()
         assert amount == Decimal("45.00")
         assert c_reading.previous_reading == Decimal("110") and c_reading.amount == Decimal("90.00")
         with pytest.raises(AppError):  # 终读不能大于链上之后已录的读数
-            _record_final_reading(db, db.get(Lease, a["id"]), date(2026, 9, 10), "electric", Decimal("140"), 1)
+            record_final_reading(db, db.get(Lease, a["id"]), date(2026, 9, 10), "electric", Decimal("140"), 1)
         db.rollback()
+    finally:
+        db.close()
+
+
+def test_checkout_final_reading_rejected_when_next_segment_bill_paid(client, admin, base_data):
+    """终读要联动重算的下一条读数，所属段的承载单已结清 → 拒绝（与抄表录入同一条锁规则）。
+
+    以前不查：sync 只找未结清的承载单，下一条读数的金额被改了、已结清的账单不动。
+    走 HTTP 到不了这一步（签约挡住重叠占用，新租客的读数不会早于上一任退租），这里直接调。
+    """
+    from app.core.database import SessionLocal
+    from app.core.errors import METER_READING_NEXT_LOCKED
+    from app.models.models import MeterReading
+    from app.services.utility_billing import record_final_reading
+
+    _electric_price_as_old_water(client, admin, base_data)
+    room = base_data["room2"]
+    a = _lease(client, admin, room, base_data["tenant_id"], date(2026, 7, 1), date(2027, 6, 30), deposit="0")
+    client.post(f"{API}/meter-readings", headers=admin, json={
+        "room_id": room, "meter_type": "electric", "reading": "100", "reading_date": "2026-08-31", "billing_month": "2026-08"})
+    with travel_to(date(2026, 9, 10)):
+        _checkout(client, admin, a["id"], checkout_date="2026-09-10")
+    c = _lease(client, admin, room, _second_tenant(client, admin), date(2026, 9, 11), date(2027, 9, 10), deposit="0")
+    client.post(f"{API}/meter-readings", headers=admin, json={
+        "room_id": room, "meter_type": "electric", "reading": "130", "reading_date": "2026-09-29",
+        "billing_month": "2026-09", "lease_id": c["id"]})
+    _gen(client, admin, "2026-09")
+    c_bill = next(b for b in bills_of(client, admin, c["id"]) if b["type"] == "rent" and b["period"] == "2026-09")
+    pay_off(client, admin, c_bill["id"], c_bill["amount_due"])
+
+    db = SessionLocal()
+    try:
+        with pytest.raises(AppError) as exc:
+            record_final_reading(db, db.get(Lease, a["id"]), date(2026, 9, 10), "electric", Decimal("110"), 1)
+        assert exc.value.error == METER_READING_NEXT_LOCKED
+        db.rollback()
+        c_reading = db.query(MeterReading).filter(MeterReading.lease_id == c["id"]).one()
+        assert c_reading.previous_reading == Decimal("100"), "被拒时下一条读数不能被改"
     finally:
         db.close()
 

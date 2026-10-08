@@ -27,7 +27,8 @@ from app.models.models import (
     SysUser,
     Tenant,
 )
-from app.services.bill_service import create_deposit_bill, generate_bills, unit_price, q2
+from app.services.bill_service import create_deposit_bill, generate_bills, q2
+from app.services.utility_billing import unit_price
 from app.services.lease_lifecycle import sync_lease_status
 from app.utils.crypto import digest, encrypt_text
 from app.utils.timez import today as today_fn

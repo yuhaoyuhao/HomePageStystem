@@ -20,8 +20,10 @@ def tz() -> ZoneInfo:
     if name not in _cache:
         try:
             _cache[name] = ZoneInfo(name)
-        except Exception:  # 时区数据缺失时退回 UTC，保证服务可启动
-            _cache[name] = ZoneInfo("UTC")
+        except Exception as exc:
+            # 以前静默退回 UTC 保证能启动——那正是本模块要防的「账期集体差一天」。现在直接失败，
+            # 启动时（main.lifespan）就暴露出来（B-19）。镜像缺时区数据装 tzdata 即可
+            raise RuntimeError(f"无法加载业务时区 {name!r}，请检查 TIMEZONE 配置或安装 tzdata") from exc
     return _cache[name]
 
 

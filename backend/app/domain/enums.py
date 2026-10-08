@@ -67,6 +67,11 @@ REPAIR_STATUS = {"pending": "待受理", "processing": "处理中", "done": "已
 
 REPAIR_BEARER = {"landlord": "房东承担", "tenant": "租客承担"}
 
+# 性别：0 = 未填（C-26；老数据可能是 NULL，同样按未填显示）。前端从 /meta/enums 取标签，不再写死「男 / 女」（D-22）
+GENDER_UNKNOWN = 0
+GENDER = {1: "男", 2: "女"}
+GENDER_UNKNOWN_LABEL = "未填"
+
 
 def label(mapping: dict, code: str) -> str:
     return mapping.get(code, code)

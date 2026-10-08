@@ -14,15 +14,15 @@
 2. 某合同某账期的水电金额：**历史水表读数金额 + 水费记录金额**（`utility_amounts`）。
    出账、抄表/水费联动同步、退租结算都读它。历史水表读数照常计入它们自己的账期
    （向后兼容），新账期只有水费记录
-3. 水费记录的写入：占用期校验、锁定（承载账单已结清）、写后同步承载账单
-   （同步复用 `bill_service.sync_combined_bill_after_reading`，应收低于已收照样拒绝）
-4. 锁定判定（`locked_keys`）：与读数锁定同一口径——承载账单已结清即锁
+3. 水费记录怎么写（`upsert`：人数 / 金额二选一、单价快照）与退租清理（`purge_after`）
+
+锁定、写后同步承载账单不在这里：页面录 / 删水费走 `utility_billing.save_water` / `delete_water`，
+读数与水费共用那里的一种锁定口径（ADR-0008）。
 
 费用行项目 code 仍是 `water`：收入报表、收款分摊按行项目归类，水费口径不变。
 
-依赖方向：本模块依赖 meter_chain（历史读数金额）与 settings；写入后的账单同步要用
-`bill_service`，而 `bill_service` 出账时又要读本模块的金额——所以那一处在函数内导入，
-本模块顶层不 import bill_service。
+依赖方向：本模块只依赖 meter_chain（历史读数金额）与 settings，不 import 任何账单模块；
+`utility_billing` 与 `bill_service` 读它的金额。
 """
 from decimal import Decimal
 from typing import Iterable
@@ -32,22 +32,21 @@ from sqlalchemy.orm import Session
 from ..core.errors import (
     AppError,
     WATER_CHARGE_INPUT_INVALID,
-    WATER_CHARGE_LOCKED,
-    WATER_CHARGE_PERIOD_INVALID,
 )
-from ..domain import bill_kind, occupancy
+from ..domain import occupancy
 from ..domain.charges import q2
+from ..domain import limits
 from ..domain.limits import MONEY_MAX
 from ..domain.periods import period_range
-from ..models.models import Bill, Lease, WaterCharge
+from ..models.models import Lease, WaterCharge
 from . import meter_chain
 from .settings import water_fee_per_adult, water_fee_per_child
 
 MODE_PERSONS = "persons"
 MODE_AMOUNT = "amount"
-ADULTS_MIN, ADULTS_MAX = 1, 20
-CHILDREN_MIN, CHILDREN_MAX = 0, 20
-# 读数/水费联动同步里用的主语：报错文案与错误码按它区分（见 bill_service.sync_combined_bill_after_reading）
+ADULTS_MIN, ADULTS_MAX = limits.ADULTS_MIN, limits.ADULTS_MAX
+CHILDREN_MIN, CHILDREN_MAX = limits.CHILDREN_MIN, limits.CHILDREN_MAX
+# 读数/水费联动同步里用的主语：报错文案与错误码按它区分（见 utility_billing._sync_carrier）
 SYNC_SUBJECT = "水费"
 
 
@@ -118,31 +117,6 @@ def find(db: Session, lease_id: int, period: str) -> WaterCharge | None:
     )
 
 
-def locked_keys(db: Session, lease_ids: Iterable[int], periods: Iterable[str]) -> set[tuple[int, str]]:
-    """{(合同, 账期)}：承载水电的账单已结清 → 该合同该账期的水费锁定。
-
-    与读数锁定同一口径（`bill_kind.UTILITY_CARRIER_CODES`），批量查一次，列表不 N+1。
-    """
-    ids, months = list(set(lease_ids)), list(set(periods))
-    if not ids or not months:
-        return set()
-    rows = (
-        db.query(Bill.lease_id, Bill.period)
-        .filter(
-            Bill.lease_id.in_(ids),
-            Bill.period.in_(months),
-            Bill.type.in_(bill_kind.UTILITY_CARRIER_CODES),
-            Bill.status == "paid",
-        )
-        .all()
-    )
-    return {(lease_id, period) for lease_id, period in rows}
-
-
-def is_locked(db: Session, lease_id: int, period: str) -> bool:
-    return (lease_id, period) in locked_keys(db, [lease_id], [period])
-
-
 def serialize(charge: WaterCharge, locked: bool) -> dict:
     return {
         "id": charge.id,
@@ -160,7 +134,7 @@ def serialize(charge: WaterCharge, locked: bool) -> dict:
 
 
 # ---------------------------------------------------------------- 写入
-def _check_input(adults: int | None, children: int | None, amount) -> None:
+def check_input(adults: int | None, children: int | None, amount) -> None:
     """人数（大人 + 可省略的小孩）与金额二选一。小孩数只跟大人数一起出现。"""
     if (adults is None) == (amount is None):
         raise AppError(400, "水费请填写人数或金额（二选一）", WATER_CHARGE_INPUT_INVALID)
@@ -187,12 +161,12 @@ def upsert(
     """写/更新该合同该账期的水费记录，**不同步账单、不查锁定**。
 
     退租结算直接调它：结算自己会把承载账单重算到公平值（已收的单多退少补），不该被
-    「承载单已结清」挡住。页面录入走 `save()`。
+    「承载单已结清」挡住。页面录入走 `utility_billing.save_water`（查锁定、同步承载单）。
 
     单价快照：按人数录时，已有记录且带快照价的沿用快照（与读数改值沿用首次录入单价
     同一口径）；新记录或从「直接填金额」改成按人数时取当前单价。小孩数省略 = 0。
     """
-    _check_input(adults, children, amount)
+    check_input(adults, children, amount)
     record = find(db, lease.id, period)
     if adults is not None:
         if record is not None and record.adult_price is not None and record.child_price is not None:
@@ -216,58 +190,6 @@ def upsert(
         record.operator_id = operator_id
     db.flush()
     return record
-
-
-def _sync(db: Session, lease: Lease, period: str) -> None:
-    from .bill_service import sync_combined_bill_after_reading  # 见模块 docstring「依赖方向」
-
-    sync_combined_bill_after_reading(db, lease.room_id, period, lease.id, subject=SYNC_SUBJECT)
-
-
-def save(
-    db: Session,
-    lease: Lease,
-    period: str,
-    *,
-    adults: int | None = None,
-    children: int | None = None,
-    amount=None,
-    operator_id: int | None = None,
-) -> WaterCharge:
-    """页面录水费（新增或更新）：占用期校验 → 锁定 → 写记录 → 同步承载账单。
-
-    规则与读数录入一致：承载账单已结清 → 锁定；已部分收款的承载单改后应收低于已收 →
-    由同步拒绝（不吞多缴）。**不提交**：调用方负责事务，批量录入每条一个 savepoint。
-    """
-    _check_input(adults, children, amount)
-    if not covers_period(lease, period):
-        raise AppError(
-            400, f"合同 {lease.lease_no} 在 {period} 没有占用房间，不能录水费", WATER_CHARGE_PERIOD_INVALID
-        )
-    existing = find(db, lease.id, period)
-    charges_money = adults is not None or (amount is not None and Decimal(amount) > 0)
-    if (existing is not None or charges_money) and is_locked(db, lease.id, period):
-        raise AppError(400, f"合同 {lease.lease_no} {period} 账单已结清，不能修改水费", WATER_CHARGE_LOCKED)
-    record = upsert(db, lease, period, adults=adults, children=children, amount=amount, operator_id=operator_id)
-    _sync(db, lease, period)
-    return record
-
-
-def delete(db: Session, record: WaterCharge) -> None:
-    """删除水费记录并同步承载账单。承载账单已有收款（部分或结清）时拒绝。**不提交。**"""
-    from .bill_service import utility_carrier_bills  # 见模块 docstring「依赖方向」
-
-    lease = db.get(Lease, record.lease_id)
-    carriers = utility_carrier_bills(db, record.room_id, record.billing_month, record.lease_id, ("partial", "paid"))
-    if any(q2(b.amount_received or 0) > 0 for b in carriers):
-        raise AppError(
-            400, f"{record.billing_month} 账单已有收款，不能删除水费，请改为修改金额", WATER_CHARGE_LOCKED
-        )
-    period = record.billing_month
-    db.delete(record)
-    db.flush()
-    if lease is not None:
-        _sync(db, lease, period)
 
 
 def purge_after(db: Session, lease_id: int, period: str) -> list[str]:

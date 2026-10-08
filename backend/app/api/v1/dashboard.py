@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
 from ...core.deps import get_current_user
-from ...domain import bill_kind, overdue
+from ...domain import bill_kind, limits, overdue, periods
 from ...domain.charges import q2
 from ...domain.succession import has_successor_clause
 from ...models.models import Bill, Courtyard, Lease, PaymentRecord, RepairOrder, Room
@@ -15,7 +15,7 @@ from ...services.bill_service import income_payments, overdue_aging
 from ...services import deposit_settlement
 from ...services.deposit_settlement import ledger as deposit_ledger
 from ...core.response import ok
-from ...services.invariants import run_checks
+from ...services.invariants import cached_summary
 from ...services.settings import grace_days, overdue_limit, reminder_days
 from ...utils.timez import today
 
@@ -26,7 +26,7 @@ OPEN_REPAIR_STATUSES = ["pending", "processing"]
 
 def _integrity(db: Session) -> dict:
     """工作台展示异常的具体位置，每类最多三条；管理员可分页查看详细记录。"""
-    result = run_checks(db, sample_limit=3)
+    result = cached_summary(db, sample_limit=3)
     issues = [c for c in result["checks"] if not c["ok"]]
     return {
         "ok": result["ok"], "broken": [c["label"] for c in issues],
@@ -48,28 +48,15 @@ def recovery_rate(received, due) -> float | None:
     return float(rate)
 
 
-def _last_months(n: int, anchor: date | None = None) -> list[str]:
-    anchor = anchor or today().replace(day=1)
-    months = []
-    cursor = anchor
-    for _ in range(n):
-        months.append(f"{cursor.year:04d}-{cursor.month:02d}")
-        if cursor.year == 1 and cursor.month == 1:
-            break
-        prev = cursor.month - 1 or 12
-        cursor = date(cursor.year if cursor.month > 1 else cursor.year - 1, prev, 1)
-    return list(reversed(months))
-
-
 @router.get("/stats")
 def stats(
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
-    period: str | None = Query(None, pattern=r"^(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-(0[1-9]|1[0-2])$"),
+    # 账期范围与全站同一个（limits.PERIOD_PATTERN，20xx）：以前这里放到 0001-9999（B-11）
+    period: str | None = Query(None, pattern=limits.PERIOD_PATTERN),
 ):
     today_ = today()
     period = period or today_.strftime("%Y-%m")
-    period_anchor = date.fromisoformat(period + "-01")
     limit_date = overdue_limit(db, today_)
     remind_days = reminder_days(db)
 
@@ -143,7 +130,7 @@ def stats(
     deposit = deposit_ledger(db)
 
     # ---------- 近12个月收入趋势（按收款流水，排除押金收退） ----------
-    months = _last_months(12, period_anchor)
+    months = periods.last_months(12, period)
     trend_start = date.fromisoformat(months[0] + "-01")
     # Decimal 累加、出口再转 float（U-28），否则月合计出现 809.5200000000001
     zero = Decimal("0")

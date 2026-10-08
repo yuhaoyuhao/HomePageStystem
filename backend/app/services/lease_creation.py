@@ -43,6 +43,7 @@ from ..core.errors import (
     LEASE_DATE_INVALID,
     LEASE_FIXED_FEE_UNSUPPORTED,
     LEASE_NOT_FOUND,
+    LEASE_NOT_PENDING,
     INITIAL_READING_NOT_NEEDED,
     LEASE_OVERLAP,
     LEASE_TERMINATED_NO_RENEW,
@@ -53,14 +54,16 @@ from ..core.errors import (
     TENANT_LEASE_OVERLAP,
 )
 from ..domain import bill_kind, limits, occupancy, periods, succession
-from ..domain.charges import positive_q2, q2
+from ..domain.charges import Charges, positive_q2, q2
 from ..domain.enums import LIVE_LEASE_STATUSES, OCCUPYING_LEASE_STATUSES
-from ..models.models import Lease, Room, Tenant
+from ..models.models import Bill, Lease, Room, Tenant
 from ..utils.seq import next_no
+from ..utils.timez import now as _now
 from ..utils.timez import today as _today
 from . import deposit_settlement
 from . import meter_chain
-from .bill_service import create_deposit_bill, hand_over_overstay, unit_price
+from .bill_service import create_bill, create_deposit_bill, hand_over_overstay
+from .utility_billing import unit_price
 from .occupancy import sync_rooms
 from .settings import electric_deposit_default
 
@@ -129,8 +132,7 @@ def find_overlaps(
         query = db.query(Lease).filter(
             Lease.room_id == room_id,
             Lease.status == "terminated",
-            Lease.checkout_date.isnot(None),
-            Lease.checkout_date >= Lease.start_date,
+            occupancy.checked_out_clause(Lease),
             Lease.start_date <= end,
             Lease.checkout_date > start,
         )
@@ -334,6 +336,7 @@ def create_renewal(
     electric_deposit: Decimal | None = None,
     adults: int | None = None,
     children: int | None = None,
+    operator_id: int | None = None,
 ) -> tuple[Lease, Lease]:
     """续约：在原合同结束次日起接一份新合同。返回 `(原合同, 新合同)`。
 
@@ -435,7 +438,7 @@ def create_renewal(
         lease.status = "terminated"
         lease.checkout_date = lease.end_date
         lease.remark = append_remark(lease.remark, f"已由 {new_lease.lease_no} 续约接续")
-        hand_over_overstay(db, lease, new_lease)
+        hand_over_overstay(db, lease, new_lease, operator_id)
 
     # 押金沿接续链继承、不重复收取；续约上调押金时只就差额开一张押金单
     # （下调不自动退：退租时按实收押金结算，多收的押金在那时一并退还）
@@ -515,3 +518,67 @@ def backfill_electric_deposits(db: Session, *, dry_run: bool, today_: date | Non
         done.append(lease)
     db.flush()
     return amount, done
+
+
+def cancel_pending(db: Session, lease: Lease) -> dict:
+    """取消未生效（pending）的合同：签约的撤销。调用方已对合同加行锁，**不提交**。
+
+    合同没生效，收的钱都不是收入：
+
+    - 未收款的账单作废
+    - 押金类账单（房屋押金与电费押金，ADR-0010）收多少退多少：应收改成已收、按已收结清，
+      未收的部分不再追缴
+    - 其余已收款的账单应收改成 0，已收全部作为多缴退回
+    - 押金与多缴合计按 `deposit_settlement.refund_plan` 开一张押金退还单（账期记在取消当月：
+      取消日一定早于起租日，退还单不会落在「退租账期之后」被自检当成残留）
+    - 合同 terminated，退租日记在起租日前一天 = 从未入住（`occupancy.never_occupied_checkout`），
+      记成起租日会被入住率、出账当成住了 1 天；房态随之重算
+
+    返回 {"refund": 退还额, "overpaid": 其中多缴部分}。
+    """
+    if lease.status != "pending":
+        raise AppError(400, "只有未生效的合同可以取消，已生效的请走退租结算", LEASE_NOT_PENDING)
+    today_ = _today()
+    deposit_received = Decimal("0")
+    overpaid = Decimal("0")
+    bills = (
+        db.query(Bill)
+        .filter(Bill.lease_id == lease.id, Bill.status != "voided")
+        .order_by(Bill.id)
+        .with_for_update()
+        .all()
+    )
+    for bill in bills:
+        if bill_kind.is_refund(bill.type):
+            continue
+        received = q2(bill.amount_received)
+        if received <= 0:
+            bill.status = "voided"
+            bill.remark = append_remark(bill.remark, "合同取消作废")
+            continue
+        old_total = q2(bill.amount_due)
+        if bill.type == bill_kind.DEPOSIT_CODE:
+            deposit_received = q2(deposit_received + received)
+            target = received
+        else:
+            overpaid = q2(overpaid + received)
+            target = Decimal("0")
+        Charges.of(bill).adjust_total_to(target).apply_to(bill)
+        bill.status = "paid"
+        bill.paid_at = bill.paid_at or _now()
+        if q2(bill.amount_due) != old_total:
+            bill.remark = append_remark(bill.remark, f"合同取消：应收{old_total}→{bill.amount_due}")
+
+    refund, refund_charges, formula = deposit_settlement.refund_plan(
+        deposit_received, Decimal("0"), Decimal("0"), overpaid
+    )
+    if refund > 0:
+        create_bill(
+            db, lease, bill_kind.DEPOSIT_REFUND_CODE, today_.strftime("%Y-%m"),
+            refund_charges, today_, remark=f"合同取消退还：{formula}",
+        )
+    lease.status = "terminated"
+    lease.checkout_date = occupancy.never_occupied_checkout(lease.start_date)
+    lease.remark = append_remark(lease.remark, "合同取消（未生效）")
+    sync_rooms(db, [lease.room_id])
+    return {"refund": refund if refund > 0 else Decimal("0"), "overpaid": overpaid}

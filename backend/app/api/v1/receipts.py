@@ -6,7 +6,7 @@
 """
 import secrets
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, joinedload
 
@@ -24,6 +24,7 @@ from ...domain import bill_kind, enums
 from ...domain.charges import q2
 from ...models.models import Bill, Lease, Receipt, Room, SysConfig
 from ...core.response import ok
+from ...services.audit import client_ip, log_op
 from ...services.bill_presentation import charge_lines, status_label
 from ...utils.timez import now, today
 
@@ -49,7 +50,7 @@ def _get_receipt(db: Session, code: str) -> Receipt:
 
 
 @router.post("/bills/{bill_id}/receipt")
-def create_receipt(bill_id: int, body: ReceiptCreateIn | None = None, db: Session = Depends(get_db), user=Depends(get_current_user)):
+def create_receipt(bill_id: int, request: Request, body: ReceiptCreateIn | None = None, db: Session = Depends(get_db), user=Depends(get_current_user)):
     """为账单(可指定某笔收款)生成/获取分享短码;重复请求返回同一短码。"""
     bill = db.get(Bill, bill_id)
     if bill is None:
@@ -72,6 +73,8 @@ def create_receipt(bill_id: int, body: ReceiptCreateIn | None = None, db: Sessio
 
     receipt = Receipt(code=_new_code(db), bill_id=bill_id, payment_id=payment_id)
     db.add(receipt)
+    # 分享码是免登录可访问的公开链接：谁对哪张单开了口子要留痕（B-07）
+    log_op(db, user.id, "账单", "生成收据链接", {"bill_no": bill.bill_no, "payment_id": payment_id}, ip=client_ip(request))
     db.commit()
     return ok({"code": receipt.code})
 
@@ -135,7 +138,7 @@ def public_receipt(code: str, db: Session = Depends(get_db)):
             "status_code": bill.status,
             "status": status_label(bill),
             "due_date": str(bill.due_date),
-            "remark": bill.remark,
+            # 不下发 remark：自由文本里有房管员手记、工单标题和流程记录，拿到链接的人都能看到
         },
         "payments": payments,
         "is_payment_receipt": receipt.payment_id is not None,

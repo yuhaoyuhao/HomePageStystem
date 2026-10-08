@@ -26,16 +26,18 @@ ADR-0004 把合同状态改成了读时推进，本模块回答另一个问题�
   加一个「把押金账单结转到接续合同」的补丁，注释写「自检的『退款 ≤ 押金实收』才对得上」
   ——检查器的口径反向塑形了生产代码。现在两边共用 DepositIndex 的同一套接续链口径。
 - 第 6 项需区分「已承载水电」与「还能重算水电」：前者包含已结清账单；
-  `utility_carrier_bill` 是写路径，只找未结清账单。把这两种口径混用会在收款后误报。
+  `utility_billing.utility_carrier_bill` 是写路径，只找未结清账单。把这两种口径混用会在收款后误报。
 
 发现违规**不自动修**——自动修账目比账目错了更危险，这是留给人工介入的信号。
 """
+import time as _time_module
 from datetime import datetime, time
 from decimal import Decimal
 
 from sqlalchemy import Numeric, and_, case, cast, exists, func, or_
 from sqlalchemy.orm import aliased
 
+from ..core.config import settings
 from ..domain import bill_kind, enums, overdue
 from ..domain.charges import AMOUNT_KEYS, q2
 from ..domain.occupancy import MANUAL_STATUSES, derive
@@ -212,7 +214,7 @@ def _check_meter_without_bill(db, limit: int, offset: int = 0) -> tuple[int, lis
     抄表组多的库会把工作台首屏拖慢。
 
     自检查「是否已有有效承载单」，包含已结清账单、排除已作废账单。
-    写路径 `utility_carrier_bill` 查的是「能否重算」，只接纳未结清单，两者不能混用。
+    写路径 `utility_billing.utility_carrier_bill` 查的是「能否重算」，只接纳未结清单，两者不能混用。
     承载单 = 月付合同的租金单（含退租结算单），类型清单是 `bill_kind.UTILITY_CARRIER_CODES`。
     读数按归属合同匹配（`meter_chain`）；空置期读数没有归属合同，不进账单，也不算漏收。
     水费按人计（ADR-0010）的水费记录同样要有承载单，按 (房, 账期) 与读数合并报一条。
@@ -418,6 +420,32 @@ CHECK_GUIDANCE = {
     "meter_without_bill": ("抄表或水费已有金额，但未找到对应账单", "核对列出的院落、房间和账期是否已出账；若刚完成抄表或录水费尚未出账，请先确认月度账单生成流程。"),
     "terminated_unpaid": ("退租后仍有本该处理的未收账单", "未来账期的周期单核对是否应作废；押金已退仍未核销的欠缴核对退租结算是否漏记押金抵扣。不要重复出账或直接修改账面金额。"),
 }
+
+
+_summary_cache: dict[str, tuple[float, dict]] = {}
+
+
+def cached_summary(db, sample_limit: int = 3) -> dict:
+    """工作台用的全量自检：INTEGRITY_CACHE_SECONDS 秒内复用上一次结果（B-20）。
+
+    按库名分开缓存（多库测试互不串）；每个 worker 进程各一份，过期最多晚一个周期发现问题。
+    管理员在系统设置里「重新检查」走 run_checks 并调 forget_summary，下次打开工作台即是新结果。
+    """
+    ttl = settings.INTEGRITY_CACHE_SECONDS
+    key = f"{db.get_bind().url.database}:{sample_limit}"
+    hit = _summary_cache.get(key)
+    if ttl > 0 and hit is not None and hit[0] > _time_module.monotonic():
+        return hit[1]
+    result = run_checks(db, sample_limit=sample_limit)
+    if ttl > 0:
+        _summary_cache[key] = (_time_module.monotonic() + ttl, result)
+    return result
+
+
+def forget_summary(db) -> None:
+    prefix = f"{db.get_bind().url.database}:"
+    for key in [k for k in _summary_cache if k.startswith(prefix)]:
+        _summary_cache.pop(key, None)
 
 
 def run_checks(db, sample_limit: int = 5, sample_offset: int = 0, check_key: str | None = None) -> dict:

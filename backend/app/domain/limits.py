@@ -27,6 +27,21 @@ READING_MAX = Decimal("9999999999.99")
 # DECIMAL(6,2)：Room.area。全库唯一的 (6,2) 列
 AREA_MAX = Decimal("9999.99")
 
+# 入住人数（水费按人计，ADR-0010）：大人至少 1 人，小孩可以没有。签约 / 续约 / 改人数 / 退租水费 /
+# 水费录入的校验都读这里，前端经 GET /config 的 `_limits` 取，不各写一份 1-20
+ADULTS_MIN, ADULTS_MAX = 1, 20
+CHILDREN_MIN, CHILDREN_MAX = 0, 20
+
+# ---- 上传文件与批量入参（B-10 / B-13）----
+# 附件 / 图片字段只能存上传接口（POST /uploads）生成的路径：以前接受任意字符串，接口直调就能把
+# 外部链接存成合同页上的「租赁合同扫描件」。system.py 的上传与受控下载按同一个形状校验
+UPLOAD_SUB_PATTERN = r"^\d{6}$"
+UPLOAD_NAME_PATTERN = r"^[0-9a-f]{32}\.(jpg|jpeg|png|pdf)$"
+UPLOAD_URL_PATTERN = r"^/api/v1/uploads/\d{6}/[0-9a-f]{32}\.(jpg|jpeg|png|pdf)$"
+FILES_MAX = 20
+# 抄表 / 水费批量一次提交的条数上限：一页抄表单是全部在租房间，留足余量；没有上限时一个请求能塞几十万条
+BATCH_MAX = 2000
+
 # ---- 日期与账期的业务合理范围（修复轮 U-12 / U-13 / U-24）----
 # 这不是列宽（DATE 列能存 1000-01-01 ~ 9999-12-31），而是「再往外一定是手滑」的业务边界：
 # 起租日 0001-01-01 曾让押金索引算 `起租日 − 1 天` 溢出，合同列表 / 工作台 / 自检永久 500；

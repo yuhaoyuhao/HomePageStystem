@@ -1,3 +1,4 @@
+import re
 import time
 from contextlib import asynccontextmanager
 
@@ -10,6 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .api.router import api_router
 from .core.config import check_secrets, settings
 from .core.init_db import init_db
+from .utils.timez import tz
 from .core.logging import (
     configure as configure_logging,
     get_logger,
@@ -25,6 +27,7 @@ logger = get_logger("app.http")
 async def lifespan(app: FastAPI):
     configure_logging()
     check_secrets()
+    tz()  # 时区加载失败即拒绝启动：退回 UTC 会让账期、逾期整体差一天（B-19）
     init_db()
     logger.info("服务启动", extra={"fields": {"env": settings.ENV, "tz": settings.TIMEZONE}})
     yield
@@ -45,8 +48,8 @@ if not settings.is_prod:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
+            "http://localhost:5175",
+            "http://127.0.0.1:5175",
             "http://localhost:8080",
             "http://127.0.0.1:8080",
         ],
@@ -62,6 +65,7 @@ app.include_router(api_router, prefix="/api/v1")
 
 # 不记访问日志的噪声路径
 _QUIET_PATHS = {"/api/health"}
+_REQUEST_ID_OK = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
 @app.middleware("http")
@@ -71,11 +75,27 @@ async def request_context(request: Request, call_next):
     id 会出现在这次请求产生的所有日志与 5xx 响应里——线上有人报错时，
     拿着响应里的 request_id 就能把整条链路捞出来。
     """
-    request_id = request.headers.get("x-request-id") or new_request_id()
+    # 客户端带来的 request_id 只收短的安全字符：以前原样采用，客户端能往日志里塞任意内容、冒用别人的 id（B-19）
+    incoming = request.headers.get("x-request-id") or ""
+    request_id = incoming if _REQUEST_ID_OK.match(incoming) else new_request_id()
     set_request_id(request_id)
     started = time.perf_counter()
 
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        # 未捕获异常在这里兜成 500：交给外层 ServerErrorMiddleware 的话，响应没有 X-Request-Id、
+        # 没有安全头，也不进下面的访问日志（B-19）
+        logger.exception(
+            "未捕获异常 %s %s",
+            request.method,
+            request.url.path,
+            extra={"fields": {"method": request.method, "path": request.url.path}},
+        )
+        response = JSONResponse(
+            status_code=500,
+            content={"code": 500, "message": "服务器内部错误", "request_id": request_id, "data": None},
+        )
 
     cost_ms = round((time.perf_counter() - started) * 1000, 1)
     if request.url.path not in _QUIET_PATHS:
@@ -124,6 +144,16 @@ def health():
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
     # error 是给前端分支用的机器码（见 core/errors.py）；message 只给人看
+    if exc.status_code >= 500:
+        # 主动抛的 500（收据码生成失败、证件号解密失败）以前完全不进日志（B-19）
+        logger.error(
+            "服务端错误 %s %s %s：%s",
+            request.method,
+            request.url.path,
+            exc.status_code,
+            exc.detail,
+            extra={"fields": {"path": request.url.path, "status": exc.status_code, "error": getattr(exc, "error", None)}},
+        )
     return JSONResponse(
         status_code=exc.status_code,
         content={
@@ -154,6 +184,7 @@ def _validation_msg_zh(err: dict) -> str:
         "string_too_long": f"长度不能超过 {ctx.get('max_length')} 个字符",
         "string_too_short": "不能为空" if ctx.get("min_length") == 1 else f"长度不能少于 {ctx.get('min_length')} 个字符",
         "string_pattern_mismatch": "格式不正确",
+        "too_long": f"最多 {ctx.get('max_length')} 项",
         "string_type": "应为文本",
         "literal_error": f"取值应为 {ctx.get('expected')}",
         "less_than_equal": f"不能大于 {ctx.get('le')}",

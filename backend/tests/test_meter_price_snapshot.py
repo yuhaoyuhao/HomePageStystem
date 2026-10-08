@@ -1,6 +1,6 @@
 """抄表单价快照：已有读数时下发**首次录入时冻结的单价**。
 
-背景（前端 bug 的根因）：`_upsert_reading` / `update_reading` 改读数时算金额用的是
+背景（前端 bug 的根因）：`record_reading` / `update_reading`（当时还在 meters.py 里）改读数时算金额用的是
 `existing.unit_price`——首次录入那一刻的快照，代码注释明写「单价保持首次录入时的
 快照，修改读数不随当前调价变化」。但 `_cell`（抄表页数据源）下发的一直是
 `unit_price(room, mtype)` 当前生效价。于是：调价后回抄表页改本月读数，页面预览金额

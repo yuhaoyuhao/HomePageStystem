@@ -22,6 +22,7 @@ register_payment：
 
 撤销押金抵扣（`reverse_offset`）也在这里：amount_received 只在本模块改。
 """
+from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -41,7 +42,7 @@ from ..core.errors import (
     PAY_OVER_REMAINING,
     PAYMENT_USE_REFUND,
 )
-from ..domain import bill_kind
+from ..domain import bill_kind, occupancy
 from ..domain.charges import q2
 from ..models.models import Bill, PaymentRecord
 from ..utils import timez
@@ -99,10 +100,9 @@ def paid_at_floor(bill: Bill, direction: str) -> tuple[date, str] | None:
         if lease.sign_date is not None and lease.sign_date < lease.start_date:
             return lease.sign_date, "合同签约日"
         return lease.start_date, "合同起租日"
-    checkout = lease.checkout_date
-    if checkout is None or checkout < lease.start_date:
+    if not occupancy.checked_out(lease):
         return bill.due_date, "押金退还单开单日"
-    return checkout, "押金退还单开单日（退租日）"
+    return lease.checkout_date, "押金退还单开单日（退租日）"
 
 
 def _check_paid_at_range(bill: Bill, paid_at: datetime, direction: str) -> None:
@@ -156,6 +156,7 @@ def register_payment(
     remark: str | None = None,
     commit: bool = True,
     client: bool = False,
+    before_commit: Callable[[Bill, PaymentRecord], None] | None = None,
 ) -> tuple[Bill, PaymentRecord, bool]:
     """登记一笔资金流水并推进账单状态，返回 (账单, 流水, 是否幂等命中)。
 
@@ -167,6 +168,10 @@ def register_payment(
 
     `client=True`：入参来自收款/退款接口——幂等键与收退款时间按客户端规则校验
     （见模块 docstring）。系统内部流水（押金抵扣）用保留前缀的键，不传它。
+
+    `before_commit`：新流水落库前、同一事务里调用（接口用它写操作日志）。以前日志在
+    提交流水之后另起一次提交：那次提交失败、前端带同一幂等键重试时命中「已入账」，
+    这笔收退款就永远没有日志（B-07）。幂等命中时不调用——日志随首次入账一起写过了。
     """
     rules = DIRECTION_RULES[direction]
     if client:
@@ -226,6 +231,9 @@ def register_payment(
         bill.paid_at = paid_at
     else:
         bill.status = "partial"
+    if before_commit is not None:
+        db.flush()
+        before_commit(bill, record)
     if not commit:
         db.flush()
         return bill, record, False

@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
@@ -21,7 +22,8 @@ from ...domain.enums import OCCUPYING_LEASE_STATUSES
 from ...services.audit import client_ip, log_op
 from ...services.bill_presentation import serialize_bill
 from ...services import meter_chain
-from ...services.bill_service import unit_price
+from ...services import occupancy as occupancy_service
+from ...services.utility_billing import unit_price
 from ...services.settings import overdue_limit
 from ...utils.text import LIKE_ESCAPE, like_contains
 
@@ -30,16 +32,7 @@ router = APIRouter(prefix="/rooms", tags=["房间"])
 
 def _current_leases(db: Session, room_ids: list[int]) -> dict[int, Lease]:
     """房间当前占用它的合同。含 expired：合同到期不等于人搬走，卡片上要能看出「已到期待退租」。"""
-    if not room_ids:
-        return {}
-    leases = (
-        db.query(Lease)
-        .options(joinedload(Lease.tenant))
-        .filter(Lease.room_id.in_(room_ids), Lease.status.in_(OCCUPYING_LEASE_STATUSES))
-        .order_by(Lease.id.desc())
-        .all()
-    )
-    return {lease.room_id: lease for lease in leases}
+    return occupancy_service.current_leases(db, "room_id", room_ids, joinedload(Lease.tenant))
 
 
 def _lease_counts(db: Session, room_ids: list[int]) -> dict[int, int]:
@@ -194,10 +187,15 @@ def create_room(body: RoomIn, request: Request, db: Session = Depends(get_db), u
     room = Room(status="vacant", **body.model_dump())
     room.room_no = body.room_no.strip()
     db.add(room)
-    db.commit()
-    db.refresh(room)
+    try:
+        db.flush()  # 拿到 id 写日志，和实体同一次提交（B-07）
+    except IntegrityError:
+        # 并发建同号房间撞 uk_courtyard_room：上面的查重在事务外，这里兜底（B-13）
+        db.rollback()
+        raise AppError(400, "该院落下已存在相同房间号", DUPLICATE_ROOM_NO)
     log_op(db, user.id, "房间", "新建", {"id": room.id, "name": room.room_no}, ip=client_ip(request))
     db.commit()
+    db.refresh(room)
     return ok(_serialize_room(room))
 
 
@@ -216,11 +214,21 @@ def update_room(room_id: int, body: RoomIn, request: Request, db: Session = Depe
     )
     if exists:
         raise AppError(400, "该院落下已存在相同房间号", DUPLICATE_ROOM_NO)
-    for k, v in body.model_dump().items():
+    if body.courtyard_id != room.courtyard_id and db.query(Lease.id).filter(Lease.room_id == room.id).first() is not None:
+        # 报表按房间当前所属院落归集：有合同的房间换院落，历史收入、回收率会整体搬到新院落，
+        # 没设单价覆盖的房间连电价也跟着变（B-22）。确实换了院落，就新建房间
+        raise AppError(400, "该房间已有合同记录，不能改到别的院落；如需调整请在新院落新建房间", ROOM_HAS_LEASES)
+    # images 没传就不动：页面表单不带这个字段，以前每编辑一次就被清成 []（B-14）
+    for k, v in body.model_dump(exclude=set() if "images" in body.model_fields_set else {"images"}).items():
         setattr(room, k, v)
     room.room_no = body.room_no.strip()
     log_op(db, user.id, "房间", "编辑", {"id": room.id, "name": room.room_no}, ip=client_ip(request))
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # 并发改成同一个房间号撞 uk_courtyard_room：查重在事务外，这里兜底（B-13）
+        db.rollback()
+        raise AppError(400, "该院落下已存在相同房间号", DUPLICATE_ROOM_NO)
     db.refresh(room)
     return ok(_serialize_room(
         room, lease_count=_lease_counts(db, [room.id]).get(room.id, 0),

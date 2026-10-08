@@ -20,7 +20,7 @@ from app.domain.charges import Charges, q2
 from app.domain.clock import FrozenClock
 from app.models.models import Bill, Lease
 from app.domain import periods as rules
-from app.services import bill_service
+from app.services import bill_service, utility_billing
 from app.services.bill_presentation import charge_lines, serialize_bill
 
 
@@ -453,7 +453,7 @@ def test_unit_price_distinguishes_zero_from_inherit():
         water_price=Decimal("0.00"), electric_price=None,
         courtyard=SimpleNamespace(water_price=Decimal("5.00"), electric_price=Decimal("1.50")),
     )
-    assert bill_service.unit_price(room, "water") == Decimal("0.00"), "0 是有效单价，不能回退到院落价"
-    assert bill_service.unit_price(room, "electric") == Decimal("1.50"), "None 才继承院落默认价"
+    assert utility_billing.unit_price(room, "water") == Decimal("0.00"), "0 是有效单价，不能回退到院落价"
+    assert utility_billing.unit_price(room, "electric") == Decimal("1.50"), "None 才继承院落默认价"
     room.water_price = Decimal("3.20")
-    assert bill_service.unit_price(room, "water") == Decimal("3.20")
+    assert utility_billing.unit_price(room, "water") == Decimal("3.20")

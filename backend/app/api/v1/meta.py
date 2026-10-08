@@ -20,6 +20,8 @@ def list_enums(user=Depends(get_current_user)):
             "bill_status": enums.BILL_STATUS,
             "room_status": enums.ROOM_STATUS,
             "lease_status": enums.LEASE_STATUS,
+            # 「合同生效中」的状态集合：签约页据此标出不能再签的老租客（规则在 lease_creation）
+            "live_lease_statuses": list(enums.LIVE_LEASE_STATUSES),
             "pay_method": enums.PAY_METHOD,
             # 收款/退款下拉只放这些：「押金抵扣」是退租结算内部流水，不能手工选
             "manual_pay_methods": enums.MANUAL_PAY_METHODS,
@@ -27,6 +29,7 @@ def list_enums(user=Depends(get_current_user)):
             "repair_category": enums.REPAIR_CATEGORY,
             "repair_status": enums.REPAIR_STATUS,
             "repair_bearer": enums.REPAIR_BEARER,
+            "gender": {**{str(k): v for k, v in enums.GENDER.items()}, "unknown": enums.GENDER_UNKNOWN_LABEL},
             # 前端用它决定「添加杂费」下拉里放哪些选项
             "manual_bill_kinds": bill_kind.MANUAL_CODES,
             # 费用行项目标签（含 electric_deposit: 电费押金，ADR-0010）。账单的 charge_lines

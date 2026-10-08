@@ -39,6 +39,11 @@ def month_add(period: str, n: int) -> str:
     return f"{total // 12:04d}-{total % 12 + 1:02d}"
 
 
+def last_months(n: int, anchor: str) -> list[str]:
+    """截至 anchor（含）的最近 n 个账期，从早到晚。工作台趋势与报表窗口共用（B-11，以前各写一份回溯）。"""
+    return [month_add(anchor, -i) for i in range(n - 1, -1, -1)]
+
+
 def prorate(monthly_amount, occupied_days: int, days_in_month: int) -> Decimal:
     """按日折算：首月起租、末月退租、退租结算的当期租金全部走这里，所以改这一行等于
     同时改几条业务规则——这正是它要只有一份的原因。
@@ -71,3 +76,33 @@ def month_rent(lease, period: str) -> tuple[Decimal, int, int]:
     """某账期内该合同应收的租金（按与租期重叠的天数折算）。返回 (金额, 已住天数, 当月天数)。"""
     occupied, days_in_month = occupied_days_in(period, lease.start_date, lease_occupied_end(lease))
     return prorate(lease.rent_price, occupied, days_in_month), occupied, days_in_month
+
+
+def is_overstaying(lease) -> bool:
+    """合同已到期（expired）而人还没走（未办退租）：到期待退租，房间仍被占用。"""
+    return lease.status == "expired" and lease.checkout_date is None
+
+
+def is_overstay_period(lease, period: str) -> bool:
+    """该账期是否整月都是「超期占用」：到期待退租，且账期在到期月之后。
+
+    合同到期不等于人搬走（CONTEXT.md「到期待退租」）。人还住着的月份按原月租**整月**
+    逐月出账；只用于出账单备注，金额口径在 `rent_for_period`。
+    """
+    return is_overstaying(lease) and period > lease.end_date.strftime("%Y-%m")
+
+
+def rent_for_period(lease, period: str) -> Decimal:
+    """某账期该合同的租金行金额：按该账期内**实际占用**的天数折算。
+
+    占用到哪天：已退租看退租日，到期待退租（人还住着）住到账期月底，其余看合同结束日。
+    所以到期月本身也住到月底（到期日之后那几天是超期占用，同样要收），之后每月整月。
+    以前到期月只折算到到期日：按时出账的 8/16~8/31 白住，而退租后才补出的同一个月又是整月，
+    同一个事实因操作顺序算出两种结果（A-01）。
+
+    出账、到期时重算到期月、抄表同步补租金行、续约承接超期单都按这个口径，不各写一份。
+    """
+    if is_overstaying(lease):
+        occupied, days_in_month = occupied_days_in(period, lease.start_date, period_range(period)[1])
+        return prorate(lease.rent_price, occupied, days_in_month)
+    return month_rent(lease, period)[0]

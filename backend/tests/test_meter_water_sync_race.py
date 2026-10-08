@@ -15,7 +15,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core.database import engine
 from app.models.models import Lease
-from app.services import water_fee
+from app.services import utility_billing
 
 API = "/api/v1"
 
@@ -48,7 +48,7 @@ def test_water_sync_with_stale_snapshot_keeps_committed_electric(client, admin, 
         })
         assert r.status_code == 200 and r.json()["data"]["errors"] == [], r.text
 
-        water_fee.save(water_session, lease, CUR_MONTH_STR, adults=1)
+        utility_billing.save_water(water_session, lease, CUR_MONTH_STR, adults=1)
         water_session.commit()
     finally:
         water_session.close()

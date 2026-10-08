@@ -24,67 +24,29 @@ from decimal import Decimal
 from typing import Iterable
 
 from ..core.errors import (
-    AMOUNT_OVER_LIMIT,
     AppError,
+    BILL_ALREADY_VOIDED,
+    BILL_VOID_HAS_PAYMENTS,
     CHECKOUT_DATE_INVALID,
-    CHECKOUT_READING_ABOVE_NEXT,
-    CHECKOUT_READING_BELOW_LAST,
-    CHECKOUT_READING_CONFLICT,
     LEASE_NOT_CHECKOUTABLE,
+    REFUND_BILL_VOID_FORBIDDEN,
 )
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
-from ..domain import bill_kind, limits, overdue
+from ..domain import bill_kind, limits, occupancy, overdue, succession
 from ..domain import periods
 from ..domain.charges import UTILITY_KEYS, Charges, q2
 from ..domain.clock import Clock
 from ..domain import clock as clock_module
-from ..models.models import Bill, Lease, MeterReading, OperationLog, PaymentRecord, Room, WaterCharge
+from ..models.models import Bill, Lease, MeterReading, OperationLog, PaymentRecord, WaterCharge
 from ..utils.seq import next_no
 from ..utils.text import append_remark
 from ..domain.enums import LIVE_LEASE_STATUSES, OCCUPYING_LEASE_STATUSES
-from . import deposit_settlement, meter_chain, water_fee
+from . import deposit_settlement, meter_chain, payment_service, utility_billing, water_fee
+from .audit import log_op
 from .occupancy import sync_rooms
 from .settings import grace_days
-
-def unit_price(room: Room, meter_type: str) -> Decimal:
-    """房间单价优先，否则用院落默认价。
-
-    判断用 `is not None` 而不是真值：0 是有效单价（这间房水电免费），
-    `or` 会把它当成「没填」而回退到院落价，房间级免费价永远算不出来。
-    """
-    price = room.water_price if meter_type == "water" else room.electric_price
-    if price is not None:
-        return price
-    return room.courtyard.water_price if meter_type == "water" else room.courtyard.electric_price
-
-
-def is_overstay_period(lease: Lease, period: str) -> bool:
-    """该账期是否为「超期占用」月：合同已到期（expired）未办退租，且账期在到期月之后。
-
-    合同到期不等于人搬走（CONTEXT.md「到期待退租」）。人还住着的月份按原月租**整月**
-    逐月出账——以前出账条件
-    `end_date >= 账期首日` 把这些月份整月挡掉，退租月却又按天收，中间月份白住。
-
-    到期月本身仍按原规则折算到到期日；退租月由退租结算按天折算（它会调整或作废
-    这里出的当月租金单）。续约收口的旧合同是 terminated，不算超期。
-    """
-    return (
-        lease.status == "expired"
-        and lease.checkout_date is None
-        and period > lease.end_date.strftime("%Y-%m")
-    )
-
-
-def rent_for_period(lease: Lease, period: str) -> Decimal:
-    """某账期该合同的租金行金额：超期占用月按月租整月，其余按与租期重叠的天数折算。
-
-    出账、抄表同步补租金行、续约承接超期单三处都按这个口径重算租金，不各写一份。
-    """
-    if is_overstay_period(lease, period):
-        return q2(lease.rent_price)
-    return periods.month_rent(lease, period)[0]
 
 
 # ---------------- 建单 ----------------
@@ -112,6 +74,31 @@ def create_bill(
     charges.apply_to(bill)
     db.add(bill)
     db.flush()
+    return bill
+
+
+def void_bill(db: Session, bill_id: int, *, operator_id: int, ip: str | None, reason: str | None = None) -> Bill:
+    """人为作废一张账单：唯一实现，护栏只写在这里。
+
+    调用方负责权限：账单页的作废只给管理员（ADR-0007）；报修工单改成房东承担 / 取消时
+    作废它自己开出的维修费单（services/repair_billing），是房管员唯一能触发的作废。
+    退租、取消合同、水电承载这些系统流程里的作废不走这里，它们各自在流程内收尾。
+    """
+    # 行锁内判「没有收款」：与并发收款互斥（payment_service.lock_bill），避免作废一张刚收到钱的账单
+    bill = payment_service.lock_bill(db, bill_id)
+    if bill.status == "voided":
+        raise AppError(400, "账单已作废", BILL_ALREADY_VOIDED)
+    if bill_kind.is_refund(bill.type):
+        # 决定 B：作废会让押金滞留在「在手」、不转收入、没有单据（BUG-NEW-02），一律走改额
+        raise AppError(400, "押金退还单不能作废，如需扣下押金请改额（改到 0 即全部扣下）", REFUND_BILL_VOID_FORBIDDEN)
+    if bill.amount_received > 0:
+        raise AppError(400, "该账单已有收款记录，不能作废", BILL_VOID_HAS_PAYMENTS)
+    bill.status = "voided"
+    detail = {"bill_no": bill.bill_no, "amount": float(bill.amount_due)}
+    if reason:
+        bill.remark = append_remark(bill.remark, f"{reason}，账单作废")
+        detail["reason"] = reason
+    log_op(db, operator_id, "账单", "作废", detail, ip=ip)
     return bill
 
 
@@ -157,28 +144,40 @@ def create_deposit_bill(
     )
 
 
-def lease_unpaid_total(
-    db: Session,
-    lease_id: int,
-    exclude_types: list[str] | None = None,
-    up_to_period: str | None = None,
-) -> Decimal:
-    """合同未收合计。
+def _unpaid_clause() -> tuple:
+    """「租客还欠多少」的口径：未结清的单，押金退还单除外（那是房东欠租客的，永远不算租客欠款），
+    已退租合同退租账期之后的周期单也除外——它们不再追缴（`overdue.not_chased_clause`，A-13）。
+    **需先 join Lease。**"""
+    return (Bill.status.in_(overdue.UNSETTLED), Bill.type.notin_(bill_kind.REFUND_CODES), *overdue.not_chased_clause())
 
-    up_to_period 给定时只算该账期及之前（退租结算用）：人已经离开，未来账期不追缴，
-    没收的那部分不是欠款，更不能从押金里扣。无账期（period 为空）的手工单按当期
-    算——宁可多算，也不能让欠款从押金里漏出去。
-    """
-    query = db.query(func.coalesce(func.sum(Bill.amount_due - Bill.amount_received), 0)).filter(
-        Bill.lease_id == lease_id, Bill.status.in_(overdue.UNSETTLED)
+
+def lease_unpaid_totals(db: Session, lease_ids: Iterable[int]) -> dict[int, Decimal]:
+    """{合同: 未收合计}：`lease_unpaid_total` 的批量版（合同列表一次查完），口径相同。没有欠款的合同不在结果里。"""
+    ids = list(lease_ids)
+    if not ids:
+        return {}
+    rows = (
+        db.query(Bill.lease_id, func.coalesce(func.sum(Bill.amount_due - Bill.amount_received), 0))
+        .join(Lease, Bill.lease_id == Lease.id)
+        .filter(Bill.lease_id.in_(ids), *_unpaid_clause())
+        .group_by(Bill.lease_id)
+        .all()
     )
-    # 押金退还是房东欠租客的，永远不算租客欠款
-    query = query.filter(Bill.type.notin_(bill_kind.REFUND_CODES))
-    if exclude_types:
-        query = query.filter(Bill.type.notin_(exclude_types))
-    if up_to_period:
-        query = query.filter(or_(Bill.period.is_(None), Bill.period <= up_to_period))
-    return query.scalar()
+    return {lease_id: Decimal(total) for lease_id, total in rows}
+
+
+def lease_unpaid_total(db: Session, lease_id: int) -> Decimal:
+    """合同未收合计（合同列表与详情展示用）：仍在追缴的未结清单之和。
+
+    退租结算从押金里扣的欠缴不用这个，用 `deposit_settlement.arrears`（口径不同：
+    要算上续约链前驱、手工单不论账期）。
+    """
+    return (
+        db.query(func.coalesce(func.sum(Bill.amount_due - Bill.amount_received), 0))
+        .join(Lease, Bill.lease_id == Lease.id)
+        .filter(Bill.lease_id == lease_id, *_unpaid_clause())
+        .scalar()
+    )
 
 
 # 出账的操作日志：`POST /bills/generate` 把 generate_bills 的整个结果（含 skipped）记在这里。
@@ -223,8 +222,8 @@ def generate_bills(db: Session, period: str) -> dict:
     """为某账期生成账单（幂等：同合同同账期同类型已存在则跳过）。
 
     - 租金每月一张（平房只有月付），首末月按实际天数折算；当月水电并入同一张综合账单。
-    - 到期待退租（expired）的合同：到期月按天折算到到期日；之后每个月是「超期占用」，
-      按原月租整月逐月出账（`is_overstay_period`），直到办理退租结算。
+    - 到期待退租（expired）的合同：到期月也住到月底（`periods.rent_for_period`）；之后每个月是「超期占用」，
+      按原月租整月逐月出账（`periods.is_overstay_period`），直到办理退租结算。
     - 已退租的合同（含续约收口的旧合同）仍补出**退租日及之前**漏出的账期，按退租日
       折算（`periods.lease_occupied_end`）。退租账期本身已由退租结算出单，下面的
       「已存在」判断会跳过它；取消的合同（checkout_date 早于起租日，从未入住）不出账。
@@ -247,9 +246,8 @@ def generate_bills(db: Session, period: str) -> dict:
                 # 已退租：只补退租日及之前的账期；checkout_date < start_date 是取消的合同
                 and_(
                     Lease.status == "terminated",
-                    Lease.checkout_date.isnot(None),
+                    occupancy.checked_out_clause(Lease),
                     Lease.checkout_date >= start,
-                    Lease.checkout_date >= Lease.start_date,
                 ),
             ),
         )
@@ -285,7 +283,6 @@ def generate_bills(db: Session, period: str) -> dict:
     # 金额超过 DECIMAL(10,2) 的合同跳过并报告（U-11）：以前落库时 MySQL 报 1264 → 500，
     # 而且整批回滚，同账期其他合同的账单一起没出
     skipped: list[dict] = []
-    days_in_month = calendar.monthrange(*map(int, period.split("-")))[1]
 
     def _over_limit(lease: Lease, btype: str, charges: Charges) -> bool:
         total = charges.total()
@@ -299,16 +296,14 @@ def generate_bills(db: Session, period: str) -> dict:
         return True
 
     for lease in leases:
-        due = date(*map(int, period.split("-")), min(lease.payment_day, days_in_month))
-        if lease.start_date > start:
-            due = max(due, lease.start_date)
+        due = _due_date(lease, period)
 
         if (lease.id, "rent") in exist_map:
             continue
 
         # ---- 租金（超期占用月按整月，其余按与租期重叠的天数折算）+ 当月水电 ----
-        overstay = is_overstay_period(lease, period)
-        rent_total = rent_for_period(lease, period)
+        overstay = periods.is_overstay_period(lease, period)
+        rent_total = periods.rent_for_period(lease, period)
         utility = Charges()
         for mtype in periods.METER_TYPES:
             utility.set(mtype, reading_totals.get((lease.id, mtype), Decimal("0")))
@@ -332,10 +327,162 @@ def generate_bills(db: Session, period: str) -> dict:
     }
 
 
-def hand_over_overstay(db: Session, old: Lease, new: Lease) -> list[Bill]:
+def _reprice_rent_line(bill: Bill, rent: Decimal, *, basis: str, cut: str) -> str:
+    """把租金单的租金行改成 `rent`，按已收推进状态，返回追加到备注里的说明。
+
+    续约承接（月租可能调整）与到期月重算共用这一份：
+    - 新应收为 0 且未收款：这个月并不占用，作废
+    - 已预收结清、新应收低于已收：金额不动，差额交人工退（CONTEXT「超期占用」）
+    - 部分收款、新应收低于已收：按 ADR-0005「不 floor」落到新公平值并结清，多缴记 `overpaid_out`
+    - 其余：改额，按已收推进 paid / partial
+
+    `basis` / `cut` 只进备注：「按{basis}应收…」「{cut}多缴…」（续约是「新合同」「续约降租后」）。
+    """
+    from ..utils.timez import now
+
+    charges = Charges.of(bill)
+    charges.set("rent", rent)
+    received = q2(bill.amount_received or 0)
+    total = charges.total()
+    if total == 0 and received == 0:
+        charges.apply_to(bill)
+        bill.status = "voided"
+        return f"；{basis}该月无租期，作废"
+    if total < received and bill.status == "paid":
+        return f"；按{basis}应收 {total} 低于已收 {received}，金额未改，差额请人工退还"
+    if total < received:
+        out = q2(received - total)
+        charges.set_meta(overpaid_out=out)
+        charges.apply_to(bill)
+        bill.status = "paid"
+        bill.paid_at = bill.paid_at or now()
+        return f"，按{basis}重算应收 {total}；{cut}多缴 {out}，退租结算时随押金退还或抵欠缴"
+    charges.apply_to(bill)
+    if received > 0 and received >= total:
+        bill.status = "paid"
+        bill.paid_at = bill.paid_at or now()
+    elif received > 0:
+        # 从结清退回部分收款：结清时间一并清掉（A-15，与 refund_adjustment.settle_status 同口径）
+        bill.status = "partial"
+        bill.paid_at = None
+    return f"，按{basis}重算应收 {total}"
+
+
+def reprice_expiry_month(db: Session, lease: Lease) -> None:
+    """按 `periods.rent_for_period` 重算合同到期月那张租金单的租金行。
+
+    到期月的口径随合同状态变：到期前按天折算到到期日；到期待退租（人还住着）住到月底；
+    续约收口（退租日 = 到期日）又回到折算到到期日。到期月的账单通常在月初、合同还在租期内时
+    就出了，状态变化时不重算，按时出账的合同到期月剩下的天数就白住（A-01）。
+    状态推进把合同转为到期待退租时、续约承接时调用。已结清后口径变低的单金额不动（交人工退差）。
+    """
+    period = lease.end_date.strftime("%Y-%m")
+    bill = (
+        db.query(Bill)
+        .filter(Bill.lease_id == lease.id, Bill.type == "rent", Bill.period == period, Bill.status != "voided")
+        .order_by(Bill.id)
+        .with_for_update()
+        .first()
+    )
+    if bill is None:
+        return
+    target = periods.rent_for_period(lease, period)
+    if q2(Charges.of(bill).get("rent")) == target:
+        return
+    bill.remark = append_remark(
+        bill.remark, "到期月租金重算" + _reprice_rent_line(bill, target, basis="实际占用天数", cut="")
+    )
+
+
+def _split_expiry_month(db: Session, old: Lease, new: Lease, operator_id: int | None) -> None:
+    """续约承接时把原合同到期月拆给两份合同（A-01）。
+
+    原合同超期期间，到期月租金单被重算成住到月底（`reprice_expiry_month`），租客可能已经按这个
+    数交了钱。续约后接续合同从到期日次日起住，这个月要拆开：
+
+    - 原合同的到期月回到按天折算到到期日；已收超出它这一份的部分是多缴，按 ADR-0005 不 floor，
+      记在来源单 `overpaid_out`
+    - 接续合同补出它在到期月的租金单（原合同的单早已出过，出账不会回头给它补）
+    - 原合同的多缴其实就是接续合同这几天已交的租金：用多缴抵扣流水（`ovp-offset`，已计过收入、
+      不重复计）抵到接续合同那张单上；抵不完的仍记在原单上交人工退还
+
+    不这样拆的话，已交清的原单「金额不动」、接续合同再开一张，同几天收两次。
+    """
+    from ..utils.timez import now
+
+    period = old.end_date.strftime("%Y-%m")
+    old_bill = (
+        db.query(Bill)
+        .filter(Bill.lease_id == old.id, Bill.type == "rent", Bill.period == period, Bill.status != "voided")
+        .order_by(Bill.id)
+        .with_for_update()
+        .first()
+    )
+    excess = Decimal("0")
+    if old_bill is not None:
+        charges = Charges.of(old_bill)
+        charges.set("rent", periods.rent_for_period(old, period))
+        received = q2(old_bill.amount_received or 0)
+        total = charges.total()
+        if total != q2(old_bill.amount_due):
+            if received > total:
+                excess = q2(received - total)
+                charges.set_meta(overpaid_out=excess)
+            charges.apply_to(old_bill)
+            if received > 0 and received >= old_bill.amount_due:
+                old_bill.status = "paid"
+                old_bill.paid_at = old_bill.paid_at or now()
+            elif received > 0:
+                old_bill.status = "partial"
+                old_bill.paid_at = None
+            old_bill.remark = append_remark(
+                old_bill.remark,
+                f"续约承接：到期月折算到 {old.end_date}，应收 {total}"
+                + (f"；已收超出的 {excess} 是接续合同 {new.lease_no} 的租金" if excess > 0 else ""),
+            )
+
+    if new.start_date.strftime("%Y-%m") != period:
+        return
+    rent = periods.rent_for_period(new, period)
+    new_bill = (
+        db.query(Bill)
+        .filter(Bill.lease_id == new.id, Bill.type == "rent", Bill.period == period, Bill.status != "voided")
+        .order_by(Bill.id)
+        .first()
+    )
+    if new_bill is None and rent > 0:
+        new_bill = create_bill(
+            db, new, "rent", period, Charges.single("rent", rent), _due_date(new, period),
+            remark=f"续约承接：原合同 {old.lease_no} 到期月 {old.end_date} 之后由本合同计租",
+        )
+    if new_bill is None or excess <= 0:
+        return
+    used = min(excess, q2(new_bill.amount_due) - q2(new_bill.amount_received or 0))
+    if used <= 0:
+        return
+    deposit_settlement.carry_overpaid(
+        db, src=old_bill, dst=new_bill, dst_lease=new, amount=used, operator_id=operator_id,
+        remark=f"续约承接：原合同 {old.lease_no} 到期月已交的超期租金抵扣",
+    )
+    if old_bill is not None:
+        # 来源单的多缴只记还没转抵掉的部分：接续合同退租时按它并入退还（pending_overpaid），
+        # 记全额的话已经转抵过的那部分会再退一次
+        Charges.of(old_bill).set_meta(overpaid_out=q2(excess - used)).apply_to(old_bill)
+        old_bill.remark = append_remark(old_bill.remark, f"其中 {used} 已抵扣到 {new_bill.bill_no}")
+
+
+def _due_date(lease: Lease, period: str) -> date:
+    """出账周期单的应缴日：账期内的缴费日（短月取月末）；月中起租的不早于起租日。"""
+    start, _end = periods.period_range(period)
+    days_in_month = calendar.monthrange(*map(int, period.split("-")))[1]
+    due = date(*map(int, period.split("-")), min(lease.payment_day, days_in_month))
+    return max(due, lease.start_date) if lease.start_date > start else due
+
+
+def hand_over_overstay(db: Session, old: Lease, new: Lease, operator_id: int | None = None) -> list[Bill]:
     """续约承接（U-03 / D-01）：原合同到期月之后已出的出账周期单、读数、水费记录转给接续合同。
 
-    到期未退的合同在超期占用月份逐月出了整月租金单（`is_overstay_period`）；之后补办续约，
+    到期未退的合同在超期占用月份逐月出了整月租金单（`periods.is_overstay_period`）；之后补办续约，
     接续合同从原到期日 + 1 起算，这些月份本该由它出账。以前续约只把原合同收口为已退租：
 
     - 原合同名下未收的超期单成了孤儿（已退租账期之后的周期单不追缴，自检第 7 项报红）
@@ -343,17 +490,16 @@ def hand_over_overstay(db: Session, old: Lease, new: Lease) -> list[Bill]:
 
     现在把这些单据**改挂**到接续合同名下，而不是作废重开：已收的钱连同流水留在原单上，
     不丢、不用退了再收；接续合同出账时按「同合同同账期已存在」幂等跳过，同月只有一张租金单。
-    租金行按接续合同的条款重算（`rent_for_period`：月租可能在续约时调整）；
+    租金行按接续合同的条款重算（`periods.rent_for_period`：月租可能在续约时调整）；
     重算后应收低于已收的（续约降租）：已预收结清的单不动金额，只记备注，交人工退差；
     部分收款的单按「不 floor」（ADR-0005）落到新公平值并结清，多缴记 `detail.overpaid_out`，
     备注写明多缴额交人工退还或抵扣（G2，T1u 第二轮「待确认」1）。
     读数与水费记录随账单一起改挂，否则承载关系断开（自检第 6 项报红、同步写不到账单上）。
 
-    只处理账期**晚于原合同到期月**的单据：到期月本身原合同按天折算到到期日，接续合同从
-    次日起另出，本来就是两份。手工开的赔偿 / 其他等单据属于租客与原合同的约定，不动。
+    改挂的只是账期**晚于原合同到期月**的单据。到期月由两份合同分摊（`_split_expiry_month`）：原合同回到按天折算到
+    到期日，接续合同补出次日起的部分，原合同多收的转抵过去。
+    手工开的赔偿 / 其他等单据属于租客与原合同的约定，不动。
     """
-    from ..utils.timez import now
-
     end_month = old.end_date.strftime("%Y-%m")
     moved = (
         db.query(Bill)
@@ -371,37 +517,12 @@ def hand_over_overstay(db: Session, old: Lease, new: Lease) -> list[Bill]:
         bill.lease_id = new.id
         note = f"续约承接：原合同 {old.lease_no} 超期占用单转由 {new.lease_no} 承接"
         if bill.type == "rent":
-            charges = Charges.of(bill)
-            charges.set("rent", rent_for_period(new, bill.period))
-            received = q2(bill.amount_received or 0)
-            total = charges.total()
-            if total == 0 and received == 0:
-                # 接续合同这个月并不占用（例如续到的结束日早于这个预出的账期）
-                charges.apply_to(bill)
-                bill.status = "voided"
-                note += "；新合同该月无租期，作废"
-            elif total < received and bill.status == "paid":
-                # 已预收结清的单（CONTEXT「超期占用」）：金额不动，差额交人工退
-                note += f"；按新合同应收 {total} 低于已收 {received}，金额未改，差额请人工退还"
-            elif total < received:
-                # 部分收款单降租后已收超过新应收（待确认 1）：按 ADR-0005「不 floor」，应收落到
-                # 新公平值、结清，高出部分是多缴，记在来源单 `overpaid_out`（与退租重算同一口径）。
-                # 若金额不动，单子仍 partial、照算欠款与逾期，备注却叫人退钱——方向相反
-                out = q2(received - total)
-                charges.set_meta(overpaid_out=out)
-                charges.apply_to(bill)
-                bill.status = "paid"
-                bill.paid_at = bill.paid_at or now()
-                note += f"，按新合同重算应收 {total}；续约降租后多缴 {out}，需人工退还或抵扣"
-            else:
-                charges.apply_to(bill)
-                note += f"，按新合同重算应收 {total}"
-                if received > 0 and received >= total:
-                    bill.status = "paid"
-                    bill.paid_at = bill.paid_at or now()
-                elif received > 0:
-                    bill.status = "partial"
+            note += _reprice_rent_line(bill, periods.rent_for_period(new, bill.period), basis="新合同", cut="续约降租后")
         bill.remark = append_remark(bill.remark, note)
+    # 到期月：原合同已收口（退租日 = 到期日），回到按天折算到到期日；接续合同从次日起住，
+    # 补出它在到期月剩下的天数。原合同超期期间到期月被重算成住到月底（reprice_expiry_month），
+    # 不拆回来的话这个月由原合同收整月、接续合同出账时又按「已存在」跳过或再收一遍
+    _split_expiry_month(db, old, new, operator_id)
     for model in (MeterReading, WaterCharge):
         db.query(model).filter(model.lease_id == old.id, model.billing_month > end_month).update(
             {model.lease_id: new.id}, synchronize_session=False
@@ -411,109 +532,6 @@ def hand_over_overstay(db: Session, old: Lease, new: Lease) -> list[Bill]:
 
 
 # ---------------- 退租结算 ----------------
-def _record_final_reading(db: Session, lease: Lease, checkout: date, mtype: str, value: Decimal, operator_id: int) -> Decimal:
-    """退租抄表快照：写/更新本合同当月那段抄表记录，返回重算金额。
-
-    读数链与归属的规则在 `meter_chain`：同一个月可能有两段（上一任终读 / 新租客的读数），
-    这里只动归属本合同的那段；上次读数取链上紧挨着退租日的前一条（不论属于谁）。
-
-    终读不得小于本段**本月已录**的读数（U-09）：同合同同月只有一段，终读会覆盖它；以前取
-    「上次读数」时把被覆盖的那条排除在外，9/12 已录 660、9/15 终读填 625 也被接受，
-    覆盖后用量只剩 5 度。电表不会倒转，已录读数早于（或就在）退租日时，它就是终读的下限。
-
-    终读也不得大于链上**后一条**读数（BUG-NEW-01，`checkout_reading_above_next`）。补办退租时
-    本段本月已录读数的日期可能在退租日**之后**（9/12 已录 660、补办 9/10 退租）：那条是人走
-    以后的读数，是终读的上限，不是要覆盖的位置。以前取邻居时把它排除（准备覆盖），上限检查
-    落空，终读 670 被接受、9/12 的 660 被改写丢失。现在终读另起一条记在退租日，那条读数原样
-    保留、改记空置期（`lease_id` 置空，与补办退租清理 D6 同一处理），上次读数接到终读上。
-    """
-    room = lease.room
-    month = checkout.strftime("%Y-%m")
-    existing = meter_chain.segment(db, room.id, mtype, month, lease.id)
-    # 本段读数的日期在退租日之后（补办退租）：那是终读的上限，保留它、不覆盖（BUG-NEW-01）
-    later_own = (
-        existing
-        if existing is not None and existing.reading_date is not None and existing.reading_date > checkout
-        else None
-    )
-    if later_own is not None:
-        existing = None
-    prev, nxt = meter_chain.neighbors(
-        db, room.id, mtype, month, checkout, exclude_id=existing.id if existing else None
-    )
-    prev_value = prev.reading if prev else None
-    usage = (Decimal(value) - prev_value) if prev_value is not None else None
-    label = "水" if mtype == "water" else "电"
-    if usage is not None and usage < 0:
-        raise AppError(400, f"退租{label}表读数不能小于上次读数（{prev_value}）", CHECKOUT_READING_BELOW_LAST)
-    if (
-        existing is not None
-        and existing.reading is not None
-        and Decimal(value) < Decimal(existing.reading)
-    ):
-        when = existing.reading_date.isoformat() if existing.reading_date else month
-        raise AppError(
-            400,
-            f"退租{label}表读数不能小于本月已录的读数（{existing.reading}，{when}）",
-            CHECKOUT_READING_BELOW_LAST,
-        )
-    if nxt is not None and Decimal(nxt.reading) < Decimal(value):
-        when = nxt.reading_date.isoformat() if nxt.reading_date else nxt.billing_month
-        raise AppError(
-            400, f"退租{label}表读数不能大于之后已录的读数（{nxt.reading}，{when}）",
-            CHECKOUT_READING_ABOVE_NEXT,
-        )
-    if later_own is not None:
-        # 改记空置期（与补办退租清理 D6 同一处理）。唯一键是 (房, 表, 月, 合同或空置)，
-        # 该月已有一条空置期读数就放不下——拒绝，交人工核对，不覆盖任何一条
-        if meter_chain.segment(db, room.id, mtype, month, None) is not None:
-            raise AppError(
-                400,
-                f"{month} 已有空置期{label}表读数，无法保留 {later_own.reading_date.isoformat()} 的读数"
-                f"（{later_own.reading}），请先在抄表记录中核对后再办理退租",
-                CHECKOUT_READING_CONFLICT,
-            )
-        later_own.lease_id = None
-        db.flush()  # 先腾出本合同在该月的唯一键位置，下面再插终读
-    price = unit_price(room, mtype)
-    amount = q2(usage * price) if usage is not None else Decimal("0")
-
-    if existing:
-        existing.lease_id = lease.id
-        existing.reading = value
-        existing.previous_reading = prev_value
-        existing.usage_amount = usage
-        existing.unit_price = price
-        existing.amount = amount
-        existing.reading_date = checkout
-        existing.operator_id = operator_id
-    else:
-        db.add(
-            MeterReading(
-                room_id=room.id,
-                lease_id=lease.id,
-                meter_type=mtype,
-                reading=value,
-                previous_reading=prev_value,
-                usage_amount=usage,
-                unit_price=price,
-                amount=amount,
-                reading_date=checkout,
-                billing_month=month,
-                operator_id=operator_id,
-            )
-        )
-    # 退租日早于链上已有的下一条读数（先录了新租客/月底读数再补办退租）：下一条的
-    # 「上次读数」变成了这次终读，用量与金额跟着重算，并同步它归属合同的承载账单。
-    if nxt is not None and nxt.lease_id != lease.id:
-        nxt_usage = Decimal(nxt.reading) - Decimal(value)
-        nxt.previous_reading = value
-        nxt.usage_amount = nxt_usage
-        nxt.amount = q2(nxt_usage * Decimal(nxt.unit_price if nxt.unit_price is not None else price))
-        db.flush()
-        if nxt.lease_id is not None:
-            sync_combined_bill_after_reading(db, room.id, nxt.billing_month, nxt.lease_id)
-    return amount
 
 
 def _carried_adjustments(original: Charges | None, new_rent: Decimal, received: Decimal) -> dict[str, Decimal]:
@@ -572,8 +590,10 @@ def _settle_to(bill: Bill, charges: Charges, checkout: date) -> Decimal:
         bill.paid_at = bill.paid_at or checkout
     elif received > 0:
         bill.status = "partial"
+        bill.paid_at = None
     else:
         bill.status = "unpaid"
+        bill.paid_at = None
     return out
 
 
@@ -610,6 +630,13 @@ def checkout_settlement(
     lease = (
         db.query(Lease).filter(Lease.id == lease.id).with_for_update().populate_existing().one()
     )
+    # 账单行锁：结算下面要按「未收 / 已收多少」作废、折算、抵扣本合同的账单，必须与收款
+    # （payment_service.lock_bill 同样锁账单行）互斥。不锁的话，结算读到「未收」之后、改写之前
+    # 进来一笔收款，结算照旧作废这张单：钱挂在作废单上，又从押金里重收一遍。
+    # 按 id 顺序加锁免得交叉死锁；populate_existing 让会话里已加载的账单换成最新值
+    db.query(Bill).filter(Bill.lease_id == lease.id, Bill.status != "voided").order_by(Bill.id).with_for_update(
+        of=Bill
+    ).populate_existing().all()
     today_ = (clock or clock_module.current()).today()
     checkout = checkout or today_
     if checkout < lease.start_date:
@@ -620,6 +647,14 @@ def checkout_settlement(
     # 否则押金退不了、超期租金收不到。
     if lease.status not in OCCUPYING_LEASE_STATUSES:
         raise AppError(400, "该合同已退租或状态异常，无法办理退租", LEASE_NOT_CHECKOUTABLE)
+    # 已续约出待生效的接续合同：退租照办（租客可能先离开一段、到起租日再回来，房间转「已预订」），
+    # 但接续合同到起租日会照常生效、每月出账。不提示的话，人不回来了还在收租（A-07）
+    successor = succession.successor_of(db, lease)
+    successor_note = (
+        f"该合同已续约出待生效合同 {successor.lease_no}（{successor.start_date} 起），退租后它仍会按期生效、出账；"
+        "租客不再续住的话，请到该合同取消"
+        if successor is not None and successor.status == "pending" else ""
+    )
 
     period = checkout.strftime("%Y-%m")
     created_bills: list[str] = []
@@ -635,10 +670,11 @@ def checkout_settlement(
     # 1. 退租抄表快照（只有电表；水费按人计，见下）
     final = Charges()
     if electric_reading is not None:
-        final.set("electric", _record_final_reading(db, lease, checkout, "electric", electric_reading, operator_id))
+        final.set("electric", utility_billing.record_final_reading(db, lease, checkout, "electric", electric_reading, operator_id))
     # 退租账期的水费：给了人数/金额就写进水费记录（不查锁定——下面的结算会把已收的承载单
     # 重算到公平值，多退少补）。之后统一按 water_fee 的口径取：历史水表读数 + 水费记录
-    if water_adults is not None or water_children is not None or water_amount is not None:
+    water_given = water_adults is not None or water_children is not None or water_amount is not None
+    if water_given:
         water_fee.upsert(
             db, lease, period, adults=water_adults, children=water_children, amount=water_amount,
             operator_id=operator_id,
@@ -649,6 +685,9 @@ def checkout_settlement(
     db.flush()
     recorded = water_fee.utility_amounts(db, [lease.id], period)
     final.set("water", q2(recorded.get((lease.id, "water"), Decimal("0"))))
+    # 本月水费从哪来：这次填的 / 抄表页已录的 / 没有。退租弹窗据此在预览里列出水费，
+    # 并在已录过时默认不另录（另录会覆盖已录的金额）
+    water_source = "input" if water_given else ("recorded" if (lease.id, "water") in recorded else "none")
     if electric_reading is None:
         final.set("electric", q2(recorded.get((lease.id, "electric"), Decimal("0"))))
 
@@ -763,6 +802,14 @@ def checkout_settlement(
         dep_bill.paid_at = dep_bill.paid_at or checkout
         dep_bill.remark = append_remark(dep_bill.remark, f"退租按实收结清：应收{old_due}→{dep_bill.amount_due}")
 
+    # 本合同与续约链前驱上记着、还没处理的多缴（续约降租、续约承接拆分到期月留下的）一并结算：
+    # 先抵欠缴，余下随押金退还（A-05）。并入之后来源单的 overpaid_out 清零，不会被下一次结算再算一遍
+    settled_ids = {rent_bill.id} if rent_bill is not None else set()
+    for src, amount in deposit_settlement.pending_overpaid(db, lease, settled_ids | created_ids):
+        overpaid = q2(overpaid + amount)
+        Charges.of(src).set_meta(overpaid_out=Decimal("0")).apply_to(src)
+        src.remark = append_remark(src.remark, f"多缴 {amount} 随 {checkout} 退租结算并入押金退还（或抵欠缴）")
+
     # 结算参数里的赔偿落成一张赔偿单（账期 = 退租账期、应缴日 = 退租日），排在欠缴之后
     # 一起核销：押金够就全额抵扣并计入收入，不够的部分是租客真欠的钱，照常追缴。
     offset_bills = list(arrears_bills)
@@ -853,6 +900,8 @@ def checkout_settlement(
         "refund": float(refund),
         "occupied_days": occupied_days,
         "prorated_rent": float(prorated),
+        "water": float(final.get("water")),
+        "water_source": water_source,
         "bills_created": created_bills,
         "refund_bill_pending": refund > 0,
         # 本次被押金（先）与多缴（后）抵扣的全部账单与抵扣额；new = 本次结算新开的单
@@ -863,10 +912,10 @@ def checkout_settlement(
         "note": "；".join(
             n
             for n in (
+                successor_note,
                 manual_note,
                 f"未来账期还有预收款项 {prepaid_future}，不自动退还，请人工处理" if prepaid_future > 0 else "",
                 f"押金不足以抵扣欠缴，租客还需另付 {q2(-refund)}" if refund < 0 and (unpaid_total > 0 or overpaid > 0 or compensation > 0) else "",
-                "多收的租金不自动退款，已在欠缴合计中体现为负欠款" if float(unpaid_total) < 0 else "",
                 ("补办退租：" + "，".join(cleanup)) if cleanup else "",
             )
             if n
@@ -905,141 +954,6 @@ def overdue_aging(db: Session) -> list[dict]:
     return buckets
 
 
-# ---------------- 抄表联动 ----------------
-def utility_carrier_bills(
-    db: Session, room_id: int, period: str, lease_id: int, statuses, *, lock: bool = False
-) -> list[Bill]:
-    """某合同当月承载水电的账单（按 statuses 过滤）：月付合同的综合租金账单（含退租结算单，
-    哪怕当月还没录读数、水电行为 0）。承载类型的清单是 `bill_kind.UTILITY_CARRIER_CODES`。
-    与自检 `invariants` 第 6 项（meter_without_bill）同一判定。
-
-    必须按读数归属的合同（lease_id）找：以前只按房间找，月中换租时新租客的用量
-    会被写进同房间已退租上一任的结算单（同月两张承载单，取到哪张算哪张）。
-    """
-    query = db.query(Bill).filter(
-        Bill.room_id == room_id,
-        Bill.lease_id == lease_id,
-        Bill.period == period,
-        Bill.type.in_(bill_kind.UTILITY_CARRIER_CODES),
-        Bill.status.in_(list(statuses)),
-    )
-    if lock:
-        # 抄表同步要按 amount_received 判状态：不锁行的话，与收款并发时会拿旧的已收额
-        # 把刚结清的单写回 partial（收款路径同样对账单加行锁）
-        query = query.with_for_update(of=Bill)
-    return query.order_by(Bill.id).all()
-
-
-def utility_carrier_bill(db: Session, room_id: int, period: str, lease_id: int) -> Bill | None:
-    """某合同当月承载水电的**未结清**账单（抄表同步写入的目标，加行锁）。"""
-    bills = utility_carrier_bills(db, room_id, period, lease_id, overdue.UNSETTLED, lock=True)
-    return bills[0] if bills else None
-
-
-def sync_combined_bill_after_reading(
-    db: Session, room_id: int, period: str, lease_id: int | None, subject: str = "读数"
-) -> None:
-    """读数（或水费记录）录入/修改后，同步**归属合同**当月承载账单的水电部分。
-
-    `subject` 只影响报错：「读数」或「水费」（water_fee 调用时），文案与错误码跟着变。
-
-    只改水电行；租金、手工减免（discount）等其它行原样保留。水电只算归属
-    这份合同的那段读数（meter_chain.lease_amounts）；空置期读数（lease_id 为空）不进
-    任何账单。
-
-    已部分收款的单：重算后应收低于已收就**拒绝**（抛 METER_READING_BELOW_RECEIVED，
-    调用方整笔回滚）。以前是 floor 到已收额——差额被记成一条**正的** discount，
-    账单卡在 partial、余额 0、再收 0.01 都报超额，多缴的钱也从账上消失了。
-    多缴该走退款/人工处理，不能在抄表里静默吞掉。
-    """
-    from ..core.errors import (  # 本段专用，不动文件头 import
-        METER_READING_BELOW_RECEIVED,
-        METER_READING_REFUND_ISSUED,
-        WATER_CHARGE_BELOW_RECEIVED,
-        WATER_CHARGE_REFUND_ISSUED,
-    )
-    from ..utils.timez import now
-
-    below_code, refund_code = (
-        (WATER_CHARGE_BELOW_RECEIVED, WATER_CHARGE_REFUND_ISSUED)
-        if subject == water_fee.SYNC_SUBJECT
-        else (METER_READING_BELOW_RECEIVED, METER_READING_REFUND_ISSUED)
-    )
-
-    if lease_id is None:
-        return
-    bill = utility_carrier_bill(db, room_id, period, lease_id)
-    if bill is None:
-        return
-    charges = Charges.of(bill)
-    lease = db.get(Lease, bill.lease_id)
-    settled_lease = lease is not None and lease.status == "terminated"
-    # 历史综合账单缺租金行时补齐；退租结算单的租金是按天折算后的结果，不能拿整月数补回去
-    if not settled_lease:
-        # 按账期口径补（rent_for_period），不是整月月租：月租折算为 0.00 的综合单（U-14）
-        # 本来就没有租金行，拿整月月租补回去会凭空多收一个月
-        if charges.get("rent") == 0 and lease is not None:
-            charges.set("rent", rent_for_period(lease, period))
-
-    # 水 = 历史水表读数 + 水费记录（口径归 water_fee，ADR-0010）
-    amounts = water_fee.utility_amounts(db, [lease_id], period)
-    for key in UTILITY_KEYS:
-        charges.set(key, 0)
-    for (_lid, mtype), amount in amounts.items():
-        charges.set(mtype, amount)
-
-    received = q2(bill.amount_received or 0)
-    total = charges.total()
-    if settled_lease and total != q2(bill.amount_due):
-        # 已退租合同的欠缴决定了押金退还额（押金 − 欠缴 − 赔偿 + 多缴）。退款单已开出时
-        # 改终读会让欠缴变、退款单不变；退款的重算属于 deposit_settlement 的退租算术，
-        # 那里没有「对已结算合同增量重算」的入口，在这里手算一份就是 ADR-0008 说的副本。
-        # 所以拒绝。押金退还单不能作废（决定 B）：要从押金多扣就改退还单金额（退租后追加扣款）。
-        refund = (
-            db.query(Bill)
-            .filter(
-                Bill.lease_id == lease.id,
-                Bill.type.in_(bill_kind.REFUND_CODES),
-                Bill.status != "voided",
-            )
-            .first()
-        )
-        if refund is not None:
-            what = "终读" if subject == "读数" else subject
-            hint = (
-                f"押金已退还，不能再修改{what}，请联系管理员处理"
-                if q2(refund.amount_received or 0) > 0
-                else f"已生成押金退还单，不能再修改{what}；如需从押金多扣，请修改押金退还单金额（差额转退租后追加扣款）"
-            )
-            raise AppError(400, f"{period} {subject}归属的合同已退租结算：{hint}", refund_code)
-    if total < received:
-        raise AppError(
-            400,
-            f"{period} 账单已收款 {received}，改{subject}后应收 {total} 低于已收，请先办理退款或联系管理员",
-            below_code,
-        )
-    if total > limits.MONEY_MAX:
-        # 账单金额列是 DECIMAL(10,2)：超限落库是 DataError 1264 → 500（U-11 / U-16）
-        raise AppError(
-            400,
-            f"{period} 账单改{subject}后应收 {total} 超过单张账单金额上限 {limits.MONEY_MAX}，请核对",
-            AMOUNT_OVER_LIMIT,
-        )
-    if total == 0 and received == 0 and bill.status == "unpaid":
-        # 承载单只剩水电、水电又被删光（租金折算为 0 的综合单）：
-        # 留一张 0 元「待收」单收不了款也不会消失（U-17 / T1 BUG-08），与「0 元不建单」一致，作废它。
-        # 之后再录水电，重新出账会按当时的读数 / 水费重建
-        charges.apply_to(bill)
-        bill.status = "voided"
-        bill.remark = append_remark(bill.remark, f"{subject}删除后应收为 0，自动作废")
-        return
-    charges.apply_to(bill)
-    # 应收变了，状态跟着 received/due 重新推进：降到恰好等于已收就是结清
-    if received > 0 and received >= bill.amount_due:
-        bill.status = "paid"
-        bill.paid_at = bill.paid_at or now()
-    elif received > 0:
-        bill.status = "partial"
 
 
 def split_payment(bill_type: str, detail, due, amount, received_before=0) -> tuple[float, float, float]:

@@ -3,7 +3,7 @@
 规则（金额算法、占用期、锁定、写后同步承载账单）全在 services/water_fee.py，
 这里只做鉴权、参数、事务边界与留痕。
 """
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from ...core.database import get_db
@@ -12,14 +12,16 @@ from ...core.errors import AppError, LEASE_NOT_FOUND, WATER_CHARGE_BATCH_DUPLICA
 from ...core.response import ok
 from ...models.models import Lease, WaterCharge
 from ...schemas.schemas import PERIOD_PATTERN, WaterChargeBatchIn, WaterChargeIn
-from ...services import water_fee
+from ...services import utility_billing, water_fee
 from ...services.audit import client_ip, log_op
 
 router = APIRouter(prefix="/water-charges", tags=["水费"])
+WATER_LIST_LIMIT = 1000
 
 
 @router.get("")
 def list_water_charges(
+    response: Response,
     period: str | None = Query(default=None, pattern=PERIOD_PATTERN),
     lease_id: int | None = None,
     room_id: int | None = None,
@@ -33,8 +35,12 @@ def list_water_charges(
         query = query.filter(WaterCharge.lease_id == lease_id)
     if room_id:
         query = query.filter(WaterCharge.room_id == room_id)
-    rows = query.order_by(WaterCharge.billing_month.desc(), WaterCharge.id.desc()).limit(1000).all()
-    locked = water_fee.locked_keys(db, [r.lease_id for r in rows], [r.billing_month for r in rows])
+    # 最多返回 WATER_LIST_LIMIT 条，真实总数放进 X-Total-Count：以前截断了也没有任何信号（B-22）。
+    # 调用方都按合同或账期查，远到不了上限；响应体保持列表，退租弹窗与功能测试不受影响
+    total = query.order_by(None).count()
+    rows = query.order_by(WaterCharge.billing_month.desc(), WaterCharge.id.desc()).limit(WATER_LIST_LIMIT).all()
+    response.headers["X-Total-Count"] = str(total)
+    locked = utility_billing.locked_keys(db, [r.lease_id for r in rows], [r.billing_month for r in rows])
     return ok([water_fee.serialize(r, (r.lease_id, r.billing_month) in locked) for r in rows])
 
 
@@ -56,7 +62,7 @@ def batch_save(body: WaterChargeBatchIn, request: Request, db: Session = Depends
             continue
         try:
             with db.begin_nested():
-                record = water_fee.save(
+                record = utility_billing.save_water(
                     db, lease, body.period, adults=item.adults, children=item.children,
                     amount=item.amount, operator_id=user.id,
                 )
@@ -83,7 +89,7 @@ def update_water_charge(charge_id: int, body: WaterChargeIn, request: Request, d
     lease = db.get(Lease, record.lease_id)
     old = water_fee.serialize(record, False)
     try:
-        record = water_fee.save(
+        record = utility_billing.save_water(
             db, lease, record.billing_month, adults=body.adults, children=body.children,
             amount=body.amount, operator_id=user.id,
         )
@@ -98,15 +104,17 @@ def update_water_charge(charge_id: int, body: WaterChargeIn, request: Request, d
     )
     db.commit()
     db.refresh(record)
-    return ok(water_fee.serialize(record, water_fee.is_locked(db, record.lease_id, record.billing_month)))
+    return ok(water_fee.serialize(record, utility_billing.is_locked(db, record.lease_id, record.billing_month)))
 
 
 @router.delete("/{charge_id}")
 def delete_water_charge(charge_id: int, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    # 房管员也能删（产品决定，B-18）：删水费效果等同把金额改成 0，房管员本来就能改；
+    # 已结清的承载单照样锁定（utility_billing.delete_water），删除写操作日志
     record = _get(db, charge_id)
     info = {"id": record.id, "lease_id": record.lease_id, "period": record.billing_month, "amount": float(record.amount)}
     try:
-        water_fee.delete(db, record)
+        utility_billing.delete_water(db, record)
     except AppError:
         db.rollback()
         raise

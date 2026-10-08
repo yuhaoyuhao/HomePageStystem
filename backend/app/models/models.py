@@ -20,6 +20,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import relationship
 
 from ..core.database import Base
+from ..domain.limits import ADULTS_MAX, ADULTS_MIN, CHILDREN_MAX, CHILDREN_MIN
 
 PK = BigInteger
 
@@ -32,10 +33,12 @@ class SysUser(Base):
     password_hash = Column(String(128), nullable=False)
     real_name = Column(String(50), nullable=False, comment="姓名")
     phone = Column(String(20))
-    role = Column(Enum("admin", "staff", name="user_role"), nullable=False, default="staff", comment="admin管理员 staff房管员")
-    status = Column(SmallInteger, nullable=False, default=1, comment="1启用 0停用")
-    must_change_password = Column(SmallInteger, nullable=False, default=0, comment="1需强制修改密码(初始/重置后)")
-    failed_attempts = Column(SmallInteger, nullable=False, default=0, comment="连续登录失败次数")
+    # server_default 与迁移建出的列一致：测试库用 create_all 建表，少了它们就和生产表结构不一样（B-15，
+    # tests/test_schema_parity.py 比对两者）
+    role = Column(Enum("admin", "staff", name="user_role"), nullable=False, default="staff", server_default="staff", comment="admin管理员 staff房管员")
+    status = Column(SmallInteger, nullable=False, default=1, server_default="1", comment="1启用 0停用")
+    must_change_password = Column(SmallInteger, nullable=False, default=0, server_default="0", comment="1需强制修改密码(初始/重置后)")
+    failed_attempts = Column(SmallInteger, nullable=False, default=0, server_default="0", comment="连续登录失败次数")
     locked_until = Column(DateTime, comment="锁定到期时间")
     # 令牌版本：改密/重置/停用/登出时递增，payload 里的 ver 不匹配即视为旧令牌失效。
     # 没有它，管理员重置密码后对方手里的旧 access token 还能用满 12 小时。
@@ -51,8 +54,8 @@ class Courtyard(Base):
     name = Column(String(100), nullable=False, comment="院落名称")
     address = Column(String(255), nullable=False)
     images = Column(JSON, comment="院落照片")
-    water_price = Column(DECIMAL(10, 2), nullable=False, default=5, comment="默认水价 元/吨")
-    electric_price = Column(DECIMAL(10, 2), nullable=False, default=1.5, comment="默认电价 元/度")
+    water_price = Column(DECIMAL(10, 2), nullable=False, default=5, server_default="5.00", comment="默认水价 元/吨")
+    electric_price = Column(DECIMAL(10, 2), nullable=False, default=1.5, server_default="1.50", comment="默认电价 元/度")
     remark = Column(String(500))
     created_at = Column(DateTime, server_default=func.now())
 
@@ -78,6 +81,7 @@ class Room(Base):
         Enum("vacant", "booked", "rented", "repairing", "disabled", name="room_status"),
         nullable=False,
         default="vacant",
+        server_default="vacant",
         comment="空置/已预订/在租/维修中/停用",
     )
     water_price = Column(DECIMAL(10, 2), comment="覆盖院落默认水价")
@@ -95,7 +99,8 @@ class Tenant(Base):
 
     id = Column(PK, primary_key=True, autoincrement=True)
     name = Column(String(50), nullable=False)
-    gender = Column(SmallInteger, default=1, comment="1男 2女")
+    # 0 = 未填（C-26，入口在 schemas.TenantIn）；列注释沿用迁移里的写法，改它要出迁移
+    gender = Column(SmallInteger, default=1, server_default="1", comment="1男 2女")
     phone = Column(String(20), nullable=False, index=True)
     id_card_no = Column(Text, comment="身份证号 AES 加密存储")
     # 加密带随机 IV 无法比较，另存 HMAC 摘要用于查重（不可逆，不能反推证件号）
@@ -104,7 +109,7 @@ class Tenant(Base):
     emergency_contact = Column(String(100), comment="紧急联系人")
     occupation = Column(String(50))
     source = Column(String(50), comment="来源渠道")
-    is_blacklist = Column(SmallInteger, nullable=False, default=0, comment="1黑名单")
+    is_blacklist = Column(SmallInteger, nullable=False, default=0, server_default="0", comment="1黑名单")
     remark = Column(String(500))
     created_at = Column(DateTime, server_default=func.now())
 
@@ -121,8 +126,10 @@ class Lease(Base):
         CheckConstraint("rent_price >= 0", name="ck_lease_rent_nonneg"),
         # 迁移 0011：电费押金非负、大人 1-20、小孩 0-20
         CheckConstraint("electric_deposit IS NULL OR electric_deposit >= 0", name="ck_lease_electric_deposit_nonneg"),
-        CheckConstraint("adults BETWEEN 1 AND 20", name="ck_lease_adults_range"),
-        CheckConstraint("children BETWEEN 0 AND 20", name="ck_lease_children_range"),
+        # 人数上下限取 domain/limits（B-11）。库里的 CHECK 由迁移 0011 建：改 limits 必须同时写一个
+        # 迁移改 CHECK，否则接口放行、入库被 3819 拒成 500（tests/test_schema_parity 比对迁移库与模型的 CHECK）
+        CheckConstraint(f"adults BETWEEN {ADULTS_MIN} AND {ADULTS_MAX}", name="ck_lease_adults_range"),
+        CheckConstraint(f"children BETWEEN {CHILDREN_MIN} AND {CHILDREN_MAX}", name="ck_lease_children_range"),
     )
 
     id = Column(PK, primary_key=True, autoincrement=True)
@@ -132,7 +139,7 @@ class Lease(Base):
     start_date = Column(Date, nullable=False)
     end_date = Column(Date, nullable=False)
     rent_price = Column(DECIMAL(10, 2), nullable=False, comment="签约月租")
-    deposit = Column(DECIMAL(10, 2), nullable=False, default=0, comment="押金")
+    deposit = Column(DECIMAL(10, 2), nullable=False, default=0, server_default="0.00", comment="押金")
     # 电费押金约定金额（ADR-0010）：签约单独开一张押金类账单，退租与房屋押金合并结算。
     # 实收看账单（deposit_settlement），不看这个字段。
     # NULL = 功能上线前的老合同、尚未约定（补开电费押金的候选）；数值（含 0）= 已明确约定
@@ -145,15 +152,17 @@ class Lease(Base):
         Enum("monthly", "quarterly", "semiyearly", "yearly", name="pay_cycle"),
         nullable=False,
         default="monthly",
+        server_default="monthly",
         comment="付款周期",
     )
-    payment_day = Column(SmallInteger, nullable=False, default=1, comment="每期交租日")
+    payment_day = Column(SmallInteger, nullable=False, default=1, server_default="1", comment="每期交租日")
     # 每月固定收取的杂费，如 [{"name":"网费","amount":50}]
     fixed_fees = Column(JSON, comment="固定费用项(每月)")
     status = Column(
         Enum("pending", "active", "expiring", "expired", "terminated", name="lease_status"),
         nullable=False,
         default="pending",
+        server_default="pending",
         comment="待生效/履行中/即将到期/已到期/已退租",
     )
     sign_date = Column(Date, comment="签约日期")
@@ -205,13 +214,14 @@ class Bill(Base):
     period = Column(String(7), comment="账期 YYYY-MM")
     detail = Column(JSON, comment="费用明细 {rent,water,electric,fixed}，综合账单使用")
     amount_due = Column(DECIMAL(10, 2), nullable=False, comment="应收金额")
-    amount_received = Column(DECIMAL(10, 2), nullable=False, default=0, comment="已收金额")
+    amount_received = Column(DECIMAL(10, 2), nullable=False, default=0, server_default="0.00", comment="已收金额")
     due_date = Column(Date, nullable=False, comment="应缴日期")
     paid_at = Column(DateTime, comment="结清时间")
     status = Column(
         Enum("unpaid", "partial", "paid", "overdue", "voided", name="bill_status"),
         nullable=False,
         default="unpaid",
+        server_default="unpaid",
         comment="待收/部分已收/已收/逾期/作废",
     )
     remark = Column(String(500))
@@ -242,7 +252,7 @@ class MeterReading(Base):
 
     id = Column(PK, primary_key=True, autoincrement=True)
     room_id = Column(BigInteger, ForeignKey("room.id"), nullable=False, index=True)
-    lease_id = Column(BigInteger, ForeignKey("lease.id"), nullable=True, index=True, comment="读数归属合同（段）")
+    lease_id = Column(BigInteger, ForeignKey("lease.id", name="fk_meter_reading_lease"), nullable=True, index=True, comment="读数归属合同（段）")
     lease_key = Column(BigInteger, Computed("coalesce(`lease_id`,0)", persisted=True), comment="唯一键用：lease_id 空记 0")
     meter_type = Column(Enum("water", "electric", name="meter_type"), nullable=False, comment="水/电表")
     reading = Column(DECIMAL(12, 2), nullable=False, comment="本次读数")
@@ -272,8 +282,8 @@ class WaterCharge(Base):
         UniqueConstraint("lease_id", "billing_month", name="uk_water_charge_lease_month"),
         Index("idx_water_charge_month", "billing_month"),
         CheckConstraint("amount >= 0", name="ck_water_charge_amount_nonneg"),
-        CheckConstraint("adults IS NULL OR adults BETWEEN 1 AND 20", name="ck_water_charge_adults_range"),
-        CheckConstraint("children IS NULL OR children BETWEEN 0 AND 20", name="ck_water_charge_children_range"),
+        CheckConstraint(f"adults IS NULL OR adults BETWEEN {ADULTS_MIN} AND {ADULTS_MAX}", name="ck_water_charge_adults_range"),
+        CheckConstraint(f"children IS NULL OR children BETWEEN {CHILDREN_MIN} AND {CHILDREN_MAX}", name="ck_water_charge_children_range"),
     )
 
     id = Column(PK, primary_key=True, autoincrement=True)
@@ -312,6 +322,7 @@ class PaymentRecord(Base):
         Enum("in", "out", name="pay_direction"),
         nullable=False,
         default="in",
+        server_default="in",
         comment="in收款 out退款(押金退还)",
     )
     paid_at = Column(DateTime, nullable=False)
@@ -341,6 +352,7 @@ class RepairOrder(Base):
         Enum("water_electric", "door_window", "appliance", "furniture", "other", name="repair_category"),
         nullable=False,
         default="other",
+        server_default="other",
         comment="水电/门窗/家电/家具/其他",
     )
     title = Column(String(100), nullable=False, comment="问题摘要")
@@ -351,15 +363,17 @@ class RepairOrder(Base):
         Enum("pending", "processing", "done", "cancelled", name="repair_status"),
         nullable=False,
         default="pending",
+        server_default="pending",
         comment="待受理/处理中/已完成/已取消",
     )
     handler_id = Column(BigInteger, comment="处理人(系统用户)")
     handler_name = Column(String(50), comment="处理人姓名/维修师傅")
-    cost = Column(DECIMAL(10, 2), nullable=False, default=0, comment="维修费用")
+    cost = Column(DECIMAL(10, 2), nullable=False, default=0, server_default="0.00", comment="维修费用")
     cost_bearer = Column(
         Enum("landlord", "tenant", name="repair_bearer"),
         nullable=False,
         default="landlord",
+        server_default="landlord",
         comment="费用承担方：房东(计入成本)/租客(生成账单)",
     )
     bill_id = Column(BigInteger, index=True, comment="向租客收费时生成的账单")
@@ -420,7 +434,7 @@ class SysSequence(Base):
     __tablename__ = "sys_sequence"
 
     key = Column(String(40), primary_key=True, comment="前缀+日期，如 ZD20260907")
-    last_no = Column(Integer, nullable=False, default=0)
+    last_no = Column(Integer, nullable=False, default=0, server_default="0")
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
 

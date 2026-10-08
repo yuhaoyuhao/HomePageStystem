@@ -14,9 +14,8 @@ from ...core.errors import ROOM_NOT_FOUND, AppError
 from ...core.response import ok
 from ...domain import limits
 from ...models.models import Room, Tenant
-from ...utils.crypto import digest, encrypt_text
 from ...utils.timez import today
-from ...services import import_service, lease_creation
+from ...services import import_service, lease_creation, tenant_registry
 from ...services.audit import client_ip, log_op
 from ...services.lease_lifecycle import run_lease_write
 
@@ -182,15 +181,14 @@ def import_tenants(file: UploadFile = File(...), dry_run: bool = Form(False), re
                    db: Session = Depends(get_db), user=Depends(require_admin)):
     def insert(items) -> list[dict]:
         for item in items:
-            db.add(Tenant(
+            # 证件号查重已在 validate_tenants 整批做过；这里只组档案，加密与摘要同一处实现
+            db.add(tenant_registry.build(dict(
                 # phone 是 NOT NULL：空电话存空串（与手动建档一致）。转成 None 会撞
                 # 约束，回滚重跑用同一份校验照样放行空值、再炸一次，整批 500。
                 name=item["name"], phone=item["phone"],
-                id_card_no=encrypt_text(item["id_card"]) if item["id_card"] else None,
-                id_card_hash=digest(item["id_card"]) if item["id_card"] else None,
                 gender=item["gender"], emergency_contact=item["emergency"],
                 occupation=item["occupation"], source=item["source"], remark=item["remark"],
-            ))
+            ), item["id_card"] or None))
         return []
 
     return _run_import(

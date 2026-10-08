@@ -346,7 +346,8 @@ def test_CYCLE_008_缴租日不超过当月天数(env):
 
 
 def test_CYCLE_012_自然到期末月仍出账(env):
-    """合同 9/20 到期、已过期未退租：出账 9 月 = 1000×20/30 = 666.67。"""
+    """合同 9/20 到期、已过期未退租：人还住着，到期月也住到月底（到期日之后是超期占用），
+    出账 9 月 = 整月 1000。以前按到期日折算 666.67，9/21~9/30 白住（全面评审 A-01）。"""
     r = env["client"].post("/api/v1/leases", headers=env["admin"], json={
         "room_id": env["blanks"][0]["id"], "tenant_id": env["free"][0]["id"],
         "start_date": "2026-07-01", "end_date": "2026-09-20",
@@ -357,7 +358,7 @@ def test_CYCLE_012_自然到期末月仍出账(env):
     env["client"].get("/api/v1/leases", headers=env["admin"])
     gen(env, CUR)
     b = bill_of(env, lease_id, CUR)
-    assert b["amount_due"] == 666.67, b
+    assert b["amount_due"] == 1000.0, b
 
 
 def test_CYCLE_011_已退租合同不出账(env):

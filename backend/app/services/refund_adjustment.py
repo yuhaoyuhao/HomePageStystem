@@ -1,4 +1,5 @@
-"""改账单金额：D2（已部分收款可改额）与 D4（押金退还单改低 → 退租后追加扣款）。
+"""改账单：入口 `edit_bill`（`PATCH /bills/{id}` 只做鉴权与日志）。改额规则 D2（已部分收款可改额）、
+D4（押金退还单改低 → 退租后追加扣款）与押金改额仅管理员（ADR-0007）都在这里。
 
 **D2**：账单收了一部分、剩下的要抹零或补收时，允许改应收；新应收不得低于已收（否则
 多收的钱无处安放），等于已收即结清。差额落成 discount（调低）或 surcharge（调高）行，
@@ -32,9 +33,17 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from ..core.errors import AppError, BILL_AMOUNT_BELOW_RECEIVED, REFUND_RAISE_EXCEEDS_SETTLEMENT
+from ..core.errors import (
+    ADMIN_REQUIRED,
+    AMOUNT_INVALID,
+    AppError,
+    BILL_ALREADY_VOIDED,
+    BILL_AMOUNT_BELOW_RECEIVED,
+    BILL_ONLY_UNPAID_EDITABLE,
+    REFUND_RAISE_EXCEEDS_SETTLEMENT,
+)
 from ..domain import bill_kind
-from ..domain.charges import Charges, q2
+from ..domain.charges import Charges, positive_q2, q2
 from ..domain.enums import DEPOSIT_OFFSET_PAY_METHOD
 from ..models.models import Bill, PaymentRecord
 from ..utils.text import append_remark
@@ -89,15 +98,35 @@ def deductions_of(db: Session, refund_bill: Bill) -> list[Bill]:
         .order_by(Bill.id.desc())
         .all()
     )
-    out = []
-    for b in rows:
-        detail = b.detail if isinstance(b.detail, dict) else {}
-        try:
-            if int(detail.get("refund_bill_id") or 0) == refund_bill.id:
-                out.append(b)
-        except (TypeError, ValueError):
-            continue
-    return out
+    return [b for b in rows if _refund_bill_id(b.detail) == refund_bill.id]
+
+
+def _refund_bill_id(detail) -> int:
+    """追加扣款单 meta 里指回的退还单 id；没有或无法解析为 0。"""
+    if not isinstance(detail, dict):
+        return 0
+    try:
+        return int(detail.get("refund_bill_id") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def settled_refunds_with_deductions(db: Session, bills: list[Bill]) -> set[int]:
+    """这一批账单里「已结清、但挂着未作废追加扣款」的押金退还单 id：它们还能改高撤销扣款
+    （`reopens_settled_refund`）。账单列表一次查完，前端据此放出调整入口，不自己推这条规则。"""
+    refunds = {b.id: b.lease_id for b in bills if bill_kind.is_refund(b.type) and b.status == "paid"}
+    if not refunds:
+        return set()
+    rows = (
+        db.query(Bill.detail)
+        .filter(
+            Bill.lease_id.in_(set(refunds.values())),
+            Bill.type == bill_kind.COMPENSATION_CODE,
+            Bill.status != "voided",
+        )
+        .all()
+    )
+    return {_refund_bill_id(detail) for (detail,) in rows} & set(refunds)
 
 
 def reopens_settled_refund(db: Session, bill: Bill, new_amount: Decimal) -> bool:
@@ -242,3 +271,55 @@ def adjust_refund_bill(db: Session, refund_bill: Bill, new_amount: Decimal, oper
             "amount": float(deduction.amount_due),
         }
     return result
+
+
+def edit_bill(
+    db: Session, bill: Bill, *, amount_due, due_date, remark, role: str, operator_id: int
+) -> dict:
+    """改账单（应收金额、应缴日、备注）的全部规则；调用方已对账单加行锁（与收款互斥），**不提交**。
+
+    - **已部分收款也能改额**（D2，「收一部分、剩下抹零」）：新应收不得低于已收
+      （`bill_amount_below_received`），等于已收即结清。已结清 / 已作废的单不能改额。
+    - 应缴日与备注：未作废的单都能改（含已收款、已结清）。
+    - 押金单与押金退还单改额仅管理员（ADR-0007）。押金退还单改低 → 差额开「退租后追加
+      扣款」单并用押金抵扣，改高 → 按后进先出撤销追加扣款、不超过结算应退额（D4）。
+      退还单改到「= 已退」结清后，只要挂着追加扣款，仍可改高撤销（`reopens_settled_refund`）。
+
+    返回押金退还单改额的结果（`deduction_bill` / `undone_bills`），其它情况为空 dict。
+    """
+    if bill.status == "voided":
+        raise AppError(400, "已作废的账单不能修改", BILL_ALREADY_VOIDED)
+    # 前端保存时总会带上 amount_due（只改日期 / 备注也带原值）：与现值相同（按分）就当没改，
+    # 不触发任何改额规则——否则已结清单改不了备注、房管员改不了押金单的应缴日、
+    # 押金退还单会凭空走一遍追加扣款流程
+    amount_changed = amount_due is not None and q2(amount_due) != q2(bill.amount_due)
+    # 例外：已结清的押金退还单改高、且挂着可撤销的追加扣款（D4 撤销扣款，T2u 待确认 3）
+    if (
+        amount_changed
+        and bill.status not in ("unpaid", "partial")
+        and not reopens_settled_refund(db, bill, amount_due)
+    ):
+        raise AppError(400, "已结清的账单不能修改金额", BILL_ONLY_UNPAID_EDITABLE)
+    # 押金与押金退还的金额是押金负债本身：退还单的金额决定退给租客多少钱（钱出），
+    # 押金单的金额决定退租时要退多少——两者改额都按「退款仅管理员」处理（ADR-0007）。
+    # 改应缴日与备注不动钱，房管员照常可改。
+    if amount_changed and bill.type in bill_kind.DEPOSIT_CODES and role != "admin":
+        raise AppError(403, "押金与押金退还单的金额只有管理员可以修改", ADMIN_REQUIRED)
+    adjustment: dict = {}
+    if amount_changed:
+        # 先舍入到分再判（U-18，口径在 charges.positive_q2）：0.004 会被舍成 0.00
+        if bill_kind.is_refund(bill.type):
+            # 押金退还单可以改到 0（决定 B）：全部扣下，差额照常开「退租后追加扣款」
+            adjustment = adjust_refund_bill(db, bill, q2(amount_due), operator_id)
+        elif (amount := positive_q2(amount_due)) is None:
+            raise AppError(400, "金额必须大于 0（按分舍入后）", AMOUNT_INVALID)
+        else:
+            check_not_below_received(bill, amount)
+            # 调低记 discount、调高记 surcharge：后续抄表只重算水电行，调整不会被冲掉
+            Charges.of(bill).adjust_total_to(amount).apply_to(bill)
+            settle_status(bill)
+    if due_date is not None:
+        bill.due_date = due_date
+    if remark is not None:
+        bill.remark = remark
+    return adjustment

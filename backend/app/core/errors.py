@@ -28,6 +28,7 @@ USER_NOT_FOUND = "user_not_found"
 LAST_ADMIN = "last_admin"
 SELF_MANAGE_FORBIDDEN = "self_manage_forbidden"
 SELF_DELETION_FORBIDDEN = "self_deletion_forbidden"
+USER_HAS_RECORDS = "user_has_records"
 
 # ---- 系统参数 ----
 CONFIG_KEY_UNKNOWN = "config_key_unknown"
@@ -170,6 +171,14 @@ FILE_NOT_FOUND = "file_not_found"
 FILE_LINK_EXPIRED = "file_link_expired"
 UPLOAD_INVALID_TYPE = "upload_invalid_type"
 UPLOAD_TOO_LARGE = "upload_too_large"
+# 文件内容与扩展名对不上（改了扩展名的任意文件，B-21）
+UPLOAD_CONTENT_MISMATCH = "upload_content_mismatch"
+
+# ---- 导入与证件号 ----
+# 导入文件本身的问题（打不开 / 缺 sheet / 超体积超行数），区别于单行数据错误（B-12）
+IMPORT_FILE_INVALID = "import_file_invalid"
+# 证件号密文解不开：几乎总是 AES_KEY 被更换过
+ID_CARD_DECRYPT_FAILED = "id_card_decrypt_failed"
 
 
 class AppError(HTTPException):

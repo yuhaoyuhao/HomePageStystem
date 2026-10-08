@@ -41,10 +41,10 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func, or_, tuple_
 from sqlalchemy.orm import Session
 
-from ..domain import bill_kind
+from ..domain import bill_kind, occupancy
 from ..domain.charges import Charges, q2
 from ..domain.enums import DEPOSIT_OFFSET_PAY_METHOD
 from ..domain.limits import MONEY_MAX
@@ -86,7 +86,12 @@ HOUSE_LINE = bill_kind.HOUSE_DEPOSIT_LINE
 ELECTRIC_LINE = bill_kind.ELECTRIC_DEPOSIT_LINE
 
 
-def _deposit_lines_by_lease(db: Session) -> dict[int, dict[str, Decimal]]:
+def _scoped(query, lease_ids: set[int] | None):
+    """只取这些合同名下的账单；None = 全库。"""
+    return query if lease_ids is None else query.filter(Bill.lease_id.in_(lease_ids))
+
+
+def _deposit_lines_by_lease(db: Session, lease_ids: set[int] | None = None) -> dict[int, dict[str, Decimal]]:
     """按合同、按押金种类汇总押金类账单的实收。**含作废单**——理由见模块 docstring 第 2 条。
 
     种类按费用行项目判（`bill_kind.deposit_line`）。外层只含有押金单的合同、内层只含「有这种
@@ -94,11 +99,11 @@ def _deposit_lines_by_lease(db: Session) -> dict[int, dict[str, Decimal]]:
     房屋押金回退合同字段都靠这个区别。
     """
     result: dict[int, dict[str, Decimal]] = {}
-    rows = (
+    rows = _scoped(
         db.query(Bill.lease_id, Bill.detail, Bill.amount_received)
-        .filter(Bill.lease_id.isnot(None), Bill.type == bill_kind.DEPOSIT_CODE)
-        .all()
-    )
+        .filter(Bill.lease_id.isnot(None), Bill.type == bill_kind.DEPOSIT_CODE),
+        lease_ids,
+    ).all()
     for lease_id, detail, received in rows:
         line = bill_kind.deposit_line(detail)
         lines = result.setdefault(lease_id, {})
@@ -127,7 +132,7 @@ def _net_after_refund(lines: dict[str, Decimal], consumed: Decimal) -> dict[str,
     return out
 
 
-def _consumed_by_lease(db: Session) -> tuple[dict[int, Decimal], set[int]]:
+def _consumed_by_lease(db: Session, lease_ids: set[int] | None = None) -> tuple[dict[int, Decimal], set[int]]:
     """({合同: 已消耗的押金}, {有未作废押金退还单的合同})。
 
     已消耗的押金 = 押金抵扣欠缴（`dep-offset:` 流水，按被抵账单所属合同）
@@ -142,21 +147,23 @@ def _consumed_by_lease(db: Session) -> tuple[dict[int, Decimal], set[int]]:
     # 押金抵扣记在**动用押金的那份合同**上（键 `dep-offset:<结算合同>:<账单>`），不是被抵账单所属的
     # 合同：续约链上 B 退租时用 B 的押金抵了前驱 A 的欠款（决定 A），这笔是 B 的押金消耗。按账单
     # 归属算会记到 A 头上，B 继承 A 的押金时再扣一遍（U-07 的继承扣减重复扣）。
-    applied_rows = (
+    # 限定范围时按被抵账单所属合同筛：动用押金的合同与被抵账单的合同在同一条接续链上（同房同客），
+    # 范围按整条链圈定，所以不会漏掉
+    applied_rows = _scoped(
         db.query(PaymentRecord.idempotency_key, PaymentRecord.amount, Bill.lease_id)
         .join(Bill, Bill.id == PaymentRecord.bill_id)
-        .filter(Bill.lease_id.isnot(None), PaymentRecord.idempotency_key.like(f"{DEPOSIT_OFFSET_PREFIX}:%"))
-        .all()
-    )
+        .filter(Bill.lease_id.isnot(None), PaymentRecord.idempotency_key.like(f"{DEPOSIT_OFFSET_PREFIX}:%")),
+        lease_ids,
+    ).all()
     for key, amount, bill_lease in applied_rows:
         lease_id = offset_key_lease(key) or bill_lease
         consumed[lease_id] = q2(consumed.get(lease_id, Decimal("0")) + q2(amount or 0))
     refunded_leases: set[int] = set()
-    for lease_id, amount_due, detail in (
+    for lease_id, amount_due, detail in _scoped(
         db.query(Bill.lease_id, Bill.amount_due, Bill.detail)
-        .filter(Bill.lease_id.isnot(None), Bill.type.in_(bill_kind.REFUND_CODES), Bill.status != "voided")
-        .all()
-    ):
+        .filter(Bill.lease_id.isnot(None), Bill.type.in_(bill_kind.REFUND_CODES), Bill.status != "voided"),
+        lease_ids,
+    ).all():
         refunded_leases.add(lease_id)
         part = q2(max(q2(amount_due or 0) - overpaid(detail), Decimal("0")))
         consumed[lease_id] = q2(consumed.get(lease_id, Decimal("0")) + part)
@@ -176,6 +183,7 @@ class DepositIndex:
 
     __slots__ = (
         "deposit_by_lease", "lines_by_lease", "consumed_by_lease", "refunded_leases", "predecessor_of", "lease_by_id",
+        "house_due_by_lease",
     )
 
     def __init__(
@@ -185,8 +193,11 @@ class DepositIndex:
         refunded_leases: set[int],
         predecessor_of: dict[int, int],
         lease_by_id: dict[int, Lease],
+        house_due_by_lease: dict[int, Decimal] | None = None,
     ):
         self.lines_by_lease = lines_by_lease
+        # 合同 → 名下未作废房屋押金单的应收合计（老合同回退判断用，见 _legacy_house_base）
+        self.house_due_by_lease = house_due_by_lease or {}
         # 有押金单的合同 → 全部押金类账单实收合计（结转判断只问「有没有押金单」）
         self.deposit_by_lease = {
             lease_id: q2(sum(lines.values(), Decimal("0"))) for lease_id, lines in lines_by_lease.items()
@@ -199,8 +210,20 @@ class DepositIndex:
         self.lease_by_id = lease_by_id
 
     @classmethod
-    def build(cls, db: Session) -> "DepositIndex":
-        leases = db.query(Lease).all()
+    def build(cls, db: Session, for_leases: list[Lease] | None = None) -> "DepositIndex":
+        """for_leases 给定时只为这些合同所在的接续链建索引（合同列表一页 20 份，B-20）。
+
+        接续链一定是同房同客，所以按 (房间, 租客) 把整条链圈进来，答案与全库索引一致。
+        """
+        if for_leases is None:
+            leases = db.query(Lease).all()
+            scope = None
+        else:
+            pairs = {(l.room_id, l.tenant_id) for l in for_leases}
+            leases = (
+                db.query(Lease).filter(tuple_(Lease.room_id, Lease.tenant_id).in_(pairs)).all() if pairs else []
+            )
+            scope = {l.id for l in leases}
         lease_by_id = {l.id: l for l in leases}
 
         # 接续关系：前驱 = 同房同客、结束日正好是本合同开始日前一天。取 id 最大的一条，
@@ -219,13 +242,22 @@ class DepositIndex:
             if cands:
                 predecessor_of[l.id] = max(cands)
 
-        consumed, refunded = _consumed_by_lease(db)
+        consumed, refunded = _consumed_by_lease(db, scope)
+        house_due: dict[int, Decimal] = {}
+        for lease_id, detail, due in _scoped(
+            db.query(Bill.lease_id, Bill.detail, Bill.amount_due)
+            .filter(Bill.lease_id.isnot(None), Bill.type == bill_kind.DEPOSIT_CODE, Bill.status != "voided"),
+            scope,
+        ).all():
+            if bill_kind.deposit_line(detail) == HOUSE_LINE:
+                house_due[lease_id] = q2(house_due.get(lease_id, Decimal("0")) + q2(due or 0))
         return cls(
-            lines_by_lease=_deposit_lines_by_lease(db),
+            lines_by_lease=_deposit_lines_by_lease(db, scope),
             consumed_by_lease=consumed,
             refunded_leases=refunded,
             predecessor_of=predecessor_of,
             lease_by_id=lease_by_id,
+            house_due_by_lease=house_due,
         )
 
     def breakdown(self, lease: Lease) -> dict[str, Decimal]:
@@ -245,9 +277,36 @@ class DepositIndex:
         lines = lines or {}
         house = lines.get(HOUSE_LINE)
         return {
-            HOUSE_LINE: q2(lease.deposit or 0) if house is None else house,
+            HOUSE_LINE: q2(lease.deposit or 0) if house is None else q2(house + self._legacy_house_base(lease)),
             ELECTRIC_LINE: lines.get(ELECTRIC_LINE, Decimal("0")),
         }
+
+    def _legacy_house_base(self, lease: Lease) -> Decimal:
+        """接续链上没有账单承载的那部分房屋押金：老合同（押金账单出现之前签的）押着的钱。
+
+        老合同续约上调押金：接续合同名下只开一张差额单（1000→1500 开 500），前驱没有任何押金单，
+        按单继承什么也拿不到，押着 1500、退租只退 500（A-06）。不能只看「前驱名下有没有押金单」：
+        正常续约时前驱的押金单会结转到接续合同名下（`carry_bills`），前驱同样空着。所以按金额判断：
+        合同约定的押金 − 链上房屋押金单的应收合计 = 没有账单承载的老押金。
+        只在链的最老一份没有房屋押金单、且链上前驱都没结算过押金（退过或抵扣过）时补；整条链都没有
+        房屋押金单的情形由 `breakdown` 直接回退合同字段，不走这里。
+        """
+        chain, seen, cur = [lease], {lease.id}, lease.id
+        while True:
+            prev_id = self.predecessor_of.get(cur)
+            if prev_id is None or prev_id in seen or prev_id not in self.lease_by_id:
+                break
+            seen.add(prev_id)
+            chain.append(self.lease_by_id[prev_id])
+            cur = prev_id
+        if len(chain) < 2:
+            return Decimal("0")
+        if any(l.id in self.refunded_leases or self.consumed_by_lease.get(l.id, Decimal("0")) > 0 for l in chain[1:]):
+            return Decimal("0")
+        if HOUSE_LINE in (self.lines_by_lease.get(chain[-1].id) or {}):
+            return Decimal("0")
+        on_bills = sum((self.house_due_by_lease.get(l.id, Decimal("0")) for l in chain), Decimal("0"))
+        return max(q2(Decimal(lease.deposit or 0) - on_bills), Decimal("0"))
 
     def has_line(self, lease: Lease, line: str) -> bool:
         """本合同或其接续链前驱有没有这种押金的账单（不论收没收、作废没作废）。"""
@@ -324,9 +383,10 @@ class DepositIndex:
             cur = prev_id
 
 
-def index(db: Session) -> DepositIndex:
-    """建一次索引。批量处理（自检、报表）时先拿索引再逐份问，别在循环里调 held()。"""
-    return DepositIndex.build(db)
+def index(db: Session, for_leases: list[Lease] | None = None) -> DepositIndex:
+    """建一次索引。批量处理（自检、报表）时先拿索引再逐份问，别在循环里调 held()。
+    只问一页合同时传 for_leases，只建这些合同的接续链。"""
+    return DepositIndex.build(db, for_leases)
 
 
 def held(db: Session, lease: Lease) -> Decimal:
@@ -434,7 +494,7 @@ def arrears_clause(up_to_period) -> list:
 def arrears_period(lease: Lease) -> str:
     """前驱合同的欠缴范围上限账期：它自己的有效期末——退租日（续约收口时 = 原结束日），
     没有退租日取结束日。周期单只算到这里（与 D3 同口径：之后的周期单不追缴）。"""
-    end = lease.checkout_date if lease.checkout_date is not None and lease.checkout_date >= lease.start_date else lease.end_date
+    end = lease.checkout_date if occupancy.checked_out(lease) else lease.end_date
     return end.strftime("%Y-%m")
 
 
@@ -446,6 +506,32 @@ def settlement_chain(db: Session, lease: Lease) -> list[tuple[Lease, str]]:
     """
     idx = DepositIndex.build(db)
     return [(prev, arrears_period(prev)) for prev in idx.predecessors(lease.id)]
+
+
+def pending_overpaid(db: Session, lease: Lease, exclude_ids: set[int]) -> list[tuple[Bill, Decimal]]:
+    """本合同与续约链前驱上记着、还没处理的多缴：[(来源单, 金额)]，金额取 `detail.overpaid_out`。
+
+    这些多缴来自续约降租改额、续约承接拆分到期月等（已收高于新应收，按 ADR-0005 不 floor）。
+    系统里没有「退多缴」的单独入口，以前只在备注里写「需人工退还或抵扣」，退租时也不并入退还，
+    按系统数据结算这笔钱就丢了（A-05）。退租结算把它们并入多缴：先抵欠缴，余下随押金退还。
+    `exclude_ids` 是本次结算刚按公平值重写过的退租账期单（它们的多缴已经算进去了）。调用方加了行锁。
+    """
+    ids = [lease.id, *(prev.id for prev in DepositIndex.build(db).predecessors(lease.id))]
+    rows = (
+        db.query(Bill)
+        .filter(Bill.lease_id.in_(ids), Bill.status != "voided")
+        .order_by(Bill.id)
+        .with_for_update()
+        .all()
+    )
+    result = []
+    for bill in rows:
+        if bill.id in exclude_ids:
+            continue
+        amount = q2((bill.detail or {}).get("overpaid_out") or 0) if isinstance(bill.detail, dict) else Decimal("0")
+        if amount > 0:
+            result.append((bill, amount))
+    return result
 
 
 def arrears(db: Session, lease: Lease, up_to_period: str) -> list[Bill]:
@@ -550,6 +636,32 @@ def apply_offsets(db: Session, lease: Lease, plan: OffsetPlan, operator_id: int,
         item.bill.remark = append_remark(item.bill.remark, f"退租{label}抵扣 {item.amount}")
 
 
+def carry_overpaid(
+    db: Session, *, src: Bill, dst: Bill, dst_lease: Lease, amount: Decimal, operator_id: int | None, remark: str
+) -> None:
+    """把来源单的多缴转抵到另一张单上（续约承接拆分到期月时用）。**不提交。**
+
+    与退租时「多缴挪去抵欠」是同一种钱：最初收进来时已经计过收入，所以同样记 `ovp-offset`
+    前缀的流水，收入口径（`income_flow_clause`）不重复计，账期口径算到被抵的账期。
+    幂等键在退租抵扣的键后面加 `carry-来源单`：接续合同以后退租时多缴抵到同一张单，
+    键 `ovp-offset:合同:账单` 不能和这一笔撞上，否则那笔抵扣会被当成重复请求静默跳过。
+    """
+    from ..utils.timez import now
+
+    payment_service.register_payment(
+        db,
+        bill_id=dst.id,
+        amount=amount,
+        pay_method=DEPOSIT_OFFSET_PAY_METHOD,
+        paid_at=now(),
+        operator_id=operator_id,
+        direction="in",
+        idempotency_key=f"{offset_key(OVERPAID_OFFSET_PREFIX, dst_lease.id, dst.id)}:carry-{src.id}",
+        remark=remark,
+        commit=False,
+    )
+
+
 def offset_rows(plan: OffsetPlan) -> list[dict]:
     """抵扣计划按账单汇总成展示行：[{bill_id, bill_no, type, type_label, period, amount, manual}]。
 
@@ -636,6 +748,15 @@ def overpaid_returned_by_period(db: Session, periods: list[str]) -> dict[str, De
 
 
 # ---------------------------------------------------------------- 台账
+def uncollected(db: Session) -> Decimal:
+    """房屋押金应收未收的合计（押金单未结清部分）。押金口径归本模块，报表不在路由里自己求和（B-11）。"""
+    return Decimal(
+        db.query(func.coalesce(func.sum(Bill.amount_due - Bill.amount_received), 0))
+        .filter(Bill.type == bill_kind.DEPOSIT_CODE, Bill.status.in_(("unpaid", "partial")))
+        .scalar()
+    )
+
+
 def ledger(db: Session) -> dict:
     """押金台账：收取 / 退还 / 抵扣欠缴 / 在手，押金与多缴各自「已退 / 待退」。
 

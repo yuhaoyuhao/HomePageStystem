@@ -357,7 +357,9 @@ def test_water_by_persons_and_amount_into_bill(client, admin, base_data):
     assert next(l for l in _carrier(client, admin, single["id"], CUR_MONTH_STR)["charge_lines"]
                 if l["code"] == "water")["amount"] == 8.0
 
-    listed = client.get(f"{API}/water-charges", headers=admin, params={"period": CUR_MONTH_STR}).json()["data"]
+    resp = client.get(f"{API}/water-charges", headers=admin, params={"period": CUR_MONTH_STR})
+    listed = resp.json()["data"]
+    assert resp.headers["X-Total-Count"] == "2"
     assert {c["lease_id"] for c in listed} == {family["id"], single["id"]}
     _invariants_ok(client, admin)
 
@@ -559,3 +561,15 @@ def test_config_validation(client, admin):
     config = client.get(f"{API}/config", headers=admin).json()["data"]
     assert config["water_fee_per_adult"]["value"] == "12.50"
     assert config["electric_deposit_default"]["value"] == "100000"
+
+
+def test_headcount_limits_and_live_statuses_are_published(client, admin):
+    """前端不再手抄人数上下限与「生效中」状态集合：分别经 GET /config 的 `_limits` 与 /meta/enums 下发，
+    值来自唯一所有者（domain/limits.py、enums.LIVE_LEASE_STATUSES）。"""
+    from app.domain import enums, limits
+
+    published = client.get(f"{API}/config", headers=admin).json()["data"]["_limits"]
+    assert (published["adults_min"], published["adults_max"]) == (limits.ADULTS_MIN, limits.ADULTS_MAX)
+    assert (published["children_min"], published["children_max"]) == (limits.CHILDREN_MIN, limits.CHILDREN_MAX)
+    statuses = client.get(f"{API}/meta/enums", headers=admin).json()["data"]["live_lease_statuses"]
+    assert statuses == list(enums.LIVE_LEASE_STATUSES)

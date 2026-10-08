@@ -4,11 +4,15 @@
     INSERT ... ON DUPLICATE KEY UPDATE last_no = LAST_INSERT_ID(last_no + 1)
     SELECT LAST_INSERT_ID()
 
-LAST_INSERT_ID(expr) 把表达式写入连接级变量，随后的读取不需要任何行锁——
-不存在「先 SELECT 再 UPDATE」的锁等待，也没有「当日首号两个事务同时 INSERT
+LAST_INSERT_ID(expr) 把表达式写入连接级变量，随后的 SELECT 只读这个变量，不再查表——
+不存在「先 SELECT 再 UPDATE」的读改写竞态，也没有「当日首号两个事务同时 INSERT
 互撞 gap lock」的死锁面（旧实现每天每个前缀的第一批并发单据必撞一次
 1213 死锁，savepoint 随之失效变成 500）。同一连接内两条语句原子生效，
 序号严格递增、无重复、无空洞。
+
+**但 INSERT … ON DUPLICATE KEY UPDATE 本身会给 sys_sequence 的这一行加排他锁，直到事务结束**
+（InnoDB 语义，B-17 订正了以前「不需要任何行锁」的说法）。长事务（整批出账、合同导入、退租
+结算）取号后，同前缀的其他取号要排队到它提交；所以别在取号之后再做耗时的事，锁等太久是 1205。
 """
 from sqlalchemy import text
 

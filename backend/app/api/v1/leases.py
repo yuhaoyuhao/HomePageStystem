@@ -3,37 +3,32 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
 from ...core.errors import (
     AppError,
-    LEASE_DATE_INVALID,
     LEASE_NOT_FOUND,
-    LEASE_NOT_PENDING,
     LEASE_TERMINATED_NO_EDIT,
     ROOM_NOT_FOUND,
-    TENANT_DUPLICATE_ID_CARD,
     TENANT_NOT_FOUND,
     TENANT_REQUIRED,
 )
 from ...core.deps import get_clock, get_current_user
-from ...domain import bill_kind, enums, overdue
-from ...domain import occupancy as occupancy_rules
-from ...domain.charges import Charges, q2
+from ...domain import enums
+from ...domain.charges import q2
 from ...domain.clock import Clock
 from ...models.models import Bill, Lease, Room, Tenant
 from ...schemas.schemas import CheckoutIn, LeaseCreateIn, LeasePatchIn, RenewIn
 from ...services.bill_service import (
     checkout_settlement,
-    create_bill,
     lease_unpaid_total,
-    unit_price,
+    lease_unpaid_totals,
 )
+from ...services.utility_billing import unit_price
 from ...services.bill_presentation import serialize_bill
 from ...services.settings import reminder_days
-from ...services import deposit_settlement
+from ...services import deposit_settlement, tenant_registry
 from ...services.deposit_settlement import breakdown as deposit_breakdown
 from ...services.deposit_settlement import index as deposit_index
 from ...services.settings import overdue_limit
@@ -41,9 +36,8 @@ from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
 from ...services import lease_creation
 from ...services.lease_lifecycle import run_lease_write, sync_lease_status
-from ...services.occupancy import sync_rooms
-from ...utils.crypto import decrypt_text, digest, encrypt_text, mask_id_card
-from ...utils.timez import now, today
+from ...utils.crypto import decrypt_text, mask_id_card
+from ...utils.timez import today
 from ...utils.text import LIKE_ESCAPE, like_contains
 
 router = APIRouter(prefix="/leases", tags=["合同"])
@@ -101,19 +95,7 @@ def _serialize(lease: Lease, unpaid: float | None = None, deposits: dict | None 
 
 
 def _unpaid_map(db: Session, lease_ids: list[int]) -> dict[int, float]:
-    if not lease_ids:
-        return {}
-    rows = (
-        db.query(Bill.lease_id, func.coalesce(func.sum(Bill.amount_due - Bill.amount_received), 0))
-        .filter(
-            Bill.lease_id.in_(lease_ids),
-            Bill.status.in_(overdue.UNSETTLED),
-            Bill.type.notin_(bill_kind.REFUND_CODES),
-        )
-        .group_by(Bill.lease_id)
-        .all()
-    )
-    return {lease_id: float(total) for lease_id, total in rows}
+    return {lease_id: float(total) for lease_id, total in lease_unpaid_totals(db, lease_ids).items()}
 
 
 @router.get("")
@@ -161,7 +143,7 @@ def list_leases(
     unpaid = _unpaid_map(db, [l.id for l in items])
     # 实收押金按接续链查（口径在 deposit_settlement），一次索引回答整页，
     # 逐份调 held() 会把索引重复建 page_size 次
-    deposits = deposit_index(db)
+    deposits = deposit_index(db, items)
     result["items"] = [
         _serialize(l, unpaid.get(l.id, 0.0), deposits.breakdown(l)) for l in items
     ]
@@ -171,8 +153,7 @@ def list_leases(
 
 @router.post("")
 def create_lease(body: LeaseCreateIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
-    if body.start_date >= body.end_date:
-        raise AppError(400, "合同结束日期必须晚于开始日期", LEASE_DATE_INVALID)
+    # 起止日期先后由 lease_creation.create_lease 判（B-11 删掉这里的副本）；没过会连同新建的租客一起回滚
     if not body.tenant_id and not body.new_tenant:
         raise AppError(400, "请选择已有租客或填写新租客信息", TENANT_REQUIRED)
     # 写合同的入口在合同写入锁里串行（G2 / BUG-NEW-01：两个互不相干的签约曾互相死锁 1213 → 500），
@@ -193,23 +174,9 @@ def _sign(body: LeaseCreateIn, request: Request, db: Session, user) -> dict:
             raise AppError(404, "租客不存在", TENANT_NOT_FOUND)
     else:
         payload = body.new_tenant
-        card_hash = digest(payload.id_card_no)
-        if card_hash:
-            dup = db.query(Tenant).filter(Tenant.id_card_hash == card_hash).first()
-            if dup is not None:
-                raise AppError(400, f"该身份证号已存在租客档案「{dup.name}」，请直接选择老租客", TENANT_DUPLICATE_ID_CARD)
-        tenant = Tenant(**payload.model_dump(exclude={"id_card_no"}))
-        tenant.id_card_no = encrypt_text(payload.id_card_no)
-        tenant.id_card_hash = card_hash
-        db.add(tenant)
-        try:
-            db.flush()
-        except IntegrityError:
-            # 并发签约撞 id_card_hash 唯一索引（uk_tenant_id_card）：查重预检与插入
-            # 之间有竞态窗口，与 tenants.py 建档同款兜底。回滚连同本事务里已建的
-            # 租客一起清掉，不留孤儿档案。
-            db.rollback()
-            raise AppError(400, "该身份证号已存在租客档案，请直接选择老租客", TENANT_DUPLICATE_ID_CARD)
+        tenant = tenant_registry.create(
+            db, payload.model_dump(exclude={"id_card_no"}), payload.id_card_no, hint="请直接选择老租客"
+        )
         created_tenant = True
 
     # 签约规则本身在 lease_creation 里：可出租判定、黑名单、行锁、两段重叠查询、
@@ -241,8 +208,6 @@ def _sign(body: LeaseCreateIn, request: Request, db: Session, user) -> dict:
         db.rollback()
         raise
 
-    db.commit()
-    db.refresh(lease)
     log_op(
         db,
         user.id,
@@ -328,6 +293,7 @@ def _renew(lease_id: int, body: RenewIn, request: Request, db: Session, user) ->
             fixed_fees=body.fixed_fees,
             remark=body.remark,
             electric_deposit=body.electric_deposit,
+            operator_id=user.id,
             adults=body.adults,
             children=body.children,
         )
@@ -397,63 +363,12 @@ def _cancel(lease_id: int, request: Request, db: Session, user) -> dict:
     lease = db.query(Lease).filter(Lease.id == lease_id).with_for_update().first()
     if lease is None:
         raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
-    if lease.status != "pending":
-        raise AppError(400, "只有未生效的合同可以取消，已生效的请走退租结算", LEASE_NOT_PENDING)
-
-    today_ = today()
-    deposit_received = Decimal("0")
-    overpaid = Decimal("0")
-    bills = (
-        db.query(Bill)
-        .filter(Bill.lease_id == lease.id, Bill.status != "voided")
-        .order_by(Bill.id)
-        .with_for_update()
-        .all()
-    )
-    for bill in bills:
-        if bill_kind.is_refund(bill.type):
-            continue
-        received = q2(bill.amount_received)
-        if received <= 0:
-            bill.status = "voided"
-            bill.remark = lease_creation.append_remark(bill.remark, "合同取消作废")
-            continue
-        old_total = q2(bill.amount_due)
-        if bill.type == bill_kind.DEPOSIT_CODE:
-            # 押金（房屋押金与电费押金同为押金类账单，ADR-0010）收多少退多少：未收的部分不再追缴
-            deposit_received = q2(deposit_received + received)
-            target = received
-        else:
-            # 合同没生效，这笔钱不是收入，全额作为多缴退回
-            overpaid = q2(overpaid + received)
-            target = Decimal("0")
-        Charges.of(bill).adjust_total_to(target).apply_to(bill)
-        bill.status = "paid"
-        bill.paid_at = bill.paid_at or now()
-        if q2(bill.amount_due) != old_total:
-            bill.remark = lease_creation.append_remark(bill.remark, f"合同取消：应收{old_total}→{bill.amount_due}")
-
-    refund, refund_charges, formula = deposit_settlement.refund_plan(
-        deposit_received, Decimal("0"), Decimal("0"), overpaid
-    )
-    if refund > 0:
-        # 账期记在取消当月：取消日一定早于起租日（checkout_date），退款单不会落在
-        # 「退租账期之后」被自检当成残留
-        create_bill(
-            db, lease, bill_kind.DEPOSIT_REFUND_CODE, today_.strftime("%Y-%m"),
-            refund_charges, today_, remark=f"合同取消退还：{formula}",
-        )
-    lease.status = "terminated"
-    # 退租日记在起租日前一天 = 从未入住（occupancy.occupied_until / 出账都按这个判断）。
-    # 记成起租日会被入住率、出账当成住了 1 天
-    lease.checkout_date = occupancy_rules.never_occupied_checkout(lease.start_date)
-    lease.remark = lease_creation.append_remark(lease.remark, "合同取消（未生效）")
-    sync_rooms(db, [lease.room_id])
+    result = lease_creation.cancel_pending(db, lease)
     db.commit()
     db.refresh(lease)
     log_op(
         db, user.id, "合同", "取消合同",
-        {"lease_no": lease.lease_no, "refund": float(refund if refund > 0 else 0), "overpaid": float(overpaid)},
+        {"lease_no": lease.lease_no, "refund": float(result["refund"]), "overpaid": float(result["overpaid"])},
         ip=client_ip(request),
     )
     db.commit()

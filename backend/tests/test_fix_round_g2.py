@@ -6,7 +6,7 @@
 - BUG-NEW-02（P3）：月租 0.004 先判 > 0 再舍入 → 签出月租 0.00 的合同。口径收在
   `charges.positive_q2`（先按分舍入再判 > 0），签约 / 续约 / 导入 / 手工开单共用。
 - 待确认 1：超期补续约降租时，部分收款单已收 > 新应收 → 应收落到新公平值、结清，
-  多缴记 `detail.overpaid_out`，备注方向是「需人工退还或抵扣」。
+  多缴记 `detail.overpaid_out`，退租结算时并入退还（A-05，`deposit_settlement.pending_overpaid`）。
 - 待确认 3：Excel 导入按院落名匹配，同名院落有多个时报行级错误，不静默挂到先建的那个。
 
 每条用例断言**正确期望**，金额在注释里手算。接口用例按 TEST_TODAY=2026-09-29 编排的加了跳过标记。
@@ -327,12 +327,12 @@ def _overstay_partial_then_renew(client, admin, base_data, paid, new_rent):
 @needs_frozen_today
 def test_overstay_renew_rent_cut_below_partial_received_records_overpaid(client, admin, base_data):
     """7 月原应收 1000、已收 950，续约降到 900：不 floor（ADR-0005）——应收 900、结清，
-    多缴 950 − 900 = 50.00 记 overpaid_out，备注写「续约降租后多缴 50.00，需人工退还或抵扣」。"""
+    多缴 950 − 900 = 50.00 记 overpaid_out，备注写「续约降租后多缴 50.00，退租结算时随押金退还或抵欠缴」（A-05）。"""
     _a, b, got = _overstay_partial_then_renew(client, admin, base_data, "950", "900")
     jul = got["2026-07"]
     assert (jul["amount_due"], jul["amount_received"], jul["status"]) == (900.0, 950.0, "paid")
     assert jul["detail"]["rent"] == 900.0 and jul["detail"]["overpaid_out"] == 50.0
-    assert "续约降租后多缴 50.00，需人工退还或抵扣" in jul["remark"]
+    assert "续约降租后多缴 50.00，退租结算时随押金退还或抵欠缴" in jul["remark"]
     assert "低于已收" not in jul["remark"]  # 不再是「金额未改」那条备注
     # 已结清：不进欠缴与逾期
     detail = client.get(f"/api/v1/leases/{b['id']}", headers=admin).json()["data"]

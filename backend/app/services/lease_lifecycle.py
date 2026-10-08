@@ -4,6 +4,7 @@
 的收敛：抢到当天标记的那个请求才真正执行 UPDATE，其余直接返回，避免每次翻页都在读路径
 上写库。推进日期由 clock 给出，测试可以换成 FrozenClock 而不必去数据库改数据。
 """
+import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date, timedelta
@@ -16,11 +17,15 @@ from sqlalchemy.orm import Session
 from ..core.errors import AppError, BILL_GENERATE_BUSY, LEASE_WRITE_BUSY
 
 from ..domain import clock as clock_module
+from ..domain import succession
 from ..domain.clock import Clock
 from ..models.models import Lease, SysState
 from ..utils.text import append_remark
+from .bill_service import reprice_expiry_month
 from .occupancy import sync_rooms
 from .settings import reminder_days
+
+logger = logging.getLogger(__name__)
 
 # 状态最近一次推进的日期。存在 sys_state 而不是 sys_config：
 # 它是系统内部状态，不是房东能改的业务参数。
@@ -47,6 +52,7 @@ T = TypeVar("T")
 # 永远保持同一顺序，后续改动很容易无意打破；所以写合同的入口整体串行——房东手工签约的并发量
 # 很小，排队几十毫秒换「永不 500」。
 LOCK_TIMEOUT_SECONDS = 30
+READ_PATH_LOCK_TIMEOUT_SECONDS = 3
 # 锁外兜底重试的 MySQL 错误码：1213 死锁（被选为牺牲者）、1205 行锁等待超时。
 # 合同写入口之间已由命名锁串行，剩下的是与锁外写路径（收款、手工开单等）的偶发交错
 LOCK_CONFLICT_CODES = (1213, 1205)
@@ -134,6 +140,9 @@ def _advance(db: Session, today_: date, expiring_days: int) -> None:
     for lease in starting:
         lease.status = "active"
         touched.add(lease.room_id)
+    # 会话 autoflush=False：不刷出去的话，下面第 2 步的查询和第 3 步的批量 UPDATE 都看不到
+    # 刚激活的合同，当天起租又临近到期的要晚一天才进「即将到期」（A-11）
+    db.flush()
 
     # 2. 自然到期：有「次日接续」的续约合同就收口为 terminated（checkout=原结束日），
     #    否则落 expired（到期待退租）。房间不自动释放：合同到期不等于人已搬走，
@@ -142,19 +151,18 @@ def _advance(db: Session, today_: date, expiring_days: int) -> None:
         Lease.status.in_(["active", "expiring"]), Lease.end_date < today_
     ).all()
     for lease in expiring_now:
-        successor = db.query(Lease).filter(
-            Lease.room_id == lease.room_id,
-            Lease.tenant_id == lease.tenant_id,
-            Lease.start_date == lease.end_date + timedelta(days=1),
-            Lease.status.in_(["pending", "active", "expiring"]),
-        ).first()
+        # 接续合同的口径只在 domain/succession（A-09：这里以前手写一份，状态集合少了 expired）
+        successor = succession.successor_of(db, lease)
         if successor is not None:
             lease.status = "terminated"
             lease.checkout_date = lease.end_date
             lease.remark = append_remark(lease.remark, f"已由 {successor.lease_no} 续约接续")
         else:
             lease.status = "expired"
+            # 人还住着：到期月剩下的天数是超期占用，按住到月底重算月初就出好的到期月租金单（A-01）
+            reprice_expiry_month(db, lease)
         touched.add(lease.room_id)
+    db.flush()
 
     # 3. 履行中 → 即将到期（提前 N 天，N 取系统参数）
     db.query(Lease).filter(
@@ -170,12 +178,12 @@ def _advance(db: Session, today_: date, expiring_days: int) -> None:
     sync_rooms(db, touched)
 
 
-def advance_lease_status(db: Session, today_: date, expiring_days: int | None = None) -> None:
+def advance_lease_status(db: Session, today_: date, expiring_days: int | None = None, lock_timeout: int | None = None) -> None:
     """无条件推进一次。给定日期即可，不读取任何全局时间——可以直接单测。
 
     在合同写入互斥锁内执行（见 `lease_write_lock`），与出账不交叉加锁。
     """
-    with lease_write_lock(db):
+    with lease_write_lock(db, timeout=lock_timeout):
         _advance(db, today_, expiring_days if expiring_days is not None else reminder_days(db))
         db.commit()
 
@@ -204,10 +212,16 @@ def sync_lease_status(db: Session, clock: Clock | None = None, force: bool = Fal
                 return
 
     try:
-        advance_lease_status(db, today_)
-    except Exception:
+        # 读路径只短等一会儿锁，拿不到就让路（见下）；写操作照常等满 LOCK_TIMEOUT_SECONDS
+        advance_lease_status(db, today_, lock_timeout=None if force else READ_PATH_LOCK_TIMEOUT_SECONDS)
+    except Exception as exc:
         db.rollback()
         # 标记回退，避免这一天因一次失败就再也不推进
         db.query(SysState).filter(SysState.key == SYNC_KEY).update({SysState.value: ""}, synchronize_session=False)
         db.commit()
+        if not force and isinstance(exc, AppError) and exc.error == BILL_GENERATE_BUSY:
+            # 读路径顺带推进：写入锁被长任务（导入、整批出账）占着时跳过这次，下一个请求再推进。
+            # 以前直接把 409「出账进行中」抛给打开房态看板的人（A-16）。写操作走 force=True，仍然报 409
+            logger.warning("合同状态推进让路：写入锁正忙，本次跳过（%s）", stamp)
+            return
         raise

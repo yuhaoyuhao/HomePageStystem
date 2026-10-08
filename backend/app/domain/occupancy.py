@@ -9,6 +9,8 @@
 """
 from datetime import timedelta
 
+from sqlalchemy import and_
+
 # 人工设置的状态：合同不会把它改掉，要先手工改回来
 MANUAL_STATUSES = ("repairing", "disabled")
 
@@ -26,6 +28,19 @@ def is_rentable(room_status: str) -> bool:
 # 哪些合同状态算「占着这间房」。到期未退租也算——合同过期不等于人搬走。
 LIVE_ON_SITE = ("active", "expiring", "expired")
 RESERVED = ("pending",)
+
+
+def pick_current(leases):
+    """一组合同（同一房间或同一租客）里「当前」的那份；没有占用中的返回 None。
+
+    优先人还住着的（LIVE_ON_SITE），其次待生效的；同一类取 id 最大（最新签的）。
+    例：到期待退租的旧合同 + 已续约的待生效新合同 → 当前是旧合同（人住在旧合同上）。
+    房间卡片、租客档案、报修归属以前各写一份，挑法互相矛盾：房间取 id 最小、租客取 id 最大（B-11）。
+    """
+    occupying = [lease for lease in leases if lease.status in LIVE_ON_SITE or lease.status in RESERVED]
+    if not occupying:
+        return None
+    return max(occupying, key=lambda lease: (lease.status in LIVE_ON_SITE, lease.id))
 
 
 def initial_lease_status(start_date, end_date, today_) -> str:
@@ -50,8 +65,24 @@ def never_occupied_checkout(start_date):
     合同若也记成起租日，入住率/空置与出账都会把它当成住过 1 天。记成前一天，
     `checkout_date < start_date` 就是「从未入住」唯一的判断（lease 表没有对
     checkout_date 的 CHECK 约束，不受 ck_lease_end_after_start 影响）。
+    判定一律用下面的 `never_occupied` / `checked_out` / `checked_out_clause`（A-10）。
     """
     return start_date - timedelta(days=1)
+
+
+def never_occupied(lease) -> bool:
+    """取消的合同：记了退租日、但早于起租日——从没入住过。"""
+    return lease.checkout_date is not None and lease.checkout_date < lease.start_date
+
+
+def checked_out(lease) -> bool:
+    """真住过并已办退租结算（退租日不早于起租日）。和 `never_occupied` 互斥，都不成立 = 还没退租。"""
+    return lease.checkout_date is not None and lease.checkout_date >= lease.start_date
+
+
+def checked_out_clause(lease_model):
+    """SQL 版 `checked_out`：传入 Lease 模型（或它的 aliased），domain 不 import ORM 模型。"""
+    return and_(lease_model.checkout_date.isnot(None), lease_model.checkout_date >= lease_model.start_date)
 
 
 def derive(lease_statuses) -> str:
@@ -80,7 +111,7 @@ def occupied_until(lease, horizon, today_):
     `never_occupied_checkout`），调用方按 `[start_date, 返回值]` 求交集自然得 0 天。
     """
     if lease.checkout_date:
-        if lease.checkout_date < lease.start_date:
+        if never_occupied(lease):
             return lease.start_date - timedelta(days=1)
         return lease.checkout_date
     if lease.status in LIVE_ON_SITE:
