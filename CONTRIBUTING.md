@@ -6,7 +6,7 @@
 ## 环境
 
 ```bash
-./scripts/dev.sh            # 本地裸机开发：后端 8001 + 前端 5173
+./scripts/dev.sh            # 本地裸机开发：后端 8001 + 前端 5175
 ./scripts/dev.sh --mysql    # 数据库端口没有 MySQL 时，用 Docker/Podman 临时起一个
 ```
 

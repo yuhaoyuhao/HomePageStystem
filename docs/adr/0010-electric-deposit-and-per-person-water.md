@@ -40,7 +40,7 @@
 - 某合同某账期的水费 = **历史水表读数金额 + 水费记录金额**（`water_fee.utility_amounts`）。
   出账、联动同步、退租结算都只读这一个函数；费用行项目仍是 `water`，收入口径不变
 - 写入复用读数的那套规则：承载账单已结清 → 锁定；部分收款后应收低于已收 → 拒绝
-  （`bill_service.sync_combined_bill_after_reading` 加了 `subject` 参数，只影响文案与错误码）
+  （同步函数加了 `subject` 参数，只影响文案与错误码；同步现归 `utility_billing._sync_carrier`）
 - 不再新录水表读数（`water_reading_retired`）；历史读数保留、可改，照常计入历史账期
 - 退租参数 `water_reading` 删除，改为 `water_adults` + `water_children` 或 `water_amount`
 

@@ -95,7 +95,7 @@ export TEST_TODAY=2026-09-29
 ../.venv/bin/python -m alembic check               # 校验模型与迁移一致
 
 # 前端（在 frontend/ 目录）
-npm run dev                                        # 本地开发 5173
+npm run dev                                        # 本地开发 5175（vite.config.js strictPort；5173 常被别的项目占用）
 npm run build                                      # 构建（内含 lint + 470 个前端测试）
 
 # 换测试库实例（库名仍须含 test）
@@ -118,7 +118,7 @@ TEST_DATABASE_URL="mysql+pymysql://user:pass@host:3307/other_test" ../.venv/bin/
 
 | 规则 | 唯一所有者 |
 |---|---|
-| 账期、按日折算、付款周期 | `domain/periods.py` |
+| 账期、按日折算、付款周期、某账期的租金行（含超期占用月整月） | `domain/periods.py` |
 | 费用行项目、`amount_due` 落盘 | `domain/charges.py` |
 | 账单类型的语义与收入口径 | `domain/bill_kind.py` |
 | 逾期判定与逾期天数、「已退租不再追缴」（只对出账周期单） | `domain/overdue.py` |
@@ -129,7 +129,11 @@ TEST_DATABASE_URL="mysql+pymysql://user:pass@host:3307/other_test" ../.venv/bin/
 | **签约（可出租、黑名单、行锁、重叠含退租占用、初始状态、月付 / 无固定费 / 日期范围）** | `services/lease_creation.py` |
 | 日期与账期的合理范围（2000-01-01 ~ 2099-12-31） | `domain/limits.py` |
 | **电费押金开单（签约默认值、续约差额、老合同补开）** | `services/lease_creation.py`（实收/结转/退租合并归 `deposit_settlement`） |
-| **水费按人计（单价、大人×价+小孩×价、水费记录写入与同步、按合同账期汇总水电金额）** | `services/water_fee.py` |
+| **水费按人计（单价、大人×价+小孩×价、水费记录怎么写、按合同账期汇总水电金额）** | `services/water_fee.py` |
+| **水电入账（读数链校验与联动、读数 / 水费锁定的唯一口径、承载账单的水电同步、退租终读、水电单价）** | `services/utility_billing.py` |
+| 人为作废账单（护栏：已作废 / 押金退还单 / 已有收款） | `services/bill_service.void_bill` |
+| 报修工单的维修费账单（何时开单、何时作废、改费用） | `services/repair_billing.py` |
+| 审计来源 IP（只认 nginx 写入的 `X-Real-IP`） | `services/audit.client_ip` |
 
 - 页面签约与 Excel 导入走**同一个** `lease_creation.create_lease()`；导入的行级错误靠捕获
   `AppError` 得到，所以错误文案也只有一份

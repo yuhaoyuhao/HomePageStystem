@@ -67,7 +67,7 @@ HomePageStystem/
 ./scripts/start.sh migrate     # 单独执行数据库迁移
 
 # 本地裸机开发(venv + npm + 本机 MySQL)
-./scripts/dev.sh               # 启动 后端8001 + 前端5173
+./scripts/dev.sh               # 启动 后端8001 + 前端5175
 ./scripts/dev.sh --mysql       # 顺带用 Docker/Podman 起一个开发用 MySQL
 ./scripts/dev.sh stop
 ```
