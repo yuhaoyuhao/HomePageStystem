@@ -72,6 +72,44 @@ describe('RoomBoard 房态看板', () => {
     expect(wrapper.vm.filteredRooms(wrapper.vm.courtyards[0]).map((room) => room.room_no)).toEqual(['A101'])
   })
 
+  it('状态数量随所选院落变化，切换状态不会清空其他状态的数量', async () => {
+    const payload = board()
+    payload.courtyards.push({ id: 2, name: '榆树院', status_count: { rented: 1, repairing: 1 }, rooms: [
+      { id: 3, room_no: 'B101', rent_price: 1000, status: 'rented', current_lease: { id: 10, tenant_name: '李小梅', end_date: '2027-07-31' } },
+      { id: 4, room_no: 'B102', rent_price: 1000, status: 'repairing', current_lease: null },
+    ] })
+    payload.total = { rented: 2, vacant: 1, booked: 0, repairing: 1, disabled: 0 }
+    apiMocks.getRoomBoard.mockResolvedValue(payload)
+    const wrapper = mount((await import('./RoomBoard.vue')).default, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    wrapper.vm.selectedCourtyard = '2'
+    await flushPromises()
+    expect(wrapper.findAll('.board-status-tabs .filter-count').map(node => node.text())).toEqual(['2', '0', '0', '1', '1', '0'])
+    expect(wrapper.findAll('.room-card')).toHaveLength(2)
+    await wrapper.get('.board-status-tabs').findAll('button')[4].trigger('click')
+    expect(wrapper.findAll('.room-card')).toHaveLength(1)
+    expect(wrapper.get('.room-card').text()).toContain('B102')
+    expect(wrapper.findAll('.board-status-tabs .filter-count').map(node => node.text())).toEqual(['2', '0', '0', '1', '1', '0'])
+    wrapper.unmount()
+  })
+
+  it('关键词匹配范围同时决定卡片和状态数量，清空搜索后恢复数量', async () => {
+    const wrapper = mount((await import('./RoomBoard.vue')).default, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    wrapper.vm.keyword = '13800001122'
+    await flushPromises()
+    expect(wrapper.findAll('.room-card')).toHaveLength(1)
+    expect(wrapper.findAll('.board-status-tabs .filter-count').map(node => node.text())).toEqual(['1', '0', '0', '1', '0', '0'])
+    await wrapper.get('.board-status-tabs').findAll('button')[1].trigger('click')
+    expect(wrapper.findAll('.room-card')).toHaveLength(0)
+    expect(wrapper.text()).toContain('当前显示 0 间')
+    wrapper.vm.keyword = ''
+    await flushPromises()
+    expect(wrapper.findAll('.room-card')).toHaveLength(1)
+    expect(wrapper.findAll('.board-status-tabs .filter-count').map(node => node.text())).toEqual(['2', '1', '0', '1', '0', '0'])
+    wrapper.unmount()
+  })
+
   it('重试请求的迟到响应不会覆盖更新后的看板', async () => {
     const first = deferred()
     apiMocks.getRoomBoard.mockReset().mockReturnValueOnce(first.promise).mockResolvedValueOnce(board('-new'))

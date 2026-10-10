@@ -50,7 +50,7 @@
               <span>{{ courtyard.name }}</span>
             </button>
           </h2>
-          <span class="courtyard-summary">共 {{ courtyard.rooms.length }} 间 · 在租 {{ courtyard.status_count?.rented || 0 }} · 空置 {{ courtyard.status_count?.vacant || 0 }} 间</span>
+          <span class="courtyard-summary">共 {{ courtyard.rooms.length }} 间 · 在租 {{ courtyard.status_count?.rented || 0 }} · 空置 {{ courtyard.status_count?.vacant || 0 }} 间<span v-if="filterStatus || normalizedKeyword"> · 当前显示 {{ filteredRooms(courtyard).length }} 间</span></span>
         </div>
 
         <div v-if="!collapsed[courtyard.id]" class="room-grid">
@@ -130,7 +130,6 @@ import CourtyardMark from '../components/ui/CourtyardMark.vue'
 
 const router = useRouter()
 const courtyards = ref([])
-const total = ref({})
 const loading = ref(true)
 const loadError = ref(null)
 const filterStatus = ref('')
@@ -138,27 +137,29 @@ const selectedCourtyard = ref('all')
 const keyword = ref('')
 const collapsed = reactive({})
 
-const statusTabs = computed(() => [
-  { label: '全部', value: '', count: Object.values(total.value).reduce((sum, count) => sum + (count || 0), 0), color: 'var(--primary)' },
-  ...Object.entries(ROOM_STATUS).map(([value, entry]) => ({ label: entry.label, value, count: total.value[value] || 0, color: entry.color })),
-])
-
 const courtyardOptions = computed(() => [
   { label: '全部院落', value: 'all' },
   ...courtyards.value.map((courtyard) => ({ label: courtyard.name, value: String(courtyard.id) })),
 ])
 
 const visibleCourtyards = computed(() => courtyards.value.filter((courtyard) => selectedCourtyard.value === 'all' || String(courtyard.id) === String(selectedCourtyard.value)))
-
-const filteredRooms = (courtyard) => {
-  const query = keyword.value.trim().toLowerCase()
-  return courtyard.rooms.filter((room) => {
-    if (filterStatus.value && room.status !== filterStatus.value) return false
-    if (!query) return true
-    const lease = room.current_lease || {}
-    return [room.room_no, lease.tenant_name, lease.tenant_phone].some((value) => String(value || '').toLowerCase().includes(query))
-  })
+const normalizedKeyword = computed(() => keyword.value.trim().toLowerCase())
+const matchesKeyword = (room) => {
+  if (!normalizedKeyword.value) return true
+  const lease = room.current_lease || {}
+  return [room.room_no, lease.tenant_name, lease.tenant_phone].some((value) => String(value || '').toLowerCase().includes(normalizedKeyword.value))
 }
+const scopedRooms = computed(() => visibleCourtyards.value.flatMap((courtyard) => courtyard.rooms).filter(matchesKeyword))
+const scopedCounts = computed(() => scopedRooms.value.reduce((counts, room) => {
+  counts[room.status] = (counts[room.status] || 0) + 1
+  return counts
+}, {}))
+const statusTabs = computed(() => [
+  { label: '全部', value: '', count: scopedRooms.value.length, color: 'var(--primary)' },
+  ...Object.entries(ROOM_STATUS).map(([value, entry]) => ({ label: entry.label, value, count: scopedCounts.value[value] || 0, color: entry.color })),
+])
+
+const filteredRooms = (courtyard) => courtyard.rooms.filter((room) => (!filterStatus.value || room.status === filterStatus.value) && matchesKeyword(room))
 
 const toggleCourtyard = (id) => { collapsed[id] = !collapsed[id] }
 const goManageRooms = () => {
@@ -186,7 +187,6 @@ const load = async () => {
     const data = await getRoomBoard()
     if (version !== loadVersion) return
     courtyards.value = data.courtyards || []
-    total.value = data.total || {}
   } catch (error) {
     if (version === loadVersion) loadError.value = error
   } finally {
@@ -208,14 +208,13 @@ onBeforeUnmount(() => { ++loadVersion })
 .courtyard-section { margin-top: var(--sp-3); }
 .courtyard-heading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin-bottom: var(--sp-15); }
 .courtyard-heading-title { min-width: 0; max-width: 100%; margin: 0; }
-.courtyard-title { display: inline-flex; min-width: 0; max-width: 100%; align-items: center; gap: var(--sp-05); border: 0; background: transparent; color: var(--text-title); font-size: var(--fs-section); font-weight: 700; cursor: pointer; }
+.courtyard-title { display: inline-flex; min-width: 0; max-width: 100%; min-height: max(var(--control-height), 44px); align-items: center; gap: var(--sp-05); border: 0; background: transparent; color: var(--text-title); font-size: var(--fs-section); font-weight: 700; cursor: pointer; }
 .courtyard-title > span { min-width: 0; overflow-wrap: anywhere; text-wrap: balance; }
 .courtyard-heading-mark { display: grid; place-items: center; width: 36px; height: 36px; flex-shrink: 0; border: 1px solid var(--primary-soft); border-radius: var(--radius-control); background: var(--primary-light); box-shadow: inset 0 1px 0 var(--card); }
 .courtyard-heading-mark :deep(.courtyard-mark) { width: 28px; height: 28px; }
 .courtyard-summary { min-width: 0; flex: 1 1 14rem; color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.45; }
 .room-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12.5rem, 100%), 1fr)); gap: var(--sp-1); }
-.room-card { display: flex; min-width: 0; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease; }
-.room-card:hover { border-color: var(--primary); box-shadow: var(--shadow-hover); transform: translateY(-1px); }
+.room-card { display: flex; min-width: 0; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); transition: border-color 160ms ease, box-shadow 160ms ease; }
 .room-card-main { display: block; flex: 1; width: 100%; border: 0; background: transparent; color: inherit; padding: var(--sp-2); text-align: left; cursor: pointer; }
 .room-card-head, .room-metrics, .room-lease-line { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: var(--sp-1); }
 .room-card-head :deep(.room-code) { min-width: 0; font-size: calc(var(--fs-title) * .9); }
@@ -240,7 +239,12 @@ onBeforeUnmount(() => { ++loadVersion })
 .board-empty { display: grid; justify-items: center; gap: var(--sp-1); grid-column: 1 / -1; padding: var(--sp-3); color: var(--text-muted); text-align: center; }
 .courtyard-empty-art { display: block; width: min(14rem, 100%); height: auto; }
 
-@media (max-width: 1100px) {
+@media (hover: hover) and (pointer: fine) {
+  .room-card:hover { border-color: var(--primary); box-shadow: var(--shadow-hover); }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .room-card { transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+  .room-card:hover { transform: translateY(-1px); }
 }
 @media (max-width: 767px) {
   .board-filters { align-items: stretch; }

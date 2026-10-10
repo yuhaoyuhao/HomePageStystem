@@ -84,13 +84,16 @@ watch(() => props.stickyHeader, async (enabled) => {
 })
 onBeforeUnmount(() => { observer?.disconnect(); window.removeEventListener('scroll', syncStickyHeader, true) })
 function read(row, key) { return key.split('.').reduce((value, part) => value?.[part], row) }
-const leafColumns = computed(() => props.columns.map(column => ({
-  id: column.key, slot: column.key + '-cell', accessorFn: row => read(row, column.key), header: column.label,
-  enableSorting: false,
-  ...(props.footerRow === null ? {} : { footer: props.footerRow[column.key] ?? '' }),
-  meta: { class: { th: [column.class, column.align === 'right' ? 'align-right' : ''].filter(Boolean).join(' '), td: [column.class, column.align === 'right' ? 'align-right num' : ''].filter(Boolean).join(' ') },
-    style: { th: column.width ? { minWidth: column.width } : {}, td: column.width ? { minWidth: column.width } : {} } },
-})))
+const leafColumns = computed(() => props.columns.map(column => {
+  const classes = [column.class, column.sticky && `table-pinned-${column.sticky}`, column.align === 'right' && 'align-right'].filter(Boolean).join(' ')
+  return {
+    id: column.key, slot: column.key + '-cell', accessorFn: row => read(row, column.key), header: column.label,
+    enableSorting: false,
+    ...(props.footerRow === null ? {} : { footer: props.footerRow[column.key] ?? '' }),
+    meta: { class: { th: classes, td: [classes, column.align === 'right' && 'num'].filter(Boolean).join(' ') },
+      style: { th: column.width ? { minWidth: column.width } : {}, td: column.width ? { minWidth: column.width } : {} } },
+  }
+}))
 const tableColumns = computed(() => {
   const groups = new Map(props.columnGroups.flatMap(group => group.columns.map(key => [key, group])))
   const columns = []
@@ -109,9 +112,17 @@ function selectRow(event, row) {
 </script>
 <style scoped>
 .data-table-frame, .data-table { min-width: 0; }
-.table-sticky-header { position: sticky; top: var(--table-sticky-offset, 0px); z-index: 2; height: 0; visibility: hidden; pointer-events: none; }
+.data-table-frame { container-type: inline-size; }
+.table-sticky-header { position: sticky; top: var(--table-sticky-offset, 0px); z-index: 3; height: 0; visibility: hidden; pointer-events: none; }
 .table-sticky-header.active { visibility: visible; }
 .table-sticky-viewport { overflow: hidden; background: var(--table-header); box-shadow: 0 1px 0 var(--line); }
 .table-scroll-hint { display: flex; align-items: center; gap: var(--sp-1); margin-bottom: var(--sp-1); font-size: var(--fs-xs); color: var(--text-muted); }
+:deep(.table-pinned-start), :deep(.table-pinned-end) { background: var(--card); }
+:deep(th.table-pinned-start), :deep(th.table-pinned-end) { background: var(--table-header); }
+:deep(.business-table tbody tr:hover .table-pinned-start), :deep(.business-table tbody tr:hover .table-pinned-end) { background: var(--fill); }
+:deep(.table-pinned-end) { position: sticky; inset-inline-end: 0; z-index: 2; box-shadow: -1px 0 0 var(--line); }
+@container (min-width: 42rem) {
+  :deep(.table-pinned-start) { position: sticky; inset-inline-start: 0; z-index: 1; box-shadow: 1px 0 0 var(--line); }
+}
 :deep(.business-tfoot .business-th) { background: var(--fill); font-weight: 650; }
 </style>

@@ -35,6 +35,9 @@ export function useListPage(fetcher, options = {}) {
   // loaded 用于首次加载的骨架屏；error 用于失败态重试。两者分开，页面不用再自创第三种状态名
   const loaded = ref(false)
   const error = ref(null)
+  // 最近一次成功请求实际使用的查询参数。列表输入可以在请求前继续变化，
+  // 调用方需要用这份快照执行导出或描述汇总，不能拿尚未应用的新输入冒充当前结果。
+  const appliedQuery = ref(null)
   let requestId = 0
   let disposed = false
 
@@ -52,10 +55,11 @@ export function useListPage(fetcher, options = {}) {
   const load = async () => {
     if (disposed) return
     const currentRequest = ++requestId
+    const requestParams = params()
     loading.value = true
     error.value = null
     try {
-      const data = normalize(await fetcher(params()))
+      const data = normalize(await fetcher({ ...requestParams }))
       if (disposed || currentRequest !== requestId) return
       // 删除/收款后最后一页被清空：退到实际存在的最后一页再查，不停在空页上
       const lastPage = Math.max(1, Math.ceil(data.total / (Number(query.page_size) || pageSize)))
@@ -67,6 +71,7 @@ export function useListPage(fetcher, options = {}) {
       total.value = data.total
       summary.value = data.summary
       loaded.value = true
+      appliedQuery.value = { ...requestParams }
     } catch (e) {
       if (disposed || currentRequest !== requestId) return
       error.value = e
@@ -97,5 +102,5 @@ export function useListPage(fetcher, options = {}) {
     })
   }
 
-  return { items, total, summary, loading, loaded, error, query, load, reload, setQuery }
+  return { items, total, summary, loading, loaded, error, appliedQuery, query, load, reload, setQuery }
 }

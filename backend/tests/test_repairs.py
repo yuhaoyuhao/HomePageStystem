@@ -93,7 +93,6 @@ def test_repair_shows_on_dashboard(client, admin, base_data):
     kpi = client.get("/api/v1/dashboard/stats", headers=admin).json()["data"]
     assert kpi["kpi"]["repair_open"] == 2
     assert len(kpi["open_repairs"]) == 2
-    assert client.get("/api/v1/repairs/stats", headers=admin).json()["data"]["open_count"] == 2
 
 
 def test_repair_filters_and_delete_guard(client, admin, base_data):

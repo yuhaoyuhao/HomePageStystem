@@ -101,7 +101,7 @@ def _deposit_lines_by_lease(db: Session, lease_ids: set[int] | None = None) -> d
     result: dict[int, dict[str, Decimal]] = {}
     rows = _scoped(
         db.query(Bill.lease_id, Bill.detail, Bill.amount_received)
-        .filter(Bill.lease_id.isnot(None), Bill.type == bill_kind.DEPOSIT_CODE),
+        .filter(Bill.type == bill_kind.DEPOSIT_CODE),
         lease_ids,
     ).all()
     for lease_id, detail, received in rows:
@@ -152,7 +152,7 @@ def _consumed_by_lease(db: Session, lease_ids: set[int] | None = None) -> tuple[
     applied_rows = _scoped(
         db.query(PaymentRecord.idempotency_key, PaymentRecord.amount, Bill.lease_id)
         .join(Bill, Bill.id == PaymentRecord.bill_id)
-        .filter(Bill.lease_id.isnot(None), PaymentRecord.idempotency_key.like(f"{DEPOSIT_OFFSET_PREFIX}:%")),
+        .filter(PaymentRecord.idempotency_key.like(f"{DEPOSIT_OFFSET_PREFIX}:%")),
         lease_ids,
     ).all()
     for key, amount, bill_lease in applied_rows:
@@ -161,7 +161,7 @@ def _consumed_by_lease(db: Session, lease_ids: set[int] | None = None) -> tuple[
     refunded_leases: set[int] = set()
     for lease_id, amount_due, detail in _scoped(
         db.query(Bill.lease_id, Bill.amount_due, Bill.detail)
-        .filter(Bill.lease_id.isnot(None), Bill.type.in_(bill_kind.REFUND_CODES), Bill.status != "voided"),
+        .filter(Bill.type.in_(bill_kind.REFUND_CODES), Bill.status != "voided"),
         lease_ids,
     ).all():
         refunded_leases.add(lease_id)
@@ -246,7 +246,7 @@ class DepositIndex:
         house_due: dict[int, Decimal] = {}
         for lease_id, detail, due in _scoped(
             db.query(Bill.lease_id, Bill.detail, Bill.amount_due)
-            .filter(Bill.lease_id.isnot(None), Bill.type == bill_kind.DEPOSIT_CODE, Bill.status != "voided"),
+            .filter(Bill.type == bill_kind.DEPOSIT_CODE, Bill.status != "voided"),
             scope,
         ).all():
             if bill_kind.deposit_line(detail) == HOUSE_LINE:

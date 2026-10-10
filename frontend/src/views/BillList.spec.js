@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import { noopStub, nuxtUIStubs, slotStub } from '../test/nuxtUIStubs'
+import { deferred, noopStub, nuxtUIStubs, slotStub } from '../test/nuxtUIStubs'
 import UDropdownMenu from '@nuxt/ui/components/DropdownMenu.vue'
 import { confirmAction } from '../services/feedback'
 
@@ -40,6 +40,8 @@ const { default: BillList } = await import('./BillList.vue')
 
 const refund = {
   id: 41,
+  bill_no: 'ZD20260907001',
+  courtyard_name: '南门院',
   room_no: '101',
   tenant_name: '张三',
   type: 'deposit_refund',
@@ -54,6 +56,8 @@ const refund = {
 }
 const rent = {
   id: 42,
+  bill_no: 'ZD20260907002',
+  courtyard_name: '南门院',
   room_no: '102',
   tenant_name: '李四',
   type: 'rent',
@@ -253,6 +257,9 @@ describe('BillList 汇总口径', () => {
     wrapper.vm.query.status = 'refund'
     await wrapper.vm.$nextTick()
 
+    // 只改了尚未提交的选择时，旧汇总仍描述旧查询；成功查询后才切换汇总口径。
+    expect(wrapper.vm.billKpis.map((card) => card.label)).toEqual(['经营应收', '经营已收', '经营待收'])
+    await wrapper.vm.reload()
     expect(wrapper.vm.billKpis.map((card) => [card.label, card.value])).toEqual([
       ['应退金额', 500], ['已退金额', 125], ['待退金额', 375],
     ])
@@ -303,6 +310,18 @@ describe('BillList 导出截断提示', () => {
     await flushPromises()
 
     expect(messages.warning).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('未应用的搜索输入不改变导出范围，导出沿用最近一次成功查询', async () => {
+    const wrapper = mountList()
+    await flushPromises()
+    wrapper.vm.query.keyword = '尚未查询'
+    apiMocks.exportBills.mockResolvedValue({ blob: new Blob(), totalCount: 2, exportedCount: 2 })
+
+    await wrapper.vm.exportExcel()
+    expect(apiMocks.exportBills).toHaveBeenCalledWith(expect.not.objectContaining({ keyword: '尚未查询' }))
+    expect(apiMocks.exportBills).toHaveBeenCalledWith(expect.not.objectContaining({ page: expect.anything(), page_size: expect.anything() }))
     wrapper.unmount()
   })
 })
@@ -571,5 +590,142 @@ describe('BillList 调整账单（D2 / D4）与多缴说明', () => {
     expect(mobileDue.text()).toContain('¥0.00')
     expect(wrapper.text()).not.toContain('−¥642.86')
     wrapper.unmount()
+  })
+})
+
+describe('BillList 展示与异步操作护栏', () => {
+  it('账单核心列保留识别与余额，费用分项按需展开且不在页面重算', async () => {
+    apiMocks.listBills.mockResolvedValue({
+      items: [{ ...rent, charge_lines: [{ code: 'rent', label: '租金', amount: 1200 }, { code: 'water', label: '水费', amount: 15 }] }],
+      total: 1,
+      summary: { status_counts: {}, income_due: 1200, income_received: 0, income_remaining: 1200 },
+    })
+    const wrapper = mountList()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('南门院')
+    expect(wrapper.text()).toContain(rent.bill_no)
+    expect(wrapper.text()).toContain('¥1,200.00')
+
+    expect(wrapper.findAll('.charge-breakdown')).toHaveLength(0)
+    const detailsButton = wrapper.findAll('button').find((button) => button.text() === '费用明细')
+    expect(detailsButton).toBeTruthy()
+    await detailsButton.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('.charge-breakdown').length).toBeGreaterThan(0)
+    expect(wrapper.text()).toContain('水费')
+    wrapper.unmount()
+  })
+
+  it('单据号复制失败只提示失败，不误报成功', async () => {
+    const originalExecCommand = document.execCommand
+    const execCommand = vi.fn(() => false)
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand })
+    try {
+      const wrapper = mountList()
+      await flushPromises()
+      await wrapper.vm.copyBillNo(rent)
+      expect(execCommand).toHaveBeenCalledWith('copy')
+      expect(messages.warning).toHaveBeenCalledWith('复制失败，请手动选择单据号复制')
+      expect(messages.success).not.toHaveBeenCalledWith('单据号已复制')
+      wrapper.unmount()
+    } finally {
+      Object.defineProperty(document, 'execCommand', { configurable: true, value: originalExecCommand })
+    }
+  })
+
+  it('收据请求按账单同步防重，失败后恢复可重试', async () => {
+    const row = { ...rent, status: 'partial', effective_status: 'partial', amount_received: 300 }
+    apiMocks.listBills.mockResolvedValue({ items: [row], total: 1, summary: { status_counts: {} } })
+    const pending = deferred()
+    apiMocks.createReceipt.mockReturnValue(pending.promise)
+    const wrapper = mountList()
+    await flushPromises()
+
+    const first = wrapper.vm.shareReceipt(row)
+    const second = wrapper.vm.shareReceipt(row)
+    expect(apiMocks.createReceipt).toHaveBeenCalledExactlyOnceWith(row.id)
+    expect(wrapper.vm.receiptBusy(row.id)).toBe(true)
+    pending.reject(new Error('网络错误'))
+    await first
+    await second
+    expect(messages.error).toHaveBeenCalledWith('网络错误')
+    expect(wrapper.vm.receiptBusy(row.id)).toBe(false)
+
+    apiMocks.createReceipt.mockResolvedValueOnce({ code: 'receipt-retry' })
+    await wrapper.vm.shareReceipt(row)
+    expect(apiMocks.createReceipt).toHaveBeenCalledTimes(2)
+    expect(wrapper.vm.receiptVisible).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('请求层已提示的收据错误不再重复弹出 Axios 英文错误', async () => {
+    const row = { ...rent, status: 'partial', effective_status: 'partial', amount_received: 300 }
+    apiMocks.listBills.mockResolvedValue({ items: [row], total: 1, summary: { status_counts: {} } })
+    apiMocks.createReceipt.mockRejectedValueOnce(Object.assign(new Error('Request failed with status code 400'), { isAxiosError: true, __notified: true }))
+    const wrapper = mountList()
+    await flushPromises()
+
+    await wrapper.vm.shareReceipt(row)
+    expect(messages.error).not.toHaveBeenCalled()
+    expect(wrapper.vm.receiptBusy(row.id)).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('离开页面后收据响应不再打开过时弹窗', async () => {
+    const row = { ...rent, status: 'partial', effective_status: 'partial', amount_received: 300 }
+    apiMocks.listBills.mockResolvedValue({ items: [row], total: 1, summary: { status_counts: {} } })
+    const pending = deferred()
+    apiMocks.createReceipt.mockReturnValue(pending.promise)
+    const wrapper = mountList()
+    await flushPromises()
+    const request = wrapper.vm.shareReceipt(row)
+    wrapper.unmount()
+    pending.resolve({ code: 'stale-receipt' })
+    await request
+    expect(wrapper.vm.receiptVisible).toBe(false)
+  })
+
+  it('手机深链的活动筛选芯片始终可见，更多表单可折叠，未提交关键词仍保留', async () => {
+    metaMock.courtyards = [{ id: 7, name: '南门院' }]
+    routeMock.query = { status: 'refund_pending', period: '2026-08', courtyard_id: '7', room_id: '42', keyword: 'A103' }
+    apiMocks.listBills.mockResolvedValue({ items: [{ ...rent, room_id: 42 }], total: 1, summary: { status_counts: {} } })
+    const wrapper = mountList()
+    await flushPromises()
+
+    expect(wrapper.vm.mobileMoreVisible).toBe(false)
+    expect(wrapper.find('.mobile-more-filters').exists()).toBe(false)
+    expect(wrapper.find('.mobile-active-filters').text()).toContain('待退还')
+    expect(wrapper.find('.mobile-active-filters').text()).toContain('2026-08')
+    expect(wrapper.find('.mobile-active-filters').text()).toContain('A103')
+    expect(wrapper.vm.mobileBillTabs.map((tab) => tab.value)).toContain('refund_pending')
+
+    const moreButton = wrapper.find('.mobile-filter-toolbar button')
+    expect(moreButton.attributes('aria-expanded')).toBe('false')
+    await moreButton.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.mobile-more-filters').exists()).toBe(true)
+    expect(moreButton.attributes('aria-expanded')).toBe('true')
+    const mobileKeyword = wrapper.find('.mobile-more-filters input[aria-label="搜索账单"]')
+    expect(mobileKeyword.element.value).toBe('A103')
+    await moreButton.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.mobile-more-filters').exists()).toBe(false)
+
+    // 未提交的搜索草稿保留在 query 中，并在折叠表单外明确标成待查询。
+    wrapper.vm.query.keyword = 'draft-keyword'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.mobile-pending-filters').text()).toContain('待查询：搜索 draft-keyword')
+    expect(wrapper.find('.mobile-active-filters').text()).toContain('A103')
+    await wrapper.find('.mobile-pending-filters button[aria-label="清除待查询搜索"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.query.keyword).toBe('')
+
+    await wrapper.find('.mobile-active-filters button[aria-label="清除状态筛选"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.query.status).toBe('')
+    expect(wrapper.find('.mobile-more-filters').exists()).toBe(false)
+    wrapper.unmount()
+    metaMock.courtyards = []
   })
 })

@@ -24,7 +24,7 @@ from ...services import repair_billing
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
 from ...utils.seq import next_no
-from ...utils.timez import now, today
+from ...utils.timez import now
 from ...utils.text import LIKE_ESCAPE, like_contains
 
 router = APIRouter(prefix="/repairs", tags=["报修工单"])
@@ -156,25 +156,6 @@ def create_repair(body: RepairCreateIn, request: Request, db: Session = Depends(
     log_op(db, user.id, "报修", "登记", {"order_no": order.order_no, "room_no": room.room_no, "title": order.title}, ip=client_ip(request))
     db.commit()
     return ok(_serialize(order, room))
-
-
-@router.get("/stats")
-def repair_stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
-    """工作台用：未处理工单数与本年度维修成本。"""
-    open_count = (
-        db.query(func.count(RepairOrder.id)).filter(RepairOrder.status.in_(OPEN_STATUSES)).scalar()
-    )
-    year_start = today().replace(month=1, day=1)
-    cost = (
-        db.query(func.coalesce(func.sum(RepairOrder.cost), 0))
-        .filter(
-            RepairOrder.status == "done",
-            RepairOrder.cost_bearer == "landlord",
-            RepairOrder.finished_at >= year_start,
-        )
-        .scalar()
-    )
-    return ok({"open_count": int(open_count or 0), "year_cost": float(cost or 0)})
 
 
 @router.get("/{order_id}")

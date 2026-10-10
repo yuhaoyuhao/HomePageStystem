@@ -177,7 +177,7 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 .business-table tbody tr:hover { background: var(--fill); } .business-table tbody tr:last-child td { border-bottom: 0; }
 .business-td .app-button { min-height: 34px; padding: var(--sp-05) var(--sp-1); }
 /* 触屏（含平板横屏的宽表格）点击目标至少 44px（DESIGN）；鼠标操作的桌面密集表格才允许 34px 紧凑按钮（D-18） */
-@media (pointer: coarse) { .business-td .app-button { min-height: max(var(--control-height), 44px); } }
+@media (pointer: coarse) { .app-button, .business-td .app-button, .app-input, .app-select, .native-select, .filter-tabs button, .section-tabs button { min-height: max(var(--control-height), 44px); } }
 .list-pagination { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-top: var(--sp-3); font-size: var(--fs-xs); }
 .filter-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-05); align-items: center; margin-bottom: var(--sp-2); }
 .filter-tabs button { min-height: var(--control-height); display: inline-flex; align-items: center; gap: var(--sp-1); background: transparent; border: 1px solid transparent; border-radius: var(--radius-control); padding: var(--sp-1) var(--sp-2); color: var(--text-secondary); font-size: var(--fs-sm); }

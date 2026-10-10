@@ -10,12 +10,6 @@
 3. `docs/adr/` —— 已定的架构决定，改行为前先查有没有相关 ADR
 4. `DESIGN.md` —— 新增或改动前端页面前必读
 
-## Poteto模式执行
-
-用户启用 `poteto-mode` 时，按 `/Users/yuhao/.agents/skills/poteto-mode/SKILL.md` 的执行入口建立任务契约，实施前运行 `check-execution.py check --phase preflight`，交付前对最终证据和答复草稿运行 `--phase delivery`。契约与证据保存在本项目 `.audit/` 的任务目录。技能、规则或输入版本变化时不得沿用过期检查。
-
-未通过检查不得宣称严格执行完成。保留具体原因的范围跳过、宿主限制和独立审查记录；检查脚本不能替代真实页面验证或证明模型理解。模式不扩大授权，项目不变量和真实库边界仍保持。
-
 ## 分层与职责
 
 ```

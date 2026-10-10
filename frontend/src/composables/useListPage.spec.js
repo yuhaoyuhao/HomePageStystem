@@ -103,12 +103,42 @@ describe('useListPage', () => {
     expect(page.items.value).toEqual(['new'])
     expect(page.loading.value).toBe(false)
     expect(page.error.value).toBeNull()
+    expect(page.appliedQuery.value).toEqual({ page: 1, page_size: 20 })
 
     requests[0].reject(new Error('old request failed'))
     await first
     expect(page.items.value).toEqual(['new'])
     expect(page.loading.value).toBe(false)
     expect(page.error.value).toBeNull()
+  })
+
+  it('只在获胜请求成功后记录 appliedQuery，失败保留上一份成功快照', async () => {
+    const requests = []
+    const fetcher = vi.fn(() => {
+      const current = deferred()
+      requests.push(current)
+      return current.promise
+    })
+    const page = useListPage(fetcher, { immediate: false })
+
+    page.query.keyword = '第一次'
+    const first = page.load()
+    page.query.keyword = '第二次'
+    const second = page.load()
+    requests[1].resolve({ items: ['second'], total: 1 })
+    await second
+    expect(page.appliedQuery.value).toEqual({ page: 1, page_size: 20, keyword: '第二次' })
+
+    requests[0].resolve({ items: ['stale'], total: 1 })
+    await first
+    expect(page.appliedQuery.value).toEqual({ page: 1, page_size: 20, keyword: '第二次' })
+
+    page.query.keyword = '失败查询'
+    const failed = page.load()
+    requests[2].reject(new Error('network'))
+    await failed
+    expect(page.error.value).toBeInstanceOf(Error)
+    expect(page.appliedQuery.value).toEqual({ page: 1, page_size: 20, keyword: '第二次' })
   })
 
   it('loading 在请求结束后一定归位', async () => {

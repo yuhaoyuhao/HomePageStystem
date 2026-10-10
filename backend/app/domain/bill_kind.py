@@ -39,7 +39,6 @@ _KINDS: tuple[BillKind, ...] = (
 BY_CODE: dict[str, BillKind] = {k.code: k for k in _KINDS}
 
 ALL_CODES: list[str] = [k.code for k in _KINDS]
-INCOME_CODES: list[str] = [k.code for k in _KINDS if k.counts_as_income]
 NON_INCOME_CODES: list[str] = [k.code for k in _KINDS if not k.counts_as_income]
 UTILITY_CARRIER_CODES: list[str] = [k.code for k in _KINDS if k.carries_utility]
 MANUAL_CODES: list[str] = [k.code for k in _KINDS if k.manually_creatable]

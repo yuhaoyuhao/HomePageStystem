@@ -41,14 +41,16 @@ const statsPayload = (over = {}) => ({
   ...over,
 })
 
+const mountDashboard = () => mount(Dashboard, {
+  global: {
+    mocks: { $router: { push: vi.fn() } },
+    stubs: { ...nuxtUIStubs(), RouterLink: slotStub('RouterLink'), IntegrityAlert: true, PaymentDrawer: true },
+  },
+})
+
 const mountView = (payload = statsPayload()) => {
   apiMocks.getDashboardStats.mockResolvedValue(payload)
-  return mount(Dashboard, {
-    global: {
-      mocks: { $router: { push: vi.fn() } },
-      stubs: { ...nuxtUIStubs(), RouterLink: slotStub('RouterLink'), IntegrityAlert: true, PaymentDrawer: true },
-    },
-  })
+  return mountDashboard()
 }
 
 let wrapper
@@ -252,6 +254,112 @@ describe('Dashboard 失败态与卸载', () => {
 
     addSpy.mockRestore()
     removeSpy.mockRestore()
+  })
+
+  it('已加载离开工作台时销毁图表并移除 resize 监听', async () => {
+    const removeSpy = vi.spyOn(window, 'removeEventListener')
+    apiMocks.getDashboardStats.mockResolvedValue(statsPayload())
+    wrapper = mountDashboard()
+    await flushPromises()
+    const chartHandles = echartsMocks.init.mock.results.map(result => result.value)
+    expect(chartHandles).toHaveLength(3)
+
+    wrapper.unmount()
+    expect(chartHandles.every(chart => chart.dispose.mock.calls.length === 1)).toBe(true)
+    expect(removeSpy.mock.calls.filter(([type]) => type === 'resize')).toHaveLength(1)
+    removeSpy.mockRestore()
+    wrapper = null
+  })
+})
+
+describe('Dashboard 局部刷新与结构顺序', () => {
+  it('移动端 DOM 先读待办，再读列表和图表；刷新期间保留旧账期数据与图表容器', async () => {
+    const initial = deferred()
+    const refresh = deferred()
+    apiMocks.getDashboardStats.mockReset().mockReturnValueOnce(initial.promise).mockReturnValueOnce(refresh.promise)
+    wrapper = mountDashboard()
+
+    initial.resolve(statsPayload({ period: '2026-10' }))
+    await flushPromises()
+
+    const headings = wrapper.findAll('h2').map(node => node.text())
+    expect(headings.indexOf('今日待办')).toBeLessThan(headings.indexOf('本账期收款进度'))
+    expect(headings.indexOf('最近收付')).toBeGreaterThan(headings.indexOf('近6个月应收与实收'))
+    const trendElement = wrapper.find('.dashboard-trend').element
+    const oldKpi = wrapper.findAll('[data-test="kpi-value"]')[0].text()
+    const oldLink = wrapper.find('.kpi-strip .kpi-card').attributes('to') || wrapper.find('.kpi-strip .kpi-card').attributes('href')
+
+    wrapper.vm.selectedPeriod = '2026-09'
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="dashboard-refreshing"]').text()).toContain('2026-09')
+    expect(wrapper.find('[data-test="dashboard-refreshing"]').text()).toContain('2026-10')
+    expect(wrapper.find('.dashboard-trend').element).toBe(trendElement)
+    expect(wrapper.findAll('[data-test="kpi-value"]')[0].text()).toBe(oldKpi)
+    expect(wrapper.find('.kpi-strip .kpi-card').attributes('to') || wrapper.find('.kpi-strip .kpi-card').attributes('href')).toBe(oldLink)
+    expect(echartsMocks.init).toHaveBeenCalledTimes(3)
+
+    refresh.resolve(statsPayload({ period: '2026-09', kpi: { ...statsPayload().kpi, month_due: 900 } }))
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="dashboard-refresh-status"]').exists()).toBe(false)
+    expect(wrapper.find('.kpi-strip .kpi-card').attributes('to') || wrapper.find('.kpi-strip .kpi-card').attributes('href')).toBe('/bills?period=2026-09')
+    expect(wrapper.findAll('[data-test="kpi-value"]')[0].text()).toBe('¥900.00')
+    expect(wrapper.find('.dashboard-trend').element).toBe(trendElement)
+    expect(echartsMocks.init).toHaveBeenCalledTimes(3)
+    const chart = echartsMocks.init.mock.results[0].value
+    expect(chart.setOption.mock.calls.at(-1)[1]).toEqual({ notMerge: true })
+  })
+
+  it('刷新失败时保留旧账期数据并提供重试入口', async () => {
+    apiMocks.getDashboardStats.mockResolvedValueOnce(statsPayload({ period: '2026-10' }))
+    wrapper = mountDashboard()
+    await flushPromises()
+    const oldKpi = wrapper.findAll('[data-test="kpi-value"]')[0].text()
+
+    const refresh = deferred()
+    apiMocks.getDashboardStats.mockReturnValueOnce(refresh.promise)
+    const request = wrapper.vm.retryLoad('2026-09')
+    await flushPromises()
+    refresh.reject(new Error('账期网络失败'))
+    await request
+    await flushPromises()
+
+    expect(wrapper.vm.loadError).toBeTruthy()
+    expect(wrapper.find('[data-test="dashboard-refresh-error"]').text()).toContain('账期 2026-09 更新失败')
+    expect(wrapper.find('[data-test="dashboard-refresh-error"]').text()).toContain('已保留 2026-10 数据')
+    expect(wrapper.findAll('[data-test="kpi-value"]')[0].text()).toBe(oldKpi)
+    expect(wrapper.find('.kpi-strip .kpi-card').attributes('to') || wrapper.find('.kpi-strip .kpi-card').attributes('href')).toBe('/bills?period=2026-10')
+
+    apiMocks.getDashboardStats.mockResolvedValueOnce(statsPayload({ period: '2026-09', kpi: { ...statsPayload().kpi, month_due: 900 } }))
+    await wrapper.find('[data-test="dashboard-refresh-status"] button').trigger('click')
+    await flushPromises()
+    expect(apiMocks.getDashboardStats).toHaveBeenLastCalledWith({ period: '2026-09' })
+    expect(wrapper.vm.loadError).toBe(null)
+    expect(wrapper.find('.kpi-strip .kpi-card').attributes('to') || wrapper.find('.kpi-strip .kpi-card').attributes('href')).toBe('/bills?period=2026-09')
+  })
+
+  it('较早请求迟到时不会覆盖较新的账期结果', async () => {
+    apiMocks.getDashboardStats.mockResolvedValueOnce(statsPayload({ period: '2026-10' }))
+    wrapper = mountDashboard()
+    await flushPromises()
+
+    const older = deferred()
+    const newer = deferred()
+    apiMocks.getDashboardStats.mockReset().mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise)
+    const olderRequest = wrapper.vm.retryLoad('2026-09')
+    const newerRequest = wrapper.vm.retryLoad('2026-08')
+    await flushPromises()
+
+    newer.resolve(statsPayload({ period: '2026-08', kpi: { ...statsPayload().kpi, month_due: 800 } }))
+    await newerRequest
+    await flushPromises()
+    older.resolve(statsPayload({ period: '2026-09', kpi: { ...statsPayload().kpi, month_due: 900 } }))
+    await olderRequest
+    await flushPromises()
+
+    expect(wrapper.find('.kpi-strip .kpi-card').attributes('to') || wrapper.find('.kpi-strip .kpi-card').attributes('href')).toBe('/bills?period=2026-08')
+    expect(wrapper.findAll('[data-test="kpi-value"]')[0].text()).toBe('¥800.00')
   })
 })
 
