@@ -262,6 +262,10 @@ def generate(
 
 @router.post("")
 def create_bill_manual(body: BillCreateIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    return run_lease_write(db, lambda: _create_bill_manual(body, request, db, user))
+
+
+def _create_bill_manual(body: BillCreateIn, request: Request, db: Session, user):
     lease = db.get(Lease, body.lease_id)
     if lease is None:
         raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
@@ -301,6 +305,11 @@ def update_bill(bill_id: int, body: BillUpdateIn, request: Request, db: Session 
     行锁内调用：与收款（payment_service 同样锁账单）互斥，否则改额与一笔收款并发时，
     按旧的已收改完，已收就可能超过新应收。
     """
+    # 退还单改额会开追加扣款、改变续约链可继承的押金，与合同结算同属一个写入流程。
+    return run_lease_write(db, lambda: _update_bill(bill_id, body, request, db, user))
+
+
+def _update_bill(bill_id: int, body: BillUpdateIn, request: Request, db: Session, user):
     bill = lock_bill(db, bill_id)
     before = {"amount_due": float(bill.amount_due), "due_date": str(bill.due_date), "remark": bill.remark}
     adjustment = refund_adjustment.edit_bill(

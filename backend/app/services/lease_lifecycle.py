@@ -10,7 +10,7 @@ from contextvars import ContextVar
 from datetime import date, timedelta
 from typing import Callable, TypeVar
 
-from sqlalchemy import or_, text
+from sqlalchemy import and_, or_, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -22,6 +22,7 @@ from ..domain.clock import Clock
 from ..models.models import Lease, SysState
 from ..utils.text import append_remark
 from .bill_service import reprice_expiry_month
+from .meter_chain import lock_rooms
 from .occupancy import sync_rooms
 from .settings import reminder_days
 
@@ -104,7 +105,7 @@ def run_lease_write(
     work: Callable[[], T],
     *,
     attempts: int = WRITE_ATTEMPTS,
-    busy_message: str = "另一项签约 / 续约 / 退租 / 出账正在进行，请稍后重试",
+    busy_message: str = "另一项账务或合同操作正在进行，请稍后重试",
     busy_code: str = LEASE_WRITE_BUSY,
 ) -> T:
     """合同写入口的统一外壳：命名锁串行化 + 1213 / 1205 有限次重试。
@@ -134,6 +135,16 @@ def _advance(db: Session, today_: date, expiring_days: int) -> None:
     expiring_limit = today_ + timedelta(days=expiring_days)
 
     touched: set[int] = set()
+    # 到期重算会改账单，最后还要同步房态；先锁房间，避免与水电的 Room → Lease → Bill 互等。
+    room_ids = (
+        db.query(Lease.room_id)
+        .filter(or_(
+            and_(Lease.status == "pending", Lease.start_date <= today_),
+            and_(Lease.status.in_(("active", "expiring")), Lease.end_date < today_),
+        ))
+        .distinct().order_by(Lease.room_id)
+    )
+    lock_rooms(db, [room_id for (room_id,) in room_ids])
 
     # 1. 待生效 → 履行中
     starting = db.query(Lease).filter(Lease.status == "pending", Lease.start_date <= today_).all()

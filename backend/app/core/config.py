@@ -1,4 +1,5 @@
 import logging
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -23,7 +24,8 @@ class Settings(BaseSettings):
     # 兜底连本机 mysqld(3306)；实际以 .env 为准，生产环境必须用 .env 覆盖
     DATABASE_URL: str = "mysql+pymysql://rental:rental123@127.0.0.1:3306/rental_system?charset=utf8mb4"
     JWT_SECRET: str = "rental-system-jwt-secret-please-change-in-production"
-    JWT_ALGORITHM: str = "HS256"
+    # 只使用共享秘密的 HS256；禁止通过环境变量切换到非对称算法，避免公钥/HMAC 混淆。
+    JWT_ALGORITHM: Literal["HS256"] = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 720
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     # 用于身份证号等敏感字段加密(Fernet，密钥由该字符串派生)

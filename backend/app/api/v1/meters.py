@@ -21,6 +21,7 @@ from ...core.response import ok, paginate
 from ...domain.enums import OCCUPYING_LEASE_STATUSES
 from ...services import meter_chain, utility_billing, water_fee
 from ...services.audit import client_ip, log_op
+from ...services.lease_lifecycle import run_lease_write
 from ...utils.timez import today
 
 router = APIRouter(prefix="/meter-readings", tags=["抄表"])
@@ -188,10 +189,28 @@ def _cell(room: Room, lease: Lease, mtype: str, period: str, seg_start: date,
 
 @router.post("/batch")
 def batch_create(body: MeterBatchIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    return run_lease_write(db, lambda: _batch_create(body, request, db, user))
+
+
+def _batch_create(body: MeterBatchIn, request: Request, db: Session, user):
     # 同一批次内同一房间同一表（同一段）只允许一条，重复行会在唯一约束上炸 500，先给出明确 400
     seen = set()
     for item in body.items:
-        key = (item.room_id, item.meter_type, item.lease_id)
+        # 先按读数日期解析合同段，再做批次重复检查。只用请求里的 lease_id
+        # 会把同房同表、不同日期的两段自动归属读数都视成 (room, meter, None)
+        # 的重复项，月中换租无法在一批提交。
+        room = db.get(Room, item.room_id)
+        resolved_lease_id = item.lease_id
+        if room is not None:
+            try:
+                resolved_lease_id = utility_billing.resolve_lease(
+                    db, room, body.period, item.reading_date or today(), item.lease_id
+                )
+            except HTTPException:
+                # 归属错误由下面逐行处理；这里保留请求里的合同 id，避免把两条
+                # 本来各自非法的行误判成同一段后遮掉原始错误。
+                resolved_lease_id = item.lease_id
+        key = (item.room_id, item.meter_type, resolved_lease_id)
         if key in seen:
             raise AppError(400, "批量提交中存在同一房间同一表的多条读数，请合并为一条", METER_BATCH_CONFLICT)
         seen.add(key)
@@ -243,6 +262,10 @@ def batch_create(body: MeterBatchIn, request: Request, db: Session = Depends(get
 
 @router.post("")
 def create_reading(body: MeterReadingIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    return run_lease_write(db, lambda: _create_reading(body, request, db, user))
+
+
+def _create_reading(body: MeterReadingIn, request: Request, db: Session, user):
     room = db.get(Room, body.room_id)
     if room is None:
         raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
@@ -255,11 +278,13 @@ def create_reading(body: MeterReadingIn, request: Request, db: Session = Depends
         utility_billing.reject_new_water_reading(None)
     if meter_chain.segment(db, room.id, body.meter_type, period, seg_lease) is not None:
         raise AppError(400, "该房间当月已录入此表读数，请使用修改功能", METER_READING_DUPLICATE)
-    record, _ = utility_billing.record_reading(db, room, body.meter_type, period, body.reading, reading_date, user.id, seg_lease)
-    db.commit()
-    db.refresh(record)
+    record, _ = utility_billing.record_reading(
+        db, room, body.meter_type, period, body.reading, reading_date, user.id, seg_lease,
+        reject_existing=True,
+    )
     log_op(db, user.id, "抄表", "录入", {"room_no": room.room_no, "meter_type": body.meter_type, "period": period, "reading": float(body.reading)}, ip=client_ip(request))
     db.commit()
+    db.refresh(record)
     return ok(_serialize(record))
 
 
@@ -296,6 +321,10 @@ def list_readings(
 
 @router.put("/{reading_id}")
 def update_reading(reading_id: int, body: MeterUpdateIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    return run_lease_write(db, lambda: _update_reading(reading_id, body, request, db, user))
+
+
+def _update_reading(reading_id: int, body: MeterUpdateIn, request: Request, db: Session, user):
     record = db.get(MeterReading, reading_id)
     if record is None:
         raise AppError(404, "抄表记录不存在", METER_READING_NOT_FOUND)

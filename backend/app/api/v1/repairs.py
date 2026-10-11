@@ -23,6 +23,7 @@ from ...services import occupancy as occupancy_service
 from ...services import repair_billing
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
+from ...services.lease_lifecycle import run_lease_write
 from ...utils.seq import next_no
 from ...utils.timez import now
 from ...utils.text import LIKE_ESCAPE, like_contains
@@ -188,6 +189,11 @@ def repair_detail(order_id: int, db: Session = Depends(get_db), user=Depends(get
 
 @router.put("/{order_id}")
 def update_repair(order_id: int, body: RepairUpdateIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    # 维修收费可能作废旧单、开新单，需与同房退租的整链结算串行。
+    return run_lease_write(db, lambda: _update_repair(order_id, body, request, db, user))
+
+
+def _update_repair(order_id: int, body: RepairUpdateIn, request: Request, db: Session, user):
     # 锁工单行：并发两次编辑同一工单时，「是否已生成账单」的判断不能各看各的快照
     order = db.query(RepairOrder).filter(RepairOrder.id == order_id).with_for_update().first()
     if order is None:

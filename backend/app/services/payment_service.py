@@ -26,6 +26,7 @@ from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
 
+from sqlalchemy import inspect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -120,12 +121,18 @@ def _check_paid_at_range(bill: Bill, paid_at: datetime, direction: str) -> None:
         raise AppError(400, f"{what}时间不能晚于当前时间 {current.strftime('%Y-%m-%d %H:%M:%S')}", PAID_AT_INVALID)
 
 
-def _idempotent_hit(db: Session, key: str, bill_id: int) -> PaymentRecord | None:
+def _idempotent_hit(
+    db: Session, key: str, bill_id: int, *, current: bool = False
+) -> PaymentRecord | None:
     """查幂等键命中。键的语义是「这次对这张账单的收款意图」——
     跨账单复用同一键是客户端缺陷，直接返回既有流水会把 A 账单的结果发给 B 的请求、
     让 B 分文未入账还显示成功，所以命中其他账单时按冲突拒绝，而不是重放。
     """
-    record = db.query(PaymentRecord).filter(PaymentRecord.idempotency_key == key).first()
+    query = db.query(PaymentRecord).filter(PaymentRecord.idempotency_key == key)
+    if current:
+        # 账单锁等待另一请求提交后，普通 SELECT 可能仍落在旧快照；锁内复查必须用当前读。
+        query = query.with_for_update()
+    record = query.first()
     if record is not None and record.bill_id != bill_id:
         raise AppError(409, "幂等键已被其他账单使用，请更换幂等键后重试", IDEMPOTENCY_KEY_CONFLICT)
     return record
@@ -136,8 +143,27 @@ def lock_bill(db: Session, bill_id: int) -> Bill:
 
     改额、作废这些「要求还没收过钱」的写操作也用这一把锁（api/v1/bills.py），
     锁内看到的 amount_received 才是判断依据——否则可能作废一张刚收到钱的账单。
+
+    若调用方已经在会话里准备了账单字段，先定向 flush 该 Bill 再刷新；调用方应只在锁前
+    准备 amount_due/detail，amount_received/status 由拿锁后的资金服务推进。
     """
-    bill = db.query(Bill).filter(Bill.id == bill_id).with_for_update().first()
+    # 长会话可能在另一请求提交收款前已经读过账单，需用 ``populate_existing`` 刷新。
+    # 若调用方已准备 amount_due/detail，先只 flush 这个已加载对象：这样合法修改先落库并
+    # 取得行锁，随后刷新能拿到最新 amount_received/status，也不会把本地修改覆盖掉。
+    identity = db.identity_map.get((Bill, (bill_id,), None))
+    if identity is not None and inspect(identity).modified:
+        # 所有现有调用方都在拿锁后改 amount_received/status；锁前 dirty 只允许调用方
+        # 准备自身账单字段（尤其 amount_due/detail），因此 flush 不会覆盖并发收款。
+        db.flush([identity])
+
+    with db.no_autoflush:
+        bill = (
+            db.query(Bill)
+            .filter(Bill.id == bill_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
     if bill is None:
         raise AppError(404, "账单不存在", BILL_NOT_FOUND)
     return bill
@@ -185,6 +211,12 @@ def register_payment(
             return db.get(Bill, existing.bill_id), existing, True
 
     bill = lock_bill(db, bill_id)
+    if idempotency_key:
+        # 锁前查询只作快速路径；锁内复查保证等待首个写入者的请求重放原流水，
+        # 不会再插入一行，也不会误报账单已结清。
+        existing = _idempotent_hit(db, idempotency_key, bill_id, current=True)
+        if existing:
+            return bill, existing, True
     if direction == "in":
         if bill.status == "voided":
             raise AppError(400, "已作废账单不能收款", BILL_ALREADY_VOIDED)
@@ -231,15 +263,21 @@ def register_payment(
         bill.paid_at = paid_at
     else:
         bill.status = "partial"
-    if before_commit is not None:
-        db.flush()
-        before_commit(bill, record)
-    if not commit:
-        db.flush()
-        return bill, record, False
     try:
+        # 流水 flush、审计回调和 commit 放在同一个 IntegrityError 边界里。
+        # 带 API 回调时，并发重复键通常在第一次 flush 就失败，而不是等到 commit。
+        db.flush()
+        if before_commit is not None:
+            before_commit(bill, record)
+        if not commit:
+            db.flush()
+            return bill, record, False
         db.commit()
     except IntegrityError:
+        # commit=False 属于外层事务，回滚必须由调用方决定；这里回滚会抹掉同一事务里的
+        # 退租结算等其他工作。commit=True 才由本函数拥有事务并负责恢复。
+        if not commit:
+            raise
         # 幂等键并发撞车：另一个请求已入账，返回既有结果而不是报错。
         # 以前只有收款路径有这段兜底，退款路径漏了。
         db.rollback()

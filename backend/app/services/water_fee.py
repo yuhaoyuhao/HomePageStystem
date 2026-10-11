@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 
 from ..core.errors import (
     AppError,
+    LEASE_NOT_FOUND,
     WATER_CHARGE_INPUT_INVALID,
 )
 from ..domain import occupancy
@@ -166,6 +167,11 @@ def upsert(
     单价快照：按人数录时，已有记录且带快照价的沿用快照（与读数改值沿用首次录入单价
     同一口径）；新记录或从「直接填金额」改成按人数时取当前单价。小孩数省略 = 0。
     """
+    # 水费记录与电表链共享房间临界区。先锁 Room、再锁 Lease，避免两个首次录入
+    # 同时 find() 为空后撞 uk_water_charge_lease_month，也与退租结算的锁顺序一致。
+    lease = meter_chain.lock_lease_room(db, lease.id)
+    if lease is None:
+        raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
     check_input(adults, children, amount)
     record = find(db, lease.id, period)
     if adults is not None:
@@ -201,6 +207,9 @@ def purge_after(db: Session, lease_id: int, period: str) -> list[str]:
     **不同步账单、不查锁定、不提交，只供退租结算在同一事务内调用**：结算随后统一作废
     未来账期的承载单；未来账期已收款的承载单不作废、只在结算提示里列出（预收款人工处理）。
     """
+    lease = meter_chain.lock_lease_room(db, lease_id)
+    if lease is None:
+        return []
     records = (
         db.query(WaterCharge)
         .filter(WaterCharge.lease_id == lease_id, WaterCharge.billing_month > period)

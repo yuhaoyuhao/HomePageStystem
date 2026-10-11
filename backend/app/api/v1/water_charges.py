@@ -14,6 +14,7 @@ from ...models.models import Lease, WaterCharge
 from ...schemas.schemas import PERIOD_PATTERN, WaterChargeBatchIn, WaterChargeIn
 from ...services import utility_billing, water_fee
 from ...services.audit import client_ip, log_op
+from ...services.lease_lifecycle import run_lease_write
 
 router = APIRouter(prefix="/water-charges", tags=["水费"])
 WATER_LIST_LIMIT = 1000
@@ -46,6 +47,10 @@ def list_water_charges(
 
 @router.post("/batch")
 def batch_save(body: WaterChargeBatchIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    return run_lease_write(db, lambda: _batch_save(body, request, db, user))
+
+
+def _batch_save(body: WaterChargeBatchIn, request: Request, db: Session, user):
     """批量录水费：每条人数与金额二选一；同合同同账期已有则更新（幂等）。
 
     每条一个 savepoint：某条在写完记录之后才被拒（承载单应收低于已收等），回滚的只是这一条。
@@ -69,7 +74,6 @@ def batch_save(body: WaterChargeBatchIn, request: Request, db: Session = Depends
             saved.append(record)
         except HTTPException as e:
             errors.append({"lease_id": item.lease_id, "message": e.detail, "code": getattr(e, "error", None)})
-    db.commit()
     log_op(db, user.id, "水费", "批量录入", {"period": body.period, "saved": len(saved), "errors": len(errors)}, ip=client_ip(request))
     db.commit()
     # 刚保存的记录不可能已锁定（锁定的会被拒），统一按 False 返回
@@ -85,6 +89,10 @@ def _get(db: Session, charge_id: int) -> WaterCharge:
 
 @router.put("/{charge_id}")
 def update_water_charge(charge_id: int, body: WaterChargeIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    return run_lease_write(db, lambda: _update_water_charge(charge_id, body, request, db, user))
+
+
+def _update_water_charge(charge_id: int, body: WaterChargeIn, request: Request, db: Session, user):
     record = _get(db, charge_id)
     lease = db.get(Lease, record.lease_id)
     old = water_fee.serialize(record, False)
@@ -109,6 +117,10 @@ def update_water_charge(charge_id: int, body: WaterChargeIn, request: Request, d
 
 @router.delete("/{charge_id}")
 def delete_water_charge(charge_id: int, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    return run_lease_write(db, lambda: _delete_water_charge(charge_id, request, db, user))
+
+
+def _delete_water_charge(charge_id: int, request: Request, db: Session, user):
     # 房管员也能删（产品决定，B-18）：删水费效果等同把金额改成 0，房管员本来就能改；
     # 已结清的承载单照样锁定（utility_billing.delete_water），删除写操作日志
     record = _get(db, charge_id)

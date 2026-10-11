@@ -199,12 +199,23 @@ BACKUP_REMOTE=rclone:my-oss:rental-backups
 ## 测试
 
 ```bash
-cd backend  && ../.venv/bin/python -m pytest tests/ -v        # 后端 118 个（需要 MySQL）
-cd backend  && ../.venv/bin/python -m pytest tests/test_billing_rules.py -q  # 规则单测，0.07 秒，不需要 MySQL
-cd frontend && npm test                                        # 前端逻辑与组件回归测试
+cd backend
+export TEST_DATABASE_URL="mysql+pymysql://root:root@127.0.0.1:3307/rental_test?charset=utf8mb4"
+export TEST_TODAY=2026-09-29
+../.venv/bin/python -m pytest tests/ -v
+../.venv/bin/python -m pytest tests/test_billing_rules.py -q  # 纯规则，不需要 MySQL
+# 功能套件用独立库，不能与上面的重建夹具共用一个库
+FUNC_TEST_DATABASE_URL="mysql+pymysql://root:root@127.0.0.1:3307/rental_functional_test?charset=utf8mb4" \
+  ../.venv/bin/python -m pytest tests_functional/ -q
+cd ../frontend
+npm run build  # 检查、全部前端测试、打包
 ```
 
 前端测试已接进 `npm run build`：导入检查 → lint → 测试 → 打包，任一步失败都不出产物。
+
+CI 同样固定金额算例的业务日期，常规与功能套件在独立 job、独立测试库运行。
+后端测试安装使用与生产相同的 `requirements.lock` 约束。JWT 只允许 HS256，
+依赖审计中的精确例外及其验证依据见 `.github/workflows/ci.yml` 和 `backend/tests/test_dependency_policy.py`。
 
 **后端测试按生产同款的 MySQL 跑**，不用 SQLite——DECIMAL 精度、ENUM、`FOR UPDATE`
 这些行为两者并不一致，拿 SQLite 测出来的绿灯说明不了生产没问题。

@@ -25,7 +25,49 @@ from sqlalchemy.orm import Session
 
 from ..domain import occupancy
 from ..domain.periods import period_range
-from ..models.models import Lease, MeterReading
+from ..models.models import Lease, MeterReading, Room
+
+
+def lock_rooms(db: Session, room_ids: Iterable[int]) -> list[Room]:
+    """按房间 id 排序一次性加行锁并刷新对象。
+
+    电表链跨月份、合同段，改一条读数还会级联下一条；只锁当前记录不够。
+    批量出账 / 状态推进应一次锁住涉及的全部房间，避免逐间 `SELECT FOR UPDATE`
+    造成 N+1；排序后取锁也让多个批量写入遵循同一顺序。
+    """
+    ids = sorted({int(room_id) for room_id in room_ids})
+    if not ids:
+        return []
+    return (
+        db.query(Room)
+        .filter(Room.id.in_(ids))
+        .order_by(Room.id)
+        .with_for_update()
+        .populate_existing()
+        .all()
+    )
+
+
+def lock_room(db: Session, room_id: int) -> Room | None:
+    """锁定并刷新一个房间；单房写入口复用批量锁实现。"""
+    rooms = lock_rooms(db, [room_id])
+    return rooms[0] if rooms else None
+
+
+def lock_lease_room(db: Session, lease_id: int) -> Lease | None:
+    """按统一的 ``Room → Lease`` 顺序加锁并刷新合同。"""
+    lease = db.query(Lease).filter(Lease.id == lease_id).populate_existing().first()
+    if lease is None:
+        return None
+    if lock_room(db, lease.room_id) is None:
+        return None
+    return (
+        db.query(Lease)
+        .filter(Lease.id == lease_id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
 
 
 def attribution_date(period: str, reading_date: date | None) -> date:
@@ -151,6 +193,8 @@ def record_baseline(
     自检第 6 项只看金额 > 0 且有归属合同的读数，它既无金额也无归属）。
     前提（链上没有任何读数）由调用方（签约）在行锁内判过，这里不再判。**不提交。**
     """
+    if lock_room(db, room_id) is None:
+        raise ValueError(f"房间不存在：{room_id}")
     when, period = baseline_slot(start_date)
     record = MeterReading(
         room_id=room_id,
@@ -202,6 +246,8 @@ def detach_after(db: Session, lease_id: int, period: str) -> list[str]:
     自检第 6 项不算漏收）。**不同步账单、不提交**：退租结算随后作废未来账期的承载单。
     返回被解除归属的读数账期（去重、升序）。
     """
+    if lock_lease_room(db, lease_id) is None:
+        return []
     rows = (
         db.query(MeterReading)
         .filter(MeterReading.lease_id == lease_id, MeterReading.billing_month > period)

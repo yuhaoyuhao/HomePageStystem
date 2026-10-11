@@ -9,8 +9,10 @@ on:
   workflow_dispatch:
 
 env:
-  # 测试与迁移共用的连接串；跟 backend/tests/conftest.py 的默认值同形状
+  # 所有短测只指向 CI 专用库；业务库名不会进入测试流程。
   TEST_DATABASE_URL: mysql+pymysql://root:ci-root-pass@127.0.0.1:3306/rental_test?charset=utf8mb4
+  # 金额/账期算例固定在文档约定的业务日，避免修复轮被 CI 当天日期整体跳过。
+  TEST_TODAY: "2026-09-29"
   JWT_SECRET: ci-jwt-secret-0123456789abcdefghijklmn
   AES_KEY: ci-aes-key-0123456789abcdefghijklmnop
   TZ: Asia/Shanghai
@@ -41,13 +43,15 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/requirements*.txt
+          cache-dependency-path: |
+            backend/requirements*.txt
+            backend/requirements.lock
 
       - name: 安装依赖
         working-directory: backend
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt pyflakes
+          pip install -r requirements-dev.txt -c requirements.lock pyflakes
 
       - name: 静态检查
         working-directory: backend
@@ -63,9 +67,13 @@ jobs:
 
       - name: 依赖漏洞扫描
         working-directory: backend
-        # ecdsa 是 python-jose 的传递依赖，PYSEC-2026-1325 暂无修复版本；
-        # 本项目只用 HS256，不走 ecdsa 的代码路径。修复版本发布后移除忽略项。
-        run: pip-audit -r requirements.lock --no-deps --ignore-vuln PYSEC-2026-1325
+        # python-jose <= 3.5.0 尚无修复版本。CVE-2026-85394 的利用前提是把
+        # DER 公钥作为 HMAC secret 且混用/放开算法；config.py 强制 HS256，
+        # security.decode_token 又传入单一算法白名单，并由 test_dependency_policy.py 回归。
+        # 这是精确到 CVE 的临时例外，发布修复版本后必须移除。
+        # 公告：https://github.com/advisories/GHSA-3qf3-8w2g-rqmx
+        # 保留 ecdsa 的 PYSEC-2026-1325 例外：本项目不使用 ECDSA，亦不允许配置成该算法。
+        run: pip-audit -r requirements.lock --no-deps --ignore-vuln PYSEC-2026-1325 --ignore-vuln CVE-2026-85394
 
       - name: 迁移能从零建库
         working-directory: backend
@@ -85,6 +93,46 @@ jobs:
         env:
           DATABASE_URL: mysql+pymysql://root:ci-root-pass@127.0.0.1:3306/rental_fresh?charset=utf8mb4
         run: python scripts/seed_demo.py
+
+  functional:
+    name: 金额功能回归（MySQL）
+    runs-on: ubuntu-latest
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-pass
+          TZ: Asia/Shanghai
+        ports: ["3307:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -uroot -pci-root-pass"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements*.txt
+            backend/requirements.lock
+
+      - name: 安装锁定的生产依赖与测试依赖
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt -c requirements.lock
+
+      - name: 功能金额套件（独立测试库）
+        working-directory: backend
+        env:
+          FUNC_TEST_DATABASE_URL: mysql+pymysql://root:ci-root-pass@127.0.0.1:3307/rental_functional_test?charset=utf8mb4
+        run: python -m pytest tests_functional/ -q
 
   frontend:
     name: 前端

@@ -300,8 +300,6 @@ def _renew(lease_id: int, body: RenewIn, request: Request, db: Session, user) ->
     except AppError:
         db.rollback()
         raise
-    db.commit()
-    db.refresh(new_lease)
     log_op(
         db,
         user.id,
@@ -311,6 +309,7 @@ def _renew(lease_id: int, body: RenewIn, request: Request, db: Session, user) ->
         ip=client_ip(request),
     )
     db.commit()
+    db.refresh(new_lease)
     return _serialize(new_lease, float(lease_unpaid_total(db, new_lease.id)), deposit_breakdown(db, new_lease))
 
 
@@ -364,14 +363,13 @@ def _cancel(lease_id: int, request: Request, db: Session, user) -> dict:
     if lease is None:
         raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
     result = lease_creation.cancel_pending(db, lease)
-    db.commit()
-    db.refresh(lease)
     log_op(
         db, user.id, "合同", "取消合同",
         {"lease_no": lease.lease_no, "refund": float(result["refund"]), "overpaid": float(result["overpaid"])},
         ip=client_ip(request),
     )
     db.commit()
+    db.refresh(lease)
     return _serialize(lease)
 
 

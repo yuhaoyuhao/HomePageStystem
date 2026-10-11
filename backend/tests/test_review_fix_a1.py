@@ -160,7 +160,9 @@ def test_concurrent_checkout_creates_one_refund(client, admin, base_data):
             l = s.get(Lease, lease["id"])
             _ = l.status
             barrier.wait(timeout=5)
-            results.append(checkout_settlement(s, l, None, Decimal("0"), None, None, 1, clock=FrozenClock(TODAY)))
+            result = checkout_settlement(s, l, None, Decimal("0"), None, 1, clock=FrozenClock(TODAY))
+            s.commit()
+            results.append(result)
         except AppError as e:
             errors.append(e)
         finally:
@@ -624,7 +626,9 @@ def test_checkout_compensation_not_duplicated_on_repeat_or_concurrent(client, ad
             l = s.get(Lease, lease["id"])
             _ = l.status
             barrier.wait(timeout=5)
-            results.append(checkout_settlement(s, l, None, Decimal("300"), None, None, 1, clock=FrozenClock(TODAY)))
+            result = checkout_settlement(s, l, None, Decimal("300"), None, 1, clock=FrozenClock(TODAY))
+            s.commit()
+            results.append(result)
         except AppError as e:
             errors.append(e)
         finally:

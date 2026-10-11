@@ -228,12 +228,12 @@ def generate_bills(db: Session, period: str) -> dict:
       折算（`periods.lease_occupied_end`）。退租账期本身已由退租结算出单，下面的
       「已存在」判断会跳过它；取消的合同（checkout_date 早于起租日，从未入住）不出账。
 
-    并发：先查后插在两个会话同时出同一账期时会各插一份（没有唯一约束兜底）。所以先对
-    待出账合同行加 `FOR UPDATE`（按 id 顺序，避免交叉死锁），后到者等前者提交后才往下走；
+    并发：先按 id 锁房间，再锁待出账合同，与水电、退租的锁序相同。先查后插在两个会话
+    同时出同一账期时会各插一份（没有唯一约束兜底），后到者等前者提交后才往下走；
     「已存在」判断用加锁读（FOR SHARE），读的是最新已提交的账单，而不是事务快照。
     """
     start, end = periods.period_range(period)
-    leases = (
+    candidates = (
         db.query(Lease)
         .filter(
             Lease.start_date <= end,
@@ -251,7 +251,11 @@ def generate_bills(db: Session, period: str) -> dict:
                 ),
             ),
         )
-        .order_by(Lease.id)
+    )
+    room_ids = [rid for (rid,) in candidates.with_entities(Lease.room_id).distinct().order_by(Lease.room_id)]
+    meter_chain.lock_rooms(db, room_ids)
+    leases = (
+        candidates.order_by(Lease.id)
         .with_for_update()
         .populate_existing()
         .all()
@@ -622,7 +626,10 @@ def checkout_settlement(
     AUTO_INCREMENT 不随回滚退回，无业务含义）。预览里本次新开的单（结算单、退租赔偿单、
     押金退还单）`bill_id` 为空——回滚后它们不存在。没有第二份算法，所以预览 == 随后的
     正式退租（前提是两次之间数据没变）。
+
+    正式结算只 flush，由调用方将资金、合同和操作日志一起 commit；异常时整笔回滚。
     """
+    meter_chain.lock_room(db, lease.room_id)
     # 合同行锁：两个退租请求同时到达时，后到者在这里等前者提交，再读到 terminated 被拒。
     # 不锁的话两边都通过下面的状态判断，各开一张押金退还单（押金退两次）。
     # FOR UPDATE 是当前读；populate_existing 让会话里已加载的 lease 被最新值覆盖，
@@ -630,13 +637,8 @@ def checkout_settlement(
     lease = (
         db.query(Lease).filter(Lease.id == lease.id).with_for_update().populate_existing().one()
     )
-    # 账单行锁：结算下面要按「未收 / 已收多少」作废、折算、抵扣本合同的账单，必须与收款
-    # （payment_service.lock_bill 同样锁账单行）互斥。不锁的话，结算读到「未收」之后、改写之前
-    # 进来一笔收款，结算照旧作废这张单：钱挂在作废单上，又从押金里重收一遍。
-    # 按 id 顺序加锁免得交叉死锁；populate_existing 让会话里已加载的账单换成最新值
-    db.query(Bill).filter(Bill.lease_id == lease.id, Bill.status != "voided").order_by(Bill.id).with_for_update(
-        of=Bill
-    ).populate_existing().all()
+    # 收款不持有合同写锁，必须在计算前锁定整条链的账单，并刷新已有 ORM 对象。
+    deposit_settlement.lock_settlement_bills(db, lease)
     today_ = (clock or clock_module.current()).today()
     checkout = checkout or today_
     if checkout < lease.start_date:
@@ -925,7 +927,7 @@ def checkout_settlement(
         # 预览：整个事务回滚——账单、流水、读数、水费、单号序列、合同状态全部退回
         db.rollback()
         return result
-    db.commit()
+    db.flush()
     return result
 
 

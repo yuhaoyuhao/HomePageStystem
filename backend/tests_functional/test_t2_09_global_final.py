@@ -40,6 +40,23 @@ def all_leases(api: Api) -> dict[int, dict]:
         page += 1
 
 
+def is_post_checkout_cycle_bill(bill: dict, lease: dict | None) -> bool:
+    """独立事实：退租后账期的月租综合单不再追缴。
+
+    手工单（type 不是 rent）即使账期在退租后仍然是可追缴债务；这里不复用生产层
+    的 overdue/deposit 过滤函数，只根据接口返回的合同退租日、账单类型和账期判断。
+    """
+    checkout = lease.get("checkout_date") if lease else None
+    return bool(
+        lease
+        and lease.get("status") == "terminated"
+        and bill.get("type") == "rent"
+        and bill.get("period")
+        and checkout
+        and bill["period"] > checkout[:7]
+    )
+
+
 @pytest.fixture(scope="module")
 def world(api):
     bills = all_bills(api)
@@ -160,23 +177,35 @@ def test_deposit_ledger_independently_recomputed(world, api):
 def test_dashboard_overdue_kpi_equals_aging_and_list(world, api):
     d = api.dash()
     k = d["kpi"]
-    assert sum(b["count"] for b in d["aging"]) == k["overdue_count"]
-    assert sum(d2(b["amount"]) for b in d["aging"]) == d2(k["overdue_amount"])
     r = api.data(api.get("/bills", status="overdue", page_size=200))
-    assert r["total"] == k["overdue_count"]
     items, page = r["items"], 1
     while len(items) < r["total"]:
         page += 1
         items += api.data(api.get("/bills", status="overdue", page=page, page_size=200))["items"]
-    assert sum((d2(b["amount_due"]) - d2(b["amount_received"]) for b in items), D("0")) == d2(k["overdue_amount"])
-    assert all(date.fromisoformat(b["due_date"]) < TODAY for b in items)
-    assert not [b for b in items if b["is_refund"] or b["status"] not in ("unpaid", "partial")]
+    leases = world["leases"]
+    expected = [
+        b for b in world["bills"]
+        if b["status"] in ("unpaid", "partial")
+        and not b["is_refund"]
+        and date.fromisoformat(b["due_date"]) < TODAY
+        and not is_post_checkout_cycle_bill(b, leases.get(b["lease_id"]))
+    ]
+    assert {b["id"] for b in items} == {b["id"] for b in expected}
+    expected_amount = sum((d2(b["amount_due"]) - d2(b["amount_received"]) for b in expected), D("0"))
+    assert r["total"] == k["overdue_count"] == len(expected)
+    assert sum(b["count"] for b in d["aging"]) == len(expected)
+    assert sum(d2(b["amount"]) for b in d["aging"]) == expected_amount == d2(k["overdue_amount"])
+    assert sum((d2(b["amount_due"]) - d2(b["amount_received"]) for b in items), D("0")) == expected_amount
 
 
 def test_lease_level_unpaid_amount_matches_bills(world):
     by_lease: dict[int, D] = {}
     for b in world["bills"]:
-        if b["status"] in ("unpaid", "partial") and not b["is_refund"]:
+        if (
+            b["status"] in ("unpaid", "partial")
+            and not b["is_refund"]
+            and not is_post_checkout_cycle_bill(b, world["leases"].get(b["lease_id"]))
+        ):
             by_lease[b["lease_id"]] = by_lease.get(b["lease_id"], D("0")) + d2(b["amount_due"]) - d2(b["amount_received"])
     bad = []
     for lid, l in world["leases"].items():

@@ -47,7 +47,7 @@ class Spec:
     prev_paid: str = "full"         # 退租月之前各月：full / none / half
     cur_paid: str = "none"          # 退租当月：full / none / half
     comp: D = D("0")
-    end: date | None = None         # 合同结束日；给了就是「到期未退」的超期居住：结束月之后每月整月出账
+    end: date | None = None         # 合同结束日；到期未退时结束月及之后每月整月出账
     disc_pct: D | None = None       # 退租月租金单手工改成 原应收×disc_pct 再退租（已部分收款也可，D2：须 ≥ 已收）
     manual: list = field(default_factory=list)   # [Manual]
 
@@ -104,8 +104,19 @@ def expected(s: Spec) -> Expect:
     seq = 0
     items: list[Item] = []
     while m <= cm:
-        if s.end is not None and m > first_of(s.end):
-            B = q(s.rent)  # 超期占用：整月，不折算
+        # 合同到期但人未退租时，结束月住到月底；若起租和结束在同一月，
+        # 仍从起租日算到月底，不能把整月租金直接套上去。
+        # 这是测试侧独立事实模型，不能调用生产 periods / bill_service 实现。
+        overstaying = s.end is not None and s.checkout > s.end
+        end_month = first_of(s.end) if s.end is not None else None
+        if overstaying and m > end_month:
+            B = q(s.rent)
+        elif overstaying and m == end_month and first_of(s.start) < m:
+            B = q(s.rent)
+        elif overstaying and m == end_month:
+            month_end = date(m.year, m.month, dim(m.year, m.month))
+            occ, days = occupied_days(m, s.start, month_end)
+            B = prorate(s.rent, occ, days)
         else:
             occ, days = occupied_days(m, s.start, s.end or date(2099, 12, 31))
             B = prorate(s.rent, occ, days)

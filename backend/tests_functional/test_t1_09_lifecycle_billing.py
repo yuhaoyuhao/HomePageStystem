@@ -105,12 +105,12 @@ def test_overstay_months_billed_full_month_monthly(env):
 
 
 def test_overstay_midmonth_expiry_end_month_prorated_then_full_months(env):
-    """6/20 到期：6 月按天折算 20/30，7、8、9 月（人还住着）整月。"""
+    """6/20 到期但人还住着：结束月住到月底，6~9 月均按整月出账。"""
     room = env.room(rent="1000")
     lease = env.lease(date(2026, 3, 1), date(2026, 6, 20), "1000", room=room)
     _gen_range(env, "2026-06", TODAY_PERIOD)
     got = {b["period"]: money(b["amount_due"]) for b in env.bills(lease["id"])}
-    assert got == {"2026-06": money("666.67"), "2026-07": money("1000"), "2026-08": money("1000"), "2026-09": money("1000")}
+    assert got == {"2026-06": money("1000"), "2026-07": money("1000"), "2026-08": money("1000"), "2026-09": money("1000")}
 
 
 # ------------------------------------------------------------------ 续约：同月两份合同按天分摊

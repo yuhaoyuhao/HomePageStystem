@@ -29,17 +29,22 @@ from ..core.errors import (
     CHECKOUT_READING_ABOVE_NEXT,
     CHECKOUT_READING_BELOW_LAST,
     CHECKOUT_READING_CONFLICT,
+    LEASE_NOT_FOUND,
     METER_READING_ABOVE_NEXT,
     METER_READING_BELOW_LAST,
     METER_READING_BELOW_RECEIVED,
+    METER_READING_DUPLICATE,
     METER_READING_LEASE_MISMATCH,
     METER_READING_LOCKED,
+    METER_READING_NOT_FOUND,
     METER_READING_NEXT_LOCKED,
     METER_READING_REFUND_ISSUED,
+    ROOM_NOT_FOUND,
     WATER_CHARGE_BELOW_RECEIVED,
     WATER_CHARGE_LOCKED,
     WATER_CHARGE_PERIOD_INVALID,
     WATER_CHARGE_REFUND_ISSUED,
+    WATER_CHARGE_NOT_FOUND,
     WATER_READING_RETIRED,
 )
 from ..domain import bill_kind, limits, overdue
@@ -146,16 +151,28 @@ def _sync_carrier(
 
     if lease_id is None:
         return
+    # 房间锁是抄表 / 水费写入的共同临界区：读数链跨月份、跨合同段，
+    # 只锁当前读数行会让相邻段互相覆盖。抄表 / 水费 / 退租结算统一采用
+    # Room → Lease → Bill；出账与这些写入通过外层合同写锁串行。
+    if meter_chain.lock_room(db, room_id) is None:
+        return
     # 合同行共享锁：出账（generate_bills）对待出账合同加排他锁、在循环前一次读出全部水电金额。
     # 不排队的话，出账读完金额之后、插入这份合同的账单之前录入的读数 / 水费，这里找不到承载单就返回，
     # 出账又按旧金额建单，读数在、账单里没有，自检也不报（A-04）。加锁后先录的那边出账读得到，
     # 先出账的那边这里等它提交、找得到账单
-    db.query(Lease.id).filter(Lease.id == lease_id).with_for_update(read=True).first()
+    lease = (
+        db.query(Lease)
+        .filter(Lease.id == lease_id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
+    if lease is None:
+        return
     bill = utility_carrier_bill(db, room_id, period, lease_id)
     if bill is None:
         return
     charges = Charges.of(bill)
-    lease = db.get(Lease, bill.lease_id)
     settled_lease = lease is not None and lease.status == "terminated"
     # 历史综合账单缺租金行时补齐；退租结算单的租金是按天折算后的结果，不能拿整月数补回去
     if not settled_lease:
@@ -373,11 +390,17 @@ def resolve_lease(db: Session, room: Room, period: str, reading_date: date | Non
 
 def record_reading(
     db: Session, room: Room, mtype: str, period: str, value: Decimal, reading_date: date, operator_id: int,
-    lease_id: int | None = None,
+    lease_id: int | None = None, *, reject_existing: bool = False,
 ) -> tuple[MeterReading, str]:
     """写入或更新**该段**读数并重算金额；返回 (记录, 动作 created/updated)。"""
+    locked_room = meter_chain.lock_room(db, room.id)
+    if locked_room is None:
+        raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
+    room = locked_room
     seg_lease = resolve_lease(db, room, period, reading_date, lease_id)
     existing = meter_chain.segment(db, room.id, mtype, period, seg_lease)
+    if existing is not None and reject_existing:
+        raise AppError(400, "该房间当月已录入此表读数，请使用修改功能", METER_READING_DUPLICATE)
     record = _save_reading(
         db, room, mtype, period, value,
         record=existing, lease_id=seg_lease, reading_date=reading_date, operator_id=operator_id,
@@ -387,7 +410,17 @@ def record_reading(
 
 def update_reading(db: Session, record: MeterReading, value: Decimal) -> MeterReading:
     """改一条已有读数的数值：读数日期与录入人保持原样，归属合同不变。"""
-    room = db.get(Room, record.room_id)
+    room = meter_chain.lock_room(db, record.room_id)
+    if room is None:
+        raise AppError(404, "抄表记录不存在", METER_READING_NOT_FOUND)
+    record = (
+        db.query(MeterReading)
+        .filter(MeterReading.id == record.id)
+        .populate_existing()
+        .first()
+    )
+    if record is None:
+        raise AppError(404, "抄表记录不存在", METER_READING_NOT_FOUND)
     return _save_reading(
         db, room, record.meter_type, record.billing_month, value,
         record=record, lease_id=record.lease_id, reading_date=None, operator_id=None,
@@ -410,7 +443,10 @@ def record_final_reading(db: Session, lease: Lease, checkout: date, mtype: str, 
     落空，终读 670 被接受、9/12 的 660 被改写丢失。现在终读另起一条记在退租日，那条读数原样
     保留、改记空置期（`lease_id` 置空，与补办退租清理 D6 同一处理），上次读数接到终读上。
     """
-    room = lease.room
+    lease = meter_chain.lock_lease_room(db, lease.id)
+    if lease is None:
+        raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
+    room = db.get(Room, lease.room_id)
     month = checkout.strftime("%Y-%m")
     existing = meter_chain.segment(db, room.id, mtype, month, lease.id)
     # 本段读数的日期在退租日之后（补办退租）：那是终读的上限，保留它、不覆盖（BUG-NEW-01）
@@ -535,6 +571,10 @@ def save_water(
     规则与读数录入一致：承载账单已结清 → 锁定；已部分收款的承载单改后应收低于已收 →
     由同步拒绝（不吞多缴）。**不提交**：调用方负责事务，批量录入每条一个 savepoint。
     """
+    locked_lease = meter_chain.lock_lease_room(db, lease.id)
+    if locked_lease is None:
+        raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
+    lease = locked_lease
     water_fee.check_input(adults, children, amount)
     if not water_fee.covers_period(lease, period):
         raise AppError(
@@ -552,7 +592,24 @@ def save_water(
 def delete_water(db: Session, record: WaterCharge) -> None:
     """删除水费记录并同步承载账单。承载账单已有收款（部分或结清）时拒绝。**不提交。**"""
 
-    lease = db.get(Lease, record.lease_id)
+    room = meter_chain.lock_room(db, record.room_id)
+    if room is None:
+        raise AppError(404, "水费记录不存在", WATER_CHARGE_NOT_FOUND)
+    record = (
+        db.query(WaterCharge)
+        .filter(WaterCharge.id == record.id)
+        .populate_existing()
+        .first()
+    )
+    if record is None:
+        raise AppError(404, "水费记录不存在", WATER_CHARGE_NOT_FOUND)
+    lease = (
+        db.query(Lease)
+        .filter(Lease.id == record.lease_id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
     carriers = utility_carrier_bills(db, record.room_id, record.billing_month, record.lease_id, ("partial", "paid"))
     if any(q2(b.amount_received or 0) > 0 for b in carriers):
         raise AppError(

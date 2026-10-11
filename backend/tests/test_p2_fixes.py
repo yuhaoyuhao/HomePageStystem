@@ -188,7 +188,7 @@ def test_water_update_during_bill_generation_lands_on_the_new_bill(client, admin
     from app.core.database import engine
     from app.domain.charges import Charges
     from app.models.models import Lease
-    from app.services import water_fee
+    from app.services import meter_chain, water_fee
     from app.services.bill_service import create_bill
 
     room = _room(client, admin, base_data, "Q109")
@@ -200,7 +200,8 @@ def test_water_update_during_bill_generation_lands_on_the_new_bill(client, admin
     generator = sessionmaker(bind=engine)()
     result = {}
     try:
-        # 出账：锁住合同、读出水电金额（此刻水费 15）
+        # 与实际出账相同的锁序：先锁房间，再锁合同、读出水电金额（此刻水费 15）。
+        meter_chain.lock_room(generator, room)
         lease = generator.query(Lease).filter(Lease.id == a["id"]).with_for_update().one()
         water = water_fee.utility_amounts(generator, [lease.id], "2026-09")[(lease.id, "water")]
         assert water == Decimal("15.00")
