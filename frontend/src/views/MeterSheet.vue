@@ -81,7 +81,7 @@ import { computed, defineComponent, h, onBeforeUnmount, onMounted, ref, watch } 
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import UInputNumber from '@nuxt/ui/components/InputNumber.vue'
 import { getMeterSheet, batchMeter, batchWaterCharges, deleteWaterCharge } from '../api'
-import { money, periodStr } from '../utils/format'
+import { money, normalizePeriod, periodStr } from '../utils/format'
 import { meterAmount, meterUsage } from '../utils/meterMoney'
 import { headcountLimits, headcountText } from '../utils/headcount'
 import { useMetaStore } from '../stores/meta'
@@ -112,7 +112,8 @@ const queryId = (value) => {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null
 }
 const courtyardId = ref(queryId(route?.query?.courtyard_id))
-const period = ref(periodStr())
+// 从「本月要做的事」或收款提醒跳来时带着账期
+const period = ref(normalizePeriod(Array.isArray(route?.query?.period) ? route.query.period[0] : route?.query?.period) || periodStr())
 const rows = ref([])
 // 抄表接口按院落取整页，没有房间参数；从房间详情跳来时只在前端定位到该房间，
 // 未保存改动、保存与 Enter 跳格仍以整页数据为准。

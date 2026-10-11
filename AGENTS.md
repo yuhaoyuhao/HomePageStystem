@@ -124,7 +124,7 @@ TEST_DATABASE_URL="mysql+pymysql://user:pass@host:3307/other_test" ../.venv/bin/
 | 日期与账期的合理范围（2000-01-01 ~ 2099-12-31） | `domain/limits.py` |
 | **电费押金开单（签约默认值、续约差额、老合同补开）** | `services/lease_creation.py`（实收/结转/退租合并归 `deposit_settlement`） |
 | **水费按人计（单价、大人×价+小孩×价、水费记录怎么写、按合同账期汇总水电金额）** | `services/water_fee.py` |
-| **水电入账（读数链校验与联动、读数 / 水费锁定的唯一口径、承载账单的水电同步、退租终读、水电单价）** | `services/utility_billing.py` |
+| **水电入账（读数链校验与联动、读数 / 水费锁定的唯一口径、承载账单的水电同步、退租终读、水电单价、某账期要录水电的合同 `entry_leases`、还没录的水电项 `missing_entries`）** | `services/utility_billing.py` |
 | 人为作废账单（护栏：已作废 / 押金退还单 / 已有收款） | `services/bill_service.void_bill` |
 | 报修工单的维修费账单（何时开单、何时作废、改费用） | `services/repair_billing.py` |
 | 审计来源 IP（只认 nginx 写入的 `X-Real-IP`） | `services/audit.client_ip` |

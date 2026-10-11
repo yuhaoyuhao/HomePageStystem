@@ -4,9 +4,11 @@ import { nuxtUIStubs, deferred } from '../test/nuxtUIStubs'
 
 const apiMocks = vi.hoisted(() => ({ getRoomBoard: vi.fn() }))
 const routerMock = vi.hoisted(() => ({ push: vi.fn() }))
+const routeMock = vi.hoisted(() => ({ path: '/board', params: {}, query: {} }))
 
 vi.mock('../api', () => apiMocks)
-vi.mock('vue-router', () => ({ useRouter: () => routerMock, useRoute: () => ({ path: '/board', params: {} }) }))
+vi.mock('vue-router', () => ({ useRouter: () => routerMock, useRoute: () => routeMock }))
+vi.mock('../components/RoomCollectDialog.vue', () => ({ default: { name: 'RoomCollectDialog', props: ['room', 'modelValue'], template: '<div />' } }))
 
 const board = (suffix = '') => ({
   courtyards: [{
@@ -48,10 +50,23 @@ describe('RoomBoard 房态看板', () => {
 
     wrapper.vm.rentThis(wrapper.vm.courtyards[0].rooms[1])
     expect(routerMock.push).toHaveBeenCalledWith({ path: '/leases/create', query: { room_id: 2 } })
-    // 收款按房间 id 精确筛选未结清的单，不按房号模糊搜（同号房间、已结清 / 作废的单会混进来）
+    // 收租在看板上直接弹窗，弹窗拿到的是这间房（按房间 id 取单），不再跳去账单列表
     const room = wrapper.vm.courtyards[0].rooms[0]
-    wrapper.vm.goPay(room)
-    expect(routerMock.push).toHaveBeenCalledWith({ path: '/bills', query: { room_id: String(room.id), status: 'unpaid' } })
+    const collect = wrapper.findAll('button').find((button) => button.text().includes('收租'))
+    await collect.trigger('click')
+    expect(wrapper.vm.collectOpen).toBe(true)
+    expect(wrapper.vm.collectRoom).toEqual(room)
+    expect(routerMock.push).not.toHaveBeenCalledWith(expect.objectContaining({ path: '/bills' }))
+  })
+
+  it('带 ?status=vacant 进来时只看空房', async () => {
+    routeMock.query = { status: 'vacant' }
+    const wrapper = mount((await import('./RoomBoard.vue')).default, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    expect(wrapper.vm.filterStatus).toBe('vacant')
+    expect(wrapper.text()).toContain('A102')
+    expect(wrapper.text()).not.toContain('陈小兰')
+    routeMock.query = {}
   })
 
   it('选择院落后管理房间保留 courtyard_id 上下文', async () => {

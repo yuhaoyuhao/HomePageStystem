@@ -100,7 +100,7 @@
             <div class="room-card-actions" @click.stop>
               <template v-if="room.current_lease">
                 <UButton color="neutral" variant="ghost" icon="i-lucide-file-text" @click="goLease(room)">看合同</UButton>
-                <UButton color="primary" icon="i-lucide-circle-dollar-sign" @click="goPay(room)">收款</UButton>
+                <UButton color="primary" icon="i-lucide-circle-dollar-sign" @click="collectRoom = room">收租</UButton>
               </template>
               <UButton v-else-if="room.status === 'vacant'" color="primary" variant="solid" icon="i-lucide-house" @click="rentThis(room)">立即出租</UButton>
               <UButton v-else-if="room.status === 'repairing'" color="neutral" variant="outline" icon="i-lucide-wrench" @click="router.push({ path: '/repairs', query: { room_id: room.id } })">查看工单</UButton>
@@ -112,12 +112,13 @@
         </div>
       </section>
     </template>
+    <RoomCollectDialog v-model="collectOpen" :room="collectRoom" />
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { getRoomBoard } from '../api'
 import { daysBetween, ROOM_STATUS, todayStr } from '../utils/format'
 import PageHeader from '../components/ui/PageHeader.vue'
@@ -127,12 +128,20 @@ import AmountValue from '../components/ui/AmountValue.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import RoomCode from '../components/ui/RoomCode.vue'
 import CourtyardMark from '../components/ui/CourtyardMark.vue'
+import RoomCollectDialog from '../components/RoomCollectDialog.vue'
 
 const router = useRouter()
+const route = useRoute()
 const courtyards = ref([])
 const loading = ref(true)
 const loadError = ref(null)
-const filterStatus = ref('')
+// 简洁首页「哪间房空着」带 ?status=vacant 进来；已在看板上时点侧栏「房态看板」（不带参数）要回到全部
+const statusFromQuery = () => {
+  const status = route?.query?.status
+  return typeof status === 'string' && Object.hasOwn(ROOM_STATUS, status) ? status : ''
+}
+const filterStatus = ref(statusFromQuery())
+watch(() => route?.query?.status, () => { filterStatus.value = statusFromQuery() })
 const selectedCourtyard = ref('all')
 const keyword = ref('')
 const collapsed = reactive({})
@@ -168,8 +177,9 @@ const goManageRooms = () => {
     : '/rooms')
 }
 const rentThis = (room) => router.push({ path: '/leases/create', query: { room_id: room.id } })
-// 按房间 id 精确筛选未结清的单：按房号模糊搜索会混进别的院落同号房间、已结清和已作废的单（C-05）
-const goPay = (room) => router.push({ path: '/bills', query: { room_id: String(room.id), status: 'unpaid' } })
+// 收租在看板上直接弹窗：一间房所有没收齐的钱一屏收完，不再跳到账单列表找单
+const collectRoom = ref(null)
+const collectOpen = computed({ get: () => collectRoom.value != null, set: (value) => { if (!value) collectRoom.value = null } })
 const goLease = (room) => router.push(`/leases/${room.current_lease.id}`)
 
 const daysLeft = (room) => {

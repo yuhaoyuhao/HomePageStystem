@@ -21,6 +21,7 @@ export const NAV_GROUPS = [
  */
 export const PAGES = [
   { id: 'nav-dashboard', path: '/dashboard', title: '工作台', group: 'overview', icon: 'i-lucide-layout-dashboard', keywords: ['gongzuotai', 'dashboard', 'home', '首页', '概览'], default: true },
+  { id: 'nav-monthly', path: '/monthly', title: '本月要做的事', group: 'overview', icon: 'i-lucide-list-checks', keywords: ['benyue', 'monthly', '待办', '抄表', '出账', '收租', '收房租'] },
   { id: 'nav-board', path: '/board', title: '房态看板', group: 'housing', icon: 'i-lucide-layout-grid', keywords: ['fangtai', 'board', '房间', '房态'] },
   { id: 'nav-rooms', path: '/rooms', title: '院落与房间', group: 'housing', icon: 'i-lucide-house', keywords: ['yuanluo', 'rooms', '房间列表'] },
   { id: 'nav-tenants', path: '/tenants', title: '租客管理', group: 'housing', icon: 'i-lucide-user-round', keywords: ['zuke', 'tenants', '住户'] },

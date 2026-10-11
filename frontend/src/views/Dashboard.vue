@@ -1,7 +1,7 @@
 <template>
   <div>
     <PageHeader title="工作台" description="先处理今天的事项，再看本月经营">
-      <template #actions><UButton color="neutral" variant="outline" to="/reports">查看报表</UButton><UButton to="/leases/create">新签合同</UButton></template>
+      <template #actions><UButton color="neutral" variant="outline" icon="i-lucide-sparkles" data-test="enter-simple" @click="appStore.setSimpleHome(true)">简洁首页</UButton><UButton color="neutral" variant="outline" to="/reports">查看报表</UButton><UButton to="/leases/create">新签合同</UButton></template>
     </PageHeader>
     <div class="filter-bar dashboard-period"><PeriodInput v-model="selectedPeriod" aria-label="经营账期" /><span class="text-muted text-12">押金不计入经营收入 · 房态与待办按今日统计</span></div>
     <LoadState v-if="!ready" :error="loadError" :loading="loading" error-description="工作台数据加载失败，请检查网络后重试" @retry="retryLoad()" />
@@ -82,6 +82,8 @@ import LoadState from '../components/ui/LoadState.vue'
 import PeriodInput from '../components/ui/PeriodInput.vue'
 import IntegrityAlert from '../components/IntegrityAlert.vue'
 import PaymentDrawer from '../components/PaymentDrawer.vue'
+import { useAppStore } from '../stores/app'
+const appStore = useAppStore()
 const stats = reactive({}), selectedPeriod = ref(periodStr()), loadedPeriod = ref(null), loadTargetPeriod = ref(''), trendMode = ref('stack'), ready = ref(false), loading = ref(false), loadError = ref(null)
 const trendRef = ref(null), roomRef = ref(null), dueRef = ref(null), paymentBill = ref(null)
 const paymentOpen = computed({ get: () => paymentBill.value != null, set: value => { if (!value) paymentBill.value = null } })

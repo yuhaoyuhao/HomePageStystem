@@ -78,6 +78,7 @@ def serialize_bill(bill, limit: date | None = None) -> dict:
         "room_no": room.room_no if room else None,
         "courtyard_id": room.courtyard_id if room else None,
         "courtyard_name": courtyard.name if courtyard else None,
+        "tenant_id": lease.tenant_id if lease else None,
         "tenant_name": tenant.name if tenant else None,
         "tenant_phone": tenant.phone if tenant else None,
         "lease_no": lease.lease_no if lease else None,

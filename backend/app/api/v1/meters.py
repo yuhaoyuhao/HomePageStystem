@@ -2,7 +2,6 @@ from datetime import date
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
@@ -18,7 +17,6 @@ from ...models.models import Lease, MeterReading, Room, WaterCharge
 from ...schemas.schemas import PERIOD_PATTERN, MeterBatchIn, MeterReadingIn, MeterUpdateIn
 from ...domain.periods import period_range
 from ...core.response import ok, paginate
-from ...domain.enums import OCCUPYING_LEASE_STATUSES
 from ...services import meter_chain, utility_billing, water_fee
 from ...services.audit import client_ip, log_op
 from ...services.lease_lifecycle import run_lease_write
@@ -56,20 +54,7 @@ def meter_sheet(
 ):
     """抄表页数据：该账期在租房间 + 上次读数 + 当月已录读数（整页 3 次批量查询，避免 N+1）。"""
     start, end = period_range(period)
-    query = (
-        db.query(Lease)
-        .options(joinedload(Lease.room).joinedload(Room.courtyard), joinedload(Lease.tenant))
-        .filter(
-            Lease.status.in_(OCCUPYING_LEASE_STATUSES),
-            Lease.start_date <= end,
-            # 到期待退租（expired）的人还住着：超期占用的月份照常出整月租金，也要在这里录水电。
-            # 只看结束日会把它们滤掉，超期月的水费永远漏收、电费攒到退租才一次算
-            or_(Lease.end_date >= start, Lease.status == "expired"),
-        )
-    )
-    if courtyard_id:
-        query = query.filter(Lease.room.has(Room.courtyard_id == courtyard_id))
-    leases = query.all()
+    leases = utility_billing.entry_leases(db, period, courtyard_id)
     if not leases:
         return ok([])
 

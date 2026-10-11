@@ -105,6 +105,8 @@ export const deleteRepair = (id) => request.delete(`/repairs/${id}`)
 
 // ---------- 工作台 / 报表 ----------
 export const getDashboardStats = (params = {}) => request.get('/dashboard/stats', { params })
+// 「本月要做的事」：{ period, rows: [{ room_id, room_no, tenant_name, missing:['electric'|'water'], locked, bill:{id,status,remaining,...}|null }] }
+export const getMonthlyTasks = (params = {}, config) => request.get('/dashboard/monthly-tasks', { ...config, params })
 export const exportIncomeReport = (months) => request.get('/reports/income/export', { params: { months, _t: Date.now() }, responseType: 'blob' })
 export const getIncomeReport = (params) => request.get('/reports/income', { params })
 export const getOccupancyReport = (params) => request.get('/reports/occupancy', { params })

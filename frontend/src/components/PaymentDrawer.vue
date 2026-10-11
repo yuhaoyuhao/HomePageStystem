@@ -50,6 +50,11 @@
         </UFormField>
       </div>
       <div class="text-muted payment-help">可分次收款，每次收款都会更新账单余额。</div>
+      <div v-if="meterWarning" class="settle-warning" role="alert" data-test="settle-warning">
+        <UIcon name="i-lucide-triangle-alert" />
+        <p>{{ meterWarning }}</p>
+        <UButton color="warning" variant="outline" :disabled="saving" :to="meterLink" @click="visible = false">先去抄表</UButton>
+      </div>
       </section>
     </div>
 
@@ -73,7 +78,8 @@ import LoadState from './ui/LoadState.vue'
 import ChargeBreakdown from './ui/ChargeBreakdown.vue'
 import { PAY_METHOD, billOverpaid, manualPayMethodItems, money, overpaidNote } from '../utils/format'
 import { newIdempotencyKey } from '../utils/idempotency'
-import { notify } from '../services/feedback'
+import { rememberPayMethod, rememberedPayMethod, settleWarning, settlesBill } from '../utils/collect'
+import { confirmAction, notify } from '../services/feedback'
 
 const props = defineProps({ billId: { type: Number, default: null } })
 const emit = defineEmits(['success'])
@@ -100,6 +106,9 @@ const detailRows = computed(() => (bill.value?.charge_lines || []).map((line) =>
 })))
 // 账单详情带回的收款流水；备注由后端 payment.remark 提供，有值才展示
 const paymentRecords = computed(() => (Array.isArray(bill.value?.payments) ? bill.value.payments : []))
+// 只在「这次会收齐」时提醒：分次收款不锁读数，提醒了反而让人不敢收
+const meterWarning = computed(() => (bill.value && settlesBill(form.amount, remaining.value) ? settleWarning(bill.value.utility_missing, bill.value.period) : ''))
+const meterLink = computed(() => ({ path: '/meters', query: { period: bill.value?.period, room_id: bill.value?.room_id } }))
 const formatPaidAt = (value) => (value ? String(value).replace('T', ' ').slice(0, 16) : '—')
 
 let loadVersion = 0
@@ -121,7 +130,7 @@ const loadBill = async () => {
     if (data.is_refund) throw new Error('退款单请使用登记退款')
     bill.value = data
     form.amount = remaining.value
-    form.pay_method = 'cash'
+    form.pay_method = rememberedPayMethod()
     form.remark = ''
   } catch (error) {
     if (!disposed && version === loadVersion) loadError.value = error
@@ -141,12 +150,21 @@ const submit = async () => {
   if (!form.amount || form.amount <= 0) return notify.warning('请输入收款金额')
   // 不靠输入框 max 夹值：想收 500 敲成 5000，失焦后悄悄变成全部待收额，用户照样点确认（C-08）
   if (Math.round(form.amount * 100) > Math.round(remaining.value * 100)) return notify.warning(`收款金额不能超过本次待收 ${money(remaining.value)}`)
+  // 确认框开着时就算忙：连点两下不会排出两个确认框
+  saving.value = true
+  if (meterWarning.value) {
+    const go = await confirmAction(meterWarning.value, { title: '还没抄表', confirmLabel: '仍然收齐', cancelLabel: '先不收', tone: 'warning' })
+    if (!go || disposed || !visible.value || bill.value?.id !== props.billId) {
+      saving.value = false
+      return
+    }
+  }
   const id = bill.value.id
   const version = loadVersion
   const payload = { ...form, idempotency_key: idempotencyKey.value }
-  saving.value = true
   try {
     const data = await payBill(id, payload)
+    rememberPayMethod(payload.pay_method)
     if (data.duplicated) {
       notify.info('该收款已提交过，未重复记账')
     } else {
@@ -222,5 +240,8 @@ const submit = async () => {
   .cell { flex-direction: row; justify-content: space-between; padding-inline: var(--sp-1); }
 }
 
+.settle-warning { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: var(--sp-1); padding: var(--sp-15); border: 1px solid var(--warning-border); border-radius: var(--radius-control); background: var(--warning-soft); color: var(--warning); font-size: var(--fs-sm); }
+.settle-warning p { margin: 0; line-height: 1.5; }
+.settle-warning > :last-child { grid-column: 2; justify-self: start; }
 .overpaid-note { margin: var(--sp-1) 0 0; color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.5; }
 </style>

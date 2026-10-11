@@ -23,7 +23,7 @@ from ...domain.charges import Charges, positive_q2, q2
 from ...domain.clock import Clock
 from ...models.models import Bill, Lease, Room, Tenant
 from ...schemas.schemas import BillCreateIn, BillGenerateIn, BillUpdateIn, PayIn, RefundIn
-from ...services import deposit_settlement, refund_adjustment
+from ...services import deposit_settlement, refund_adjustment, utility_billing
 from ...services.bill_presentation import effective_status, serialize_bill, status_label
 from ...services import bill_service
 from ...services.bill_service import GENERATE_LOG_ACTION, GENERATE_LOG_MODULE, create_bill, generate_bills
@@ -435,6 +435,8 @@ def bill_detail(bill_id: int, db: Session = Depends(get_db), user=Depends(get_cu
         }
         for p in bill.payments
     ]
+    # 收齐承载单后本月读数与水费锁定：收款弹窗据此在「这次收齐」前提醒先抄表
+    data["utility_missing"] = utility_billing.missing_before_settle(db, bill)
     return ok(data)
 
 

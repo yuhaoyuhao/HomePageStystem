@@ -12,7 +12,7 @@ from ...domain.charges import q2
 from ...domain.succession import has_successor_clause
 from ...models.models import Bill, Courtyard, Lease, PaymentRecord, RepairOrder, Room
 from ...services.bill_service import income_payments, overdue_aging
-from ...services import deposit_settlement
+from ...services import deposit_settlement, utility_billing
 from ...services.deposit_settlement import ledger as deposit_ledger
 from ...core.response import ok
 from ...services.invariants import cached_summary
@@ -319,3 +319,58 @@ def stats(
             ],
         }
     )
+
+
+@router.get("/monthly-tasks")
+def monthly_tasks(
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+    period: str | None = Query(None, pattern=limits.PERIOD_PATTERN),
+):
+    """「本月要做的事」：账期内每户的抄表、出账、收租进度，一户一行。
+
+    范围与抄表页同一批合同（`utility_billing.entry_leases`）；没录的项与锁定口径也归 utility_billing。
+    账单只看承载水电的月度综合单，押金、手工单不在这三步里。
+    """
+    period = period or today().strftime("%Y-%m")
+    leases = utility_billing.entry_leases(db, period)
+    lease_ids = [lease.id for lease in leases]
+    missing = utility_billing.missing_entries(db, lease_ids, period)
+    locked = {lease_id for (lease_id, _p) in utility_billing.locked_keys(db, lease_ids, [period])}
+    bills: dict[int, Bill] = {}
+    if lease_ids:
+        for bill in (
+            db.query(Bill)
+            .filter(
+                Bill.lease_id.in_(lease_ids),
+                Bill.period == period,
+                Bill.type.in_(bill_kind.UTILITY_CARRIER_CODES),
+                Bill.status != "voided",
+            )
+            .order_by(Bill.id)
+        ):
+            bills.setdefault(bill.lease_id, bill)
+
+    rows = []
+    for lease in leases:
+        room, bill = lease.room, bills.get(lease.id)
+        rows.append({
+            "lease_id": lease.id,
+            "room_id": room.id,
+            "room_no": room.room_no,
+            "courtyard_id": room.courtyard_id,
+            "courtyard_name": room.courtyard.name if room.courtyard else None,
+            "tenant_name": lease.tenant.name if lease.tenant else None,
+            "tenant_phone": lease.tenant.phone if lease.tenant else None,
+            "missing": missing.get(lease.id, []),
+            "locked": lease.id in locked,
+            "bill": None if bill is None else {
+                "id": bill.id,
+                "status": bill.status,
+                "amount_due": float(bill.amount_due),
+                "amount_received": float(bill.amount_received),
+                "remaining": float(max(q2(bill.amount_due - bill.amount_received), Decimal("0"))),
+            },
+        })
+    rows.sort(key=lambda r: (r["courtyard_name"] or "", r["room_no"], r["lease_id"]))
+    return ok({"period": period, "rows": rows})

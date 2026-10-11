@@ -21,7 +21,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Iterable
 
-from sqlalchemy.orm import Session
+from sqlalchemy import or_
+from sqlalchemy.orm import Session, joinedload
 
 from ..core.errors import (
     AMOUNT_OVER_LIMIT,
@@ -48,7 +49,8 @@ from ..core.errors import (
     WATER_READING_RETIRED,
 )
 from ..domain import bill_kind, limits, overdue
-from ..domain.periods import rent_for_period
+from ..domain.enums import OCCUPYING_LEASE_STATUSES
+from ..domain.periods import period_range, rent_for_period
 from ..domain.charges import UTILITY_KEYS, Charges, q2
 from ..models.models import Bill, Lease, MeterReading, Room, WaterCharge
 from ..utils.text import append_remark
@@ -117,6 +119,69 @@ def locked_keys(db: Session, lease_ids: Iterable[int], periods: Iterable[str]) -
         .all()
     )
     return {(lease_id, period) for lease_id, period in rows}
+
+
+def entry_leases(db: Session, period: str, courtyard_id: int | None = None) -> list[Lease]:
+    """该账期要录水电的合同（抄表页的行、月度待办的范围）：占用中且与账期重叠。
+
+    到期待退租（expired）的人还住着：超期占用的月份照常出整月租金，也要录水电。
+    只看结束日会把它们滤掉，超期月的水费永远漏收、电费攒到退租才一次算。
+    """
+    start, end = period_range(period)
+    query = (
+        db.query(Lease)
+        .options(joinedload(Lease.room).joinedload(Room.courtyard), joinedload(Lease.tenant))
+        .filter(
+            Lease.status.in_(OCCUPYING_LEASE_STATUSES),
+            Lease.start_date <= end,
+            or_(Lease.end_date >= start, Lease.status == "expired"),
+        )
+    )
+    if courtyard_id:
+        query = query.filter(Lease.room.has(Room.courtyard_id == courtyard_id))
+    return query.all()
+
+
+def missing_entries(db: Session, lease_ids: Iterable[int], period: str) -> dict[int, list[str]]:
+    """{合同: 本账期还没录的项}：`electric` 是电表读数，`water` 是水费（水费记录或历史水表读数）。
+
+    全录齐的合同不在结果里。收齐承载单后两项都锁定（`locked_keys`），所以收款前用它提醒。
+    """
+    ids = list(set(lease_ids))
+    if not ids:
+        return {}
+    readings = set(
+        db.query(MeterReading.lease_id, MeterReading.meter_type)
+        .filter(MeterReading.lease_id.in_(ids), MeterReading.billing_month == period)
+        .all()
+    )
+    water_charged = {
+        lease_id for (lease_id,) in
+        db.query(WaterCharge.lease_id).filter(WaterCharge.lease_id.in_(ids), WaterCharge.billing_month == period)
+    }
+    result: dict[int, list[str]] = {}
+    for lease_id in ids:
+        missing = []
+        if (lease_id, "electric") not in readings:
+            missing.append("electric")
+        if lease_id not in water_charged and (lease_id, "water") not in readings:
+            missing.append("water")
+        if missing:
+            result[lease_id] = missing
+    return result
+
+
+def missing_before_settle(db: Session, bill: Bill) -> list[str]:
+    """这张承载单收齐前还没录的水电项；不是承载单、已结清、合同已不占用时为空。"""
+    lease = bill.lease
+    if (
+        bill.type not in bill_kind.UTILITY_CARRIER_CODES
+        or bill.status not in overdue.UNSETTLED
+        or lease is None
+        or lease.status not in OCCUPYING_LEASE_STATUSES
+    ):
+        return []
+    return missing_entries(db, [lease.id], bill.period).get(lease.id, [])
 
 
 def is_locked(db: Session, lease_id: int | None, period: str) -> bool:

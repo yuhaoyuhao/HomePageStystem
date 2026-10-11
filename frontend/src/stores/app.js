@@ -18,7 +18,8 @@ export const useAppStore = defineStore('app', {
     const saved = localStorage.getItem('font')
     const font = TIERS.includes(saved) ? saved : 'lg'
     applyClass(font)
-    return { font, sidebarCollapsed: localStorage.getItem('sidebar-collapsed') === 'true' }
+    // 简洁首页（适老）：首页只放几个大按钮。只记在本机浏览器，与字号同一种存法
+    return { font, sidebarCollapsed: localStorage.getItem('sidebar-collapsed') === 'true', simpleHome: localStorage.getItem('simple-home') === 'true' }
   },
   getters: {
     label: (s) => LABELS[s.font],
@@ -36,6 +37,21 @@ export const useAppStore = defineStore('app', {
       applyClass(tier)
       // 图表字号是渲染时读取的，切档后广播事件让已挂载的图表按新字号重绘
       window.dispatchEvent(new CustomEvent('app:theme'))
+    },
+    setSimpleHome(on) {
+      if (this.simpleHome === !!on) return
+      this.simpleHome = !!on
+      localStorage.setItem('simple-home', String(this.simpleHome))
+      // 打开简洁首页的多是看不清小字的人：顺手调到最大字号；换回完整首页时恢复打开前的字号
+      if (this.simpleHome) {
+        localStorage.setItem('font-before-simple', this.font)
+        this.set('max')
+      } else {
+        const before = localStorage.getItem('font-before-simple')
+        localStorage.removeItem('font-before-simple')
+        // 用户在简洁首页里自己改过字号就不动
+        if (TIERS.includes(before) && this.font === 'max') this.set(before)
+      }
     },
     cycle() {
       const i = TIERS.indexOf(this.font)

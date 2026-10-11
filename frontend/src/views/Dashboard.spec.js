@@ -22,6 +22,8 @@ vi.mock('../utils/echarts', async () => ({
 
 const userMock = vi.hoisted(() => ({ isAdmin: true }))
 vi.mock('../stores/user', () => ({ useUserStore: () => userMock }))
+const appMock = vi.hoisted(() => ({ simpleHome: false, setSimpleHome: vi.fn() }))
+vi.mock('../stores/app', () => ({ useAppStore: () => appMock }))
 
 const { default: Dashboard } = await import('./Dashboard.vue')
 
@@ -408,5 +410,14 @@ describe('工作台回收率与长金额（U-29 / U-34）', () => {
     expect(values[0].text()).toBe('¥100,041,059.94')
     expect(values[0].classes()).toContain('kpi-long')
     expect(values[1].classes()).not.toContain('kpi-long')
+  })
+})
+
+describe('简洁首页开关', () => {
+  it('点「简洁首页」打开适老首页', async () => {
+    wrapper = mountView()
+    await flushPromises()
+    await wrapper.find('[data-test="enter-simple"]').trigger('click')
+    expect(appMock.setSimpleHome).toHaveBeenCalledWith(true)
   })
 })

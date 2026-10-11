@@ -36,7 +36,8 @@ const apiMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../api', () => apiMocks)
-vi.mock('../services/feedback', () => ({ notify: messages }))
+const confirmMock = vi.hoisted(() => vi.fn())
+vi.mock('../services/feedback', () => ({ notify: messages, confirmAction: confirmMock }))
 // CheckoutDialog 从 meta 取金额上限
 vi.mock('../stores/meta', () => ({ useMetaStore: () => ({ limits: { moneyMax: 99999999.99 } }) }))
 
@@ -76,6 +77,7 @@ const bill = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  localStorage.clear()
 })
 
 describe('PaymentDrawer（登记收款）', () => {
@@ -330,6 +332,57 @@ describe('PaymentDrawer（登记收款）', () => {
     expect(w.text()).toContain('退款单请使用登记退款')
     expect(w.text()).not.toContain('本次待收')
     expect(w.findAll('button').some((b) => b.text() === '确认收款')).toBe(false)
+    w.unmount()
+  })
+
+  const openMissing = async () => {
+    apiMocks.getBill.mockResolvedValue({ ...bill, room_id: 3, utility_missing: ['electric'] })
+    const w = mount(PaymentDrawer, { ...mountOptions, props: { billId: 5, modelValue: false } })
+    await w.setProps({ modelValue: true })
+    await flushPromises()
+    return w
+  }
+
+  it('本月没抄表且这次会收齐：显示提醒，确认时选「先不收」就不提交', async () => {
+    const w = await openMissing()
+    expect(w.find('[data-test="settle-warning"]').text()).toContain('2026-08的电表读数还没录')
+    confirmMock.mockResolvedValue(false)
+    await w.findAll('button').find((b) => b.text() === '确认收款').trigger('click')
+    await flushPromises()
+    expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining('收齐以后'), expect.objectContaining({ confirmLabel: '仍然收齐' }))
+    expect(apiMocks.payBill).not.toHaveBeenCalled()
+
+    confirmMock.mockResolvedValue(true)
+    apiMocks.payBill.mockResolvedValue({ bill, payment: { id: 9, voucher_no: 'SJ1' } })
+    await w.findAll('button').find((b) => b.text() === '确认收款').trigger('click')
+    await flushPromises()
+    expect(apiMocks.payBill).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('只收一部分不会锁读数：不提醒也不弹确认', async () => {
+    const w = await openMissing()
+    w.vm.form.amount = 100
+    await flushPromises()
+    expect(w.find('[data-test="settle-warning"]').exists()).toBe(false)
+    apiMocks.payBill.mockResolvedValue({ bill, payment: { id: 9, voucher_no: 'SJ1' } })
+    await w.findAll('button').find((b) => b.text() === '确认收款').trigger('click')
+    await flushPromises()
+    expect(confirmMock).not.toHaveBeenCalled()
+    expect(apiMocks.payBill).toHaveBeenCalledWith(5, expect.objectContaining({ amount: 100 }))
+    w.unmount()
+  })
+
+  it('收款成功后记住收款方式，下次打开默认选它', async () => {
+    const w = await open()
+    await w.find('select').setValue('wechat')
+    apiMocks.payBill.mockResolvedValue({ bill, payment: { id: 9, voucher_no: 'SJ1' } })
+    await w.findAll('button').find((b) => b.text() === '确认收款').trigger('click')
+    await flushPromises()
+    await w.setProps({ modelValue: false })
+    await w.setProps({ modelValue: true })
+    await flushPromises()
+    expect(w.find('select').element.value).toBe('wechat')
     w.unmount()
   })
 })

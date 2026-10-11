@@ -8,7 +8,8 @@ const routes = [
     component: () => import('../layout/MainLayout.vue'),
     redirect: '/dashboard',
     children: [
-      { path: 'dashboard', name: 'dashboard', component: () => import('../views/Dashboard.vue'), meta: { title: '工作台', icon: 'Odometer' } },
+      { path: 'dashboard', name: 'dashboard', component: () => import('../views/Home.vue'), meta: { title: '工作台', icon: 'Odometer' } },
+      { path: 'monthly', name: 'monthly', component: () => import('../views/MonthlyTasks.vue'), meta: { title: '本月要做的事', icon: 'ListChecks' } },
       { path: 'board', name: 'board', component: () => import('../views/RoomBoard.vue'), meta: { title: '房态看板', icon: 'Grid' } },
       { path: 'rooms', name: 'rooms', component: () => import('../views/RoomManage.vue'), meta: { title: '院落与房间', icon: 'OfficeBuilding' } },
       { path: 'rooms/:id', name: 'roomDetail', component: () => import('../views/RoomDetail.vue'), meta: { title: '房间详情' } },
