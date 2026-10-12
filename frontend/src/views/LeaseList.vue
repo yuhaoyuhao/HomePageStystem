@@ -322,7 +322,7 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
 .filter-summary .filter-bar { margin-bottom: var(--sp-0); border-bottom-left-radius: var(--sp-0); border-bottom-right-radius: var(--sp-0); box-shadow: none; }
 .filter-summary .kpi-strip { margin: var(--sp-0); border-top: 0; border-top-left-radius: var(--sp-0); border-top-right-radius: var(--sp-0); box-shadow: none; }
 .kpi-strip { display: grid; grid-template-columns: repeat(3, 1fr); overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-kpi); }
-.kpi-item { display: flex; align-items: baseline; gap: var(--sp-1); min-height: var(--sp-5); padding: var(--sp-15) var(--sp-25); }
+.kpi-item { display: flex; align-items: baseline; gap: var(--sp-1); min-height: var(--sp-5); padding: var(--sp-15) var(--sp-25); border-right: 0; }
 .kpi-item + .kpi-item { border-left: 1px solid var(--line-soft); }
 .kpi-label { color: var(--text-secondary); font-size: var(--fs-sm); }
 .kpi-item strong { margin-left: auto; color: var(--text-title); font-size: var(--fs-kpi); line-height: 1; }
@@ -332,7 +332,7 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
 .room-cell, .tenant-cell, .status-cell { display: flex; flex-direction: column; gap: var(--sp-05); }
 .tenant-cell strong, .lease-no { color: var(--text-title); }
 .status-cell { align-items: flex-start; }
-.text-danger { color: var(--danger); font-size: var(--fs-xs); }
+.text-danger { font-size: var(--fs-xs); }
 .list-footer { padding: 0 var(--sp-05); }
 .lease-card { display: grid; gap: var(--sp-15); }
 .lease-card-main { display: grid; gap: var(--sp-1); width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }

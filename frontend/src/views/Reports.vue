@@ -578,8 +578,6 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 430px) {
   .deposit-kpis, .income-kpis { grid-template-columns: 1fr; }
-}
-@media (max-width: 430px) {
   :global(html.font-max) .report-kpis { grid-template-columns: 1fr; }
 }
 </style>

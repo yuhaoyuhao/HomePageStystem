@@ -305,6 +305,5 @@ onBeforeUnmount(() => { ++loadVersion })
 }
 .deposit-cell { display: inline-flex; flex-direction: column; align-items: flex-end; gap: var(--sp-05); }
 .deposit-cell small { font-size: var(--fs-xs); }
-.received-cell { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-05); }
 .overpaid-note { color: var(--text-muted); font-size: var(--fs-2xs); line-height: 1.4; white-space: normal; text-align: right; }
 </style>

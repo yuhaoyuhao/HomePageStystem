@@ -60,7 +60,7 @@ const companyName = computed(() => data.value?.company_name && data.value.compan
 const printReceipt = () => window.print()
 </script>
 <style scoped>
-.receipt-page { --rc-canvas: #f5f6f4; --rc-bg: #f5f6f4; --rc-card: #ffffff; --rc-ink: #172b36; --rc-sub: #5b707c; --rc-line: #e0e7e8; --rc-brand: #0b596a; --rc-success: #07865a; --primary: var(--rc-brand); --text-title: var(--rc-ink); --text-body: var(--rc-ink); --text-muted: var(--rc-sub); --card: var(--rc-card); --line: var(--rc-line); --ui-primary: var(--rc-brand);
+.receipt-page { --rc-canvas: #f5f6f4; --rc-bg: #f5f6f4; --rc-card: #ffffff; --rc-ink: #172b36; --rc-sub: #5b707c; --rc-line: #e0e7e8; --rc-brand: #0b596a; --rc-success: var(--success-on-light); --primary: var(--rc-brand); --text-title: var(--rc-ink); --text-body: var(--rc-ink); --text-muted: var(--rc-sub); --card: var(--rc-card); --line: var(--rc-line); --ui-primary: var(--rc-brand);
   /* 纸面始终浅色：Nuxt UI 的 --ui-* 在 :root 已按暗色代入（自定义属性在声明处解析），改 --card 管不到它们，
      暗色下「打印收据」按钮仍是暗底浅字；品牌标识用的 --primary-light / --primary-soft 同理（D-19） */
   --rc-brand-light: #e8f2f4; --rc-brand-soft: #b4d8de; --rc-fill: #f0f4f5; --rc-border: #d3dfe3;

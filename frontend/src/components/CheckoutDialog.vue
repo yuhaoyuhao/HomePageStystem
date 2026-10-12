@@ -74,11 +74,11 @@
               <b class="num">{{ preview.unpaid_total >= 0 ? money(-Number(preview.unpaid_total)) : money(Math.abs(preview.unpaid_total)) }}</b>
             </div>
             <div class="settle-row"><span>赔偿扣款</span><b class="num">{{ money(-Number(preview.compensation)) }}</b></div>
-            <div v-if="Number(preview.overpaid) > 0" class="settle-row" data-test="preview-overpaid"><span>{{ preview.refund > 0 ? '多缴（并入退还）' : '多缴（抵扣欠款）' }}</span><b class="num tone-success">+{{ money(preview.overpaid) }}</b></div>
+            <div v-if="Number(preview.overpaid) > 0" class="settle-row" data-test="preview-overpaid"><span>{{ preview.refund > 0 ? '多缴（并入退还）' : '多缴（抵扣欠款）' }}</span><b class="num tone-ok">+{{ money(preview.overpaid) }}</b></div>
             <div class="settle-divider"></div>
             <div class="settle-row total" data-test="preview-refund">
               <span>{{ preview.refund >= 0 ? '应退租客' : '租客需补缴' }}</span>
-              <b class="num" :class="preview.refund >= 0 ? 'tone-success' : 'tone-danger'">{{ money(Math.abs(preview.refund)) }}</b>
+              <b class="num" :class="preview.refund >= 0 ? 'tone-ok' : 'tone-danger'">{{ money(Math.abs(preview.refund)) }}</b>
             </div>
             <div v-if="preview.water !== undefined && preview.water !== null" class="text-muted result-note" data-test="preview-water">本月水费 {{ money(preview.water) }} · {{ WATER_SOURCE_LABELS[preview.water_source] || '' }}</div>
             <div v-if="preview.occupied_days !== undefined && preview.occupied_days !== null" class="text-muted result-note">当期租金按日折算：{{ preview.occupied_days }} 天 = {{ money(preview.prorated_rent) }}</div>
@@ -99,16 +99,16 @@
         <div class="settle-row sub"><span>其中电费押金</span><span class="num">{{ money(result.electric_deposit ?? 0) }}</span></div>
         <div class="settle-row">
           <span>{{ result.unpaid_total >= 0 ? '欠缴账单合计' : '多缴合计' }}</span>
-          <b class="num" :class="{ 'tone-success': result.unpaid_total < 0 }" :style="result.unpaid_total < 0 ? { color: 'var(--success)' } : undefined">
+          <b class="num" :class="{ 'tone-ok': result.unpaid_total < 0 }">
             {{ result.unpaid_total >= 0 ? money(-Number(result.unpaid_total)) : money(Math.abs(result.unpaid_total)) }}
           </b>
         </div>
         <div class="settle-row"><span>赔偿扣款</span><b class="num">{{ money(-Number(result.compensation)) }}</b></div>
-        <div v-if="Number(result.overpaid) > 0" class="settle-row" data-test="result-overpaid"><span>{{ result.refund > 0 ? '多缴（并入退还）' : '多缴（抵扣欠款）' }}</span><b class="num tone-success">+{{ money(result.overpaid) }}</b></div>
+        <div v-if="Number(result.overpaid) > 0" class="settle-row" data-test="result-overpaid"><span>{{ result.refund > 0 ? '多缴（并入退还）' : '多缴（抵扣欠款）' }}</span><b class="num tone-ok">+{{ money(result.overpaid) }}</b></div>
         <div class="settle-divider"></div>
         <div class="settle-row total">
           <span>{{ result.refund >= 0 ? '应退租客' : '租客需补缴' }}</span>
-          <b class="num" :class="result.refund >= 0 ? 'tone-success' : 'tone-danger'">{{ money(Math.abs(result.refund)) }}</b>
+          <b class="num" :class="result.refund >= 0 ? 'tone-ok' : 'tone-danger'">{{ money(Math.abs(result.refund)) }}</b>
         </div>
         <div class="text-muted result-note">
           当期租金按日折算：{{ result.occupied_days }} 天 = {{ money(result.prorated_rent) }}
@@ -353,27 +353,21 @@ defineExpose({ visible, saving, result, form, submit, preview, previewLoading, p
 .summary-person, .summary-money { display: flex; flex-direction: column; gap: var(--sp-05); }
 .summary-label { color: var(--text-muted); font-size: var(--fs-xs); }
 .summary-value { color: var(--text-title); font-size: var(--fs-md); }
-.summary-person strong, .summary-money strong { color: var(--text-title); font-size: var(--fs-md); }
+.summary-person strong, .summary-money strong { font-size: var(--fs-md); }
+:where(.summary-person strong, .summary-money strong) { color: var(--text-title); }
 .summary-money strong { font-size: var(--fs-title); }
 .checkout-form { display: flex; flex-direction: column; gap: var(--sp-15); }
 .water-fields { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
-.segmented-control { display: inline-flex; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-control); }
-.segmented-control button { min-height: var(--control-height); padding: 0 var(--sp-15); border: 0; border-right: 1px solid var(--border); background: var(--card); color: var(--text-secondary); cursor: pointer; }
-.segmented-control button:last-child { border-right: 0; }
-.segmented-control button.active { background: var(--primary); color: var(--on-primary); }
-.segmented-control button:disabled { cursor: not-allowed; opacity: .6; }
 .headcount-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: var(--sp-1); }
 .deposit-split { white-space: nowrap; }
 .settle-row.sub { padding-left: var(--sp-15); color: var(--text-muted); font-size: var(--fs-xs); }
-.tone-danger { color: var(--danger) !important; }
-.tone-success { color: var(--success) !important; }
 .settlement-result { display: flex; flex-direction: column; align-items: center; text-align: center; }
 .result-mark { display: grid; place-items: center; width: var(--sp-5); height: var(--sp-5); border-radius: 50%; background: var(--success); color: var(--on-primary); font-size: var(--fs-title); font-weight: 700; }
 .settlement-result h2 { margin: var(--sp-1) 0 0; color: var(--text-title); font-size: var(--fs-title); }
 .settlement-result > p { margin: var(--sp-05) 0 var(--sp-2); color: var(--text-muted); }
 .settle-card { width: min(100%, 420px); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--fill); text-align: left; }
 .settle-row { display: flex; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-05) 0; color: var(--text-secondary); font-size: var(--fs-sm); }
-.settle-row b { color: var(--text-title); }
+:where(.settle-row b) { color: var(--text-title); }
 .settle-row.total { color: var(--text-title); font-size: var(--fs-md); font-weight: 600; }
 .settle-divider { margin: var(--sp-1) 0; border-top: 1px dashed var(--border); }
 .result-note, .result-warning { margin-top: var(--sp-1); font-size: var(--fs-xs); line-height: 1.6; }

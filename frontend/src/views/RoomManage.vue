@@ -381,7 +381,7 @@ watch(() => route.query?.courtyard_id, () => {
 .courtyard-card:hover { border-color: var(--primary); box-shadow: var(--shadow-hover); transform: translateY(-1px); }
 .courtyard-card.active { border-color: var(--primary); background: var(--primary-light); }
 .courtyard-card-header { display: flex; min-width: 0; align-items: flex-start; justify-content: space-between; gap: var(--sp-1); }
-.courtyard-card-title-button, .courtyard-card-details { min-width: 0; border: 0; background: transparent; color: inherit; padding: 0; text-align: left; }
+.courtyard-card-title-button, .courtyard-card-details { min-width: 0; min-height: max(var(--control-height), 44px); border: 0; background: transparent; color: inherit; padding: 0; text-align: left; }
 .courtyard-card-title-button { flex: 1; cursor: pointer; }
 .courtyard-card-details { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: var(--sp-1); cursor: pointer; }
 .courtyard-card-title { display: flex; width: 100%; min-width: 0; align-items: center; gap: var(--sp-1); color: var(--text-title); font-size: var(--fs-section); }

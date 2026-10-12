@@ -123,7 +123,7 @@
           </div>
 
           <div v-else class="new-tenant-form">
-            <div class="form-grid two-col">
+            <div class="form-grid">
               <UFormField label="姓名" name="name" data-field="name" :error="fieldError('name')" required>
                 <UInput v-model="newTenant.name" placeholder="请输入租客姓名" />
               </UFormField>
@@ -163,7 +163,7 @@
                 <p>租金、押金按合同原样记录，付款周期固定为月付</p>
               </div>
             </div>
-            <div class="form-grid two-col">
+            <div class="form-grid">
               <UFormField label="起租日期" name="start_date" data-field="start_date" :error="fieldError('start_date')" required>
                 <UInput v-model="form.start_date" type="date" />
               </UFormField>
@@ -232,7 +232,7 @@
           </section>
 
           <section class="panel-card form-panel compact-form-panel">
-            <div class="form-grid two-col">
+            <div class="form-grid">
               <UFormField label="备注" name="remark" class="span-two">
                 <UTextarea v-model="form.remark" :rows="3" placeholder="押一付一等约定" />
               </UFormField>
@@ -795,10 +795,6 @@ onBeforeUnmount(() => {
 .room-price small { color: var(--text-muted); font-size: var(--fs-xs); font-weight: 400; }
 .room-meta { min-height: var(--sp-2); color: var(--text-muted); font-size: var(--fs-xs); }
 .embedded-pagination { display: flex; justify-content: flex-end; margin-top: var(--sp-2); }
-.segmented-control { display: inline-flex; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-control); }
-.segmented-control button { min-height: var(--control-height); padding: 0 var(--sp-15); border: 0; border-right: 1px solid var(--border); background: var(--card); color: var(--text-secondary); cursor: pointer; }
-.segmented-control button:last-child { border-right: 0; }
-.segmented-control button.active { background: var(--primary); color: var(--on-primary); }
 .field-control { width: 100%; }
 .field-control button { flex: 1; }
 .tenant-search { max-width: 360px; margin-bottom: var(--sp-2); }
@@ -813,21 +809,18 @@ onBeforeUnmount(() => {
 .mini-badge { padding: var(--sp-05) var(--sp-1); border-radius: 999px; font-size: var(--fs-2xs); }
 .mini-badge.danger { background: var(--danger-border); color: var(--danger); }
 .mini-badge.warning { background: var(--warning-soft); color: var(--warning); }
-.form-grid { display: grid; gap: var(--sp-15); }
-.two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.form-grid { gap: var(--sp-15); }
 .span-two { grid-column: span 2; }
-.file-list { display: flex; flex-direction: column; gap: var(--sp-1); }
 .fixed-value { display: flex; align-items: center; min-height: var(--control-height); padding: 0 var(--sp-15); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--fill); color: var(--text-body); }
 .reading-note { height: auto; padding-top: var(--sp-1); padding-bottom: var(--sp-1); font-size: var(--fs-sm); line-height: 1.5; }
 .upload-trigger { display: inline-flex; align-items: center; gap: var(--sp-05); min-height: var(--control-height); padding: 0 var(--sp-15); border: 1px dashed var(--primary-soft); border-radius: var(--radius-control); color: var(--primary); cursor: pointer; }
 .upload-trigger input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
 .upload-icon { font-size: var(--fs-title); line-height: 1; }
 .file-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: var(--sp-1); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--line); border-radius: var(--radius-control); }
-.file-type { display: grid; place-items: center; min-width: var(--sp-3); height: var(--sp-3); border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); font-size: var(--fs-2xs); font-weight: 600; }
 .file-name { min-width: 0; color: var(--text-title); overflow-wrap: anywhere; }
 .file-size, .file-state { font-size: var(--fs-xs); }
 .file-state.success { color: var(--success); }
-.file-state.danger, .text-danger { color: var(--danger); }
+.file-state.danger { color: var(--danger); }
 .upload-hint { margin: var(--sp-1) 0 0; font-size: var(--fs-xs); }
 .compact-form-panel { padding-top: var(--sp-2); padding-bottom: var(--sp-2); }
 .blacklist-alert { display: flex; align-items: center; gap: var(--sp-1); padding: var(--sp-15) var(--sp-2); border: 1px solid var(--danger-border); border-radius: var(--radius); background: var(--danger-soft); color: var(--danger); }
@@ -871,7 +864,7 @@ onBeforeUnmount(() => {
   .form-panel, .confirmation-panel { padding: var(--sp-2); }
   .panel-heading, .compact-heading { align-items: flex-start; flex-direction: column; }
   .courtyard-field, .compact-select, .tenant-search { width: 100%; max-width: none; }
-  .room-grid, .tenant-grid, .two-col { grid-template-columns: 1fr; }
+  .room-grid, .tenant-grid { grid-template-columns: 1fr; }
   .span-two { grid-column: auto; }
   .file-item { grid-template-columns: auto minmax(0, 1fr) auto; }
   .file-size, .file-state { grid-column: 2; }

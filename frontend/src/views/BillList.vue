@@ -660,7 +660,6 @@ watch(() => route.query, (params) => {
 }
 .bill-card-amounts .k { font-size:var(--fs-2xs); color: var(--text-muted); }
 .bill-card-foot { flex-wrap: wrap; }
-.received-cell { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-05); }
 .overpaid-note { margin: 0; color: var(--text-muted); font-size: var(--fs-2xs); line-height: 1.4; white-space: normal; text-align: right; }
 p.overpaid-note { text-align: left; }
 .bill-card-details { display: grid; justify-items: start; gap: var(--sp-05); margin-bottom: var(--sp-1); }
@@ -668,10 +667,9 @@ p.overpaid-note { text-align: left; }
 .mobile-more-filters { margin-bottom: var(--sp-1); }
 .mobile-active-filters { display: flex; flex-wrap: wrap; gap: var(--sp-05); }
 .active-filter-chip { display: inline-flex; align-items: center; gap: var(--sp-05); min-width: 0; max-width: 100%; padding: var(--sp-05) var(--sp-05) var(--sp-05) var(--sp-1); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--card); color: var(--text-secondary); font-size: var(--fs-xs); }
-.active-filter-chip :deep(button) { flex: 0 0 auto; min-height: max(var(--control-height), 44px); min-width: max(var(--control-height), 44px); padding: var(--sp-05); }
+.active-filter-chip :deep(button), .mobile-pending-filters :deep(button) { flex: 0 0 auto; min-height: max(var(--control-height), 44px); min-width: max(var(--control-height), 44px); padding: var(--sp-05); }
 .mobile-pending-filters { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-1); min-width: 0; padding: var(--sp-05) var(--sp-1); border: 1px dashed var(--warning-border); border-radius: var(--radius-sm); background: var(--warning-soft); color: var(--warning); font-size: var(--fs-xs); }
 .mobile-pending-filters span { min-width: 0; overflow-wrap: anywhere; }
-.mobile-pending-filters :deep(button) { flex: 0 0 auto; min-height: 2rem; padding: var(--sp-05); }
 .edit-hint { margin: 0 0 var(--sp-15); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--info-border); border-radius: var(--radius-control); background: var(--info-soft); color: var(--info); font-size: var(--fs-xs); line-height: 1.6; }
 .edit-hint.warning { border-color: var(--warning-border); background: var(--warning-soft); color: var(--warning); }
 .bill-card-foot > .text-muted { white-space: normal; overflow-wrap: anywhere; }

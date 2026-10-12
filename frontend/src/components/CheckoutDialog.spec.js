@@ -138,7 +138,7 @@ describe('CheckoutDialog 结算结果呈现', () => {
     w.unmount()
   })
 
-  it('多缴合计为负时用 success 令牌着色（不是不存在的 --ok 变量）', async () => {
+  it('多缴合计为负时显示成功状态', async () => {
     const w = await open(listRow)
     await settle(w, {
       lease_no: 'HT4',
@@ -153,7 +153,7 @@ describe('CheckoutDialog 结算结果呈现', () => {
     })
     const negative = w.findAll('.settle-row').find((row) => row.text().includes('多缴合计'))
     expect(negative).toBeTruthy()
-    expect(negative.find('b').attributes('style')).toContain('var(--success)')
+    expect(negative.find('b').classes()).toContain('tone-ok')
     w.unmount()
   })
 })

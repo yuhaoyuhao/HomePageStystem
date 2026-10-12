@@ -214,7 +214,7 @@
                 <div class="profile-row"><span>身份证号</span><strong class="num">{{ lease.tenant.id_card_masked || '—' }}</strong></div>
                 <div class="profile-row"><span>紧急联系</span><strong>{{ lease.tenant.emergency_contact || '—' }}</strong></div>
                 <div class="profile-row"><span>职业</span><strong>{{ lease.tenant.occupation || '—' }}</strong></div>
-                <div class="profile-row"><span>黑名单</span><strong :class="lease.tenant.is_blacklist ? 'tone-danger' : 'tone-success'">{{ lease.tenant.is_blacklist ? '是' : '否' }}</strong></div>
+                <div class="profile-row"><span>黑名单</span><strong :class="lease.tenant.is_blacklist ? 'tone-danger' : 'tone-ok'">{{ lease.tenant.is_blacklist ? '是' : '否' }}</strong></div>
               </div>
             </section>
 
@@ -547,25 +547,25 @@ defineExpose({ lease, loading, error, occupantsVisible, occupantsDraft, canEditO
 .summary-item + .summary-item { border-left: 1px solid var(--line-soft); }
 .summary-label { color: var(--text-muted); font-size: var(--fs-xs); }
 .summary-item strong { color: var(--text-title); font-size: var(--fs-md); }
-.summary-item small { color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.5; }
-.tone-danger { color: var(--danger) !important; }
-.tone-success { color: var(--success) !important; }
+.summary-item small { font-size: var(--fs-xs); line-height: 1.5; }
+:where(.summary-item small) { color: var(--text-muted); }
 .state-alert { padding: var(--sp-15) var(--sp-2); border-radius: var(--radius-control); font-size: var(--fs-sm); }
 .danger-alert { border: 1px solid var(--danger-border); background: var(--danger-soft); color: var(--danger); }
 .warning-alert { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-05) var(--sp-1); border: 1px solid var(--warning-border); background: var(--warning-soft); color: var(--warning); }
 .warning-alert > span { min-width: 0; }
 .warning-alert :deep(.amount-value) { white-space: normal; overflow-wrap: anywhere; }
-.detail-grid { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(280px, 1fr); align-items: start; gap: var(--sp-2); }
+.detail-grid { grid-template-columns: minmax(0, 1.9fr) minmax(280px, 1fr); }
 .detail-main, .detail-side { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
 .detail-panel { padding: var(--sp-2); }
 .panel-header { align-items: flex-start; }
 .panel-header p { line-height: 1.4; }
-.detail-list { display: grid; border-top: 1px solid var(--line-soft); }
+.detail-list { border-top: 1px solid var(--line-soft); }
 .two-col-list { grid-template-columns: 1fr 1fr; }
-.detail-row { display: grid; grid-template-columns: minmax(80px, .7fr) minmax(0, 1.3fr); gap: var(--sp-2); padding: var(--sp-15) var(--sp-1); border-bottom: 1px solid var(--line-soft); }
+.detail-row { display: grid; grid-template-columns: minmax(80px, .7fr) minmax(0, 1.3fr); gap: var(--sp-2); padding: var(--sp-15) var(--sp-1); }
 .detail-row:nth-child(odd) { border-right: 1px solid var(--line-soft); }
 .detail-row span, .profile-row span { color: var(--text-muted); font-size: var(--fs-xs); }
-.detail-row strong, .profile-row strong { min-width: 0; overflow-wrap: anywhere; color: var(--text-body); font-size: var(--fs-sm); font-weight: 500; }
+.detail-row strong, .profile-row strong { min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-sm); font-weight: 500; }
+:where(.detail-row strong, .profile-row strong) { color: var(--text-body); }
 .finance-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-1); }
 .finance-card { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; justify-content: space-between; gap: var(--sp-1); min-height: var(--sp-5); padding: var(--sp-15); border: 1px solid var(--line); border-radius: var(--radius-control); }
 .due-card { background: var(--info-soft); }
@@ -577,11 +577,9 @@ defineExpose({ lease, loading, error, occupantsVisible, occupantsDraft, canEditO
 .bill-type.refund { background: var(--warning-soft); color: var(--warning); }
 .utility-cell { display: flex; flex-direction: column; gap: var(--sp-05); font-size: var(--fs-xs); }
 .row-actions { display: flex; justify-content: flex-end; gap: var(--sp-05); }
-.file-list { display: flex; flex-direction: column; gap: var(--sp-1); }
 .file-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-1); width: 100%; padding: var(--sp-1) var(--sp-15); border: 1px solid var(--border); border-radius: var(--radius-control); background: transparent; color: var(--text-body); font: inherit; text-align: left; cursor: pointer; }
 .file-item:hover { border-color: var(--primary); background: var(--primary-light); }
 .file-item:disabled { opacity: .55; cursor: progress; }
-.file-type { display: grid; place-items: center; min-width: var(--sp-3); height: var(--sp-3); border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); font-size: var(--fs-2xs); font-weight: 600; }
 .file-name { min-width: 0; overflow-wrap: anywhere; }
 .file-action { color: var(--primary); font-size: var(--fs-xs); }
 .empty-inline { padding: var(--sp-15); border: 1px dashed var(--border); border-radius: var(--radius-control); color: var(--text-muted); text-align: center; }
@@ -630,7 +628,6 @@ defineExpose({ lease, loading, error, occupantsVisible, occupantsDraft, canEditO
 }
 .bill-card { display: grid; gap: var(--sp-1); }
 .bill-card .overpaid-note { text-align: left; }
-.received-cell { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-05); }
 .overpaid-note { color: var(--text-muted); font-size: var(--fs-2xs); line-height: 1.4; white-space: normal; text-align: right; }
 .manual-after-checkout { margin: 0 0 var(--sp-15); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--warning-border); border-radius: var(--radius-control); background: var(--warning-soft); color: var(--warning); font-size: var(--fs-sm); line-height: 1.6; }
 </style>
