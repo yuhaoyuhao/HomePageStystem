@@ -16,8 +16,8 @@ from ...domain import bill_kind, enums, periods
 from ...domain import occupancy as occupancy_rules  # 路由函数也叫 occupancy，模块需别名
 from ...domain.charges import q2
 from ...models.models import Bill, Lease, RepairOrder, Room
-from ...services.bill_service import income_payments
 from ...services import deposit_settlement
+from ...services import income as income_rules  # 路由函数也叫 income，模块需别名
 from ...services.deposit_settlement import ledger as deposit_ledger
 from ...services.deposit_settlement import overpaid as refund_overpaid
 from ...core.response import ok
@@ -65,36 +65,12 @@ def _room_since(room: Room, leases: list[Lease]) -> date:
 @router.get("/income")
 def income(months: int = 12, db: Session = Depends(get_db), user=Depends(get_current_user)):
     months_list, start, end = _month_window(min(max(months, 1), 36))
-    # due 侧与 period_received 侧同一口径（按账期），两列相减才有意义；
-    # received 是收付实现制（按到账日），预收的账单会落在收款那一月，与 due 天然错月。
-    income_filter = (
-        Bill.period.in_(months_list), Bill.status != "voided", Bill.type.notin_(bill_kind.NON_INCOME_CODES)
-    )
-    due_rows = dict(db.query(Bill.period, func.sum(Bill.amount_due)).filter(*income_filter).group_by(Bill.period).all())
-    # 每张单只计 least(已收, 应收)：退租截断后「已收 > 应收」的部分是要退给租客的多缴，
-    # 不是这一期的收入（口径在 deposit_settlement）
-    period_received = dict(
-        db.query(Bill.period, func.sum(deposit_settlement.capped_received()))
-        .filter(*income_filter).group_by(Bill.period).all()
-    )
-    # 金额一律用 Decimal 累加、出口再转 float（U-28）：float 逐笔累加会出现
-    # 809.5200000000001 这类噪声，导出与第三方对账能看见
+    # due / period_received 是账期口径，received 是到账月口径（预收的账单落在收款那一月，
+    # 与 due 天然错月）。两种口径都归 services/income，这里只排版。
+    # 金额一律用 Decimal 累加、出口再转 float（U-28）
     zero = Decimal("0")
-    received = {m: {"rent": zero, "utility": zero, "other": zero} for m in months_list}
-    # 流水查询与分桶口径在 bill_service.income_payments（与工作台收入趋势共用）：
-    # 一笔收款落在应收以内的部分按行项目分桶，超出应收的多缴记租金桶（D-04）
-    for paid_at, rent, utility, other in income_payments(db, start, end):
-        m = paid_at.strftime("%Y-%m")
-        if m not in received:
-            continue
-        received[m]["rent"] += q2(rent)
-        received[m]["utility"] += q2(utility)
-        received[m]["other"] += q2(other)
-    # 退给租客的多缴在退租当月冲回（它作为租金收进来时计过收入）。多缴几乎都是预收租金，
-    # 冲在租金桶里；单列 overpaid_returned 便于对账。口径在 deposit_settlement。
-    returned = deposit_settlement.overpaid_returned_by_period(db, months_list)
-    for m, amount in returned.items():
-        received[m]["rent"] -= q2(amount)
+    by_period = income_rules.period_totals(db, months_list)
+    received = income_rules.cash_income_by_month(db, months_list, start, end)
 
     # 维修成本（房东承担的部分）按完成月归集
     cost_rows = db.query(RepairOrder).filter(
@@ -117,14 +93,15 @@ def income(months: int = 12, db: Session = Depends(get_db), user=Depends(get_cur
         # 租金 + 水电 + 其他 = 到账月实收；再减维修成本 = 净收入，四个数恒等
         total = r["rent"] + r["utility"] + r["other"]
         cost = q2(cost_by_month.get(m, zero))
+        due, period_received = by_period.get(m, (zero, zero))
         row = {
             "month": m,
-            "due": q2(due_rows.get(m) or 0),
-            "period_received": q2(period_received.get(m) or 0),
+            "due": due,
+            "period_received": period_received,
             "rent_received": q2(r["rent"]),
             "utility_received": q2(r["utility"]),
             "other_received": q2(r["other"]),
-            "overpaid_returned": q2(returned.get(m, zero)),
+            "overpaid_returned": r["overpaid_returned"],
             "received": q2(total),
             "cost": cost,
             "net": q2(total - cost),

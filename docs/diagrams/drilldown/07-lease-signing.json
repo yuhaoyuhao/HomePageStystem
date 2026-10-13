@@ -1,0 +1,49 @@
+{
+  "type": "flowchart",
+  "title": "下钻 · 签约与房态派生",
+  "subtitle": "lease_creation 是签约规则唯一所有者 · 页面与 Excel 导入共用同一个入口",
+  "lang": "zh-CN",
+  "motion": "trace",
+  "budget": "faithful",
+  "out": "07-lease-signing.html",
+  "nodes": [
+    {"id": "in", "label": "签约请求", "sub": "页面 / Excel 导入", "shape": "terminal", "icon": "document", "row": 0, "col": 1},
+    {"id": "terms", "label": "条款校验", "sub": "check_terms · 只月付无固定费", "shape": "box", "icon": "check", "row": 1, "col": 1},
+    {"id": "lock", "label": "行锁房间与租客", "sub": "lock_for_signing", "shape": "box", "icon": "lock", "row": 2, "col": 1},
+    {"id": "rentable", "label": "房间可出租？", "sub": "occupancy.is_rentable", "shape": "decision", "row": 3, "col": 1},
+    {"id": "black", "label": "租客在黑名单？", "shape": "decision", "row": 4, "col": 1},
+    {"id": "overlap", "label": "租期重叠？", "sub": "含退租占用", "shape": "decision", "row": 5, "col": 1},
+    {"id": "fail", "label": "AppError 拒绝", "sub": "错误文案只有一份", "shape": "box", "kind": "muted", "row": 4, "col": 3},
+    {"id": "create", "label": "create_lease()", "sub": "初始状态 occupancy 定", "shape": "box", "focal": true, "row": 6, "col": 1},
+    {"id": "reading", "label": "初始读数校验", "sub": "不能早于上次读数", "shape": "box", "row": 7, "col": 0},
+    {"id": "edep", "label": "电费押金开单", "sub": "签约默认值", "shape": "box", "focal": true, "row": 7, "col": 2},
+    {"id": "derive", "label": "derive 房态", "sub": "occupied · ADR-0003", "shape": "box", "row": 8, "col": 1},
+    {"id": "done", "label": "合同生效", "shape": "terminal", "icon": "check", "row": 9, "col": 1}
+  ],
+  "edges": [
+    ["in", "terms", "", "primary"],
+    ["terms", "lock", "", "primary"],
+    ["lock", "rentable", "", "primary"],
+    ["rentable", "fail", "否：维修中 / 停用", "muted"],
+    ["rentable", "black", "是", "primary"],
+    ["black", "fail", "是", "muted"],
+    ["black", "overlap", "否", "primary"],
+    ["overlap", "fail", "是", "muted"],
+    ["overlap", "create", "否", "primary"],
+    ["create", "reading", "", "primary"],
+    ["create", "edep", "", "primary"],
+    ["reading", "derive", "", "primary"],
+    ["edep", "derive", "", "primary"],
+    ["derive", "done", "", "primary"],
+    ["fail", "done", "", "muted"]
+  ],
+  "evidence": [
+    {"id": "terms", "file": "backend/app/services/lease_creation.py", "line": 71, "note": "check_terms：周期名单 SIGNABLE_CYCLES，季付/固定费入口已移除"},
+    {"id": "lock", "file": "backend/app/services/lease_creation.py", "line": 149, "note": "lock_for_signing：先锁房再锁人，防并发双签"},
+    {"id": "rentable", "file": "backend/app/domain/occupancy.py", "line": 20, "note": "RENTABLE_STATUSES 只有 vacant / booked；repairing / disabled 是人工意图"},
+    {"id": "overlap", "file": "backend/app/services/lease_creation.py", "line": 95, "note": "find_overlaps：重叠判断含退租占用"},
+    {"id": "create", "file": "backend/app/services/lease_creation.py", "line": 158, "note": "页面签约与 Excel 导入走同一个 create_lease()"},
+    {"id": "edep", "file": "backend/app/services/lease_creation.py", "line": 307, "note": "electric_deposit_amount：电费押金开单唯一入口"},
+    {"id": "derive", "file": "backend/app/domain/occupancy.py", "line": 88, "note": "derive：房态只从合同派生，人工状态不被覆盖（ADR-0003）"}
+  ]
+}

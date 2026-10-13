@@ -10,7 +10,8 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.database import SessionLocal
 from app.models.models import Bill, OperationLog, PaymentRecord
-from app.services.payment_service import lock_bill, register_payment
+from app.services.locks import lock_bill
+from app.services.payment_service import register_payment
 
 
 API = "/api/v1"

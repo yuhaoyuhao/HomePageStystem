@@ -1,0 +1,305 @@
+{
+  "type": "architecture",
+  "title": "下钻 · 服务层全景",
+  "subtitle": "services/ 业务流程编排：生成、结算、推进、导入、自检",
+  "lang": "zh-CN",
+  "motion": "trace",
+  "size": "wide",
+  "dir": "LR",
+  "budget": "faithful",
+  "out": "10-services-map.html",
+  "caption": "服务层只编排流程，规则判断 import 自 domain/ 与其他 owner，不在服务里重推。",
+  "groups": [
+    {
+      "id": "money",
+      "label": "账务"
+    },
+    {
+      "id": "life",
+      "label": "租约生命周期"
+    },
+    {
+      "id": "ops",
+      "label": "运维"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "api",
+      "label": "业务路由",
+      "sub": "api/v1 · 账务类",
+      "kind": "input",
+      "row": 1,
+      "col": 0
+    },
+    {
+      "id": "bill",
+      "label": "账单生成与作废",
+      "sub": "bill_service",
+      "tag": "BILL",
+      "focal": true,
+      "group": "money",
+      "row": 1,
+      "col": 1
+    },
+    {
+      "id": "pay",
+      "label": "收款流水",
+      "sub": "payment_service",
+      "group": "money",
+      "row": 2,
+      "col": 1
+    },
+    {
+      "id": "refund",
+      "label": "退款改额",
+      "sub": "refund_adjustment",
+      "group": "money",
+      "row": 3,
+      "col": 1
+    },
+    {
+      "id": "present",
+      "label": "账单展示口径",
+      "sub": "bill_presentation",
+      "kind": "muted",
+      "group": "money",
+      "row": 4,
+      "col": 1
+    },
+    {
+      "id": "lease",
+      "label": "签约与续约",
+      "sub": "lease_creation",
+      "group": "life",
+      "row": 1,
+      "col": 3
+    },
+    {
+      "id": "lifecycle",
+      "label": "状态机推进",
+      "sub": "lease_lifecycle",
+      "focal": true,
+      "group": "life",
+      "row": 2,
+      "col": 3
+    },
+    {
+      "id": "occupy",
+      "label": "房态同步",
+      "sub": "occupancy",
+      "group": "life",
+      "row": 3,
+      "col": 3
+    },
+    {
+      "id": "chain",
+      "label": "读数链",
+      "sub": "meter_chain",
+      "group": "life",
+      "row": 4,
+      "col": 3
+    },
+    {
+      "id": "repair",
+      "label": "维修费开单",
+      "sub": "repair_billing",
+      "group": "ops",
+      "row": 1,
+      "col": 5
+    },
+    {
+      "id": "audit",
+      "label": "操作日志",
+      "sub": "audit · 只认 X-Real-IP",
+      "kind": "muted",
+      "group": "ops",
+      "row": 2,
+      "col": 5
+    },
+    {
+      "id": "import",
+      "label": "Excel 导入",
+      "sub": "import_service",
+      "group": "ops",
+      "row": 3,
+      "col": 5
+    },
+    {
+      "id": "inv",
+      "label": "不变量自检",
+      "sub": "invariants",
+      "group": "ops",
+      "row": 4,
+      "col": 5
+    },
+    {
+      "id": "conf",
+      "label": "系统配置",
+      "sub": "settings",
+      "kind": "muted",
+      "group": "ops",
+      "row": 5,
+      "col": 5
+    },
+    {
+      "id": "reg",
+      "label": "租客登记",
+      "sub": "tenant_registry",
+      "kind": "muted",
+      "group": "life",
+      "row": 5,
+      "col": 3
+    },
+    {
+      "id": "api2",
+      "label": "业务路由",
+      "sub": "api/v1 · 运维类",
+      "kind": "input",
+      "row": 5,
+      "col": 0
+    }
+  ],
+  "edges": [
+    [
+      "api",
+      "bill",
+      "出账 / 作废",
+      "primary"
+    ],
+    [
+      "api",
+      "pay",
+      "收退款",
+      "primary"
+    ],
+    [
+      "api",
+      "lease",
+      "签约",
+      "primary"
+    ],
+    [
+      "api2",
+      "lifecycle",
+      "推进",
+      "primary"
+    ],
+    [
+      "api2",
+      "repair",
+      "报修",
+      "primary"
+    ],
+    [
+      "api2",
+      "import",
+      "导入",
+      "primary"
+    ],
+    [
+      "bill",
+      "present",
+      "状态标签",
+      "muted"
+    ],
+    [
+      "lease",
+      "bill",
+      "电费押金开单",
+      "primary"
+    ],
+    [
+      "lease",
+      "lifecycle",
+      "初始状态",
+      "muted"
+    ],
+    [
+      "lifecycle",
+      "occupy",
+      "派生房态",
+      "primary"
+    ],
+    [
+      "lifecycle",
+      "reg",
+      "入住登记",
+      "muted"
+    ],
+    [
+      "repair",
+      "bill",
+      "开单 / 作废",
+      "primary"
+    ],
+    [
+      "import",
+      "lease",
+      "复用 create_lease",
+      "primary"
+    ],
+    [
+      "chain",
+      "lifecycle",
+      "退租终读",
+      "muted"
+    ],
+    [
+      "api2",
+      "audit",
+      "写操作",
+      "muted"
+    ],
+    [
+      "inv",
+      "audit",
+      "告警每天一条",
+      "muted"
+    ]
+  ],
+  "evidence": [
+    {
+      "id": "bill",
+      "file": "backend/app/services/bill_service.py",
+      "line": 221,
+      "note": "generate_bills 与 void_bill"
+    },
+    {
+      "id": "pay",
+      "file": "backend/app/services/payment_service.py",
+      "line": 172,
+      "note": "register_payment 收款唯一入口"
+    },
+    {
+      "id": "lease",
+      "file": "backend/app/services/lease_creation.py",
+      "line": 158,
+      "note": "页面与导入共用 create_lease"
+    },
+    {
+      "id": "lifecycle",
+      "file": "backend/app/services/lease_lifecycle.py",
+      "line": 192,
+      "note": "advance_lease_status 读时推进，每日收敛"
+    },
+    {
+      "id": "import",
+      "file": "backend/app/services/import_service.py",
+      "line": 1,
+      "note": "导入护栏：大小 / 解压后大小 / sheet 数 / 列数 / 行数"
+    },
+    {
+      "id": "inv",
+      "file": "backend/app/services/invariants.py",
+      "line": 451,
+      "note": "run_checks：独立复算七项"
+    },
+    {
+      "id": "audit",
+      "file": "backend/app/services/audit.py",
+      "line": 1,
+      "note": "client_ip 只认 nginx 写入的 X-Real-IP"
+    }
+  ]
+}

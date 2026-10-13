@@ -38,7 +38,7 @@ JSON 存储 + 一个把住入口的 module，已经保证了不变量。将来�
 ## 补充（2026-10）：调高记 `surcharge`，与 `discount` 互斥
 
 手工调额原本不分方向都写 `discount`：调高 200 成了「减免 +200」，明细读起来是错的，
-收入报表的分桶（`bill_service.split_payment`）还把它按差额兜底扔进「其他」——补收涨租
+收入报表的分桶（`split_payment`，现归 `services/income`）还把它按差额兜底扔进「其他」——补收涨租
 被记成其他收入（U-05）。
 
 - 新增行项目 `surcharge`（调增，标签从 `charges.LABELS` 经 `/meta/enums` 的
@@ -71,7 +71,7 @@ JSON 存储 + 一个把住入口的 module，已经保证了不变量。将来�
 
 退租重算（`checkout_settlement` 的当期租金单与周期单截断）原本只按比例带入减免，调增整行丢掉：
 9 月 1000 调到 1200、15 号退租只结 500，已收清 1200 的则把租客已付的 200 调增连同多缴一起退回
-（T2u 待确认 2）。现在调增与减免同一个入口 `bill_service._carried_adjustments`：
+（T2u 待确认 2）。现在调增与减免同一个入口 `_carried_adjustments`（现归 `services/lease_checkout`）：
 
 - 减免按「新租金 ÷ 原租金行」折算带入（封顶为新租金）
 - **调增全额保留、不折算**（用户决定）：手工调高应收是一笔一次性加收（损坏、杂项等），与住了几天

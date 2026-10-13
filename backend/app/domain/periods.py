@@ -106,3 +106,14 @@ def rent_for_period(lease, period: str) -> Decimal:
         occupied, days_in_month = occupied_days_in(period, lease.start_date, period_range(period)[1])
         return prorate(lease.rent_price, occupied, days_in_month)
     return month_rent(lease, period)[0]
+
+
+def due_date(lease, period: str) -> date:
+    """出账周期单的应缴日：账期内的缴费日（短月取月末）；月中起租的不早于起租日。
+
+    出账与续约承接补出的到期月租金单共用（以前是 bill_service 的私有函数 `_due_date`）。
+    """
+    start, _end = period_range(period)
+    days_in_month = calendar.monthrange(*map(int, period.split("-")))[1]
+    due = date(*map(int, period.split("-")), min(lease.payment_day, days_in_month))
+    return max(due, lease.start_date) if lease.start_date > start else due

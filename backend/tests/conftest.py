@@ -37,6 +37,8 @@ os.environ.setdefault("AES_KEY", "test-aes-key-only-for-pytest-0123456789")
 os.environ.setdefault("TIMEZONE", "Asia/Shanghai")
 # 用例之间整库重建，工作台自检结果不能跨用例复用
 os.environ.setdefault("INTEGRITY_CACHE_SECONDS", "0")
+# 锁序自检（services/locks.py）：同一事务里回头锁前面的层级直接抛错，不等到并发死锁才发现
+os.environ.setdefault("LOCK_ORDER_STRICT", "1")
 
 from contextlib import contextmanager  # noqa: E402
 

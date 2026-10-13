@@ -25,49 +25,8 @@ from sqlalchemy.orm import Session
 
 from ..domain import occupancy
 from ..domain.periods import period_range
-from ..models.models import Lease, MeterReading, Room
-
-
-def lock_rooms(db: Session, room_ids: Iterable[int]) -> list[Room]:
-    """按房间 id 排序一次性加行锁并刷新对象。
-
-    电表链跨月份、合同段，改一条读数还会级联下一条；只锁当前记录不够。
-    批量出账 / 状态推进应一次锁住涉及的全部房间，避免逐间 `SELECT FOR UPDATE`
-    造成 N+1；排序后取锁也让多个批量写入遵循同一顺序。
-    """
-    ids = sorted({int(room_id) for room_id in room_ids})
-    if not ids:
-        return []
-    return (
-        db.query(Room)
-        .filter(Room.id.in_(ids))
-        .order_by(Room.id)
-        .with_for_update()
-        .populate_existing()
-        .all()
-    )
-
-
-def lock_room(db: Session, room_id: int) -> Room | None:
-    """锁定并刷新一个房间；单房写入口复用批量锁实现。"""
-    rooms = lock_rooms(db, [room_id])
-    return rooms[0] if rooms else None
-
-
-def lock_lease_room(db: Session, lease_id: int) -> Lease | None:
-    """按统一的 ``Room → Lease`` 顺序加锁并刷新合同。"""
-    lease = db.query(Lease).filter(Lease.id == lease_id).populate_existing().first()
-    if lease is None:
-        return None
-    if lock_room(db, lease.room_id) is None:
-        return None
-    return (
-        db.query(Lease)
-        .filter(Lease.id == lease_id)
-        .with_for_update()
-        .populate_existing()
-        .first()
-    )
+from ..models.models import Lease, MeterReading
+from .locks import lock_lease_room, lock_room
 
 
 def attribution_date(period: str, reading_date: date | None) -> date:

@@ -15,7 +15,7 @@ from ..models.models import Bill, Lease, RepairOrder
 from ..utils.timez import today
 from .audit import log_op
 from .bill_service import create_bill, void_bill
-from .payment_service import lock_bill
+from .locks import lock_bill
 
 
 def billing_state(order: RepairOrder) -> tuple:

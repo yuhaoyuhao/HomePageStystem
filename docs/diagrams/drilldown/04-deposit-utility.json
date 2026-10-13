@@ -1,0 +1,47 @@
+{
+  "type": "flowchart",
+  "title": "下钻 · 押金台账与水电入账",
+  "subtitle": "deposit_settlement 是押金口径唯一所有者（ADR-0005 / ADR-0010）",
+  "lang": "zh-CN",
+  "motion": "trace",
+  "budget": "faithful",
+  "out": "04-deposit-utility.html",
+  "nodes": [
+    {"id": "start", "label": "押金 / 水电事件", "sub": "签约 · 抄表 · 退租", "shape": "terminal", "icon": "money", "row": 0, "col": 1},
+    {"id": "kind", "label": "押金还是水电？", "shape": "decision", "row": 1, "col": 1},
+    {"id": "water", "label": "水电入账", "sub": "utility_billing", "shape": "box", "row": 2, "col": 0},
+    {"id": "wfees", "label": "读数链 + 水费按人", "sub": "meter_chain · water_fee", "shape": "box", "row": 3, "col": 0},
+    {"id": "carrier", "label": "并入当月综合单", "sub": "零应收也照出（U-14）", "shape": "box", "row": 4, "col": 0},
+    {"id": "dep", "label": "押金台账", "sub": "DepositIndex", "shape": "box", "focal": true, "row": 2, "col": 2},
+    {"id": "lines", "label": "押金类行项目", "sub": "deposit · electric_deposit", "shape": "box", "row": 3, "col": 2},
+    {"id": "held", "label": "实收押金 held", "sub": "含续约结转", "shape": "box", "row": 4, "col": 2},
+    {"id": "exit", "label": "退租结算", "sub": "checkout_settlement", "shape": "box", "focal": true, "row": 5, "col": 2},
+    {"id": "over", "label": "欠缴 → 押金抵扣", "sub": "pay_method=deposit", "shape": "box", "row": 6, "col": 1},
+    {"id": "ret", "label": "多缴 → 退回", "sub": "收入冲回，非新收入", "shape": "box", "row": 6, "col": 3},
+    {"id": "done", "label": "押金退还单 + 台账落账", "shape": "terminal", "icon": "check", "row": 7, "col": 2}
+  ],
+  "edges": [
+    ["start", "kind", "", "primary"],
+    ["kind", "water", "水电", "primary"],
+    ["water", "wfees", "", "primary"],
+    ["wfees", "carrier", "", "primary"],
+    ["kind", "dep", "押金", "primary"],
+    ["dep", "lines", "", "primary"],
+    ["lines", "held", "", "primary"],
+    ["held", "exit", "", "primary"],
+    ["exit", "over", "有欠缴", "primary"],
+    ["exit", "ret", "有多缴", "primary"],
+    ["over", "done", "", "primary"],
+    ["ret", "done", "", "primary"],
+    ["carrier", "done", "进账单"]
+  ],
+  "evidence": [
+    {"id": "dep", "file": "backend/app/services/deposit_settlement.py", "line": 180, "note": "DepositIndex：押金台账聚合"},
+    {"id": "held", "file": "backend/app/services/deposit_settlement.py", "line": 433, "note": "held_with_carry：实收押金含续约结转"},
+    {"id": "exit", "file": "backend/app/services/lease_checkout.py", "line": 92, "note": "checkout_settlement：退租算术唯一出口"},
+    {"id": "over", "file": "backend/app/services/deposit_settlement.py", "line": 599, "note": "plan_offsets：押金抵扣欠缴，落 pay_method=deposit"},
+    {"id": "ret", "file": "backend/app/services/income.py", "line": 195, "note": "overpaid_returned_by_period：退回多缴从收入冲回（收入口径归 services/income）"},
+    {"id": "wfees", "file": "backend/app/services/water_fee.py", "line": 60, "note": "水费按人：成人价×人数 + 小孩价×人数"},
+    {"id": "carrier", "file": "backend/app/services/bill_service.py", "line": 308, "note": "租金折算为 0 时水电照出，不整张丢（U-14）"}
+  ]
+}

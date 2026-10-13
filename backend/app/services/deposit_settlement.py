@@ -25,8 +25,8 @@
    （`dep-offset:` / `ovp-offset:`），台账与收入口径都靠它区分「押金转收入」与
    「已计过收入的多缴挪去抵欠」。
 5. **退给租客的多缴不是收入。** 它曾经作为租金收进来、计过一次收入；退租时退回去，
-   收入口径要扣回（`income_adjustments`）。退租折算后「已收 > 应收」的部分同理：
-   按账期的口径一律取 `least(已收, 应收)`（`capped_received`）。
+   收入口径要扣回。本模块只提供「退了多少多缴」（`settled_overpaid`）；怎么从收入里扣、
+   账期口径怎么封顶，归 `services/income`。
 
 6. **电费押金是押金的一种。** 它是一张单独的押金类账单（type=deposit，行项目
    `electric_deposit`，ADR-0010），每月电费照常按读数收、不从它里面扣。退租时与房屋押金
@@ -47,10 +47,17 @@ from sqlalchemy.orm import Session
 from ..domain import bill_kind, occupancy
 from ..domain.charges import Charges, q2
 from ..domain.enums import DEPOSIT_OFFSET_PAY_METHOD
+from ..domain.ledger_keys import (
+    DEPOSIT_OFFSET_PREFIX,
+    OVERPAID_DEDUCT_PREFIX,
+    OVERPAID_OFFSET_PREFIX,
+    offset_key,
+    offset_key_lease,
+)
 from ..domain.limits import MONEY_MAX
 from ..models.models import Bill, Lease, PaymentRecord
 from ..utils.text import append_remark
-from . import payment_service
+from . import locks, payment_service
 
 
 # ---------------------------------------------------------------- 多缴
@@ -448,16 +455,7 @@ def held_with_carry(db: Session, lease: Lease) -> tuple[Decimal, Decimal, Lease 
 
 
 # ---------------------------------------------------------------- 押金抵扣（核销欠缴）
-# 抵扣流水的幂等键前缀。键 = 前缀:合同id:账单id，确定且唯一：同一份合同同一张单同一来源
-# 只会有一笔，重复结算（理论上已被合同行锁挡住）撞唯一约束而不是重复入账。
-DEPOSIT_OFFSET_PREFIX = "dep-offset"
-OVERPAID_OFFSET_PREFIX = "ovp-offset"
-# 退租后追加扣款（D4）动用的多缴：决定 C（G3）起它在改单当天计「其他」收入，所以与「退租时
-# 多缴挪去抵欠」（ovp-offset，已计过收入、不重复计）分开前缀。功能上线前的扣款单上仍是 ovp-offset
-OVERPAID_DEDUCT_PREFIX = "ovp-deduct"
-# 系统保留的幂等键前缀：客户端收款/退款不得使用（U-22，校验在 payment_service / schemas，
-# 前缀本身归这里）。客户端用了同名键，退租抵扣会被当成「已幂等执行」静默跳过。
-RESERVED_KEY_PREFIXES: tuple[str, ...] = (DEPOSIT_OFFSET_PREFIX, OVERPAID_OFFSET_PREFIX, OVERPAID_DEDUCT_PREFIX)
+# 抵扣流水的幂等键前缀与拼法在 `domain/ledger_keys`（payment_service 校验客户端键也用它）。
 # 押金结算里「不从押金扣」的类型：押金本身与退款单（退款单永远不是租客欠款）。
 # D3：退租前手工开的赔偿/其他/报修收费等**也从押金扣**（以前赔偿单排除在外、单独追缴，
 # 房东以为退租已经扣了，结果押金照退、赔偿成了收不回的逾期）。它们在退租预览与结果里
@@ -465,19 +463,6 @@ RESERVED_KEY_PREFIXES: tuple[str, ...] = (DEPOSIT_OFFSET_PREFIX, OVERPAID_OFFSET
 # 是本次结算新建的，不会和这里重复：建单发生在取欠缴清单之后。
 ARREARS_EXCLUDED_CODES: list[str] = [bill_kind.DEPOSIT_CODE, *bill_kind.REFUND_CODES]
 COMPENSATION_REMARK = "退租赔偿"
-
-
-def offset_key(prefix: str, lease_id: int, bill_id: int) -> str:
-    return f"{prefix}:{lease_id}:{bill_id}"
-
-
-def offset_key_lease(key: str | None) -> int | None:
-    """抵扣流水键里的结算合同 id（`前缀:合同:账单[:undo]`）；解析不了返回 None。"""
-    parts = (key or "").split(":")
-    try:
-        return int(parts[1]) if len(parts) >= 3 else None
-    except ValueError:
-        return None
 
 
 def arrears_clause(up_to_period) -> list:
@@ -521,7 +506,7 @@ def lock_settlement_bills(db: Session, lease: Lease) -> None:
     """在任何结算计算前锁本合同及前驱账单，包含押金、欠缴和多缴来源。"""
     idx = DepositIndex.build(db, for_leases=[lease])
     ids = [lease.id, *(prev.id for prev in idx.predecessors(lease.id))]
-    db.query(Bill).filter(Bill.lease_id.in_(ids)).order_by(Bill.id).with_for_update().populate_existing().all()
+    locks.lock_lease_bills(db, ids)
 
 
 def pending_overpaid(db: Session, lease: Lease, exclude_ids: set[int]) -> list[tuple[Bill, Decimal]]:
@@ -545,13 +530,11 @@ def pending_overpaid(db: Session, lease: Lease, exclude_ids: set[int]) -> list[t
     ):
         if len(key.split(":")) == 3:
             settled.add(offset_key_lease(key))
-    rows = (
-        db.query(Bill)
-        .filter(Bill.lease_id.in_(ids), Bill.status != "voided")
-        .order_by(Bill.id)
-        .with_for_update()
-        .all()
-    )
+    rows = locks.for_update(
+        db,
+        db.query(Bill).filter(Bill.lease_id.in_(ids), Bill.status != "voided").order_by(Bill.id),
+        locks.BILL,
+    ).all()
     result = []
     for bill in rows:
         if bill.id in exclude_ids or bill.lease_id in settled:
@@ -670,7 +653,7 @@ def carry_overpaid(
     """把来源单的多缴转抵到另一张单上（续约承接拆分到期月时用）。**不提交。**
 
     与退租时「多缴挪去抵欠」是同一种钱：最初收进来时已经计过收入，所以同样记 `ovp-offset`
-    前缀的流水，收入口径（`income_flow_clause`）不重复计，账期口径算到被抵的账期。
+    前缀的流水，收入口径（`income.income_flow_clause`）不重复计，账期口径算到被抵的账期。
     幂等键在退租抵扣的键后面加 `carry-来源单`：接续合同以后退租时多缴抵到同一张单，
     键 `ovp-offset:合同:账单` 不能和这一笔撞上，否则那笔抵扣会被当成重复请求静默跳过。
     """
@@ -721,58 +704,6 @@ def _offset_sum(db: Session, prefix: str) -> Decimal:
         .scalar()
     )
     return q2(total or 0)
-
-
-# ---------------------------------------------------------------- 收入口径的押金修正
-def income_flow_clause():
-    """收款流水里算「新收入」的那部分：排除「多缴挪去抵欠」的转账流水。
-
-    那笔钱最初收进来时已经计过一次收入（多缴的来源单），抵欠时再计就是同一笔钱算两遍。
-    押金抵扣（dep-offset）照常计入：押金转成了租金/水电收入。
-    """
-    return or_(
-        PaymentRecord.idempotency_key.is_(None),
-        ~PaymentRecord.idempotency_key.like(f"{OVERPAID_OFFSET_PREFIX}:%"),
-    )
-
-
-def capped_received():
-    """按账期统计「实收」时每张单的计入额：`least(已收, 应收)`。
-
-    退租折算后租金单「已收 > 应收」，多出来的是要退给租客的多缴，不是这一期的收入。
-    直接 sum(amount_received) 会让该账期回收率超过 100%。
-
-    账期口径冲回多缴（E1）就靠这一个表达式：退租结算把多缴来源单的应收落到公平值、
-    已收保持原值（多缴额记在来源单 meta `overpaid_out`），于是
-    - 应收 = sum(amount_due) 已是公平值，**不要**再减 overpaid_out（会重复扣）；
-    - 实收 = sum(least(已收, 应收)) 自动扣掉「将随押金退还的多缴」与「挪去抵欠的多缴」；
-      挪去抵欠的那部分以 ovp-offset 流水记在被抵的单上，按账期算到被抵的账期，不重复计
-      （SC-58：9 月 666.67 + 8 月 633.33 = 1300，与现金一致）。
-    工作台 KPI / 院落行 / 近 6 月应收 vs 实收、收入报表 due / period_received、
-    账单列表 summary 的经营已收都用它，不要再写 sum(amount_received)。
-    """
-    return func.least(Bill.amount_received, Bill.amount_due)
-
-
-def overpaid_returned_by_period(db: Session, periods: list[str]) -> dict[str, Decimal]:
-    """各账期（= 退租账期）随押金退还单退给租客的多缴合计。
-
-    收付实现制的收入（按到账月）在退租当月把它扣回：钱进来时计过收入，退回去要冲掉。
-    退款单开出即确认（不等房东实际付款）：从那一刻起它是欠租客的钱，不再是收入。
-    """
-    if not periods:
-        return {}
-    rows = (
-        db.query(Bill.period, Bill.detail)
-        .filter(Bill.type.in_(bill_kind.REFUND_CODES), Bill.status != "voided", Bill.period.in_(periods))
-        .all()
-    )
-    result: dict[str, Decimal] = {}
-    for period, detail in rows:
-        over = settled_overpaid(detail)
-        if over:
-            result[period] = q2(result.get(period, Decimal("0")) + over)
-    return result
 
 
 # ---------------------------------------------------------------- 台账

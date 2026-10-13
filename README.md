@@ -223,7 +223,7 @@ CI 同样固定金额算例的业务日期，常规与功能套件在独立 job�
 这些行为两者并不一致，拿 SQLite 测出来的绿灯说明不了生产没问题。
 
 - 测试库 `rental_test`（`127.0.0.1:3307`，容器 `rental-mysql-dev`）**会自动创建**，
-  不需要手工 `CREATE DATABASE`；每个用例前重建表。
+  不需要手工 `CREATE DATABASE`；每次会话开始整库重建，每个用例前后再清空所有表。
 - **库名是唯一可靠的辨别依据**：测试会对库执行 `DROP DATABASE` 再重建，指到真实库
   （`127.0.0.1:3306/rental_system`，即 `.env` 的 `DATABASE_URL`）等于删业务数据。
   `conftest._assert_test_database` 会拒绝库名不含 `test` 的连接。换实例：
@@ -250,7 +250,13 @@ podman start rental-mysql-dev  # 容器被停过时的恢复方式（podman ps -
 | `test_lifecycle.py` | 待生效→在租的房态联动、到期不误放房、到期后可退租/可续约、提醒天数参数、状态同步每日一次 |
 | `test_billing_cycle.py` | 逾期宽限、单据编号不撞号（季付周期单与固定费用例随代码移除而删除） |
 | `test_migration_0013_legacy_terms.py` | 迁移 0013 安全阀：库里有非月付 / 带固定费用的合同时拒绝升级并列出合同号，干净库通过且 `alembic check` 无差异 |
-| `test_fix_round_f3.py` | 只有月付 / 无固定费用（签约、续约、导入）、到期未退补办续约承接超期单、同日换租与退租占用、并发出账不 500、出账与抄表金额上限、日期与账期范围、租金折算为 0 仍出水电与删光作废、读数两位小数、配置极值 |
+| `test_lease_creation.py` | 只有月付 / 无固定费用（签约、续约）、同日换租与退租占用、并发签约 / 续约、续约与取消的边界 |
+| `test_overstay.py` / `test_lease_checkout.py` | 到期未退补办续约承接超期单、到期月重算；退租预览 = 正式退租、终读与补办退租清理、退租折算带调整行 |
+| `test_income_rules.py` / `test_deposit_settlement_rules.py` | 收入两种口径与收款分桶；押金实收、多缴、欠缴抵扣、押金台账 |
+| `test_bill_service.py` / `test_payment_service.py` / `test_refund_adjustment.py` | 出账与手工单改额、并发出账不 500；收款幂等与 paid_at 规则；退还单改额与追加扣款 |
+| `test_utility_billing.py` / `test_water_fee.py` | 读数链联动与锁定、承载单水电同步；水费按人计 |
+| `test_limits_and_periods.py` | 金额 / 日期 / 账期 / 文本的入库上限与配置极值 |
+| `test_route_lock_policy.py` / `test_lock_order.py` | 写路由要么进合同写锁要么登记豁免理由；行锁顺序 房间 → 租客 → 合同 → 账单 |
 | `test_security.py` | 登录锁定与计数重置、强制改密闭环、最后一名管理员保护、上传鉴权与路径穿越、证件号脱敏/查重/留痕、refresh token、健康检查与安全响应头 |
 | `test_repairs.py` | 工单流转、房东成本进报表、租客承担自动开账单（幂等）、工作台待办、筛选与删除保护 |
 | `test_receipts_export.py` | 免登录收据端点（脱敏、短码幂等、作废即失效、收款归属校验）、两个 Excel 导出的**内容**断言 |

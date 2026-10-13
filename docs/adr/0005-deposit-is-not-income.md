@@ -52,7 +52,7 @@
 月租 1000、2/2 收整月、2/10 退租折算 357.14，2 月账期却显示应收 1000、已收 1000；
 SC-58 型（多缴挪去抵欠）还在两个账期各计一次。现在退租结算把多缴来源单的应收落到
 公平值、已收保持原值（多缴额记在来源单 meta `overpaid_out`），账期口径统一取
-`deposit_settlement.capped_received()` = `least(已收, 应收)`：
+`income.capped_received()` = `least(已收, 应收)`（2026-10-12 起收入口径归 `services/income`）：
 
 - 应收 `sum(amount_due)` 已是公平值，不再另减 `overpaid_out`（会重复扣）
 - 实收自动扣掉「将随押金退还的多缴」与「挪去抵欠的多缴」；挪抵的部分以 `ovp-offset`

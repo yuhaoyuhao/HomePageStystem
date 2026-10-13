@@ -1,0 +1,54 @@
+{
+  "type": "architecture",
+  "title": "HomePageStystem 整体架构",
+  "subtitle": "平房租房管理 · 分层职责与规则唯一所有者（ADR-0008）",
+  "lang": "zh-CN",
+  "motion": "trace",
+  "size": "wide",
+  "dir": "LR",
+  "budget": "faithful",
+  "out": "system-architecture.html",
+  "groups": [
+    {"id": "fe", "label": "前端 Vue 3"},
+    {"id": "be", "label": "后端 FastAPI"},
+    {"id": "rule", "label": "规则唯一所有者（ADR-0008）", "style": "dashed"}
+  ],
+  "nodes": [
+    {"id": "user", "label": "房东 / 管理员", "kind": "external", "icon": "person", "row": 2, "col": 0},
+    {"id": "views", "label": "页面与组合式", "sub": "views · useListPage", "tag": "VUE", "group": "fe", "row": 2, "col": 1},
+    {"id": "req", "label": "统一请求层", "sub": "request.js · 登录态", "kind": "security", "group": "fe", "row": 2, "col": 2},
+    {"id": "api", "label": "业务路由", "sub": "api/v1 · sync_state", "tag": "API", "group": "be", "row": 2, "col": 3},
+    {"id": "svc", "label": "服务层", "sub": "出账 · 押金 · 收款", "tag": "SVC", "focal": true, "group": "be", "row": 2, "col": 4},
+    {"id": "inv", "label": "不变量自检", "sub": "独立复算，只报告", "kind": "muted", "group": "be", "row": 0, "col": 5},
+    {"id": "orm", "label": "ORM 模型", "sub": "14 张表", "tag": "ORM", "kind": "store", "group": "be", "row": 2, "col": 5},
+    {"id": "util", "label": "工具层", "sub": "时区 · 加密 · 序号", "kind": "muted", "group": "be", "row": 4, "col": 4},
+    {"id": "dom", "label": "领域判断", "sub": "periods · charges · overdue", "tag": "DOM", "focal": true, "group": "rule", "row": 1, "col": 6},
+    {"id": "lease", "label": "签约与占用", "sub": "lease_creation · occupancy", "group": "rule", "row": 2, "col": 6},
+    {"id": "money", "label": "押金与水电", "sub": "deposit_settlement · utility", "group": "rule", "row": 3, "col": 6},
+    {"id": "db", "label": "MySQL 8", "sub": "命名锁 · 行锁", "kind": "store", "row": 2, "col": 7}
+  ],
+  "edges": [
+    ["user", "views", "登录后操作", "primary"],
+    ["views", "req", "", "primary"],
+    ["req", "api", "HTTP /api/v1", "link"],
+    ["api", "svc", "翻译成服务调用", "primary"],
+    ["svc", "orm", "读写", "primary"],
+    ["orm", "db", "SQL", "primary"],
+    ["svc", "dom", "引用", "primary"],
+    ["svc", "lease", "签约 / 状态推进", "primary"],
+    ["svc", "money", "结算 / 入账", "primary"],
+    ["svc", "util", "时间与序号", "muted"],
+    ["inv", "orm", "只读复算", "muted"],
+    ["lease", "dom", "共用判断", "muted"]
+  ],
+  "evidence": [
+    {"id": "api", "file": "backend/app/api/router.py", "line": 36, "note": "business 路由统一挂 sync_state（ADR-0004）"},
+    {"id": "svc", "file": "backend/app/services/bill_service.py", "line": 221, "note": "generate_bills：账单生成流程入口"},
+    {"id": "dom", "file": "backend/app/domain/periods.py", "line": 30, "note": "账期与按日折算的唯一所有者"},
+    {"id": "lease", "file": "backend/app/services/lease_creation.py", "line": 1, "note": "签约规则所有者"},
+    {"id": "money", "file": "backend/app/services/deposit_settlement.py", "line": 1, "note": "押金台账与退租算术所有者"},
+    {"id": "inv", "file": "backend/app/services/invariants.py", "line": 1, "note": "独立复算，发现违规只报告不自动修"},
+    {"id": "db", "file": "backend/app/core/database.py", "line": 1, "note": "只支持 MySQL 8（ADR-0001）"},
+    {"id": "req", "file": "frontend/src/api/request.js", "line": 1, "note": "统一请求与鉴权"}
+  ]
+}

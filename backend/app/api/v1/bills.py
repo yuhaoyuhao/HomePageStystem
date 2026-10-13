@@ -23,12 +23,14 @@ from ...domain.charges import Charges, positive_q2, q2
 from ...domain.clock import Clock
 from ...models.models import Bill, Lease, Room, Tenant
 from ...schemas.schemas import BillCreateIn, BillGenerateIn, BillUpdateIn, PayIn, RefundIn
-from ...services import deposit_settlement, refund_adjustment, utility_billing
+from ...services import income as income_rules  # 本文件有局部变量 income
+from ...services import refund_adjustment, utility_billing
 from ...services.bill_presentation import effective_status, serialize_bill, status_label
 from ...services import bill_service
 from ...services.bill_service import GENERATE_LOG_ACTION, GENERATE_LOG_MODULE, create_bill, generate_bills
 from ...services.settings import overdue_limit
-from ...services.payment_service import lock_bill, register_payment
+from ...services.locks import lock_bill
+from ...services.payment_service import register_payment
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
 from ...services.lease_lifecycle import run_lease_write, sync_lease_status
@@ -202,8 +204,8 @@ def list_bills(
     pending = case((Bill.amount_due > Bill.amount_received, Bill.amount_due - Bill.amount_received), else_=0)
     # 经营已收与工作台「账期已收」、收入报表 period_received 同一口径：每张单只计
     # least(已收, 应收)（U-02/E1）。退租后「已收 > 应收」的部分是退给租客或挪去抵欠的
-    # 多缴，不是收入；直接 sum(已收) 会出现「经营已收 > 经营应收」。口径归 deposit_settlement
-    capped = deposit_settlement.capped_received()
+    # 多缴，不是收入；直接 sum(已收) 会出现「经营已收 > 经营应收」。口径归 services/income
+    capped = income_rules.capped_received()
     split = query.filter(live).with_entities(
         func.coalesce(func.sum(case((income, Bill.amount_due), else_=0)), 0),
         func.coalesce(func.sum(case((income, capped), else_=0)), 0),

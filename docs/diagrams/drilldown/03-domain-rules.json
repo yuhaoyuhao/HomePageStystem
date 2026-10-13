@@ -1,0 +1,55 @@
+{
+  "type": "architecture",
+  "title": "下钻 · 领域判断层",
+  "subtitle": "domain/ 纯业务判断，不碰 HTTP、不碰事务",
+  "lang": "zh-CN",
+  "motion": "trace",
+  "size": "wide",
+  "dir": "LR",
+  "budget": "faithful",
+  "out": "03-domain-rules.html",
+  "caption": "每条规则只有一个所有者，其他地方 import，不重推（ADR-0008）。领域函数只依赖对象形状，不 import 模型。",
+  "groups": [
+    {"id": "life", "label": "租期与占用"},
+    {"id": "amount", "label": "金额口径"}
+  ],
+  "nodes": [
+    {"id": "callers", "label": "出账与状态推进", "sub": "bill_service · lease_lifecycle", "kind": "input", "row": 0, "col": 0},
+    {"id": "callers2", "label": "结算与水电", "sub": "deposit · utility · repair", "kind": "input", "row": 5, "col": 0},
+    {"id": "overdue", "label": "逾期判定与天数", "sub": "overdue.py", "group": "life", "row": 0, "col": 2},
+    {"id": "periods", "label": "账期与折算", "sub": "periods.py", "focal": true, "group": "life", "row": 1, "col": 2},
+    {"id": "occupancy", "label": "房态派生", "sub": "occupancy.py · ADR-0003", "group": "life", "row": 2, "col": 2},
+    {"id": "charges", "label": "费用行项目与 amount_due", "sub": "charges.py · ADR-0002", "focal": true, "group": "amount", "row": 4, "col": 2},
+    {"id": "kind", "label": "账单类型与收入口径", "sub": "bill_kind.py · ADR-0005", "group": "amount", "row": 5, "col": 2},
+    {"id": "succession", "label": "合同接续", "sub": "succession.py", "row": 3, "col": 2},
+    {"id": "limits", "label": "入库上限与日期范围", "sub": "limits.py", "row": 7, "col": 2},
+    {"id": "enums", "label": "中文枚举标签", "sub": "enums.py · /meta/enums", "row": 4, "col": 4},
+    {"id": "clock", "label": "模拟某一天", "sub": "clock.py", "row": 6, "col": 4},
+    {"id": "fe", "label": "前端只取值", "sub": "不写第二份标签", "kind": "external", "row": 4, "col": 5}
+  ],
+  "edges": [
+    ["callers", "overdue", "天数与追缴", "primary"],
+    ["callers", "periods", "按日折算", "primary"],
+    ["callers", "occupancy", "derive 房态", "primary"],
+    ["callers2", "succession", "有无接续", "primary"],
+    ["callers2", "kind", "收入口径过滤", "primary"],
+    ["callers2", "charges", "sum → amount_due", "primary"],
+    ["periods", "charges", "算出租金行"],
+    ["occupancy", "periods", "复用折算"],
+    ["overdue", "periods", "账期边界"],
+    ["enums", "fe", "HTTP", "link"],
+    ["clock", "enums", "同一时间基准", "muted"],
+    ["clock", "fe", "不直接用", "muted"],
+    ["periods", "limits", "写库前先挡上限", "muted"]
+  ],
+  "evidence": [
+    {"id": "periods", "file": "backend/app/domain/periods.py", "line": 95, "note": "rent_for_period：按实际占用天数折算的唯一口径"},
+    {"id": "charges", "file": "backend/app/domain/charges.py", "line": 88, "note": "Charges.apply_to 是 amount_due 唯一写入口（ADR-0002）"},
+    {"id": "kind", "file": "backend/app/domain/bill_kind.py", "line": 1, "note": "押金是负债不是收入（ADR-0005）"},
+    {"id": "overdue", "file": "backend/app/domain/overdue.py", "line": 1, "note": "已退租不再追缴，只对出账周期单"},
+    {"id": "occupancy", "file": "backend/app/domain/occupancy.py", "line": 1, "note": "Room.status 只由 derive 派生（ADR-0003）"},
+    {"id": "limits", "file": "backend/app/domain/limits.py", "line": 1, "note": "MONEY_MAX 等入库上限与日期范围"},
+    {"id": "enums", "file": "backend/app/domain/enums.py", "line": 1, "note": "中文枚举只此一份，前端从 /meta/enums 取"},
+    {"id": "clock", "file": "backend/app/domain/clock.py", "line": 1, "note": "测试与演示用来模拟某一天"}
+  ]
+}

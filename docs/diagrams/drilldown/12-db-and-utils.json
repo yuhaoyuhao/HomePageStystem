@@ -1,0 +1,276 @@
+{
+  "type": "architecture",
+  "title": "下钻 · MySQL 8 与工具层",
+  "subtitle": "只支持 MySQL 8，不接受 SQLite 兼容层（ADR-0001）",
+  "lang": "zh-CN",
+  "motion": "trace",
+  "size": "wide",
+  "dir": "LR",
+  "budget": "faithful",
+  "out": "12-db-and-utils.html",
+  "caption": "迁移失败即拒绝启动，所以迁移里要先查存量数据再加约束；测试库每次 DROP DATABASE 整体重建，库名必须含 test。",
+  "groups": [
+    {
+      "id": "lock",
+      "label": "并发控制",
+      "style": "dashed"
+    },
+    {
+      "id": "util",
+      "label": "工具层 utils / core"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "app",
+      "label": "数据访问入口",
+      "sub": "core/database · 只读 .env",
+      "kind": "input",
+      "icon": "server",
+      "row": 1,
+      "col": 0
+    },
+    {
+      "id": "mysql",
+      "label": "MySQL 8.0",
+      "sub": "utf8mb4 · 时区 +08:00",
+      "kind": "store",
+      "focal": true,
+      "icon": "database",
+      "row": 2,
+      "col": 1
+    },
+    {
+      "id": "mig",
+      "label": "Alembic 迁移",
+      "sub": "14 个版本 · 失败拒绝启动",
+      "kind": "store",
+      "row": 3,
+      "col": 1
+    },
+    {
+      "id": "named",
+      "label": "命名锁",
+      "sub": "lease_write_lock",
+      "focal": true,
+      "group": "lock",
+      "row": 0,
+      "col": 2
+    },
+    {
+      "id": "row",
+      "label": "行锁 FOR UPDATE",
+      "sub": "锁房间 → 锁合同",
+      "group": "lock",
+      "row": 1,
+      "col": 2
+    },
+    {
+      "id": "share",
+      "label": "加锁读 FOR SHARE",
+      "sub": "幂等判重读最新提交",
+      "group": "lock",
+      "row": 2,
+      "col": 2
+    },
+    {
+      "id": "test",
+      "label": "测试库",
+      "sub": "3307 · 每次整库重建",
+      "kind": "store",
+      "row": 3,
+      "col": 2
+    },
+    {
+      "id": "timez",
+      "label": "统一时间",
+      "sub": "timez · Asia/Shanghai",
+      "group": "util",
+      "row": 4,
+      "col": 1
+    },
+    {
+      "id": "crypto",
+      "label": "加密脱敏",
+      "sub": "crypto · Fernet + 摘要",
+      "group": "util",
+      "row": 12,
+      "col": 1
+    },
+    {
+      "id": "seq",
+      "label": "单据编号",
+      "sub": "seq · 前缀+日期+序号",
+      "group": "util",
+      "row": 6,
+      "col": 1
+    },
+    {
+      "id": "excel",
+      "label": "Excel 安全",
+      "sub": "excel · 防公式注入",
+      "group": "util",
+      "row": 10,
+      "col": 1
+    },
+    {
+      "id": "text",
+      "label": "备注文本",
+      "sub": "text · 追加不超 500",
+      "group": "util",
+      "row": 11,
+      "col": 1
+    },
+    {
+      "id": "cfg",
+      "label": "配置与密钥",
+      "sub": "config · JWT / AES",
+      "kind": "security",
+      "group": "util",
+      "row": 7,
+      "col": 1
+    },
+    {
+      "id": "app2",
+      "label": "时间与编号",
+      "sub": "timez · seq · cfg",
+      "kind": "input",
+      "icon": "gear",
+      "row": 6,
+      "col": 0
+    },
+    {
+      "id": "app3",
+      "label": "文本与导出",
+      "sub": "excel · text · crypto",
+      "kind": "input",
+      "icon": "gear",
+      "row": 10,
+      "col": 0
+    }
+  ],
+  "edges": [
+    [
+      "app",
+      "mysql",
+      "生产同款 MySQL 8",
+      "primary"
+    ],
+    [
+      "app",
+      "mig",
+      "upgrade head",
+      "primary"
+    ],
+    [
+      "app2",
+      "timez",
+      "today() / now()",
+      "primary"
+    ],
+    [
+      "app3",
+      "crypto",
+      "敏感字段",
+      "primary"
+    ],
+    [
+      "app2",
+      "seq",
+      "bill_no 等",
+      "primary"
+    ],
+    [
+      "app3",
+      "excel",
+      "导出前转义",
+      "primary"
+    ],
+    [
+      "app3",
+      "text",
+      "备注追加",
+      "primary"
+    ],
+    [
+      "app2",
+      "cfg",
+      "读 .env",
+      "primary"
+    ],
+    [
+      "named",
+      "mysql",
+      "GET_LOCK",
+      "primary"
+    ],
+    [
+      "row",
+      "mysql",
+      "SELECT … FOR UPDATE",
+      "primary"
+    ],
+    [
+      "share",
+      "mysql",
+      "FOR SHARE",
+      "primary"
+    ],
+    [
+      "mig",
+      "test",
+      "库名含 test",
+      "muted"
+    ]
+  ],
+  "evidence": [
+    {
+      "id": "mysql",
+      "file": "docker-compose.yml",
+      "line": 8,
+      "note": "mysql:8.0，default-time-zone +08:00"
+    },
+    {
+      "id": "mig",
+      "file": "backend/alembic/versions/0013_reject_legacy_cycle_fixed_fee.py",
+      "line": 1,
+      "note": "库里残留季付/固定费合同时拒绝升级"
+    },
+    {
+      "id": "named",
+      "file": "backend/app/services/lease_lifecycle.py",
+      "line": 65,
+      "note": "lease_write_lock 用 MySQL 命名锁串行出账与状态推进"
+    },
+    {
+      "id": "share",
+      "file": "backend/app/services/bill_service.py",
+      "line": 276,
+      "note": "已存在判断用加锁读，读最新已提交账单"
+    },
+    {
+      "id": "test",
+      "file": "backend/conftest.py",
+      "line": 1,
+      "note": "_assert_test_database 拒绝库名不含 test 的连接"
+    },
+    {
+      "id": "timez",
+      "file": "backend/app/utils/timez.py",
+      "line": 41,
+      "note": "全系统今天/现在只从这里取"
+    },
+    {
+      "id": "excel",
+      "file": "backend/app/utils/excel.py",
+      "line": 15,
+      "note": "safe_excel_text 防公式注入"
+    },
+    {
+      "id": "crypto",
+      "file": "backend/app/utils/crypto.py",
+      "line": 16,
+      "note": "敏感字段加解密与证件号脱敏"
+    }
+  ]
+}

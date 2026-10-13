@@ -21,7 +21,7 @@ from ...domain import occupancy
 from ...domain.enums import OCCUPYING_LEASE_STATUSES
 from ...services.audit import client_ip, log_op
 from ...services.bill_presentation import serialize_bill
-from ...services import meter_chain
+from ...services import locks, meter_chain
 from ...services import occupancy as occupancy_service
 from ...services.utility_billing import unit_price
 from ...services.settings import overdue_limit
@@ -259,9 +259,9 @@ def delete_room(room_id: int, request: Request, db: Session = Depends(get_db), u
 
 @router.put("/{room_id}/status")
 def update_room_status(room_id: int, body: RoomStatusIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
-    # 先锁房间行再查合同：与签约（lease_creation.lock_for_signing，先房后客）同一把锁、
+    # 先锁房间行再查合同：与签约（locks.lock_for_signing，先房后客）同一把锁、
     # 同一顺序，避免「刚查完没合同 → 并发签约落库 → 这里把在租房改成停用」
-    room = db.query(Room).filter(Room.id == room_id).with_for_update().first()
+    room = locks.lock_room(db, room_id)
     if room is None:
         raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
     has_live_lease = (

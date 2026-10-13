@@ -15,7 +15,7 @@ register_payment：
 
 客户端入参的两条额外规则（`client=True`，收款/退款接口都传）：
 - 幂等键：空串/纯空白当「没带键」（U-21，以前写进唯一列，第二笔撞约束 500）；以系统
-  保留前缀开头的拒收（U-22，前缀清单归 deposit_settlement.RESERVED_KEY_PREFIXES）
+  保留前缀开头的拒收（U-22，前缀清单归 domain/ledger_keys.RESERVED_KEY_PREFIXES）
 - 收退款时间（E2）：带时区的先换算成业务时区；不早于下限、不晚于当前业务时间（U-06）。
   下限：收款 = min(签约日, 起租日)，退款 = 押金退还单开单日（退租日），见 `paid_at_floor`。微秒一律**截断**——payment_record.paid_at 是秒精度 DATETIME，MySQL 会把
   23:59:59.7 四舍五入成次日 00:00:00，月末最后半秒的收款跨月
@@ -26,14 +26,12 @@ from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import inspect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..core.errors import (
     AppError,
     BILL_ALREADY_VOIDED,
-    BILL_NOT_FOUND,
     BILL_SETTLED,
     IDEMPOTENCY_KEY_CONFLICT,
     IDEMPOTENCY_KEY_RESERVED,
@@ -43,15 +41,13 @@ from ..core.errors import (
     PAY_OVER_REMAINING,
     PAYMENT_USE_REFUND,
 )
-from ..domain import bill_kind, occupancy
+from ..domain import bill_kind, ledger_keys, occupancy
 from ..domain.charges import q2
 from ..models.models import Bill, PaymentRecord
 from ..utils import timez
 from ..utils.seq import next_no
 from ..utils.timez import now
-# 模块引用而非 from-import：deposit_settlement 在顶层 import 本模块（循环依赖），
-# 属性在调用时才取
-from . import deposit_settlement
+from .locks import lock_bill
 
 # 方向 → (流水编号前缀, 校验文案前缀)
 DIRECTION_RULES = {
@@ -67,7 +63,7 @@ def client_idempotency_key(key: str | None) -> str | None:
     if not key:
         return None
     lowered = key.lower()
-    for prefix in deposit_settlement.RESERVED_KEY_PREFIXES:
+    for prefix in ledger_keys.RESERVED_KEY_PREFIXES:
         if lowered.startswith(prefix.lower()):
             raise AppError(400, f"幂等键不能以系统保留前缀「{prefix}」开头，请更换", IDEMPOTENCY_KEY_RESERVED)
     return key
@@ -136,37 +132,6 @@ def _idempotent_hit(
     if record is not None and record.bill_id != bill_id:
         raise AppError(409, "幂等键已被其他账单使用，请更换幂等键后重试", IDEMPOTENCY_KEY_CONFLICT)
     return record
-
-
-def lock_bill(db: Session, bill_id: int) -> Bill:
-    """取账单并加行锁：并发收退款时先到先得，避免两笔同时通过「不超过剩余应缴」的校验。
-
-    改额、作废这些「要求还没收过钱」的写操作也用这一把锁（api/v1/bills.py），
-    锁内看到的 amount_received 才是判断依据——否则可能作废一张刚收到钱的账单。
-
-    若调用方已经在会话里准备了账单字段，先定向 flush 该 Bill 再刷新；调用方应只在锁前
-    准备 amount_due/detail，amount_received/status 由拿锁后的资金服务推进。
-    """
-    # 长会话可能在另一请求提交收款前已经读过账单，需用 ``populate_existing`` 刷新。
-    # 若调用方已准备 amount_due/detail，先只 flush 这个已加载对象：这样合法修改先落库并
-    # 取得行锁，随后刷新能拿到最新 amount_received/status，也不会把本地修改覆盖掉。
-    identity = db.identity_map.get((Bill, (bill_id,), None))
-    if identity is not None and inspect(identity).modified:
-        # 所有现有调用方都在拿锁后改 amount_received/status；锁前 dirty 只允许调用方
-        # 准备自身账单字段（尤其 amount_due/detail），因此 flush 不会覆盖并发收款。
-        db.flush([identity])
-
-    with db.no_autoflush:
-        bill = (
-            db.query(Bill)
-            .filter(Bill.id == bill_id)
-            .with_for_update()
-            .populate_existing()
-            .first()
-        )
-    if bill is None:
-        raise AppError(404, "账单不存在", BILL_NOT_FOUND)
-    return bill
 
 
 def register_payment(

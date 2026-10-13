@@ -42,7 +42,7 @@ from ..core.errors import (
     BILL_ONLY_UNPAID_EDITABLE,
     REFUND_RAISE_EXCEEDS_SETTLEMENT,
 )
-from ..domain import bill_kind
+from ..domain import bill_kind, ledger_keys
 from ..domain.charges import Charges, positive_q2, q2
 from ..domain.enums import DEPOSIT_OFFSET_PAY_METHOD
 from ..models.models import Bill, PaymentRecord
@@ -172,13 +172,13 @@ def _deduct(db: Session, refund_bill: Bill, amount: Decimal, operator_id: int) -
     )
     db.flush()
     for prefix, part in (
-        (deposit_settlement.DEPOSIT_OFFSET_PREFIX, from_deposit),
+        (ledger_keys.DEPOSIT_OFFSET_PREFIX, from_deposit),
         # 动用的多缴（决定 C）：ovp-deduct 流水计改单当天「其他」收入，不再「退租账期少冲回」
-        (deposit_settlement.OVERPAID_DEDUCT_PREFIX, from_overpaid),
+        (ledger_keys.OVERPAID_DEDUCT_PREFIX, from_overpaid),
     ):
         if part <= 0:
             continue
-        label = "押金" if prefix == deposit_settlement.DEPOSIT_OFFSET_PREFIX else "多缴"
+        label = "押金" if prefix == ledger_keys.DEPOSIT_OFFSET_PREFIX else "多缴"
         payment_service.register_payment(
             db,
             bill_id=deduction.id,
@@ -187,7 +187,7 @@ def _deduct(db: Session, refund_bill: Bill, amount: Decimal, operator_id: int) -
             paid_at=at,
             operator_id=operator_id,
             direction="in",
-            idempotency_key=deposit_settlement.offset_key(prefix, lease.id, deduction.id),
+            idempotency_key=ledger_keys.offset_key(prefix, lease.id, deduction.id),
             remark=f"{DEDUCTION_REMARK}：{label}抵扣",
             commit=False,
         )
@@ -201,8 +201,8 @@ def _undo(db: Session, refund_bill: Bill, deduction: Bill, operator_id: int) -> 
     """撤销一张追加扣款：冲回它的押金/多缴抵扣流水、作废它、把钱还给退还单。返回撤回额。"""
     lease_id = refund_bill.lease_id
     keys = {
-        deposit_settlement.offset_key(p, lease_id, deduction.id): p
-        for p in deposit_settlement.RESERVED_KEY_PREFIXES
+        ledger_keys.offset_key(p, lease_id, deduction.id): p
+        for p in ledger_keys.RESERVED_KEY_PREFIXES
     }
     restored_overpaid = Decimal("0")
     legacy_overpaid = Decimal("0")
@@ -218,9 +218,9 @@ def _undo(db: Session, refund_bill: Bill, deduction: Bill, operator_id: int) -> 
             idempotency_key=f"{rec.idempotency_key}:{UNDO_SUFFIX}",
             remark=f"撤销{DEDUCTION_REMARK}：冲回抵扣",
         )
-        if prefix in (deposit_settlement.OVERPAID_DEDUCT_PREFIX, deposit_settlement.OVERPAID_OFFSET_PREFIX):
+        if prefix in (ledger_keys.OVERPAID_DEDUCT_PREFIX, ledger_keys.OVERPAID_OFFSET_PREFIX):
             restored_overpaid += q2(rec.amount)
-        if prefix == deposit_settlement.OVERPAID_OFFSET_PREFIX:
+        if prefix == ledger_keys.OVERPAID_OFFSET_PREFIX:
             # 功能上线前的旧扣款：当时靠「退租账期少冲回」计的收入，撤销时冲回也要回到那里
             legacy_overpaid += q2(rec.amount)
     amount = q2(deduction.amount_due)

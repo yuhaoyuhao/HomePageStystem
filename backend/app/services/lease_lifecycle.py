@@ -21,8 +21,8 @@ from ..domain import succession
 from ..domain.clock import Clock
 from ..models.models import Lease, SysState
 from ..utils.text import append_remark
-from .bill_service import reprice_expiry_month
-from .meter_chain import lock_rooms
+from .overstay import reprice_expiry_month
+from .locks import lock_rooms
 from .occupancy import sync_rooms
 from .settings import reminder_days
 
@@ -59,6 +59,11 @@ READ_PATH_LOCK_TIMEOUT_SECONDS = 3
 LOCK_CONFLICT_CODES = (1213, 1205)
 WRITE_ATTEMPTS = 3
 _lock_held: ContextVar[bool] = ContextVar("lease_write_lock_held", default=False)
+
+
+def write_lock_held() -> bool:
+    """当前请求是否已在合同写锁里（`locks.new_round` 用它确认批量路径整批串行）。"""
+    return _lock_held.get()
 
 
 @contextmanager

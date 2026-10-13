@@ -90,7 +90,7 @@ from app.models.models import (  # noqa: E402
     WaterCharge,
 )
 from app.services import lease_creation  # noqa: E402
-from app.services.bill_service import split_payment  # noqa: E402  只在核对时调用被测的分桶函数，不用它算期望
+from app.services.income import split_payment  # noqa: E402  只在核对时调用被测的分桶函数，不用它算期望
 
 EXPECT_TODAY = date(2026, 9, 29)  # 文档与期望数字按这一天推演
 ZERO = Decimal("0")

@@ -35,9 +35,10 @@ frontend/src/
 - **合同状态**：读时推进（每日收敛），`api/router.py` 给业务路由统一挂 `sync_state`；
   新增业务路由时判断是否要进 `business` 列表（ADR-0004）
 - **押金**：是负债不是收入，`domain/bill_kind.py` 定义收入口径，报表与 KPI 都用它过滤（ADR-0005）；
-  退租时押金抵扣欠缴要落成 `pay_method=deposit` 流水，退回的多缴从收入冲回，
-  这两条修正只在 `services/deposit_settlement.py`（`income_flow_clause` / `capped_received` /
-  `overpaid_returned_by_period` / `ledger`）
+  退租时押金抵扣欠缴要落成 `pay_method=deposit` 流水，退回的多缴从收入冲回。
+  「收了多少」的两种口径（到账月 / 账期）只在 `services/income.py`（`cash_income_by_month` /
+  `period_totals` / `capped_received` / `income_flow_clause`），路由只排版；
+  押金台账只在 `services/deposit_settlement.py`（`ledger`）
 - **收款/退款**：全部走 `services/payment_service.register_payment`（幂等键 + 行锁 + 方向规则），
   不要在路由里直接改 `amount_received`；退款仅管理员（ADR-0007）
 - **删除**：带护栏（有关联数据即拒绝），不要改成级联硬删（ADR-0006）
@@ -45,7 +46,13 @@ frontend/src/
   `lease_creation.check_terms`（周期名单 `periods.SIGNABLE_CYCLES`）；季付 / 固定费的出账代码
   **已移除**，不要放开入口也不要重加分支；迁移 0013 在库里残留这类合同时拒绝升级
 - **出账并发**：状态推进与 `POST /bills/generate` 在 `lease_lifecycle.lease_write_lock`（MySQL 命名锁）
-  里串行（ADR-0004 补充）；新增批量改 `lease` 状态的路径也要进这把锁
+  里串行（ADR-0004 补充）；新增批量改 `lease` 状态的路径也要进这把锁。新增写路由要么包
+  `run_lease_write`，要么在 `tests/test_route_lock_policy.py` 的豁免表里写明理由，否则测试失败
+- **行锁顺序**：同一事务里按 房间 → 租客 → 合同 → 账单 取锁，入口只在 `services/locks.py`；
+  固定形态用 `lock_*`，其余查询经 `locks.for_update(db, query, 层级)` 加锁；裸 `with_for_update()`
+  只允许 `tests/test_lock_order.py` 白名单里的四处（不锁这四张表）。测试开着 `LOCK_ORDER_STRICT=1`，
+  层级按根事务计（savepoint 不重置），回头锁前面的层级直接抛 `LockOrderError`；例外只有两条：
+  再锁已持有的行、锁已持有房间名下的合同。批量路径逐条调 `locks.new_round`，且必须在 `run_lease_write` 里
 - **数据库**：只支持 MySQL 8，测试也跑生产同款 MySQL，不接受 SQLite 兼容层（ADR-0001）；
   迁移失败即拒绝启动，所以迁移里要先查存量数据再加约束
 
@@ -62,7 +69,7 @@ frontend/src/
 | 地址 | `127.0.0.1:3306`（本机 MySQL） | `127.0.0.1:3307`（容器 `rental-mysql-dev`） |
 | 库名 | `rental_system` | `rental_test` |
 | 账号 | `rental`（`.env` 的 `DATABASE_URL`） | `root`（`TEST_DATABASE_URL`） |
-| 生命周期 | 永久，靠迁移管理 | 每个用例 `DROP DATABASE` 整体重建，不保留 |
+| 生命周期 | 永久，靠迁移管理 | 每次 pytest 会话开始 `DROP DATABASE` 整库重建；每个用例前后再 `drop_all` / `create_all` 清空所有表 |
 
 - 应用只读 `.env` 的 `DATABASE_URL`，连的永远是真实库；pytest 在 `conftest.py` 里
   把它覆盖成 `TEST_DATABASE_URL`（没设就用内置默认）。
@@ -75,7 +82,7 @@ frontend/src/
 
 ```bash
 # 后端（在 backend/ 目录）
-# 跑测试前先导出测试库变量：测试每个用例都会 DROP DATABASE 整个重建，
+# 跑测试前先导出测试库变量：每次会话都会 DROP DATABASE 整库重建，
 # 指到真实库(rental_system)等于删业务数据（conftest 护栏会拦，但别依赖它）
 export TEST_DATABASE_URL="mysql+pymysql://root:root@127.0.0.1:3307/rental_test?charset=utf8mb4"
 # TEST_TODAY 同样必导：test_money_cases*.py 的算例冻结在 2026-09-29（见该文件
@@ -83,14 +90,14 @@ export TEST_DATABASE_URL="mysql+pymysql://root:root@127.0.0.1:3307/rental_test?c
 # 账期整体偏移一天，折算/周期/押金那 20 条会集体误报失败——看着像代码坏了，
 # 其实是没给日期。CI 与本地都用这个值。
 export TEST_TODAY=2026-09-29
-../.venv/bin/python -m pytest tests/ -v            # 全量测试（586 个，约 14 分钟）
+../.venv/bin/python -m pytest tests/ -v            # 全量测试（约 700 个，约 13 分钟）
 ../.venv/bin/python -m pytest tests/test_billing_rules.py -v   # 不碰数据库的规则单测
 ../.venv/bin/python -m alembic upgrade head        # 迁移（对真实库，慎用）
 ../.venv/bin/python -m alembic check               # 校验模型与迁移一致
 
 # 前端（在 frontend/ 目录）
 npm run dev                                        # 本地开发 5175（vite.config.js strictPort；5173 常被别的项目占用）
-npm run build                                      # 构建（内含 lint + 470 个前端测试）
+npm run build                                      # 构建（内含 lint + 约 580 个前端测试）
 
 # 换测试库实例（库名仍须含 test）
 TEST_DATABASE_URL="mysql+pymysql://user:pass@host:3307/other_test" ../.venv/bin/python -m pytest tests/
@@ -114,11 +121,17 @@ TEST_DATABASE_URL="mysql+pymysql://user:pass@host:3307/other_test" ../.venv/bin/
 |---|---|
 | 账期、按日折算、付款周期、某账期的租金行（含超期占用月整月） | `domain/periods.py` |
 | 费用行项目、`amount_due` 落盘 | `domain/charges.py` |
-| 账单类型的语义与收入口径 | `domain/bill_kind.py` |
-| 逾期判定与逾期天数、「已退租不再追缴」（只对出账周期单） | `domain/overdue.py` |
+| 账单类型的语义（哪些类型算收入） | `domain/bill_kind.py` |
+| **收入怎么算（到账月口径的流水分桶与多缴冲回、账期口径的应收 / 封顶实收）** | `services/income.py` |
+| 逾期判定与逾期天数、「已退租不再追缴」（只对出账周期单）、账龄分桶 | `domain/overdue.py` |
 | 房态派生、可出租判定、新合同初始状态 | `domain/occupancy.py` |
 | 金额 / 面积 / 读数的入库上限 | `domain/limits.py` |
-| **实收押金、多缴、押金台账、退租算术、押金抵扣欠缴、退回多缴的收入冲减** | `services/deposit_settlement.py` |
+| **实收押金、多缴、押金台账、退租算术、押金抵扣欠缴** | `services/deposit_settlement.py` |
+| 系统流水的幂等键前缀与拼法（押金抵扣 / 多缴挪抵 / 多缴扣款） | `domain/ledger_keys.py` |
+| **退租结算流程（抄表快照、当期折算、作废未来账期、押金收尾、开退还单）** | `services/lease_checkout.py` |
+| **超期占用单：到期月重算、续约承接改挂与拆分到期月** | `services/overstay.py` |
+| **行锁与锁序（房间 → 租客 → 合同 → 账单）** | `services/locks.py` |
+| 应缴日（缴费日、短月取月末、不早于起租日） | `domain/periods.due_date` |
 | 合同接续（有无接续合同） | `domain/succession.py` |
 | **签约（可出租、黑名单、行锁、重叠含退租占用、初始状态、月付 / 无固定费 / 日期范围）** | `services/lease_creation.py` |
 | 日期与账期的合理范围（2000-01-01 ~ 2099-12-31） | `domain/limits.py` |

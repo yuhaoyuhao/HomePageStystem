@@ -12,7 +12,7 @@ from ...core.errors import AppError, LEASE_NOT_FOUND, WATER_CHARGE_BATCH_DUPLICA
 from ...core.response import ok
 from ...models.models import Lease, WaterCharge
 from ...schemas.schemas import PERIOD_PATTERN, WaterChargeBatchIn, WaterChargeIn
-from ...services import utility_billing, water_fee
+from ...services import locks, utility_billing, water_fee
 from ...services.audit import client_ip, log_op
 from ...services.lease_lifecycle import run_lease_write
 
@@ -65,6 +65,8 @@ def _batch_save(body: WaterChargeBatchIn, request: Request, db: Session, user):
         if lease is None:
             errors.append({"lease_id": item.lease_id, "message": "合同不存在", "code": LEASE_NOT_FOUND})
             continue
+        # 整批在合同写锁里（run_lease_write），每条各自按 房间 → 合同 → 账单 取锁
+        locks.new_round(db)
         try:
             with db.begin_nested():
                 record = utility_billing.save_water(

@@ -20,7 +20,7 @@ from app.domain.charges import Charges, q2
 from app.domain.clock import FrozenClock
 from app.models.models import Bill, Lease
 from app.domain import periods as rules
-from app.services import bill_service, utility_billing
+from app.services import income, utility_billing
 from app.services.bill_presentation import charge_lines, serialize_bill
 
 
@@ -230,18 +230,18 @@ class TestBillPresentation:
 # ---------------- 收款拆分 ----------------
 class TestSplitPayment:
     def test_partial_payment_splits_proportionally(self):
-        rent, utility, other = bill_service.split_payment("rent", {"rent": 1000, "water": 90, "electric": 60}, 1150, 575)
+        rent, utility, other = income.split_payment("rent", {"rent": 1000, "water": 90, "electric": 60}, 1150, 575)
         assert (rent, utility) == (500.0, 75.0)
         assert other == 0.0
 
     def test_full_payment(self):
-        rent, utility, other = bill_service.split_payment("rent", {"rent": 1000, "water": 150}, 1150, 1150)
+        rent, utility, other = income.split_payment("rent", {"rent": 1000, "water": 150}, 1150, 1150)
         assert (rent, utility, other) == (1000.0, 150.0, 0.0)
 
     def test_no_detail_falls_back_to_type(self):
-        assert bill_service.split_payment("rent", None, 1000, 1000) == (1000.0, 0.0, 0.0)
-        assert bill_service.split_payment("water", None, 90, 90) == (0.0, 90.0, 0.0)
-        assert bill_service.split_payment("compensation", None, 200, 200) == (0.0, 0.0, 200.0)
+        assert income.split_payment("rent", None, 1000, 1000) == (1000.0, 0.0, 0.0)
+        assert income.split_payment("water", None, 90, 90) == (0.0, 90.0, 0.0)
+        assert income.split_payment("compensation", None, 200, 200) == (0.0, 0.0, 200.0)
 
 
 # ---------------- 账单类型语义 ----------------
@@ -400,29 +400,29 @@ def test_split_payment_allocates_discount_to_rent():
     交 500、折算后应收 500、detail={rent:1000, discount:-500} 时收入会记成 1000，
     虚增到账款的 2 倍。
     """
-    rent, utility, other = bill_service.split_payment(
+    rent, utility, other = income.split_payment(
         "rent", {"rent": 1000.0, "discount": -500.0}, Decimal("500.00"), Decimal("500.00")
     )
     assert (rent, utility, other) == (500.0, 0.0, 0.0)
     assert q2(rent + utility + other) == Decimal("500.00")
 
     # 手工改应收：1000 改 800、租客付 800
-    assert bill_service.split_payment(
+    assert income.split_payment(
         "rent", {"rent": 1000.0, "discount": -200.0}, Decimal("800.00"), Decimal("800.00")
     ) == (800.0, 0.0, 0.0)
 
     # 无 discount 时保持原口径；部分收款按比例拆到租金与水电
-    assert bill_service.split_payment(
+    assert income.split_payment(
         "rent", {"rent": 1000.0}, Decimal("1000.00"), Decimal("1000.00")
     ) == (1000.0, 0.0, 0.0)
-    rent, utility, other = bill_service.split_payment(
+    rent, utility, other = income.split_payment(
         "rent", {"rent": 1000.0, "water": 100.0}, Decimal("1100.00"), Decimal("550.00")
     )
     assert (rent, utility) == (500.0, 50.0)
     assert q2(rent + utility + other) == Decimal("550.00")
 
     # 减免也摊到水电上（按正额行占比），三桶仍然自洽：综合单 租金 300 + 水费 100、减免 -100
-    rent, utility, other = bill_service.split_payment(
+    rent, utility, other = income.split_payment(
         "rent", {"rent": 300.0, "water": 100.0, "discount": -100.0},
         Decimal("300.00"), Decimal("300.00"),
     )

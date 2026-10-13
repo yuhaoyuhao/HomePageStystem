@@ -17,7 +17,7 @@ from ...models.models import Lease, MeterReading, Room, WaterCharge
 from ...schemas.schemas import PERIOD_PATTERN, MeterBatchIn, MeterReadingIn, MeterUpdateIn
 from ...domain.periods import period_range
 from ...core.response import ok, paginate
-from ...services import meter_chain, utility_billing, water_fee
+from ...services import locks, meter_chain, utility_billing, water_fee
 from ...services.audit import client_ip, log_op
 from ...services.lease_lifecycle import run_lease_write
 from ...utils.timez import today
@@ -223,6 +223,8 @@ def _batch_create(body: MeterBatchIn, request: Request, db: Session, user):
         # 错误条目带上这行的段（合同）：月中换租同房同表有两行，前端按它标记是哪一段失败。
         # 先取请求里指定的；没指定就用自动判出的归属，判不出（空置期）为 null
         seg_lease = item.lease_id
+        # 整批在合同写锁里（run_lease_write），每条各自按 房间 → 合同 → 账单 取锁
+        locks.new_round(db)
         try:
             seg_lease = utility_billing.resolve_lease(db, room, body.period, reading_date, item.lease_id)
             # 每行一个 savepoint：某行在改完读数之后才被拒（如下月已结清、应收低于已收），

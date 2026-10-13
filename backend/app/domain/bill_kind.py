@@ -45,7 +45,7 @@ MANUAL_CODES: list[str] = [k.code for k in _KINDS if k.manually_creatable]
 REFUND_CODES: list[str] = [k.code for k in _KINDS if k.direction == "out"]
 # 整张账单都是「水电类」的类型：收款分摊时这类进水电桶，不进租金桶、不进其他桶。
 # 与 charges.UTILITY_KEYS 不是同一份东西——那个是费用行项目的名字（水/电/气），
-# 这个是账单类型（水费/电费/燃气费）。以前 split_payment 里手写了一遍。
+# 这个是账单类型（水费/电费/燃气费）。以前 split_payment（现 services/income）里手写了一遍。
 UTILITY_CHARGE_CODES: list[str] = ["water", "electric", "gas"]
 # 手工开单时，账单类型直接作为费用行项目的名字；其余类型归到「其他」。
 # 抄在 api/v1/bills.py 的路由里，加一种手工类型要记得回去改那个三元表达式。

@@ -1,0 +1,48 @@
+{
+  "type": "flowchart",
+  "title": "下钻 · 收款、退款与作废",
+  "subtitle": "全部走 payment_service.register_payment（幂等键 + 行锁 + 方向规则）",
+  "lang": "zh-CN",
+  "motion": "trace",
+  "budget": "faithful",
+  "out": "09-payment-refund.html",
+  "nodes": [
+    {"id": "in", "label": "收 / 退款请求", "sub": "PayIn · RefundIn", "shape": "terminal", "icon": "money", "row": 0, "col": 1},
+    {"id": "admin", "label": "退款仅管理员？", "shape": "decision", "row": 1, "col": 1},
+    {"id": "lock", "label": "lock_bill 行锁", "sub": "与作废、并发收款互斥", "shape": "box", "icon": "lock", "row": 2, "col": 1},
+    {"id": "key", "label": "幂等键命中？", "sub": "同键同额返回原结果", "shape": "decision", "row": 3, "col": 1},
+    {"id": "conflict", "label": "同键不同额 → 报错", "sub": "IDEMPOTENCY_KEY_CONFLICT", "shape": "box", "kind": "muted", "row": 3, "col": 3},
+    {"id": "range", "label": "金额与日期范围", "sub": "不超剩余、不早于开单", "shape": "box", "row": 4, "col": 1},
+    {"id": "write", "label": "写 payment_record", "sub": "改 amount_received", "shape": "box", "focal": true, "row": 5, "col": 1},
+    {"id": "deposit", "label": "押金抵扣欠缴", "sub": "pay_method=deposit", "shape": "box", "row": 6, "col": 0},
+    {"id": "refund", "label": "押金退还单", "sub": "多缴随单退回", "shape": "box", "row": 6, "col": 2},
+    {"id": "settle", "label": "settle_status", "sub": "推进已结清 / 部分收款", "shape": "box", "focal": true, "row": 7, "col": 1},
+    {"id": "done", "label": "账单与流水一致", "shape": "terminal", "icon": "check", "row": 8, "col": 1},
+    {"id": "void", "label": "void_bill 护栏", "sub": "已作废 / 押金单 / 有收款", "shape": "box", "kind": "muted", "row": 2, "col": 4}
+  ],
+  "edges": [
+    ["in", "admin", "", "primary"],
+    ["admin", "lock", "收款：房管员可", "primary"],
+    ["admin", "lock", "退款：仅管理员", "primary"],
+    ["lock", "key", "", "primary"],
+    ["key", "conflict", "是且金额不同", "muted"],
+    ["key", "range", "否 / 幂等复用", "primary"],
+    ["range", "write", "", "primary"],
+    ["write", "deposit", "退租结算", "primary"],
+    ["write", "refund", "退多缴", "primary"],
+    ["deposit", "settle", "", "primary"],
+    ["refund", "settle", "", "primary"],
+    ["write", "settle", "普通收退", "primary"],
+    ["settle", "done", "", "primary"],
+    ["void", "lock", "同一把行锁", "muted"]
+  ],
+  "evidence": [
+    {"id": "lock", "file": "backend/app/services/payment_service.py", "line": 141, "note": "lock_bill：与作废、并发收款互斥的行锁"},
+    {"id": "key", "file": "backend/app/services/payment_service.py", "line": 124, "note": "幂等命中直接返回原结果；同键不同额报冲突"},
+    {"id": "write", "file": "backend/app/services/payment_service.py", "line": 172, "note": "register_payment 是收款唯一入口（ADR-0007）"},
+    {"id": "deposit", "file": "backend/app/services/deposit_settlement.py", "line": 643, "note": "apply_offsets：押金抵扣欠缴落 pay_method=deposit 流水"},
+    {"id": "refund", "file": "backend/app/services/deposit_settlement.py", "line": 875, "note": "refund_plan：押金退还单与多缴退回"},
+    {"id": "settle", "file": "backend/app/services/refund_adjustment.py", "line": 57, "note": "settle_status 推进账单结算状态"},
+    {"id": "void", "file": "backend/app/services/bill_service.py", "line": 80, "note": "void_bill 护栏：已作废 / 押金退还单 / 已有收款一律拒绝（ADR-0006）"}
+  ]
+}

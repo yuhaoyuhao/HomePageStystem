@@ -123,3 +123,28 @@ def overdue_filter(query, limit: date):
 def days_overdue(bill: Bill, today: date, grace_days: int = 0) -> int:
     """逾期天数。宽限期只在这里参与一次计算，不再在调用点重复扣减。"""
     return (today - bill.due_date).days - max(grace_days, 0)
+
+
+# 账龄分桶（工作台）：(标签, 最小逾期天数, 最大逾期天数)，闭区间
+AGING_BUCKETS: tuple[tuple[str, int, int], ...] = (
+    ("1-30天", 1, 30),
+    ("31-60天", 31, 60),
+    ("61-90天", 61, 90),
+    ("90天以上", 91, 10**9),
+)
+
+
+def aging(bills, today: date, grace_days: int = 0) -> list[dict]:
+    """逾期账单按账龄分桶：[{label, min, max, count, amount}]。逾期天数走 `days_overdue`。"""
+    buckets = [{"label": label, "min": lo, "max": hi, "count": 0, "amount": 0.0} for label, lo, hi in AGING_BUCKETS]
+    for b in bills:
+        days = days_overdue(b, today, grace_days)
+        if days <= 0:
+            continue
+        remaining = float(b.amount_due - b.amount_received)
+        for bucket in buckets:
+            if bucket["min"] <= days <= bucket["max"]:
+                bucket["count"] += 1
+                bucket["amount"] = round(bucket["amount"] + remaining, 2)
+                break
+    return buckets

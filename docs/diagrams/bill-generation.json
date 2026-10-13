@@ -1,0 +1,94 @@
+{
+  "type": "flowchart",
+  "title": "账单生成流程",
+  "subtitle": "POST /api/v1/bills/generate · 单账期出账",
+  "lang": "zh-CN",
+  "motion": "trace",
+  "size": "auto",
+  "out": "bill-generation.html",
+  "nodes": [
+    {
+      "id": "s",
+      "label": "选择账期",
+      "sub": "POST /bills/generate",
+      "shape": "terminal",
+      "icon": "calendar",
+      "row": 0,
+      "col": 1
+    },
+    {"id":"lock","label":"出账并发锁","sub":"lease_write_lock","shape":"box","icon":"lock","row":1,"col":1},
+    {"id":"pick","label":"本账期要出账吗？","shape":"decision","row":2,"col":1},
+    {"id":"dup","label":"已有同账期租金单？","shape":"decision","row":3,"col":1},
+    {
+      "id": "calc",
+      "label": "算应收",
+      "sub": "rent_for_period + water_fee",
+      "shape": "box",
+      "icon": "money",
+      "focal": true,
+      "row": 4,
+      "col": 1
+    },
+    {"id":"limit","label":"超单张金额上限？","shape":"decision","row":5,"col":1},
+    {
+      "id": "save",
+      "label": "create_bill 落库",
+      "sub": "Charges.apply_to",
+      "shape": "box",
+      "icon": "document",
+      "focal": true,
+      "row": 6,
+      "col": 1
+    },
+    {"id":"skip","label":"跳过并记账","sub":"进 skipped 清单","shape":"box","kind":"muted","row":4,"col":3},
+    {"id":"done","label":"出账日志 + 汇总","shape":"terminal","icon":"check","row":7,"col":1}
+  ],
+  "edges": [
+    ["s","lock","","primary"],
+    ["lock","pick","","primary"],
+    ["pick","dup","是","primary"],
+    ["pick","skip","否：不重叠租期"],
+    ["dup","calc","否：尚未出账","primary"],
+    ["dup","skip","是：幂等跳过"],
+    ["calc","limit","","primary"],
+    ["limit","save","否","primary"],
+    ["limit","skip","是"],
+    ["save","done","","primary"],
+    ["calc","pick","可出账，继续"],
+    ["skip","done","计入 skipped"]
+  ],
+  "evidence": [
+    {
+      "id": "lock",
+      "file": "backend/app/services/lease_lifecycle.py",
+      "line": 65,
+      "note": "MySQL 命名锁，出账与状态推进串行（ADR-0004）"
+    },
+    {
+      "id": "pick",
+      "file": "backend/app/services/bill_service.py",
+      "line": 236,
+      "note": "生效中 / 到期超期占用 / 已退租补账，三类候选"
+    },
+    {"id":"dup","file":"backend/app/services/bill_service.py","line":269,"note":"FOR SHARE 加锁读已存在账单，幂等"},
+    {"id":"calc","file":"backend/app/domain/periods.py","line":95,"note":"租金按占用天数折算，超期占用整月"},
+    {
+      "id": "limit",
+      "file": "backend/app/services/bill_service.py",
+      "line": 291,
+      "note": "超 DECIMAL(10,2) 跳过，不整批回滚（U-11）"
+    },
+    {
+      "id": "save",
+      "file": "backend/app/services/bill_service.py",
+      "line": 53,
+      "note": "amount_due 唯一写入口在 Charges.apply_to（ADR-0002）"
+    },
+    {
+      "id": "done",
+      "file": "backend/app/services/bill_service.py",
+      "line": 221,
+      "note": "generate_bills 返回 created/skipped 清单"
+    }
+  ]
+}

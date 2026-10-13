@@ -20,11 +20,9 @@ from ...domain.charges import q2
 from ...domain.clock import Clock
 from ...models.models import Bill, Lease, Room, Tenant
 from ...schemas.schemas import CheckoutIn, LeaseCreateIn, LeasePatchIn, RenewIn
-from ...services.bill_service import (
-    checkout_settlement,
-    lease_unpaid_total,
-    lease_unpaid_totals,
-)
+from ...services.bill_service import lease_unpaid_total, lease_unpaid_totals
+from ...services import locks
+from ...services.lease_checkout import checkout_settlement
 from ...services.utility_billing import unit_price
 from ...services.bill_presentation import serialize_bill
 from ...services.settings import reminder_days
@@ -319,7 +317,7 @@ def patch_lease(lease_id: int, body: LeasePatchIn, request: Request, db: Session
 
     只改人数，不动已录的水费：已录的按当时人数算，调人数影响的是之后的预填。
     """
-    lease = db.query(Lease).filter(Lease.id == lease_id).with_for_update().first()
+    lease = locks.lock_lease(db, lease_id)
     if lease is None:
         raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
     if lease.status == "terminated":
@@ -359,7 +357,7 @@ def cancel_lease(lease_id: int, request: Request, db: Session = Depends(get_db),
 
 
 def _cancel(lease_id: int, request: Request, db: Session, user) -> dict:
-    lease = db.query(Lease).filter(Lease.id == lease_id).with_for_update().first()
+    lease = locks.lock_lease(db, lease_id)
     if lease is None:
         raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
     result = lease_creation.cancel_pending(db, lease)

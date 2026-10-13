@@ -1,0 +1,230 @@
+{
+  "type": "flowchart",
+  "title": "下钻 · 业务路由层与鉴权",
+  "subtitle": "api/v1 只做鉴权、参数、把请求翻译成 service 调用",
+  "lang": "zh-CN",
+  "motion": "trace",
+  "out": "06-api-router.html",
+  "nodes": [
+    {
+      "id": "req",
+      "label": "HTTP 请求",
+      "sub": "/api/v1/*",
+      "shape": "terminal",
+      "icon": "code",
+      "row": 0,
+      "col": 1
+    },
+    {
+      "id": "sync",
+      "label": "sync_state 依赖",
+      "sub": "读时推进 · 每日收敛",
+      "shape": "box",
+      "icon": "gear",
+      "row": 1,
+      "col": 1
+    },
+    {
+      "id": "auth",
+      "label": "resolve_user",
+      "sub": "口令门禁 · Token 校验",
+      "shape": "box",
+      "icon": "lock",
+      "focal": true,
+      "row": 2,
+      "col": 1
+    },
+    {
+      "id": "valid",
+      "label": "登录且账号可用？",
+      "shape": "decision",
+      "row": 3,
+      "col": 1
+    },
+    {
+      "id": "role",
+      "label": "管理员专属？",
+      "sub": "require_admin",
+      "shape": "decision",
+      "row": 4,
+      "col": 1
+    },
+    {
+      "id": "schema",
+      "label": "参数校验",
+      "sub": "schemas · Pydantic",
+      "shape": "box",
+      "row": 5,
+      "col": 1
+    },
+    {
+      "id": "svc",
+      "label": "调 service",
+      "sub": "不自己推导业务状态",
+      "shape": "box",
+      "icon": "server",
+      "focal": true,
+      "row": 6,
+      "col": 1
+    },
+    {
+      "id": "err",
+      "label": "错误码 + AppError",
+      "sub": "core/errors.py · 106 个",
+      "shape": "box",
+      "kind": "muted",
+      "row": 4,
+      "col": 3
+    },
+    {
+      "id": "wrap",
+      "label": "ok() / paginate()",
+      "sub": "统一响应包装",
+      "shape": "box",
+      "row": 7,
+      "col": 1
+    },
+    {
+      "id": "audit",
+      "label": "log_op 写操作日志",
+      "sub": "只认 X-Real-IP",
+      "shape": "box",
+      "kind": "muted",
+      "row": 7,
+      "col": 3
+    },
+    {
+      "id": "done",
+      "label": "响应",
+      "shape": "terminal",
+      "icon": "check",
+      "row": 8,
+      "col": 1
+    }
+  ],
+  "edges": [
+    [
+      "req",
+      "sync",
+      "",
+      "primary"
+    ],
+    [
+      "sync",
+      "auth",
+      "",
+      "primary"
+    ],
+    [
+      "auth",
+      "valid",
+      "",
+      "primary"
+    ],
+    [
+      "valid",
+      "err",
+      "否：401 / 口令未改",
+      "muted"
+    ],
+    [
+      "valid",
+      "role",
+      "是",
+      "primary"
+    ],
+    [
+      "role",
+      "err",
+      "否：admin_required",
+      "muted"
+    ],
+    [
+      "role",
+      "schema",
+      "是",
+      "primary"
+    ],
+    [
+      "schema",
+      "svc",
+      "",
+      "primary"
+    ],
+    [
+      "svc",
+      "wrap",
+      "",
+      "primary"
+    ],
+    [
+      "svc",
+      "audit",
+      "写操作",
+      "muted"
+    ],
+    [
+      "wrap",
+      "done",
+      "",
+      "primary"
+    ],
+    [
+      "err",
+      "done",
+      "",
+      "muted"
+    ]
+  ],
+  "evidence": [
+    {
+      "id": "sync",
+      "file": "backend/app/core/deps.py",
+      "line": 85,
+      "note": "sync_state 内部按天收敛，不会每次翻页都写库（ADR-0004）"
+    },
+    {
+      "id": "auth",
+      "file": "backend/app/core/deps.py",
+      "line": 27,
+      "note": "resolve_user 是唯一实现，文件下载也走它"
+    },
+    {
+      "id": "auth",
+      "file": "backend/app/core/deps.py",
+      "line": 89,
+      "note": "必须依赖鉴权，否则未登录请求会先抢锁写库再 401（B-08）"
+    },
+    {
+      "id": "role",
+      "file": "backend/app/core/deps.py",
+      "line": 74,
+      "note": "require_admin：退款与自检仅管理员"
+    },
+    {
+      "id": "schema",
+      "file": "backend/app/schemas/schemas.py",
+      "line": 1,
+      "note": "30 个 schema，金额正数校验先舍入再判 >0"
+    },
+    {
+      "id": "err",
+      "file": "backend/app/core/errors.py",
+      "line": 1,
+      "note": "错误码集中定义，前端按码处理"
+    },
+    {
+      "id": "wrap",
+      "file": "backend/app/core/response.py",
+      "line": 5,
+      "note": "ok / paginate 统一包装"
+    },
+    {
+      "id": "audit",
+      "file": "backend/app/services/audit.py",
+      "line": 1,
+      "note": "client_ip 只认 nginx 写入的 X-Real-IP"
+    }
+  ],
+  "budget": "faithful"
+}

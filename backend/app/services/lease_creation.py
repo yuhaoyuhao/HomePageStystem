@@ -62,7 +62,10 @@ from ..utils.timez import now as _now
 from ..utils.timez import today as _today
 from . import deposit_settlement
 from . import meter_chain
-from .bill_service import create_bill, create_deposit_bill, hand_over_overstay
+from . import locks
+from .locks import lock_for_signing, lock_lease, lock_leases
+from .bill_service import create_bill, create_deposit_bill
+from .overstay import hand_over_overstay
 from .utility_billing import unit_price
 from .occupancy import sync_rooms
 from .settings import electric_deposit_default
@@ -126,7 +129,7 @@ def find_overlaps(
         )
         if exclude_ids:
             query = query.filter(Lease.id.notin_(exclude_ids))
-        return query.with_for_update(read=True).first()
+        return locks.for_update(db, query, locks.LEASE, read=True).first()
 
     def _checked_out_room():
         query = db.query(Lease).filter(
@@ -138,21 +141,12 @@ def find_overlaps(
         )
         if exclude_ids:
             query = query.filter(Lease.id.notin_(exclude_ids))
-        return query.with_for_update(read=True).first()
+        return locks.for_update(db, query, locks.LEASE, read=True).first()
 
     room_overlap = _first(Lease.room_id == room_id)
     if room_overlap is None:
         room_overlap = _checked_out_room()
     return room_overlap, _first(Lease.tenant_id == tenant_id)
-
-
-def lock_for_signing(db: Session, room_id: int, tenant_id: int) -> None:
-    """行锁串行化同房 / 同客的并发签约：把 check-then-insert 变成临界区，杜绝并发双订。
-
-    加锁顺序固定为**先房后客**，页面签约与批量导入都调这里，避免交叉加锁死锁。
-    """
-    db.query(Room).filter(Room.id == room_id).with_for_update().first()
-    db.query(Tenant).filter(Tenant.id == tenant_id).with_for_update().first()
 
 
 def create_lease(
@@ -352,7 +346,7 @@ def create_renewal(
     或固定费用直接拒绝。
 
     到期未退、已出过超期占用单的原合同（U-03）：新合同起租日不在未来时原合同收口，
-    其到期月之后已出的周期单、读数、水费记录改挂到新合同（`bill_service.hand_over_overstay`），
+    其到期月之后已出的周期单、读数、水费记录改挂到新合同（`overstay.hand_over_overstay`），
     已收的钱跟着单据走，新合同出账按幂等跳过这些账期，同月不会两张租金单。
 
     事务约定与 `create_lease` 相同：不 commit、不 rollback。
@@ -362,9 +356,7 @@ def create_renewal(
     if lease is None:
         raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
     lock_for_signing(db, lease.room_id, lease.tenant_id)
-    lease = (
-        db.query(Lease).filter(Lease.id == lease_id).with_for_update().populate_existing().first()
-    )
+    lease = lock_lease(db, lease_id)
     if lease.status not in RENEWABLE_STATUSES:
         raise AppError(400, "已退租的合同不能续约", LEASE_TERMINATED_NO_RENEW)
 
@@ -383,12 +375,17 @@ def create_renewal(
     # 加锁读，EXISTS 子句给不了，所以就地查。
     # 加锁读：理由见 find_overlaps——普通读看的是拿锁之前的快照，并发续约的后到者
     # 会看不到前者刚提交的接续合同
-    successor = db.query(Lease).filter(
-        Lease.room_id == lease.room_id,
-        Lease.tenant_id == lease.tenant_id,
-        Lease.start_date == start_date,
-        Lease.status.in_(RENEWABLE_STATUSES),
-    ).with_for_update(read=True).first()
+    successor = locks.for_update(
+        db,
+        db.query(Lease).filter(
+            Lease.room_id == lease.room_id,
+            Lease.tenant_id == lease.tenant_id,
+            Lease.start_date == start_date,
+            Lease.status.in_(RENEWABLE_STATUSES),
+        ),
+        locks.LEASE,
+        read=True,
+    ).first()
     if successor is not None:
         raise AppError(400, f"该合同已续约（{successor.lease_no}），不能重复操作", RENEW_DUPLICATE)
 
@@ -504,7 +501,7 @@ def backfill_electric_deposits(db: Session, *, dry_run: bool, today_: date | Non
     if dry_run or not candidates:
         return amount, candidates
     ids = [l.id for l in candidates]
-    db.query(Lease).filter(Lease.id.in_(ids)).order_by(Lease.id).with_for_update().populate_existing().all()
+    lock_leases(db, ids)
     locked_ids = {l.id for l in electric_deposit_backfill_candidates(db)}
     done = []
     for lease in candidates:
@@ -541,13 +538,11 @@ def cancel_pending(db: Session, lease: Lease) -> dict:
     today_ = _today()
     deposit_received = Decimal("0")
     overpaid = Decimal("0")
-    bills = (
-        db.query(Bill)
-        .filter(Bill.lease_id == lease.id, Bill.status != "voided")
-        .order_by(Bill.id)
-        .with_for_update()
-        .all()
-    )
+    bills = locks.for_update(
+        db,
+        db.query(Bill).filter(Bill.lease_id == lease.id, Bill.status != "voided").order_by(Bill.id),
+        locks.BILL,
+    ).all()
     for bill in bills:
         if bill_kind.is_refund(bill.type):
             continue

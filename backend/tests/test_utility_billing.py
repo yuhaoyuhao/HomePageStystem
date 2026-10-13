@@ -1,29 +1,35 @@
-"""审查修复 A3：抄表读数链联动与「改读数不吞多缴」的回归保护。
+"""抄表读数链、读数联动与锁定、承载单水电同步（所有者 `services/utility_billing`）。
 
-#3 改/补历史读数要联动**下一条**读数（上次读数/用量/金额）并同步下月承载账单；
-   读数必须落在 [上一条, 下一条] 之间；下月承载单已结清则拒绝。
-#18 读数下调使承载单应收低于已收 → 拒绝（以前 floor 成正 discount，账单卡在 partial、余额 0）；
-   同步后状态按 received/due 重新推进。
-
-TEST_TODAY=2026-09-29。
-
-规则变化（ADR-0010）：水表不再新录（水费按人计），读数链规则只剩电表在用。本文件原先用
-水表验证，现改为电表，并把院落电价调成原水价 4.50，各用例的金额数字保持不变。
+按所有者模块归组（原先按修复轮次分散在 test_fix_round_* / test_review_fix_* / test_p*_fixes）。
 """
+from decimal import Decimal
+
 import pytest
 
-from conftest import bills_of, deposit_bill_of, pay_off
+from conftest import bills_of, pay_off, TODAY
+from tests.lease_helpers import _generate, _invariants_ok, _room, _sign, _tenant, needs_frozen_today
 
 API = "/api/v1"
 
 
-@pytest.fixture()
-def base_data(base_data, client, admin):
-    """同 conftest.base_data，院落电价改成 4.50（原水价），金额断言沿用原数字。"""
-    r = client.put(f"{API}/courtyards/{base_data['courtyard_id']}", headers=admin, json={
-        "name": "测试小院", "address": "幸福路1号", "water_price": "4.50", "electric_price": "4.50"})
-    assert r.status_code == 200, r.text
-    return base_data
+def _sep_partial(client, h, base_data_old_water_price, received):
+    room = base_data_old_water_price["room2"]
+    lid = _lease(client, h, room, base_data_old_water_price["tenant_id"])
+    for m, v in (("2026-08", "100"), ("2026-09", "200")):
+        assert _read(client, h, room, m, v).status_code == 200
+    client.post(f"{API}/bills/generate", headers=h, json={"period": "2026-09"})
+    sep = _rent_bills(client, h, lid)["2026-09"]
+    assert sep["amount_due"] == 1450
+    pay_off(client, h, sep["id"], received)
+    rid = _readings(client, h, room)["2026-09"]["id"]
+    return sep, rid
+
+
+def _read(client, h, room, month, value, mtype="electric"):
+    return client.post(f"{API}/meter-readings", headers=h, json={
+        "room_id": room, "meter_type": mtype, "reading": value,
+        "billing_month": month, "reading_date": f"{month}-25",
+    })
 
 
 def _lease(client, h, room, tenant, start="2026-07-01", end="2027-06-30"):
@@ -35,11 +41,13 @@ def _lease(client, h, room, tenant, start="2026-07-01", end="2027-06-30"):
     return r.json()["data"]["id"]
 
 
-def _read(client, h, room, month, value, mtype="electric"):
-    return client.post(f"{API}/meter-readings", headers=h, json={
-        "room_id": room, "meter_type": mtype, "reading": value,
-        "billing_month": month, "reading_date": f"{month}-25",
-    })
+@pytest.fixture()
+def base_data_old_water_price(base_data, client, admin):
+    """同 conftest.base_data，院落电价改成 4.50（原水价），金额断言沿用原数字。"""
+    r = client.put(f"{API}/courtyards/{base_data['courtyard_id']}", headers=admin, json={
+        "name": "测试小院", "address": "幸福路1号", "water_price": "4.50", "electric_price": "4.50"})
+    assert r.status_code == 200, r.text
+    return base_data
 
 
 def _readings(client, h, room, mtype="electric") -> dict:
@@ -51,9 +59,34 @@ def _rent_bills(client, h, lease_id) -> dict:
     return {b["period"]: b for b in bills_of(client, h, lease_id) if b["type"] == "rent" and b["status"] != "voided"}
 
 
-def _setup_chain(client, h, base_data, months=("2026-07", "2026-08", "2026-09"), values=("90", "100", "150")):
-    room = base_data["room2"]
-    lid = _lease(client, h, room, base_data["tenant_id"])
+def _readings_all(client, h, room):
+    return client.get(f"{API}/meter-readings", headers=h, params={"room_id": room, "page_size": 100}).json()["data"]["items"]
+
+
+def _turnover(client, h, base_data_old_water_price, pay_a=False):
+    """A 8/1 起租、8 月读数 100；9/10 退租终读 110；C 9/11 入住。"""
+    room = base_data_old_water_price["room2"]
+    a = _lease(client, h, room, base_data_old_water_price["tenant_id"], start="2026-08-01", end="2027-07-31")
+    assert client.post(f"{API}/meter-readings", headers=h, json={
+        "room_id": room, "meter_type": "electric", "reading": "100",
+        "billing_month": "2026-08", "reading_date": "2026-08-31"}).status_code == 200
+    client.post(f"{API}/bills/generate", headers=h, json={"period": "2026-09"})
+    s = client.post(f"{API}/leases/{a}/checkout", headers=h,
+                    json={"checkout_date": "2026-09-10", "compensation": "0", "electric_reading": "110"})
+    assert s.status_code == 200, s.text
+    a_bill = _rent_bills(client, h, a)["2026-09"]
+    assert a_bill["detail"]["electric"] == 45  # 10 度
+    if pay_a:
+        pay_off(client, h, a_bill["id"], a_bill["amount_due"])
+    r = client.post(f"{API}/tenants", headers=h, json={"name": "李四", "phone": "13800000002", "id_card_no": "110101199002021234"})
+    c = _lease(client, h, room, r.json()["data"]["id"], start="2026-09-11", end="2027-09-10")
+    client.post(f"{API}/bills/generate", headers=h, json={"period": "2026-09"})
+    return room, a, c, a_bill
+
+
+def _setup_chain(client, h, base_data_old_water_price, months=("2026-07", "2026-08", "2026-09"), values=("90", "100", "150")):
+    room = base_data_old_water_price["room2"]
+    lid = _lease(client, h, room, base_data_old_water_price["tenant_id"])
     for p in months:
         assert client.post(f"{API}/bills/generate", headers=h, json={"period": p}).status_code == 200
     ids = {}
@@ -64,9 +97,90 @@ def _setup_chain(client, h, base_data, months=("2026-07", "2026-08", "2026-09"),
     return room, lid, ids
 
 
-# ---------------------------------------------------------------- #3 改历史读数联动下一条
-def test_edit_past_reading_cascades_to_next_month(client, admin, base_data):
-    room, lid, ids = _setup_chain(client, admin, base_data)
+@needs_frozen_today
+def test_reading_that_pushes_carrier_over_limit_is_400(client, admin, base_data):
+    room = _room(client, admin, base_data, "BIG2", rent="99999990", electric_price="1.50")
+    _sign(client, admin, room, _tenant(client, admin, "大额2"), "2026-08-01", "2027-07-31", rent_price="99999990")
+    r = client.post("/api/v1/meter-readings", headers=admin, json={
+        "room_id": room, "meter_type": "electric", "reading": "0", "reading_date": "2026-07-31", "billing_month": "2026-07"})
+    assert r.status_code == 200, r.text
+    _generate(client, admin, "2026-08")
+    r = client.post("/api/v1/meter-readings", headers=admin, json={
+        "room_id": room, "meter_type": "electric", "reading": "100", "reading_date": "2026-08-31", "billing_month": "2026-08"})
+    assert r.status_code == 400 and r.json()["error"] == "amount_over_limit", r.text
+    _invariants_ok(client, admin)
+
+
+@needs_frozen_today
+def test_huge_usage_reading_is_400_not_500(client, admin, base_data):
+    room = _room(client, admin, base_data, "HUGE", electric_price="1.50")
+    _sign(client, admin, room, _tenant(client, admin, "跨度"), "2026-08-01", "2027-07-31")
+    client.post("/api/v1/meter-readings", headers=admin, json={
+        "room_id": room, "meter_type": "electric", "reading": "0", "reading_date": "2026-08-01", "billing_month": "2026-08"})
+    r = client.post("/api/v1/meter-readings", headers=admin, json={
+        "room_id": room, "meter_type": "electric", "reading": "70000000", "reading_date": "2026-09-28",
+        "billing_month": "2026-09"})  # 7000 万度 × 1.5 = 1.05 亿 > 9999 万
+    assert r.status_code == 400 and r.json()["error"] == "amount_over_limit", r.text
+
+
+def test_reading_date_out_of_range_422(client, admin, base_data):
+    r = client.post("/api/v1/meter-readings", headers=admin, json={
+        "room_id": base_data["room1"], "meter_type": "electric", "reading": "1", "reading_date": "0001-01-01"})
+    assert r.status_code == 422, r.text
+
+
+@needs_frozen_today
+def test_three_decimal_reading_is_quantized_before_amount(client, admin, base_data):
+    room = _room(client, admin, base_data, "Q1", electric_price="1.20")
+    _sign(client, admin, room, _tenant(client, admin, "小数"), "2026-08-01", "2027-07-31")
+    client.post("/api/v1/meter-readings", headers=admin, json={
+        "room_id": room, "meter_type": "electric", "reading": "100", "reading_date": "2026-08-31", "billing_month": "2026-08"})
+    r = client.post("/api/v1/meter-readings", headers=admin, json={
+        "room_id": room, "meter_type": "electric", "reading": "100.125", "reading_date": "2026-09-28", "billing_month": "2026-09"})
+    assert r.status_code == 200, r.text
+    rd = r.json()["data"]
+    assert rd["reading"] == 100.13 and rd["usage_amount"] == 0.13
+    # 金额 = 落库用量 × 单价 = 0.13 × 1.2 = 0.156 → 0.16（旧实现按 0.125 × 1.2 = 0.15）
+    assert rd["amount"] == 0.16
+    assert Decimal(str(rd["amount"])) == (Decimal("0.13") * Decimal("1.20")).quantize(Decimal("0.01"), "ROUND_HALF_UP")
+
+
+@needs_frozen_today
+def test_meter_sheet_lists_expired_overstay_lease(client, admin, base_data):
+    """8/15 到期未退的合同在 9 月、10 月仍占用房间：抄表页要有这一行，否则超期月的水费永远漏收。"""
+    room = _room(client, admin, base_data, "P103")
+    a = _sign(client, admin, room, _tenant(client, admin, "超期抄表"), "2026-03-01", "2026-08-15")
+    assert a["status"] == "expired"
+    for period in ("2026-09", "2026-10"):
+        rows = client.get("/api/v1/meter-readings/sheet", headers=admin, params={"period": period}).json()["data"]
+        assert a["id"] in {row["lease_id"] for row in rows}, period
+
+
+@needs_frozen_today
+def test_meter_sheet_marks_partial_month_segments(client, admin, base_data):
+    """抄表页每段标出是否满月：月中入住、本月内到期的段不满月（前端据此不按整月人数预填水费），
+    整月在租与到期待退租（人还住着）的段满月。"""
+    full = _sign(client, admin, _room(client, admin, base_data, "Q105"), _tenant(client, admin, "满月"), "2026-08-01", "2027-07-31")
+    mid = _sign(client, admin, _room(client, admin, base_data, "Q106"), _tenant(client, admin, "月中入住"), "2026-09-15", "2027-09-14")
+    ending = _sign(client, admin, _room(client, admin, base_data, "Q107"), _tenant(client, admin, "月内到期"), "2026-03-01", "2026-10-20")
+    rows = {r["lease_id"]: r for r in client.get(f"{API}/meter-readings/sheet", headers=admin,
+                                                   params={"period": "2026-09"}).json()["data"]}
+    assert rows[full["id"]]["water"]["partial_month"] is False
+    assert rows[mid["id"]]["water"]["partial_month"] is True
+    rows_oct = {r["lease_id"]: r for r in client.get(f"{API}/meter-readings/sheet", headers=admin,
+                                                       params={"period": "2026-10"}).json()["data"]}
+    assert rows_oct[ending["id"]]["water"]["partial_month"] is True
+
+
+def test_batch_size_is_capped(client, admin, base_data):
+    """B-13：批量抄表没有条数上限时，一个请求能塞几十万条。"""
+    items = [{"room_id": base_data["room1"], "meter_type": "electric", "reading": "1"}] * 2001
+    r = client.post(f"{API}/meter-readings/batch", headers=admin, json={"period": TODAY.strftime("%Y-%m"), "items": items})
+    assert r.status_code == 422 and "2000" in r.json()["message"], r.text
+
+
+def test_edit_past_reading_cascades_to_next_month(client, admin, base_data_old_water_price):
+    room, lid, ids = _setup_chain(client, admin, base_data_old_water_price)
     r = client.put(f"{API}/meter-readings/{ids['2026-08']}", headers=admin, json={"reading": "120"})
     assert r.status_code == 200, r.text
 
@@ -82,8 +196,8 @@ def test_edit_past_reading_cascades_to_next_month(client, admin, base_data):
     assert sum(x["usage_amount"] or 0 for x in rows.values()) == 60
 
 
-def test_edit_reading_must_stay_between_neighbors(client, admin, base_data):
-    room, lid, ids = _setup_chain(client, admin, base_data)
+def test_edit_reading_must_stay_between_neighbors(client, admin, base_data_old_water_price):
+    room, lid, ids = _setup_chain(client, admin, base_data_old_water_price)
     r = client.put(f"{API}/meter-readings/{ids['2026-08']}", headers=admin, json={"reading": "200"})
     assert r.status_code == 400 and r.json()["error"] == "meter_reading_above_next", r.text
     r = client.put(f"{API}/meter-readings/{ids['2026-08']}", headers=admin, json={"reading": "80"})
@@ -94,8 +208,8 @@ def test_edit_reading_must_stay_between_neighbors(client, admin, base_data):
     assert rows["2026-09"]["usage_amount"] == 0 and rows["2026-09"]["amount"] == 0
 
 
-def test_backfill_middle_month_cascades(client, admin, base_data):
-    room, lid, _ = _setup_chain(client, admin, base_data, months=("2026-07", "2026-09"), values=("90", "150"))
+def test_backfill_middle_month_cascades(client, admin, base_data_old_water_price):
+    room, lid, _ = _setup_chain(client, admin, base_data_old_water_price, months=("2026-07", "2026-09"), values=("90", "150"))
     client.post(f"{API}/bills/generate", headers=admin, json={"period": "2026-08"})
     assert _readings(client, admin, room)["2026-09"]["usage_amount"] == 60
 
@@ -112,8 +226,8 @@ def test_backfill_middle_month_cascades(client, admin, base_data):
     assert bills["2026-09"]["detail"]["electric"] == 225 and bills["2026-09"]["amount_due"] == 1225
 
 
-def test_edit_rejected_when_next_month_bill_paid(client, admin, base_data):
-    room, lid, ids = _setup_chain(client, admin, base_data)
+def test_edit_rejected_when_next_month_bill_paid(client, admin, base_data_old_water_price):
+    room, lid, ids = _setup_chain(client, admin, base_data_old_water_price)
     sep = _rent_bills(client, admin, lid)["2026-09"]
     pay_off(client, admin, sep["id"], sep["amount_due"])
 
@@ -126,8 +240,8 @@ def test_edit_rejected_when_next_month_bill_paid(client, admin, base_data):
     assert after["amount_due"] == sep["amount_due"] and after["status"] == "paid"
 
 
-def test_edit_rolled_back_when_next_month_due_drops_below_received(client, admin, base_data):
-    room, lid, ids = _setup_chain(client, admin, base_data)
+def test_edit_rolled_back_when_next_month_due_drops_below_received(client, admin, base_data_old_water_price):
+    room, lid, ids = _setup_chain(client, admin, base_data_old_water_price)
     sep = _rent_bills(client, admin, lid)["2026-09"]  # 1000 + 50×4.5 = 1225
     assert sep["amount_due"] == 1225
     pay_off(client, admin, sep["id"], "1200")
@@ -148,15 +262,15 @@ def test_edit_rolled_back_when_next_month_due_drops_below_received(client, admin
     assert "discount" not in (after["detail"] or {})
 
 
-def test_batch_row_rejected_late_is_rolled_back(client, admin, base_data):
-    room, lid, ids = _setup_chain(client, admin, base_data)
+def test_batch_row_rejected_late_is_rolled_back(client, admin, base_data_old_water_price):
+    room, lid, ids = _setup_chain(client, admin, base_data_old_water_price)
     sep = _rent_bills(client, admin, lid)["2026-09"]
     pay_off(client, admin, sep["id"], sep["amount_due"])
     r = client.post(f"{API}/meter-readings/batch", headers=admin, json={
         "period": "2026-08",
         "items": [
             {"room_id": room, "meter_type": "electric", "reading": "120", "reading_date": "2026-08-25"},
-            {"room_id": base_data["room1"], "meter_type": "electric", "reading": "10", "reading_date": "2026-08-25"},
+            {"room_id": base_data_old_water_price["room1"], "meter_type": "electric", "reading": "10", "reading_date": "2026-08-25"},
         ],
     })
     assert r.status_code == 200, r.text
@@ -167,8 +281,8 @@ def test_batch_row_rejected_late_is_rolled_back(client, admin, base_data):
     assert _readings(client, admin, room)["2026-08"]["reading"] == 100
 
 
-def test_batch_error_lease_id_for_turnover_and_mismatch(client, admin, base_data):
-    room, a, c, _ = _turnover(client, admin, base_data, pay_a=True)
+def test_batch_error_lease_id_for_turnover_and_mismatch(client, admin, base_data_old_water_price):
+    room, a, c, _ = _turnover(client, admin, base_data_old_water_price, pay_a=True)
     # 规则变化（ADR-0010）：原先水表、电表各一条放在同一批里，现在只有电表，同房同表同段
     # 不能同批两条，拆成两批验证
     r = client.post(f"{API}/meter-readings/batch", headers=admin, json={
@@ -177,7 +291,7 @@ def test_batch_error_lease_id_for_turnover_and_mismatch(client, admin, base_data
             # A 的结算单已结清：改 A 那段被锁，错误条目标的是 A 段
             {"room_id": room, "meter_type": "electric", "reading": "112", "reading_date": "2026-09-10", "lease_id": a},
             # 空置房间、自动判归属失败：成功录入（空置期读数不计费）
-            {"room_id": base_data["room1"], "meter_type": "electric", "reading": "5", "reading_date": "2026-09-29"},
+            {"room_id": base_data_old_water_price["room1"], "meter_type": "electric", "reading": "5", "reading_date": "2026-09-29"},
         ],
     })
     assert r.status_code == 200, r.text
@@ -198,33 +312,19 @@ def test_batch_error_lease_id_for_turnover_and_mismatch(client, admin, base_data
     assert r.json()["data"]["errors"][0]["lease_id"] is None
 
 
-# ---------------------------------------------------------------- #18 下调低于已收：拒绝，不藏多缴
-def _sep_partial(client, h, base_data, received):
-    room = base_data["room2"]
-    lid = _lease(client, h, room, base_data["tenant_id"])
-    for m, v in (("2026-08", "100"), ("2026-09", "200")):
-        assert _read(client, h, room, m, v).status_code == 200
-    client.post(f"{API}/bills/generate", headers=h, json={"period": "2026-09"})
-    sep = _rent_bills(client, h, lid)["2026-09"]
-    assert sep["amount_due"] == 1450
-    pay_off(client, h, sep["id"], received)
-    rid = _readings(client, h, room)["2026-09"]["id"]
-    return sep, rid
-
-
-def test_reading_decrease_below_received_rejected(client, admin, base_data):
-    sep, rid = _sep_partial(client, admin, base_data, "1300")
+def test_reading_decrease_below_received_rejected(client, admin, base_data_old_water_price):
+    sep, rid = _sep_partial(client, admin, base_data_old_water_price, "1300")
     r = client.put(f"{API}/meter-readings/{rid}", headers=admin, json={"reading": "120"})  # 公平值 1090 < 1300
     assert r.status_code == 400 and r.json()["error"] == "meter_reading_below_received", r.text
     assert "1300" in r.json()["message"]
     after = client.get(f"{API}/bills/{sep['id']}", headers=admin).json()["data"]
     assert after["amount_due"] == 1450 and after["status"] == "partial"
     assert "discount" not in (after["detail"] or {})
-    assert _readings(client, admin, base_data["room2"])["2026-09"]["reading"] == 200
+    assert _readings(client, admin, base_data_old_water_price["room2"])["2026-09"]["reading"] == 200
 
 
-def test_reading_decrease_to_received_marks_paid(client, admin, base_data):
-    sep, rid = _sep_partial(client, admin, base_data, "1360")
+def test_reading_decrease_to_received_marks_paid(client, admin, base_data_old_water_price):
+    sep, rid = _sep_partial(client, admin, base_data_old_water_price, "1360")
     r = client.put(f"{API}/meter-readings/{rid}", headers=admin, json={"reading": "180"})  # 1000 + 80×4.5 = 1360
     assert r.status_code == 200, r.text
     after = client.get(f"{API}/bills/{sep['id']}", headers=admin).json()["data"]
@@ -233,38 +333,16 @@ def test_reading_decrease_to_received_marks_paid(client, admin, base_data):
     assert "discount" not in (after["detail"] or {})
 
 
-def test_reading_increase_on_partial_bill_stays_partial(client, admin, base_data):
-    sep, rid = _sep_partial(client, admin, base_data, "1300")
+def test_reading_increase_on_partial_bill_stays_partial(client, admin, base_data_old_water_price):
+    sep, rid = _sep_partial(client, admin, base_data_old_water_price, "1300")
     r = client.put(f"{API}/meter-readings/{rid}", headers=admin, json={"reading": "220"})
     assert r.status_code == 200, r.text
     after = client.get(f"{API}/bills/{sep['id']}", headers=admin).json()["data"]
     assert after["amount_due"] == 1540 and after["status"] == "partial"
 
 
-# ---------------------------------------------------------------- #10 月中换租：同月两段读数
-def _turnover(client, h, base_data, pay_a=False):
-    """A 8/1 起租、8 月读数 100；9/10 退租终读 110；C 9/11 入住。"""
-    room = base_data["room2"]
-    a = _lease(client, h, room, base_data["tenant_id"], start="2026-08-01", end="2027-07-31")
-    assert client.post(f"{API}/meter-readings", headers=h, json={
-        "room_id": room, "meter_type": "electric", "reading": "100",
-        "billing_month": "2026-08", "reading_date": "2026-08-31"}).status_code == 200
-    client.post(f"{API}/bills/generate", headers=h, json={"period": "2026-09"})
-    s = client.post(f"{API}/leases/{a}/checkout", headers=h,
-                    json={"checkout_date": "2026-09-10", "compensation": "0", "electric_reading": "110"})
-    assert s.status_code == 200, s.text
-    a_bill = _rent_bills(client, h, a)["2026-09"]
-    assert a_bill["detail"]["electric"] == 45  # 10 度
-    if pay_a:
-        pay_off(client, h, a_bill["id"], a_bill["amount_due"])
-    r = client.post(f"{API}/tenants", headers=h, json={"name": "李四", "phone": "13800000002", "id_card_no": "110101199002021234"})
-    c = _lease(client, h, room, r.json()["data"]["id"], start="2026-09-11", end="2027-09-10")
-    client.post(f"{API}/bills/generate", headers=h, json={"period": "2026-09"})
-    return room, a, c, a_bill
-
-
-def test_turnover_new_tenant_reading_is_own_segment(client, admin, base_data):
-    room, a, c, a_bill = _turnover(client, admin, base_data)
+def test_turnover_new_tenant_reading_is_own_segment(client, admin, base_data_old_water_price):
+    room, a, c, a_bill = _turnover(client, admin, base_data_old_water_price)
     # 抄表页：C 这一行本段还没录，上次读数 = A 的退租终读
     sheet = client.get(f"{API}/meter-readings/sheet", headers=admin, params={"period": "2026-09"}).json()["data"]
     c_row = next(x for x in sheet if x["lease_id"] == c)
@@ -294,8 +372,8 @@ def test_turnover_new_tenant_reading_is_own_segment(client, admin, base_data):
     assert c_row["electric"]["reading"] == 130 and c_row["electric"]["previous_reading"] == 110
 
 
-def test_turnover_previous_tenant_settled_does_not_block(client, admin, base_data):
-    room, a, c, a_bill = _turnover(client, admin, base_data, pay_a=True)
+def test_turnover_previous_tenant_settled_does_not_block(client, admin, base_data_old_water_price):
+    room, a, c, a_bill = _turnover(client, admin, base_data_old_water_price, pay_a=True)
     r = _read(client, admin, room, "2026-09", "130")
     assert r.status_code == 200, r.text
     assert r.json()["data"]["usage_amount"] == 20
@@ -308,19 +386,19 @@ def test_turnover_previous_tenant_settled_does_not_block(client, admin, base_dat
     assert r.status_code == 400 and r.json()["error"] == "meter_reading_below_last", r.text
 
 
-def test_explicit_lease_must_cover_reading_date(client, admin, base_data):
-    room, a, c, _ = _turnover(client, admin, base_data)
+def test_explicit_lease_must_cover_reading_date(client, admin, base_data_old_water_price):
+    room, a, c, _ = _turnover(client, admin, base_data_old_water_price)
     r = client.post(f"{API}/meter-readings", headers=admin, json={
         "room_id": room, "meter_type": "electric", "reading": "10", "billing_month": "2026-09",
         "reading_date": "2026-09-29", "lease_id": a})
     assert r.status_code == 400 and r.json()["error"] == "meter_reading_lease_mismatch", r.text
     r = client.post(f"{API}/meter-readings", headers=admin, json={
-        "room_id": base_data["room1"], "meter_type": "electric", "reading": "10", "billing_month": "2026-09", "lease_id": c})
+        "room_id": base_data_old_water_price["room1"], "meter_type": "electric", "reading": "10", "billing_month": "2026-09", "lease_id": c})
     assert r.status_code == 400 and r.json()["error"] == "meter_reading_lease_mismatch", r.text
 
 
-def test_edit_previous_tenant_final_cascades_into_new_segment(client, admin, base_data):
-    room, a, c, a_bill = _turnover(client, admin, base_data)
+def test_edit_previous_tenant_final_cascades_into_new_segment(client, admin, base_data_old_water_price):
+    room, a, c, a_bill = _turnover(client, admin, base_data_old_water_price)
     seg = _read(client, admin, room, "2026-09", "130").json()["data"]
     final = next(x for x in client.get(f"{API}/meter-readings", headers=admin, params={"room_id": room, "period": "2026-09"}).json()["data"]["items"]
                  if x["lease_id"] == a)
@@ -334,87 +412,3 @@ def test_edit_previous_tenant_final_cascades_into_new_segment(client, admin, bas
     # A 的终读不能超过 C 那段
     r = client.put(f"{API}/meter-readings/{final['id']}", headers=admin, json={"reading": "131"})
     assert r.status_code == 400 and r.json()["error"] == "meter_reading_above_next", r.text
-
-
-def _readings_all(client, h, room):
-    return client.get(f"{API}/meter-readings", headers=h, params={"room_id": room, "page_size": 100}).json()["data"]["items"]
-
-
-# ---------------------------------------------------------------- 退租结算单（带水电行的租金单）也是承载单
-def _monthly(client, h, room, tenant, deposit="0"):
-    r = client.post(f"{API}/leases", headers=h, json={
-        "room_id": room, "tenant_id": tenant, "start_date": "2026-07-01", "end_date": "2027-06-30",
-        "rent_price": "1000", "deposit": deposit, "payment_day": 1,
-    })
-    assert r.status_code == 200, r.text
-    return r.json()["data"]["id"]
-
-
-def _monthly_checkout(client, h, base_data, deposit="0"):
-    """月付 7/1 起租，8 月读数 100，9/10 带电表读数 110 退租（9 月租金 333.33 + 电费 45 开成结算单）。"""
-    room = base_data["room2"]
-    lid = _monthly(client, h, room, base_data["tenant_id"], deposit)
-    if deposit != "0":
-        dep = deposit_bill_of(client, h, lid)  # 房屋押金单；电费押金另有一张（ADR-0010）
-        pay_off(client, h, dep["id"], deposit)
-    client.post(f"{API}/bills/generate", headers=h, json={"period": "2026-07"})
-    assert _read(client, h, room, "2026-08", "100").status_code == 200
-    s = client.post(f"{API}/leases/{lid}/checkout", headers=h,
-                    json={"checkout_date": "2026-09-10", "compensation": "0", "electric_reading": "110"})
-    assert s.status_code == 200, s.text
-    settle = next(b for b in bills_of(client, h, lid)
-                  if b["type"] == "rent" and b["period"] == "2026-09" and b["status"] != "voided")
-    assert settle["detail"].get("electric") == 45 and settle["detail"].get("rent") == 333.33, settle
-    final = next(x for x in _readings_all(client, h, room) if x["billing_month"] == "2026-09")
-    return room, lid, settle, final
-
-
-def test_checkout_final_reading_edit_syncs_settlement(client, admin, base_data):
-    room, lid, settle, final = _monthly_checkout(client, admin, base_data)
-    assert settle["status"] == "unpaid"
-    r = client.put(f"{API}/meter-readings/{final['id']}", headers=admin, json={"reading": "120"})
-    assert r.status_code == 200, r.text
-    after = client.get(f"{API}/bills/{settle['id']}", headers=admin).json()["data"]
-    # 只动电费行：折算过的租金 333.33 不能被补回整月 1000
-    assert after["detail"].get("electric") == 90 and after["amount_due"] == 423.33, after
-    assert after["detail"].get("rent") == 333.33
-
-    # 已收 400 后下调到 105（应收 333.33 + 22.5 = 355.83）→ 拒绝；已结清后再改 → 锁定
-    pay_off(client, admin, settle["id"], "400")
-    r = client.put(f"{API}/meter-readings/{final['id']}", headers=admin, json={"reading": "105"})
-    assert r.status_code == 400 and r.json()["error"] == "meter_reading_below_received", r.text
-    pay_off(client, admin, settle["id"], "23.33")
-    r = client.put(f"{API}/meter-readings/{final['id']}", headers=admin, json={"reading": "125"})
-    assert r.status_code == 400 and r.json()["error"] == "meter_reading_locked", r.text
-
-
-def test_final_reading_locked_or_refund_guarded(client, admin, base_data):
-    """押金够抵欠缴：结算单被押金抵扣结清（锁定），并开出押金退还单。
-
-    结算单若因任何原因仍未结清（这里直接改库模拟），改终读会改欠缴而退款单不变——
-    必须拒绝；押金退还单不能作废（决定 B），提示改退还单金额。
-    """
-    room, lid, settle, final = _monthly_checkout(client, admin, base_data, deposit="5000")
-    refund = next(b for b in bills_of(client, admin, lid) if b["type"] == "deposit_refund")
-    assert settle["status"] == "paid"
-    r = client.put(f"{API}/meter-readings/{final['id']}", headers=admin, json={"reading": "120"})
-    assert r.status_code == 400 and r.json()["error"] == "meter_reading_locked", r.text
-
-    from sqlalchemy import text
-    from app.core.database import SessionLocal
-    db = SessionLocal()
-    try:
-        db.execute(text("DELETE FROM payment_record WHERE bill_id = :b"), {"b": settle["id"]})
-        db.execute(text("UPDATE bill SET status='unpaid', amount_received=0, paid_at=NULL WHERE id = :b"), {"b": settle["id"]})
-        db.commit()
-    finally:
-        db.close()
-    r = client.put(f"{API}/meter-readings/{final['id']}", headers=admin, json={"reading": "120"})
-    assert r.status_code == 400 and r.json()["error"] == "meter_reading_refund_issued", r.text
-    assert "修改押金退还单金额" in r.json()["message"]
-    assert client.get(f"{API}/bills/{refund['id']}", headers=admin).json()["data"]["amount_due"] == refund["amount_due"]
-    # 押金退还单不能作废（决定 B，G3）：终读保持锁定，多扣走退还单改额
-    r = client.post(f"{API}/bills/{refund['id']}/void", headers=admin)
-    assert r.status_code == 400 and r.json()["error"] == "refund_bill_void_forbidden", r.text
-    r = client.put(f"{API}/meter-readings/{final['id']}", headers=admin, json={"reading": "120"})
-    assert r.status_code == 400 and r.json()["error"] == "meter_reading_refund_issued", r.text

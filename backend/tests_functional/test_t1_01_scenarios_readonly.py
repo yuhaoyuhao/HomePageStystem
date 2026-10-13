@@ -326,7 +326,7 @@ def test_income_buckets_of_bill_match_doc(client, admin, sc_fx, scn, idx):
     合计与文档的真实构成一致：SC-10 减免后 980 全是租金、SC-11 调增 200 跟租金单进租金桶（U-05）、
     SC-13 手工电费单 30 现金 + 50 押金抵扣全进水电桶、SC-14 追加扣款 150 进其他。
     分桶函数取的是**系统输出**（与种子脚本 --verify 同法），期望来自文档。"""
-    from app.services.bill_service import split_payment
+    from app.services.income import split_payment
 
     exp = DOCDATA[scn]["buckets"][idx]
     lease = _lease_by_key(sc_fx, scn, exp["lease"])

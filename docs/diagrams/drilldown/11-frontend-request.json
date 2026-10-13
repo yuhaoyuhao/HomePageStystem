@@ -1,0 +1,47 @@
+{
+  "type": "flowchart",
+  "title": "下钻 · 前端请求与登录态",
+  "subtitle": "Vue 3 + Pinia + Element Plus · api/request.js 统一出口",
+  "lang": "zh-CN",
+  "motion": "trace",
+  "budget": "faithful",
+  "out": "11-frontend-request.html",
+  "nodes": [
+    {"id": "nav", "label": "路由跳转", "sub": "router.beforeEach", "shape": "terminal", "icon": "code", "row": 0, "col": 1},
+    {"id": "guard", "label": "已登录？", "shape": "decision", "row": 1, "col": 1},
+    {"id": "admin", "label": "adminOnly 且非管理员？", "sub": "meta.adminOnly", "shape": "decision", "row": 2, "col": 1},
+    {"id": "login", "label": "回登录页", "sub": "标题同步 document.title", "shape": "box", "kind": "muted", "row": 3, "col": 3},
+    {"id": "page", "label": "页面组件", "sub": "views/*.vue", "shape": "box", "icon": "document", "row": 3, "col": 1},
+    {"id": "comp", "label": "useListPage", "sub": "分页列表统一形态", "shape": "box", "row": 4, "col": 0},
+    {"id": "store", "label": "Pinia store", "sub": "user · app · meta", "shape": "box", "row": 4, "col": 2},
+    {"id": "req", "label": "request.js", "sub": "带 Token · 统一错误处理", "shape": "box", "icon": "lock", "focal": true, "row": 5, "col": 1},
+    {"id": "code", "label": "业务码分支", "sub": "按 errors.py 的码处理", "shape": "decision", "row": 6, "col": 1},
+    {"id": "expired", "label": "Token 过期 → 刷新", "sub": "refresh_token", "shape": "box", "row": 7, "col": 0},
+    {"id": "fail", "label": "提示并登出", "shape": "box", "kind": "muted", "row": 7, "col": 2},
+    {"id": "data", "label": "data / 分页结果", "shape": "terminal", "icon": "check", "row": 8, "col": 1}
+  ],
+  "edges": [
+    ["nav", "guard", "", "primary"],
+    ["guard", "login", "否", "muted"],
+    ["guard", "admin", "是", "primary"],
+    ["admin", "login", "是：回工作台", "muted"],
+    ["admin", "page", "否", "primary"],
+    ["page", "comp", "", "primary"],
+    ["page", "store", "", "primary"],
+    ["comp", "req", "", "primary"],
+    ["store", "req", "", "primary"],
+    ["req", "code", "", "primary"],
+    ["code", "expired", "token_expired", "muted"],
+    ["code", "fail", "鉴权类错误", "muted"],
+    ["code", "data", "正常", "primary"],
+    ["expired", "req", "换新 Token 重试", "muted"]
+  ],
+  "evidence": [
+    {"id": "guard", "file": "frontend/src/router/index.js", "line": 49, "note": "authGuard 前置守卫"},
+    {"id": "admin", "file": "frontend/src/router/index.js", "line": 45, "note": "adminOnly 且非管理员重定向 dashboard，系统设置页受此保护"},
+    {"id": "store", "file": "frontend/src/stores/user.js", "line": 12, "note": "useUserStore：access / refresh / user 三键登录态"},
+    {"id": "req", "file": "frontend/src/api/request.js", "line": 1, "note": "统一请求出口，附 Token 并集中处理业务码"},
+    {"id": "comp", "file": "frontend/src/composables/useListPage.js", "line": 1, "note": "分页列表页面的统一形态"},
+    {"id": "data", "file": "backend/app/core/response.py", "line": 5, "note": "后端 ok() / paginate() 的返回结构"}
+  ]
+}

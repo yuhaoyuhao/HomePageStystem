@@ -7,12 +7,12 @@ from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
 from ...core.deps import get_current_user
-from ...domain import bill_kind, limits, overdue, periods
+from ...domain import limits, overdue, periods
 from ...domain.charges import q2
 from ...domain.succession import has_successor_clause
 from ...models.models import Bill, Courtyard, Lease, PaymentRecord, RepairOrder, Room
-from ...services.bill_service import income_payments, overdue_aging
-from ...services import deposit_settlement, utility_billing
+from ...services import income as income_rules
+from ...services import utility_billing
 from ...services.deposit_settlement import ledger as deposit_ledger
 from ...core.response import ok
 from ...services.invariants import cached_summary
@@ -39,7 +39,7 @@ def recovery_rate(received, due) -> float | None:
 
     四舍五入会把 99.995% 以上的回收率显示成 100%——差 1 分没收齐，看起来却像收齐了。
     向下取保证「显示 100」当且仅当真的收齐。应收为 0 时无意义，返回 None（前端显示 —）。
-    实收按 least(已收, 应收) 计（deposit_settlement.capped_received），所以不会超过 100。
+    实收按 least(已收, 应收) 计（income.capped_received），所以不会超过 100。
     """
     due = q2(due or 0)
     if due <= 0:
@@ -61,10 +61,10 @@ def stats(
     remind_days = reminder_days(db)
 
     # ---------- KPI（应收/实收/回收率采用同一账单口径：本账期账单；押金是负债不算收入） ----------
-    income_filter = (Bill.period == period, Bill.type.notin_(bill_kind.NON_INCOME_CODES), Bill.status != "voided")
+    income_filter = (Bill.period == period, *income_rules.income_bill_clause())
     # 实收每张单只计 least(已收, 应收)：退租截断后多出来的是要退给租客的多缴，不是收入，
-    # 直接 sum(amount_received) 会让回收率超过 100%（口径在 deposit_settlement）
-    capped = deposit_settlement.capped_received()
+    # 直接 sum(amount_received) 会让回收率超过 100%（口径在 services/income）
+    capped = income_rules.capped_received()
     month_row = (
         db.query(func.coalesce(func.sum(Bill.amount_due), 0), func.coalesce(func.sum(capped), 0))
         .filter(*income_filter)
@@ -132,38 +132,14 @@ def stats(
     # ---------- 近12个月收入趋势（按收款流水，排除押金收退） ----------
     months = periods.last_months(12, period)
     trend_start = date.fromisoformat(months[0] + "-01")
-    # Decimal 累加、出口再转 float（U-28），否则月合计出现 809.5200000000001
-    zero = Decimal("0")
-    trend = {m: {"rent": zero, "utility": zero, "other": zero} for m in months}
-    # 与收入报表同一口径（bill_service.income_payments）：多缴部分记租金桶，下面再冲回
-    for paid_at, rent, utility, other in income_payments(db, trend_start):
-        m = paid_at.strftime("%Y-%m")
-        if m not in trend:
-            continue
-        trend[m]["rent"] += q2(rent)
-        trend[m]["utility"] += q2(utility)
-        trend[m]["other"] += q2(other)
-    # 退给租客的多缴在退租当月冲回租金桶（与收入报表同一口径）
-    for m, amount in deposit_settlement.overpaid_returned_by_period(db, months).items():
-        trend[m]["rent"] -= q2(amount)
+    # 与收入报表同一口径（services/income）：租金桶已冲回当月退回的多缴
+    trend = income_rules.cash_income_by_month(db, months, trend_start)
 
     # ---------- 近6个月应收 vs 实收（按账单账期） ----------
     recent_months = months[-6:]
-    due_vs_received = {m: {"due": zero, "received": zero} for m in recent_months}
-    bill_rows = (
-        db.query(Bill.period, func.sum(Bill.amount_due), func.sum(capped))
-        .filter(
-            Bill.status != "voided",
-            Bill.type.notin_(bill_kind.NON_INCOME_CODES),
-            Bill.period.in_(recent_months),
-        )
-        .group_by(Bill.period)
-        .all()
-    )
-    for p, d, r in bill_rows:
-        if p in due_vs_received:
-            due_vs_received[p]["due"] = q2(d or 0)
-            due_vs_received[p]["received"] = q2(r or 0)
+    zero = Decimal("0")
+    by_period = income_rules.period_totals(db, recent_months)
+    due_vs_received = {m: by_period.get(m, (zero, zero)) for m in recent_months}
 
     # ---------- 列表 ----------
     expiring_leases = (
@@ -201,6 +177,9 @@ def stats(
         .limit(8)
         .all()
     )
+    # 账龄分桶：全部逾期单（上面的列表只取 10 条）
+    grace = grace_days(db)
+    overdue_bills_all = overdue.overdue_filter(db.query(Bill), overdue.cutoff(today_, grace)).all()
     open_repairs = (
         db.query(RepairOrder)
         .options(joinedload(RepairOrder.room).joinedload(Room.courtyard))
@@ -255,8 +234,8 @@ def stats(
             "room_status": room_counts,
             "due_vs_received": {
                 "months": recent_months,
-                "due": [float(due_vs_received[m]["due"]) for m in recent_months],
-                "received": [float(due_vs_received[m]["received"]) for m in recent_months],
+                "due": [float(due_vs_received[m][0]) for m in recent_months],
+                "received": [float(due_vs_received[m][1]) for m in recent_months],
             },
             "expiring_leases": [
                 {
@@ -290,7 +269,7 @@ def stats(
                 }
                 for b in overdue_bills
             ],
-            "aging": overdue_aging(db),
+            "aging": overdue.aging(overdue_bills_all, today_, grace),
             "recent_payments": [
                 {
                     "id": p.id,
@@ -337,19 +316,7 @@ def monthly_tasks(
     lease_ids = [lease.id for lease in leases]
     missing = utility_billing.missing_entries(db, lease_ids, period)
     locked = {lease_id for (lease_id, _p) in utility_billing.locked_keys(db, lease_ids, [period])}
-    bills: dict[int, Bill] = {}
-    if lease_ids:
-        for bill in (
-            db.query(Bill)
-            .filter(
-                Bill.lease_id.in_(lease_ids),
-                Bill.period == period,
-                Bill.type.in_(bill_kind.UTILITY_CARRIER_CODES),
-                Bill.status != "voided",
-            )
-            .order_by(Bill.id)
-        ):
-            bills.setdefault(bill.lease_id, bill)
+    bills = utility_billing.carrier_bills_by_lease(db, lease_ids, period)
 
     rows = []
     for lease in leases:

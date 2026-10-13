@@ -1,0 +1,47 @@
+{
+  "type": "er",
+  "title": "下钻 · ORM 模型关联",
+  "subtitle": "14 张表 · 主干是 院落 → 房间 → 合同 → 账单 → 收款",
+  "lang": "zh-CN",
+  "motion": "trace",
+  "size": "wide",
+  "budget": "faithful",
+  "out": "05-orm-relations.html",
+  "caption": "账单冗余存 room_id 便于按房间检索；读数归属 lease（可空）用来划分月中换租的「段」。删除带护栏，不做级联硬删（ADR-0006）。",
+  "nodes": [
+    {"id": "cy", "label": "courtyard", "fields": ["id PK", "name"], "row": 2, "col": 0},
+    {"id": "room", "label": "room", "focal": true, "fields": ["id PK", "courtyard_id FK", "status", "meter_unit_price"], "row": 2, "col": 1},
+    {"id": "lease", "label": "lease", "focal": true, "fields": ["id PK", "room_id FK", "tenant_id FK", "start_date", "end_date", "status"], "row": 2, "col": 2},
+    {"id": "bill", "label": "bill", "fields": ["id PK", "lease_id FK", "room_id FK", "period", "type", "amount_due", "amount_received"], "row": 2, "col": 3},
+    {"id": "pay", "label": "payment_record", "fields": ["id PK", "bill_id FK", "amount", "pay_method", "idempotency_key"], "row": 1, "col": 4},
+    {"id": "tenant", "label": "tenant", "fields": ["id PK", "name", "phone"], "row": 3, "col": 1},
+    {"id": "meter", "label": "meter_reading", "fields": ["id PK", "room_id FK", "lease_id FK NULL", "meter_type", "value"], "row": 0, "col": 3},
+    {"id": "water", "label": "water_charge", "fields": ["id PK", "room_id FK", "lease_id FK", "period", "adults", "children"], "row": 4, "col": 3},
+    {"id": "repair", "label": "repair_order", "fields": ["id PK", "room_id FK", "lease_id FK NULL", "repair_fee"], "row": 4, "col": 4},
+    {"id": "receipt", "label": "receipt", "fields": ["id PK", "bill_id FK", "code"], "row": 0, "col": 4},
+    {"id": "sys", "label": "系统表", "fields": ["sys_user", "operation_log", "sys_config", "sys_state", "sys_sequence"], "row": 2, "col": 5}
+  ],
+  "edges": [
+    ["cy", "room", "包含", "one-many"],
+    ["room", "lease", "出租", "one-many"],
+    ["tenant", "lease", "承租", "one-many"],
+    ["lease", "bill", "产生", "one-many"],
+    ["bill", "pay", "收款", "one-many"],
+    ["bill", "receipt", "开单据", "one-many"],
+    ["room", "meter", "装表", "one-many"],
+    ["lease", "meter", "按段归属", "zero-many"],
+    ["room", "water", "按房记", "one-many"],
+    ["lease", "water", "按人计费", "one-many"],
+    ["room", "repair", "报修", "one-many"],
+    ["lease", "repair", "报修时在租", "zero-many"],
+    ["room", "bill", "冗余便于检索", "one-many"]
+  ],
+  "evidence": [
+    {"id": "room", "file": "backend/app/models/models.py", "line": 65, "note": "room：status 由 occupancy.derive 派生（ADR-0003）"},
+    {"id": "lease", "file": "backend/app/models/models.py", "line": 119, "note": "lease：房间与租客双外键"},
+    {"id": "bill", "file": "backend/app/models/models.py", "line": 179, "note": "bill：lease_id 与 room_id 双外键，room 为检索冗余"},
+    {"id": "pay", "file": "backend/app/models/models.py", "line": 307, "note": "payment_record：幂等键 + 方向规则（ADR-0007）"},
+    {"id": "meter", "file": "backend/app/models/models.py", "line": 235, "note": "读数按「段」归属合同，月中换租各收各的"},
+    {"id": "water", "file": "backend/app/models/models.py", "line": 271, "note": "水费记录存人数，金额按合同账期汇总"}
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "type": "layers",
+  "title": "下钻 · 不变量自检七项",
+  "subtitle": "services/invariants.py · 独立复算，发现违规只报告不自动修",
+  "lang": "zh-CN",
+  "motion": "reveal",
+  "budget": "faithful",
+  "out": "08-invariant-checks.html",
+  "caption": "复算的输入来自规则所有者，判定逻辑自己写——自己判自己卷子等于没判。纯函数（overpaid / days_overdue）可直接共用。",
+  "layers": [
+    {
+      "label": "入口",
+      "sub": "GET /system/invariants（仅管理员）",
+      "items": [
+        "全量校验 · 可指定项",
+        "工作台 integrity 字段是轻量版"
+      ]
+    },
+    {
+      "label": "账务四项",
+      "sub": "金额自洽",
+      "focal": true,
+      "items": [
+        "bill_due 应收 = 行项目之和",
+        "received_sum 已收 = 流水之和",
+        "amount_bounds 非负且未超收",
+        "deposit_refund 退款 ≤ 押金实收"
+      ]
+    },
+    {
+      "label": "房态与完整性三项",
+      "sub": "派生与闭环",
+      "items": [
+        "room_status 房态一致",
+        "meter_without_bill 水电有单",
+        "terminated_unpaid 无残留欠款"
+      ]
+    },
+    {
+      "label": "处置",
+      "sub": "只报告，不改数据",
+      "items": [
+        "每项附 CHECK_GUIDANCE 排查指引",
+        "告警写操作日志每天最多一条",
+        "cached_summary 缓存摘要"
+      ]
+    }
+  ]
+}

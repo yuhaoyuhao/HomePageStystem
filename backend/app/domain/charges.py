@@ -28,7 +28,7 @@ AMOUNT_KEYS: tuple[str, ...] = (
     "discount",
     # 调增（U-05）：手工把应收调高时记的正数行。与 discount（减免，负数）相对，二者互斥，
     # 由 adjust_total_to 按差额的正负选一个写。收入分桶跟着账单所属类型走（租金单的调增
-    # 归租金、水电单的调增归水电，见 bill_service.split_payment），不进「其他」。
+    # 归租金、水电单的调增归水电，见 income.split_payment），不进「其他」。
     "surcharge",
 )
 UTILITY_KEYS: tuple[str, ...] = ("water", "electric", "gas")
