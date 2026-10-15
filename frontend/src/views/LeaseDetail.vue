@@ -578,10 +578,10 @@ defineExpose({ lease, loading, error, occupantsVisible, occupantsDraft, canEditO
 .utility-cell { display: flex; flex-direction: column; gap: var(--sp-05); font-size: var(--fs-xs); }
 .row-actions { display: flex; justify-content: flex-end; gap: var(--sp-05); }
 .file-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-1); width: 100%; padding: var(--sp-1) var(--sp-15); border: 1px solid var(--border); border-radius: var(--radius-control); background: transparent; color: var(--text-body); font: inherit; text-align: left; cursor: pointer; }
-.file-item:hover { border-color: var(--primary); background: var(--primary-light); }
+.file-item:hover { border-color: var(--primary-ink); background: var(--primary-light); }
 .file-item:disabled { opacity: .55; cursor: progress; }
 .file-name { min-width: 0; overflow-wrap: anywhere; }
-.file-action { color: var(--primary); font-size: var(--fs-xs); }
+.file-action { color: var(--primary-ink); font-size: var(--fs-xs); }
 .empty-inline { padding: var(--sp-15); border: 1px dashed var(--border); border-radius: var(--radius-control); color: var(--text-muted); text-align: center; }
 .profile-list { display: flex; flex-direction: column; }
 .profile-row { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: var(--sp-1); padding: var(--sp-1) 0; border-bottom: 1px solid var(--line-soft); }

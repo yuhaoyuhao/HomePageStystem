@@ -9,7 +9,7 @@
 </template>
 
 <style scoped>
-.courtyard-mark { width: 36px; height: 36px; flex-shrink: 0; color: var(--primary); stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.courtyard-mark { width: 36px; height: 36px; flex-shrink: 0; color: var(--primary-ink); stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .courtyard-roof { fill: var(--primary-soft); }
 .courtyard-wall { fill: var(--card); }
 .courtyard-opening { fill: var(--primary-light); }

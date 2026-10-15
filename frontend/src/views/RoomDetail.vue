@@ -263,7 +263,7 @@ onBeforeUnmount(() => { ++loadVersion })
 .room-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 0; }
 .room-kpis .kpi-item { position: relative; min-width: 0; border-right: 1px solid var(--line-soft); }
 .room-kpis .kpi-item:last-child { border-right: 0; }
-.room-kpis .kpi-item > svg, .room-kpis .kpi-item > :deep(.iconify) { color: var(--primary); }
+.room-kpis .kpi-item > svg, .room-kpis .kpi-item > :deep(.iconify) { color: var(--primary-ink); }
 .kpi-item { display: flex; align-items: baseline; gap: var(--sp-05); }
 .kpi-item > span { color: var(--text-muted); font-size: var(--fs-sm); }
 .kpi-item > strong, .kpi-item > :deep(.amount-value) { color: var(--text-title); font-size: var(--fs-md); }
@@ -283,13 +283,13 @@ onBeforeUnmount(() => { ++loadVersion })
 .tenant-summary { display: flex; align-items: center; gap: var(--sp-1); border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); padding: var(--sp-15) 0; }
 .tenant-summary > div { display: flex; min-width: 0; align-items: center; gap: var(--sp-1); flex-wrap: wrap; }
 .tenant-summary strong { min-width: 0; color: var(--text-title); font-size: var(--fs-md); overflow-wrap: anywhere; }
-.tenant-avatar { display: inline-flex; width: 42px; height: 42px; align-items: center; justify-content: center; border-radius: 50%; background: var(--primary-light); color: var(--primary); }
+.tenant-avatar { display: inline-flex; width: 42px; height: 42px; align-items: center; justify-content: center; border-radius: 50%; background: var(--primary-light); color: var(--primary-ink); }
 .detail-list.compact { --detail-label-width: 76px; }
-.meter-kind { display: inline-flex; align-items: center; border-radius: 999px; background: var(--primary-light); padding: var(--sp-05) var(--sp-1); color: var(--primary); font-size: var(--fs-xs); }
+.meter-kind { display: inline-flex; align-items: center; border-radius: 999px; background: var(--primary-light); padding: var(--sp-05) var(--sp-1); color: var(--primary-ink); font-size: var(--fs-xs); }
 .meter-kind.electric { background: var(--warning-soft); color: var(--warning); }
 .payment-choices { display: grid; gap: var(--sp-1); }
 .payment-choice { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); width: 100%; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--card); padding: var(--sp-15) var(--sp-2); color: var(--text-body); text-align: left; }
-.payment-choice:hover, .payment-choice:focus-visible { border-color: var(--primary); background: var(--primary-light); }
+.payment-choice:hover, .payment-choice:focus-visible { border-color: var(--primary-ink); background: var(--primary-light); }
 .payment-choice > span { display: grid; gap: var(--sp-05); }
 .payment-choice small { color: var(--text-muted); font-size: var(--fs-xs); }
 

@@ -378,14 +378,14 @@ watch(() => route.query?.courtyard_id, () => {
 .courtyard-grid > .courtyard-card { flex: 0 0 22rem; scroll-snap-align: start; }
 .courtyard-grid > .courtyard-add { flex-basis: 11rem; }
 .courtyard-card { display: flex; min-width: 0; min-height: 164px; flex-direction: column; gap: var(--sp-1); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); padding: var(--sp-2); color: var(--text-body); text-align: left; transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease; }
-.courtyard-card:hover { border-color: var(--primary); box-shadow: var(--shadow-hover); transform: translateY(-1px); }
-.courtyard-card.active { border-color: var(--primary); background: var(--primary-light); }
+.courtyard-card:hover { border-color: var(--primary-ink); box-shadow: var(--shadow-hover); transform: translateY(-1px); }
+.courtyard-card.active { border-color: var(--primary-ink); background: var(--primary-light); }
 .courtyard-card-header { display: flex; min-width: 0; align-items: flex-start; justify-content: space-between; gap: var(--sp-1); }
 .courtyard-card-title-button, .courtyard-card-details { min-width: 0; min-height: max(var(--control-height), 44px); border: 0; background: transparent; color: inherit; padding: 0; text-align: left; }
 .courtyard-card-title-button { flex: 1; cursor: pointer; }
 .courtyard-card-details { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: var(--sp-1); cursor: pointer; }
 .courtyard-card-title { display: flex; width: 100%; min-width: 0; align-items: center; gap: var(--sp-1); color: var(--text-title); font-size: var(--fs-section); }
-.courtyard-icon { display: inline-flex; width: 36px; height: 36px; flex-shrink: 0; align-items: center; justify-content: center; border: 1px solid var(--primary-soft); border-radius: var(--radius-control); background: var(--primary-light); color: var(--primary); box-shadow: inset 0 1px 0 var(--card); }
+.courtyard-icon { display: inline-flex; width: 36px; height: 36px; flex-shrink: 0; align-items: center; justify-content: center; border: 1px solid var(--primary-soft); border-radius: var(--radius-control); background: var(--primary-light); color: var(--primary-ink); box-shadow: inset 0 1px 0 var(--card); }
 .courtyard-icon :deep(.courtyard-mark) { width: 28px; height: 28px; }
 .courtyard-empty-art { display: block; width: min(14rem, 100%); height: auto; }
 .courtyard-card-title strong { min-width: 0; max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -397,7 +397,7 @@ watch(() => route.query?.courtyard_id, () => {
 .courtyard-stats { flex-wrap: wrap; column-gap: var(--sp-2); row-gap: var(--sp-1); color: var(--text-body); }
 .courtyard-stats > span { display: inline-flex; align-items: center; gap: var(--sp-05); white-space: nowrap; }
 .courtyard-add { align-items: center; justify-content: center; border-style: dashed; color: var(--text-muted); }
-.courtyard-add:hover { background: var(--primary-light); color: var(--primary); }
+.courtyard-add:hover { background: var(--primary-light); color: var(--primary-ink); }
 .manage-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--sp-2); align-items: start; }
 .room-panel { min-width: 0; }
 .panel-header { align-items: flex-start; }

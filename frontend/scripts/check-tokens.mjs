@@ -203,6 +203,16 @@ const scanLine = (code, line, rel, lineNo, problems) => {
     const [, prop, rawValue] = m
     if (isCustomPropDecl(prop)) continue // 定义处：合法
     const value = stripImportant(rawValue)
+    // 语义检查（不是字面量检查）：--primary 在卡片上只有 3.48:1，正文尺寸下不合格。
+    // 它是填充色；当 color 用它就是在给文字上色，当 outline 用它就是焦点环看不清，一律走 --primary-ink。
+    // 纯图标若确需品牌亮色，写 /* token-ok: 图标非文字，3.48:1 过 WCAG 非文字 3:1 */ 豁免。
+    // color 的值就是 var(--primary)；outline 的值是「2px solid var(--primary)」，要用包含判断。
+    const isOutline = /^outline(-color)?$/i.test(prop.trim())
+    const badUse = isOutline ? /var\(--primary\)/.test(value) : /^var\(--primary\)$/.test(value)
+    if ((/^color$/i.test(prop.trim()) || isOutline) && badUse) {
+      problems.push(`${rel}:${lineNo} 把填充色 --primary 当文字/轮廓色 → color|outline: var(--primary)\n    --primary 只做填充/描边，卡片上仅 3.48:1（正文要 4.5:1）；文字与焦点环改用 var(--primary-ink)`)
+      continue
+    }
     if (COLOR_OK.test(value)) continue // 走变量：合法
     if (HEX.test(value) || RGB.test(value) || NAMED_COLOR.test(value)) {
       problems.push(`${rel}:${lineNo} 颜色写死在消费处 → ${prop}: ${value}\n    改用 var(--token)；确需新色就先在 styles/index.css 里定义令牌`)

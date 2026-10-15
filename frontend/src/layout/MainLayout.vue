@@ -162,7 +162,7 @@ onBeforeUnmount(() => { disposed = true; ++badgeVersion; window.removeEventListe
 .sidebar-collapsed .sidebar-user > :last-child { margin-left: 0; }
 .header-navigation { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
 .sidebar-toggle { display: flex; align-items: center; justify-content: center; gap: var(--sp-1); min-height: var(--control-height); width: 100%; margin-bottom: var(--sp-15); padding: var(--sp-1); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--fill); color: var(--text-secondary); font-size: var(--fs-sm); cursor: pointer; }
-.sidebar-toggle:hover { background: var(--primary-light); color: var(--primary); }
+.sidebar-toggle:hover { background: var(--primary-light); color: var(--primary-ink); }
 .application-sidebar { width: var(--sidebar-width); background: var(--card); border-right: 1px solid var(--line); box-shadow: var(--shadow-chrome); padding: var(--sp-2); display: flex; flex-direction: column; position: fixed; inset: var(--sp-0) auto var(--sp-0) var(--sp-0); }
 /* 侧边栏不设 z-index：弹窗、下拉框都 portal 到 body 末尾且 z-index 为 auto，侧边栏一旦有
    z-index（原来是 20）就会盖住它们——窗口 800 宽时退租弹窗左侧被遮住。桌面端主内容区本来
@@ -175,12 +175,12 @@ onBeforeUnmount(() => { disposed = true; ++badgeVersion; window.removeEventListe
 .navigation-group > p { color: var(--group-label); font-size: var(--fs-xs); padding: var(--sp-1); }
 .navigation-item { display: flex; align-items: center; gap: var(--sp-15); color: var(--menu-text); padding: var(--sp-15) var(--sp-1); border-radius: var(--radius-control); min-height: var(--control-height); font-size: var(--fs-sm); }
 .navigation-item > :first-child { color: var(--menu-icon); width: 20px; height: 20px; flex-shrink: 0; }
-.navigation-item.active { background: var(--primary-light); color: var(--primary); font-weight: 600; }
+.navigation-item.active { background: var(--primary-light); color: var(--primary-ink); font-weight: 600; }
 .navigation-item:hover { background: var(--fill); text-decoration: none; }
 .nav-count { margin-left: auto; color: var(--warning); font-size: var(--fs-xs); }
 .sidebar-user { display: flex; align-items: center; gap: var(--sp-15); width: 100%; border: 0; background: transparent; color: var(--text-body); text-align: left; padding: var(--sp-2) var(--sp-05) var(--sp-0); border-top: 1px solid var(--line); }
 .sidebar-user > :last-child { margin-left: auto; } .sidebar-user small { display: block; color: var(--text-muted); font-size: var(--fs-2xs); }
-.user-avatar { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--primary-soft); color: var(--primary); flex-shrink: 0; }
+.user-avatar { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--primary-soft); color: var(--primary-ink); flex-shrink: 0; }
 .application-body { margin-left: var(--sidebar-width); width: calc(100% - var(--sidebar-width)); min-width: 0; }
 .application-header { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-15) var(--sp-3); border-bottom: 1px solid var(--line); background: var(--header-bg); box-shadow: var(--shadow-chrome); }
 .breadcrumbs { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; font-size: var(--fs-sm); white-space: nowrap; }

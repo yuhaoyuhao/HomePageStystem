@@ -276,7 +276,7 @@ const remove = async (row) => {
 .tenant-drawer-head { display: flex; min-width: 0; align-items: center; gap: var(--sp-1); border-bottom: 1px solid var(--line-soft); padding-bottom: var(--sp-2); }
 .tenant-drawer-head > div { display: flex; min-width: 0; align-items: center; gap: var(--sp-1); flex-wrap: wrap; }
 .tenant-drawer-head h2 { min-width: 0; margin: 0; color: var(--text-title); font-size: var(--fs-section); overflow-wrap: anywhere; }
-.tenant-avatar { display: inline-flex; width: 48px; height: 48px; align-items: center; justify-content: center; border-radius: 50%; background: var(--primary-light); color: var(--primary); }
+.tenant-avatar { display: inline-flex; width: 48px; height: 48px; align-items: center; justify-content: center; border-radius: 50%; background: var(--primary-light); color: var(--primary-ink); }
 .drawer-section { margin-top: var(--sp-2); border: 1px solid var(--line-soft); border-radius: var(--radius-control); padding: var(--sp-15); }
 .drawer-section .panel-header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-1); margin-bottom: var(--sp-1); }
 .drawer-section h3 { margin: 0; color: var(--text-title); font-size: var(--fs-md); text-wrap: balance; }

@@ -16,7 +16,7 @@
     <template v-else>
       <section v-show="tab === 'income'" class="report-section">
         <div class="kpi-strip report-kpis income-kpis" aria-label="收入摘要">
-          <div v-for="card in incomeCards" :key="card.label" class="kpi-item">
+          <div v-for="card in incomeCards" :key="card.label" class="kpi-item" :class="{ 'kpi-hero': card.hero }">
             <span class="kpi-label">{{ card.label }}</span>
             <AmountValue class="report-kpi-value" :value="card.value" :tone="card.label === '维修成本' ? 'bad' : card.label === '净收入' ? netTone(card.value) : 'default'" strong />
           </div>
@@ -242,7 +242,7 @@ const incomeCards = computed(() => {
   return [
     { label: '累计应收', value: t.due || 0, color: SEMANTIC.primary },
     { label: '账期实收', value: t.period_received || 0, color: SEMANTIC.success },
-    { label: '实收(到账月)', value: t.received || 0, color: SEMANTIC.success },
+    { label: '实收(到账月)', value: t.received || 0, color: SEMANTIC.success, hero: true },
     { label: '租金收入', value: t.rent || 0, color: SEMANTIC.info },
     { label: '水电收入', value: t.utility || 0, color: SEMANTIC.warning },
     { label: '其他收入', value: t.other || 0, color: SEMANTIC.muted },
@@ -310,10 +310,13 @@ const renderIncome = () => {
     xAxis: axisX(t, rows.map((r) => r.month)),
     yAxis: axisY(t, { formatter: money }),
     series: [
-      { name: '应收', type: 'bar', barWidth: 14, data: rows.map((r) => r.due), itemStyle: { color: t.primarySoft, borderRadius: [5, 5, 0, 0] } },
-      { name: '租金实收', type: 'bar', barWidth: 14, data: rows.map((r) => r.rent_received), itemStyle: { color: t.primary, borderRadius: [5, 5, 0, 0] } },
-      { name: '水电实收', type: 'bar', barWidth: 14, data: rows.map((r) => r.utility_received), itemStyle: { color: t.success, borderRadius: [5, 5, 0, 0] } },
-      { name: '实收合计', type: 'line', smooth: true, symbolSize: 6, data: rows.map((r) => r.received), itemStyle: { color: t.warning } },
+      // 原来这里画「租金 + 水电」两根柱，再画一根「实收合计」线 —— 但合计含「其他」，
+      // 图里没画其他，所以合计线永远比两根柱之和还高，用户对不上账。
+      // 改成：实收三项堆叠（堆叠高度天然等于合计，不用再单画合计线），应收作为虚线目标压在上面。
+      { name: '租金实收', type: 'bar', stack: 'received', barWidth: 22, data: rows.map((r) => r.rent_received), itemStyle: { color: t.primary } },
+      { name: '水电实收', type: 'bar', stack: 'received', data: rows.map((r) => r.utility_received), itemStyle: { color: t.success } },
+      { name: '其他实收', type: 'bar', stack: 'received', data: rows.map((r) => r.other_received), itemStyle: { color: t.muted } },
+      { name: '应收', type: 'line', smooth: true, symbol: 'emptyCircle', symbolSize: 7, data: rows.map((r) => r.due), itemStyle: { color: t.primarySoft }, lineStyle: { type: 'dashed', width: 2 } },
     ],
   }, { notMerge: true })
 }
@@ -542,6 +545,12 @@ onBeforeUnmount(() => {
 .income-overpaid-note { margin-bottom: var(--sp-15); }
 /* container-type 让金额字号可以按「卡片自己的宽度」缩放（下面的 cqi），金额再长也不会撑出方框 */
 .report-kpis .kpi-item { min-width: 0; container-type: inline-size; padding: var(--sp-15) var(--sp-2); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-control); box-shadow: var(--shadow-kpi); }
+/* 到账月实收是整页的结论，单独做深色 centerpiece 并跨两列：宽度直接编码重要性。
+   色值来自 index.css 的 --key-* 令牌（深浅两套），不是写死的暗色块。 */
+.income-kpis .kpi-item.kpi-hero { grid-column: span 2; background: linear-gradient(158deg, var(--key-bg-1), var(--key-bg-2)); border-color: transparent; box-shadow: var(--key-shadow); }
+.income-kpis .kpi-item.kpi-hero .kpi-label { color: var(--key-ink-dim); }
+.income-kpis .kpi-item.kpi-hero .report-kpi-value { color: var(--key-ink); font-size: min(var(--fs-kpi), 11cqi); }
+.income-kpis .kpi-item.kpi-hero .kpi-note { color: var(--key-ink-dim); }
 .report-kpis .kpi-label { display: block; color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.35; margin-bottom: var(--sp-05); white-space: normal; }
 .report-kpi-value { display: block; max-width: 100%; overflow: visible; overflow-wrap: anywhere; font-size: min(var(--fs-title), 8.5cqi); font-variant-numeric: tabular-nums; font-weight: 700; line-height: 1.25; letter-spacing: -.02em; }
 .income-formula { margin: calc(var(--sp-1) * -1) 0 0; font-size: var(--fs-xs); line-height: 1.6; }

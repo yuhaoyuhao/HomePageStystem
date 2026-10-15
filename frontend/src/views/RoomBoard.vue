@@ -50,7 +50,7 @@
               <span>{{ courtyard.name }}</span>
             </button>
           </h2>
-          <span class="courtyard-summary">共 {{ courtyard.rooms.length }} 间 · 在租 {{ courtyard.status_count?.rented || 0 }} · 空置 {{ courtyard.status_count?.vacant || 0 }} 间<span v-if="filterStatus || normalizedKeyword"> · 当前显示 {{ filteredRooms(courtyard).length }} 间</span></span>
+          <span class="courtyard-summary" :class="{ 'has-vacant': (courtyard.status_count?.vacant || 0) > 0 }">共 {{ courtyard.rooms.length }} 间 · 在租 {{ courtyard.status_count?.rented || 0 }} · 空置 {{ courtyard.status_count?.vacant || 0 }} 间<span v-if="filterStatus || normalizedKeyword"> · 当前显示 {{ filteredRooms(courtyard).length }} 间</span></span>
         </div>
 
         <div v-if="!collapsed[courtyard.id]" class="room-grid">
@@ -223,6 +223,9 @@ onBeforeUnmount(() => { ++loadVersion })
 .courtyard-heading-mark { display: grid; place-items: center; width: 36px; height: 36px; flex-shrink: 0; border: 1px solid var(--primary-soft); border-radius: var(--radius-control); background: var(--primary-light); box-shadow: inset 0 1px 0 var(--card); }
 .courtyard-heading-mark :deep(.courtyard-mark) { width: 28px; height: 28px; }
 .courtyard-summary { min-width: 0; flex: 1 1 14rem; color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.45; }
+/* 这页要回答的问题是「哪间现在就能租出去」，所以有空置的院落整条摘要改成深色，
+   一眼扫过时先跳出来。色值取自 index.css 的 --key-* 令牌，深浅两套都成立。 */
+.courtyard-summary.has-vacant { color: var(--key-ink-dim); background: linear-gradient(158deg, var(--key-bg-1), var(--key-bg-2)); padding: var(--sp-05) var(--sp-15); border-radius: var(--radius-control); box-shadow: var(--key-shadow); font-weight: 600; }
 .room-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12.5rem, 100%), 1fr)); gap: var(--sp-1); }
 .room-card { display: flex; min-width: 0; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); transition: border-color 160ms ease, box-shadow 160ms ease; }
 .room-card-main { display: block; flex: 1; width: 100%; border: 0; background: transparent; color: inherit; padding: var(--sp-2); text-align: left; cursor: pointer; }
@@ -250,7 +253,7 @@ onBeforeUnmount(() => { ++loadVersion })
 .courtyard-empty-art { display: block; width: min(14rem, 100%); height: auto; }
 
 @media (hover: hover) and (pointer: fine) {
-  .room-card:hover { border-color: var(--primary); box-shadow: var(--shadow-hover); }
+  .room-card:hover { border-color: var(--primary-ink); box-shadow: var(--shadow-hover); }
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .room-card { transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }

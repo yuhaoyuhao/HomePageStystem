@@ -28,12 +28,26 @@ describe('check-tokens', () => {
   })
 
   it('允许令牌、calc 和 token-ok 豁免', () => {
+    // 示例色用 --primary-ink 而不是 --primary：后者是填充色，当文字色会被新的语义规则拦下
+    // （见下面「填充色不得当文字色」那条）。这里测的是「走变量合法」这件事本身。
     const problems = scanSource(
-      `<template>\n  <div style="font-size:var(--fs-sm);color:var(--text-title);padding:var(--sp-2)" />\n  <div :style="{ fontSize: 'calc(var(--fs-sm) + 1px)', color: 'var(--primary)', padding: 'var(--sp-2)' }" />\n  <div style="margin:-38px" /> <!-- token-ok: 收据页叠压布局 -->\n</template>`,
+      `<template>\n  <div style="font-size:var(--fs-sm);color:var(--text-title);padding:var(--sp-2)" />\n  <div :style="{ fontSize: 'calc(var(--fs-sm) + 1px)', color: 'var(--primary-ink)', padding: 'var(--sp-2)' }" />\n  <div style="margin:-38px" /> <!-- token-ok: 收据页叠压布局 -->\n</template>`,
       'src/Allowed.vue',
     )
 
     expect(problems).toEqual([])
+  })
+
+  // 回归：规则要拦的不是「写死颜色」，而是「拿填充色当文字色」——
+  // --primary 作正文只有 3.48:1，文字必须走 --primary-ink。这条不锁死，以后又会漂回去。
+  it('拦截把填充色 --primary 当文字色，但不误伤同色做填充', () => {
+    const bad = scanSource(
+      `.a { color: var(--primary); }\n.b { background: var(--primary); }\n.c { border-color: var(--primary); }\n.d:focus-visible { outline: 2px solid var(--primary); }\n`,
+      'src/Probe.css',
+    )
+
+    expect(bad).toHaveLength(2)  // color 与 outline 各一处；background/border-color 不误伤
+    expect(bad[0]).toContain('把填充色 --primary 当文字/轮廓色')
   })
 
   // 回归：这两类写法曾经实测绕过检查器（写探针文件跑一遍发现脚本仍报"通过"）。

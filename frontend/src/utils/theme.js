@@ -10,9 +10,11 @@
  * `npm run check-tokens` 不会校验这两处的一致性，改动时请一并核对。
  */
 export const THEME_COLOR = {
-  light: '#0b596a',
+  // 用深琥珀而不是 --primary：浏览器系统栏会在这块背景上画白字，
+  // --primary 在浅色卡片上只有 3.48:1（正文级不合格），--primary-ink 是 6.11:1。
+  light: '#8f6410',
   // 暗色下用卡片底色（= --card 暗色值），让系统栏与顶栏毛玻璃无缝衔接
-  dark: '#182e38',
+  dark: '#1b1815',
 }
 
 /** 把当前主题色写进 <meta name="theme-color">，与 html.dark 保持同步 */

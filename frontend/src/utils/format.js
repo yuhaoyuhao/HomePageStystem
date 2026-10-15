@@ -138,6 +138,14 @@ export const addMonths = (dateStr, n) => {
  * 值是 CSS 变量引用，因此跟随明暗主题；DESIGN.md 禁止在页面里硬编码十六进制。
  * 注意：ECharts 画在 canvas 上，认不了 var()，图表颜色请走 utils/echarts.js 的 chartTokens()。
  */
+/**
+ * ⚠️ 前五项是**填充/图形色**（--primary / --success / --warning / --danger / --info），
+ * 它们在卡片上只有 3.48:1 ~ 4.4:1，作正文不合格。当前全部流向 FilterTabs →
+ * StateMarker 的 backgroundColor（8px 圆点，aria-hidden），对 WCAG 非文字 3:1 是合规的。
+ * 若要拿来上文字，请改用 muted / title，或直接写 var(--primary-ink)（6.11:1）。
+ * ⚠️ 这一层是 JS 变量，check-tokens 的「--primary 不得当文字色」规则抓不到，
+ * 所以别把 `color: SEMANTIC.primary` 写进 style —— 那是钻静态检查的空子。
+ */
 export const SEMANTIC = {
   primary: 'var(--primary)',
   success: 'var(--success)',

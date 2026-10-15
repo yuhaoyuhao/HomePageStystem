@@ -26,11 +26,11 @@
           </RouterLink>
         </section>
         <div class="dashboard-main">
-          <section class="page-card">
+          <section class="page-card panel-key">
             <div class="panel-header"><h2>本账期收款进度</h2><span class="text-muted text-12">单位：元</span></div>
             <div v-if="stats.courtyard_collection?.length" class="collection-list">
               <div v-for="courtyard in stats.courtyard_collection" :key="courtyard.id" class="collection-row">
-                <span class="collection-name">{{ courtyard.name }}</span><div><div class="collection-track"><span :style="{ width: Math.min(100, Math.max(0, courtyard.recovery_rate || 0)) + '%' }" /></div><div class="collection-amount num">{{ money(courtyard.amount_received) }} / {{ money(courtyard.amount_due) }}</div></div><strong class="num">{{ courtyard.recovery_rate == null ? '暂无应收' : rateText(courtyard.recovery_rate) }}</strong>
+                <span class="collection-name">{{ courtyard.name }}</span><div><div class="collection-track"><span :style="{ width: Math.min(100, Math.max(0, courtyard.recovery_rate || 0)) + '%' }" /></div><div class="collection-amount num"><span>已收 {{ money(courtyard.amount_received) }}</span><span class="collection-due">应收 {{ money(courtyard.amount_due) }}</span></div></div><strong class="num">{{ courtyard.recovery_rate == null ? '暂无应收' : rateText(courtyard.recovery_rate) }}</strong>
               </div>
             </div>
             <LoadState v-else empty empty-description="暂无院落或本账期记录" />
@@ -148,12 +148,26 @@ function renderCharts() {
   })
   const roomChart = charts[1]
   const rooms = Object.entries(stats.room_status || {}).filter(([,value]) => value > 0).map(([key,value]) => ({ name: ROOM_STATUS[key]?.label || key, value, itemStyle: { color: { vacant:t.muted,booked:t.info,rented:t.success,repairing:t.warning,disabled:t.axisLine }[key] || t.muted } }))
-  setChartOption(roomChart, rooms.length ? { animation: false, tooltip: { trigger: 'item', ...baseTooltip(t) }, legend: { ...legend(t), bottom: 0 }, series: [{ type: 'pie', radius: ['50%','72%'], label: { show: false }, data: rooms }] } : emptyChartOption(t))
+  // 甜甜圈把 label 关掉了，5 个状态只能靠 hover 才读得出数；横向条让状态名在左、数字在右，可直接读
+  setChartOption(roomChart, rooms.length ? {
+    animation: false,
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, ...baseTooltip(t) },
+    grid: { left: 8, right: 16, top: 8, bottom: 8, containLabel: true },
+    // 值域要留出右侧标签的空间：不给 max，最长那条会顶满整个值域，标签被挤出容器外看不见
+    xAxis: { type: 'value', show: false, max: Math.max(...rooms.map(r => r.value)) * 1.15 },
+    yAxis: { type: 'category', inverse: true, data: rooms.map(r => r.name), axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: t.secondary, fontSize: t.font } },
+    series: [{ type: 'bar', data: rooms.map(r => r.value), barWidth: 10, itemStyle: { borderRadius: 999, color: params => rooms[params.dataIndex].itemStyle.color }, label: { show: true, position: 'right', color: t.secondary, fontSize: t.font, formatter: '{c} 间' } }],
+  } : emptyChartOption(t))
   const dueChart = charts[2], comparison = stats.due_vs_received || { months: [], due: [], received: [] }
   setChartOption(dueChart, comparison.months.length && [...comparison.due,...comparison.received].some(Number) ? {
     animation: false, tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: money }, legend: legend(t),
     grid: { left: 16, right: 16, top: 26, bottom: t.font + 20, containLabel: true }, xAxis: axisX(t, comparison.months), yAxis: axisY(t, { formatter: money }),
-    series: [{ name: '应收', type: 'bar', data: comparison.due, itemStyle: { color: t.primarySoft } },{ name: '已收', type: 'bar', data: comparison.received, itemStyle: { color: t.primary } }],
+    // 应收与实收是「目标 vs 实际」：并排两根柱高度几乎一样，读不出回收情况；
+    // 改成浅柱(应收) + 深线(已收)叠在同一坐标上，缺口一眼可见。
+    series: [
+      { name: '应收', type: 'bar', data: comparison.due, itemStyle: { color: t.primarySoft }, barMaxWidth: 38, z: 1 },
+      { name: '已收', type: 'line', data: comparison.received, itemStyle: { color: t.primary }, lineStyle: { width: 2.5 }, symbol: 'circle', symbolSize: 6, smooth: false, z: 2 },
+    ],
   } : emptyChartOption(t))
 }
 async function retryLoad(period = selectedPeriod.value || periodStr()) {
@@ -184,18 +198,30 @@ onMounted(() => { window.addEventListener('resize', resize); unbindTheme = bindT
 onBeforeUnmount(() => { disposed = true; ++loadVersion; disposeCharts(); window.removeEventListener('resize', resize); unbindTheme?.() })
 </script>
 <style scoped>
-.dashboard-layout { display: grid; grid-template-columns: minmax(0,1.85fr) minmax(280px,1fr); grid-template-rows: auto minmax(0,1fr) auto; gap: var(--sp-2); align-items: start; }
-.dashboard-main { display: grid; min-width: 0; gap: var(--sp-2); align-content: start; grid-column: 1; grid-row: 1 / span 2; }
+/* 工作台的主体是「今天该干什么」，不是「我的经营数据」：
+   待办从侧栏提到主列顶部，占据首屏第一眼；收款进度等经营数据退到侧栏（D-19 同源判断）。
+   只改视觉权重不动 DOM 顺序 —— 测试已锁定「今日待办 < 本账期收款进度」的顺序语义。 */
+.dashboard-layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(320px, .85fr); grid-template-rows: auto auto auto; gap: var(--sp-2); align-items: start; }
+.dashboard-main { display: grid; min-width: 0; gap: var(--sp-2); align-content: start; grid-column: 1; grid-row: 2; }
 .dashboard-context { min-width: 0; }
-.dashboard-tasks { grid-column: 2; grid-row: 1; }
-.dashboard-payments { grid-column: 2; grid-row: 2; }
+.dashboard-tasks { grid-column: 1; grid-row: 1; }
+.dashboard-payments { grid-column: 2; grid-row: 1; }
+.dashboard-extra { grid-column: 2; grid-row: 2; }
 .collection-list { display: grid; gap: var(--sp-3); padding: var(--sp-15) var(--sp-0); }
 .collection-row { display: grid; grid-template-columns: 90px minmax(0,1fr) 72px; gap: var(--sp-15); align-items: start; font-size: var(--fs-xs); }
 .collection-name { color: var(--text-title); }.collection-row > strong { text-align: right; font-weight: 500; }
 .collection-track { height: 9px; background: var(--primary-light); border-radius: var(--radius-xs); overflow: hidden; margin-top: var(--sp-05); }.collection-track span { display: block; height: 100%; background: var(--primary-mid); }
-.collection-amount { margin-top: var(--sp-05); text-align: right; color: var(--text-muted); }
-.task-row { display: flex; align-items: center; gap: var(--sp-15); padding: var(--sp-2) var(--sp-0); border-top: 1px solid var(--line-soft); color: var(--text-body); }.task-row:hover { text-decoration: none; color: var(--primary); }
-.task-icon, .activity-icon { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--info-soft); color: var(--info); flex-shrink: 0; }
+/* 已收 / 应收分两行：窄容器里折行时不会只剩一个孤零零的「/」，宽容器也多一层口径 */
+.collection-amount { margin-top: var(--sp-05); display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-0); font-size: var(--fs-2xs); white-space: nowrap; }
+.collection-due { color: var(--text-muted); }
+/* 待办卡是本页主体：更宽松的行高、左侧色标、悬停时整行浮起。
+   色标同时带形状（圆点）与颜色，色觉障碍和截图转灰度都还能分辨。 */
+.dashboard-tasks .panel-header h2 { font-size: var(--fs-section); }
+.task-row { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) var(--sp-2); border-top: 1px solid var(--line-soft); color: var(--text-body); position: relative; transition: background .15s; }
+.task-row::before { content: ''; position: absolute; inset-inline-start: 0; inset-block: 28%; width: var(--sp-05); border-radius: var(--radius-xs); background: transparent; transition: background .15s; }
+.task-row:hover { text-decoration: none; color: var(--text-title); background: var(--fill); }
+.task-row:hover::before { background: var(--primary); }
+.task-icon, .activity-icon { width: 32px; height: 32px; border-radius: var(--radius-xs); display: grid; place-items: center; background: var(--info-soft); color: var(--info); flex-shrink: 0; }
 .task-error { color: var(--danger); background: var(--danger-soft); }.task-warning { color: var(--warning); background: var(--warning-soft); }
 .task-description { flex: 1; min-width: 0; }.task-description strong { display: block; font-size: var(--fs-sm); }.task-description small { display: block; font-size: var(--fs-2xs); color: var(--text-muted); margin-top: var(--sp-05); }
 .task-value { font-size: var(--fs-sm); white-space: nowrap; }
@@ -210,15 +236,29 @@ onBeforeUnmount(() => { disposed = true; ++loadVersion; disposeCharts(); window.
 .dashboard-refresh-status { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1); margin: 0 0 var(--sp-2); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--info-border); border-radius: var(--radius-control); background: var(--info-soft); color: var(--info); font-size: var(--fs-sm); }
 .dashboard-refresh-status.is-error { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger); }
 .dashboard-refresh-status :deep(.app-button) { margin-left: auto; }
+/* KPI 收成一条窄带：四张小卡并排、只靠发丝线分隔，不再是四张各自带边框的大卡。
+   数字仍是 34px（可读性优先），但卡内留白压到一档，视觉重量让给今日待办。 */
 .kpi-card:hover { text-decoration: none; }
-.kpi-strip .kpi-card { container-type: inline-size; padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-kpi); }
-.kpi-strip .kpi-card:hover { border-color: var(--primary-soft); box-shadow: var(--shadow-hover); }
-.kpi-strip .kpi-value.kpi-long { font-size: clamp(var(--fs-md), 10cqi, var(--fs-kpi)); white-space: nowrap; overflow-wrap: normal; word-break: normal; }
-/* 4 张卡只排 4 / 2 列：auto-fit 在 800px 左右会排成 3+1，最后一张孤零零一行（L-2） */
-.kpi-strip { gap: var(--sp-2); grid-template-columns: repeat(4, minmax(0, 1fr)); }
-@media (max-width: 1100px) { .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.kpi-strip .kpi-card { container-type: inline-size; padding: var(--sp-15) var(--sp-2); border: 0; border-left: 1px solid var(--line-soft); border-radius: 0; background: var(--card); box-shadow: none; transition: background .15s; }
+.kpi-strip .kpi-card:first-child { border-left: 0; }
+.kpi-strip .kpi-card:hover { background: var(--fill); }
+.kpi-strip { gap: 0; background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow-card); overflow: hidden; }
+/* 窄带的容器形态与自适应字号已在 styles/index.css 全局定义，这里只补本页特有的：
+   卡片是 <RouterLink>，所以有 hover 反馈；超长数字不许在字符间断开。 */
+.kpi-strip .kpi-card:hover { background: var(--fill); }
+.kpi-strip .kpi-value.kpi-long { overflow-wrap: normal; word-break: normal; }
+
+/* 深色 centerpiece 的色值来自 index.css 的 --key-* 令牌（深浅两套），这里只做消费 */
+.panel-key { background: linear-gradient(158deg, var(--key-bg-1), var(--key-bg-2)); color: var(--key-ink); border: 0; box-shadow: var(--key-shadow); }
+.panel-key .panel-header h2 { color: var(--key-ink); }
+.panel-key .text-muted { color: var(--key-ink-dim); }
+.panel-key .collection-name { color: var(--key-ink); }
+.panel-key .collection-track { background: var(--key-track); }
+.panel-key .collection-track span { background: var(--primary-mid); }
+.panel-key .collection-amount { color: var(--key-ink-dim); }
+.panel-key .collection-row > strong { color: var(--key-ink); }
+.panel-key :deep(.load-state) { background: transparent; }
 @media (max-width: 767px) { .kpi-value { font-size: var(--fs-section); } .kpi-strip.kpi-strip-long { grid-template-columns: minmax(0,1fr); } .kpi-strip.kpi-strip-long .kpi-value.kpi-long { font-size: clamp(var(--fs-md), 8vw, var(--fs-kpi)); white-space: nowrap; overflow-wrap: normal; word-break: normal; } }
-@media (max-width: 374px) { .kpi-strip { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 1050px) { .dashboard-layout { grid-template-columns: 1fr; grid-template-rows: auto; }.dashboard-main { grid-column: 1; grid-row: 2; }.dashboard-tasks { grid-column: 1; grid-row: 1; }.dashboard-extra { grid-column: 1; grid-row: 3; }.dashboard-payments { grid-column: 1; grid-row: 4; } }
 @media (max-width: 767px) { .dashboard-extra { grid-template-columns: 1fr; }.collection-row { grid-template-columns: 68px minmax(0,1fr) 58px; }.task-value { font-size: var(--fs-xs); } }
 .period-not-billed { margin: 0 0 var(--sp-2); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--warning-border); border-radius: var(--radius-control); background: var(--warning-soft); color: var(--warning); font-size: var(--fs-sm); }

@@ -9,10 +9,11 @@
     "check-imports": "node scripts/check-imports.mjs",
     "check-tokens": "node scripts/check-tokens.mjs",
     "check-ui-stack": "node scripts/check-ui-stack.mjs",
-    "build": "npm run check-imports && npm run check-tokens && npm run check-ui-stack && npm run lint && npm run test && vite build",
+    "build": "npm run check-imports && npm run check-tokens && npm run check-ui-stack && npm run check:contrast && npm run lint && npm run test && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "check:contrast": "node scripts/check-contrast.mjs"
   },
   "dependencies": {
     "@iconify-json/lucide": "1.2.138",

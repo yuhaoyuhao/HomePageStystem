@@ -54,9 +54,9 @@ describe('canvasColor · canvas 颜色守卫', () => {
   })
 
   it('空值回落到中性灰，不返回 undefined', () => {
-    expect(canvasColor('')).toBe('#647279')
-    expect(canvasColor(null)).toBe('#647279')
-    expect(canvasColor(undefined)).toBe('#647279')
+    expect(canvasColor('')).toBe('#7d7059')
+    expect(canvasColor(null)).toBe('#7d7059')
+    expect(canvasColor(undefined)).toBe('#7d7059')
   })
 })
 

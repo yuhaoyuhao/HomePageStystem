@@ -122,11 +122,11 @@ onBeforeUnmount(() => { ++loadVersion })
 <style scoped>
 .monthly-steps { display: grid; gap: var(--sp-2); margin: 0; padding: 0; list-style: none; }
 .step-card { display: grid; gap: var(--sp-15); }
-.step-current { border-color: var(--primary); box-shadow: var(--shadow-hover); }
+.step-current { border-color: var(--primary-ink); box-shadow: var(--shadow-hover); }
 .step-head { display: flex; align-items: center; gap: var(--sp-15); }
-.step-number { display: grid; place-items: center; width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%; background: var(--primary-light); color: var(--primary); font-size: var(--fs-section); font-weight: 700; }
+.step-number { display: grid; place-items: center; width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%; background: var(--primary-light); color: var(--primary-ink); font-size: var(--fs-section); font-weight: 700; }
 .step-done .step-number { background: var(--success-soft); color: var(--success); }
-.step-current .step-number { background: var(--primary); color: var(--card); }
+.step-current .step-number { background: var(--primary); color: var(--on-primary); }
 .step-title { min-width: 0; }
 .step-title h2 { color: var(--text-title); font-size: var(--fs-section); }
 .step-status { margin-top: var(--sp-05); color: var(--text-body); font-size: var(--fs-md); }

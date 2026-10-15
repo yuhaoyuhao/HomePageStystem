@@ -86,7 +86,7 @@ onBeforeUnmount(() => { ++loadVersion })
 .month-banner { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-25); border: 2px solid var(--primary); border-radius: var(--radius); background: var(--primary-light); color: var(--text-title); }
 .month-banner:hover { text-decoration: none; box-shadow: var(--shadow-hover); }
 .month-banner.is-done { border-color: var(--success); background: var(--success-soft); }
-.banner-icon { display: grid; place-items: center; width: 52px; height: 52px; flex-shrink: 0; border-radius: 50%; background: var(--primary); color: var(--card); font-size: var(--fs-section); }
+.banner-icon { display: grid; place-items: center; width: 52px; height: 52px; flex-shrink: 0; border-radius: 50%; background: var(--primary); color: var(--on-primary); font-size: var(--fs-section); }
 .is-done .banner-icon { background: var(--success); }
 .banner-text { display: grid; flex: 1; min-width: 0; gap: var(--sp-05); }
 .banner-text strong { font-size: var(--fs-section); }
@@ -94,10 +94,10 @@ onBeforeUnmount(() => { ++loadVersion })
 .banner-arrow { flex-shrink: 0; font-size: var(--fs-section); color: var(--text-muted); }
 .big-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
 .big-button { display: grid; justify-items: start; align-content: start; gap: var(--sp-1); min-height: 9.5rem; padding: var(--sp-25); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); color: var(--text-title); }
-.big-button:hover { text-decoration: none; border-color: var(--primary); box-shadow: var(--shadow-hover); }
+.big-button:hover { text-decoration: none; border-color: var(--primary-ink); box-shadow: var(--shadow-hover); }
 .big-button strong { font-size: var(--fs-title); line-height: 1.3; }
 .big-button small { color: var(--text-body); font-size: var(--fs-md); line-height: 1.5; }
-.big-icon { font-size: var(--fs-kpi); color: var(--primary); }
+.big-icon { font-size: var(--fs-kpi); color: var(--primary-ink); }
 .tone-danger .big-icon { color: var(--danger); }
 .tone-danger small { color: var(--danger); }
 .tone-neutral .big-icon { color: var(--text-secondary); }

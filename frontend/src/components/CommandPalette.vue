@@ -122,7 +122,7 @@ defineExpose({ open, close })
 .command-results { margin-top: var(--sp-2); max-height: 55dvh; overflow: auto; }
 .command-group > p { font-size: var(--fs-xs); color: var(--text-muted); padding: var(--sp-15) var(--sp-1) var(--sp-05); }
 .command-option { display: flex; align-items: center; gap: var(--sp-15); width: 100%; border: 0; border-radius: var(--radius-control); background: transparent; padding: var(--sp-15); min-height: var(--control-height); text-align: left; color: var(--text-body); }
-.command-option.selected, .command-option:hover { background: var(--primary-light); color: var(--primary); }
+.command-option.selected, .command-option:hover { background: var(--primary-light); color: var(--primary-ink); }
 .command-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .command-hint { max-width: 42%; overflow: hidden; color: var(--text-muted); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 .command-status { padding: var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); }

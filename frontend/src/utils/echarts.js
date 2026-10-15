@@ -25,24 +25,25 @@ echarts.use([
 ])
 
 // ---------- 主题令牌：颜色全部取自 CSS 变量，明暗主题切换后无需两套硬编码 ----------
+// fallback 只在 CSS 变量取不到时兜底（单测里会真的命中），所以它必须和 index.css 的令牌同色系
 export function chartTokens() {
   const s = getComputedStyle(document.documentElement)
   const v = (name, fallback) => s.getPropertyValue(name).trim() || fallback
   return {
-    primary: v('--primary', '#115e59'),
-    primarySoft: v('--primary-soft', '#a9d5d0'),
-    success: v('--success', '#047857'),
-    warning: v('--warning', '#9a5b09'),
-    danger: v('--danger', '#b4231f'),
-    info: v('--info', '#1d5fbf'),
-    secondary: v('--text-secondary', '#3f5159'),
-    muted: v('--text-muted', '#586569'),
-    title: v('--text-title', '#0b1b26'),
+    primary: v('--primary', '#b87c16'),
+    primarySoft: v('--primary-soft', '#e5c88c'),
+    success: v('--success', '#2f7a55'),
+    warning: v('--warning', '#c25a1e'),
+    danger: v('--danger', '#c0392b'),
+    info: v('--info', '#2e6b63'),
+    secondary: v('--text-secondary', '#6b5d49'),
+    muted: v('--text-muted', '#7d7059'),
+    title: v('--text-title', '#1f1710'),
     font: parseFloat(v('--fs-chart', '13px')) || 13,
-    axisLine: v('--chart-axis', '#d8dfe2'),
-    splitLine: v('--chart-split', '#eef2f1'),
-    tooltipBg: v('--card', '#ffffff'),
-    tooltipBorder: v('--border', '#e2e8f0'),
+    axisLine: v('--chart-axis', '#d6cdbd'),
+    splitLine: v('--chart-split', '#efe8dc'),
+    tooltipBg: v('--card', '#fffdf9'),
+    tooltipBorder: v('--border', 'rgba(48, 32, 20, .15)'),
   }
 }
 
@@ -109,9 +110,9 @@ export function canvasColor(value, cssVar = null) {
     // 传入了 CSS 变量：读出它的真实值再交给 canvas
     const name = v.slice(4, -1).trim()
     const resolved = cssVar || getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-    return resolved || '#647279'
+    return resolved || '#7d7059'
   }
-  return v || '#647279'
+  return v || '#7d7059'
 }
 
 export function withAlpha(hex, alpha, cssVar = null) {

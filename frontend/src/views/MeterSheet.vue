@@ -11,10 +11,10 @@
       <USelect v-model="courtyardId" :items="courtyardItems" value-key="value" placeholder="全部院落" aria-label="院落" :disabled="saving" @update:model-value="onContextChange" />
       <PeriodInput v-model="period" aria-label="账期" :disabled="saving" @change="onContextChange" />
       <div class="context-status" role="status" aria-label="本页抄表状态">
-        <span v-if="dirtyCount" class="status-item"><StateMarker color="var(--warning)" />{{ dirtyCount }} 项未保存</span>
-        <span v-if="pendingWaterCount" class="status-item"><StateMarker color="var(--info)" />{{ pendingWaterCount }} 项预填待确认</span>
-        <span v-if="lockedCount" class="status-item"><StateMarker color="var(--neutral)" />{{ lockedCount }} 项已锁定</span>
-        <span v-if="!dirtyCount && !pendingWaterCount && !lockedCount" class="status-item"><StateMarker color="var(--success)" />无待保存项</span>
+        <span v-if="dirtyCount" class="status-item status-warn"><StateMarker color="var(--warning)" />{{ dirtyCount }} 项未保存</span>
+        <span v-if="pendingWaterCount" class="status-item status-info"><StateMarker color="var(--info)" />{{ pendingWaterCount }} 项预填待确认</span>
+        <span v-if="lockedCount" class="status-item status-neutral"><StateMarker color="var(--neutral)" />{{ lockedCount }} 项已锁定</span>
+        <span v-if="!dirtyCount && !pendingWaterCount && !lockedCount" class="status-item status-ok"><StateMarker color="var(--success)" />无待保存项</span>
       </div>
       <span class="meter-prices">水费 大人 {{ priceSummary.water == null ? '—' : money(priceSummary.water) }} · 小孩 {{ priceSummary.waterChild == null ? '—' : money(priceSummary.waterChild) }}/人·月 · 电价 {{ priceSummary.electric == null ? '—' : money(priceSummary.electric) }}/度</span>
       <span class="text-muted meter-enter-help">Enter 跳到下一格</span>
@@ -733,7 +733,7 @@ onBeforeUnmount(() => {
 :deep(.meter-table-wrap th), :deep(.meter-table-wrap td) { padding-inline: var(--sp-1); }
 :deep(.meter-table-wrap td) { padding-block: var(--sp-1); }
 :deep(.meter-table-wrap .meter-water-group) { color: var(--info); background: var(--info-soft); font-weight: 650; }
-:deep(.meter-table-wrap .meter-electric-group) { color: var(--primary); background: var(--primary-light); font-weight: 650; }
+:deep(.meter-table-wrap .meter-electric-group) { color: var(--primary-ink); background: var(--primary-light); font-weight: 650; }
 :deep(.meter-table-wrap th.meter-water-column), :deep(.meter-table-wrap td.meter-water-column) { background: color-mix(in srgb, var(--info-soft) 35%, var(--card)); }
 :deep(.meter-table-wrap th.meter-electric-column), :deep(.meter-table-wrap td.meter-electric-column) { background: color-mix(in srgb, var(--primary-light) 35%, var(--card)); }
 :deep(.meter-table-wrap .meter-water-group), :deep(.meter-table-wrap .meter-water-start), :deep(.meter-table-wrap .meter-electric-group), :deep(.meter-table-wrap .meter-electric-start) { border-inline-start: 1px solid var(--border); padding-inline-start: var(--sp-2); }
@@ -765,10 +765,10 @@ onBeforeUnmount(() => {
 .utility-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-05) var(--sp-1); }
 .utility-heading h3 { display: inline-flex; align-items: center; gap: var(--sp-05); font-size: var(--fs-sm); }
 .water-block .utility-heading h3 { color: var(--info); }
-.electric-block .utility-heading h3 { color: var(--primary); }
+.electric-block .utility-heading h3 { color: var(--primary-ink); }
 .utility-heading > span { color: var(--text-secondary); font-size: var(--fs-xs); }
 .utility-total { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-1); padding-top: var(--sp-1); border-top: 1px solid var(--line); font-size: var(--fs-xs); color: var(--text-secondary); }
-.meter-card:focus-within { border-color: var(--primary); box-shadow: var(--shadow-hover); }
+.meter-card:focus-within { border-color: var(--primary-ink); box-shadow: var(--shadow-hover); }
 .meter-row {
   display: grid;
   grid-template-columns: minmax(5rem, 1fr) minmax(5rem, auto) minmax(8.5rem, 1.15fr);
@@ -781,7 +781,21 @@ onBeforeUnmount(() => {
 :deep(.meter-name) { font-size:var(--fs-sm); font-weight: 600; }
 .meter-room-cell { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
 .meter-room-cell .text-muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.meter-status, .context-status { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-05) var(--sp-1); color: var(--text-secondary); font-size: var(--fs-xs); }
+/* 抄表页的状态条：这页的主体是「现在有哪些项还没弄」，所以状态要一眼可分。
+   每项一个语义底色 chip + StateMarker 圆点，颜色和形状双编码，色觉障碍/灰度截图都能读。
+   仍只显示需要注意的项——不画「0 项未录入」那种死像素。 */
+.context-status { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-bottom: var(--sp-2); }
+.context-status .status-item {
+  display: inline-flex; align-items: center; gap: var(--sp-05);
+  padding: var(--sp-05) var(--sp-15); border-radius: var(--radius-control);
+  font-size: var(--fs-sm); font-weight: 620; white-space: nowrap;
+}
+.status-warn { background: var(--warning-soft); color: var(--warning); }
+.status-info { background: var(--info-soft); color: var(--info); }
+.status-neutral { background: var(--fill); color: var(--text-secondary); }
+.status-ok { background: var(--success-soft); color: var(--success); }
+/* 表格单元格里的状态条仍要横向排布（一条格里可能有多个状态），所以保留 inline-flex + gap */
+.meter-status { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-05) var(--sp-1); color: var(--text-secondary); font-size: var(--fs-xs); }
 .status-item { display: inline-flex; align-items: center; gap: var(--sp-05); white-space: nowrap; }
 .meter-save-result { margin-top: var(--sp-2); padding: var(--sp-1) var(--sp-15); color: var(--success); background: var(--success-soft); border: 1px solid var(--line); border-radius: var(--radius-control); font-size: var(--fs-sm); }
 .meter-save-result.has-issues { color: var(--warning); background: var(--warning-soft); }

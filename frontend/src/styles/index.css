@@ -4,39 +4,58 @@
 
 @theme {
   --font-sans: "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --color-petrol-50: #eef7f8;
-  --color-petrol-100: #d8ebee;
-  --color-petrol-200: #b4d8de;
-  --color-petrol-300: #83bac6;
-  --color-petrol-400: #4795a8;
-  --color-petrol-500: #21768b;
-  --color-petrol-600: #0b596a;
-  --color-petrol-700: #104957;
-  --color-petrol-800: #173e48;
-  --color-petrol-900: #19353d;
-  --color-petrol-950: #0b2028;
+  --color-amber-50: #fdf9f0;
+  --color-amber-100: #f8eed6;
+  --color-amber-200: #f0d9a8;
+  --color-amber-300: #e5bd6f;
+  --color-amber-400: #d9a044;
+  --color-amber-500: #b87c16;
+  --color-amber-600: #97650f;
+  --color-amber-700: #7d520f;
+  --color-amber-800: #664213;
+  --color-amber-900: #563719;
+  --color-amber-950: #331c08;
 }
 :root {
   --period-control-width: 20rem;
   --sidebar-collapsed-width: 76px;
-  --primary: #0b596a; --primary-hover: #104957; --primary-light: #e8f2f4; --primary-soft: #b4d8de; --primary-mid: #4795a8;
-  --bg: #f5f6f4; --card: #ffffff; --fill: #f0f4f5; --fill-hover: #e8eff1;
-  --text-title: #172b36; --text-body: #2e4350; --text-secondary: #526a76; --text-muted: #5b707c;
-  --line: #e0e7e8; --line-soft: #edf1f2; --border: #d3dfe3; --table-header: #f1f5f6;
-  --success-on-light: #067a52; --success: var(--success-on-light); --warning: #945b00; --danger: #cc3442; --info: #1d5f9a; --neutral: #8595a0;
-  --success-soft: #e6f5ee; --warning-soft: #fff4df; --danger-soft: #fff0f1; --info-soft: #eaf3fd;
-  --on-primary: #ffffff; --danger-border: #f1c8ce; --warning-border: #ead2a9; --info-border: #bfd9ee;
-  --footer-bg: #ffffff; --header-bg: #ffffff; --menu-text: #2e4350; --menu-icon: #1d4f60; --group-label: var(--text-muted);
-  --chart-axis: #c7d6dc; --chart-split: #edf1f2;
-  --radius: 12px; --radius-control: 8px; --radius-sm: 6px; --radius-xs: 4px;
-  --input-bg: #f7f9f9;
-  --shadow-card: inset 0 1px 0 #ffffffcc, 0 1px 2px #172b3608, 0 4px 12px #172b3608;
-  --shadow-hover: inset 0 1px 0 #ffffff, 0 2px 4px #172b360a, 0 8px 20px #172b3614;
-  --shadow-kpi: inset 0 1px 0 #ffffff, 0 2px 4px #172b360a, 0 6px 18px #172b360d;
-  --shadow-input: inset 0 2px 3px #172b360d, inset 0 -1px 0 #ffffff88;
-  --shadow-control: inset 0 1px 0 #ffffff33, 0 1px 2px #172b361a;
-  --shadow-chrome: 0 2px 6px #172b3605;
-  --shadow-overlay: inset 0 1px 0 #ffffffcc, 0 12px 32px #172b361a, 0 28px 64px #172b3620;
+  /* 主色拆两个令牌，这是对比度逼出来的，不是为了好看：
+     --primary 在卡片上只有 3.48:1（大号文字勉强合格，正文不合格），
+     所以它只做填充（按钮底 / 进度条 / 图表主色）；
+     凡是要当文字用的地方一律走 --primary-ink（卡片上 6.11:1，
+     压在 --primary-light 的徽标底上也有 5.53:1）。
+     加过 --primary-ink 是 2026-10 的一次性排查：全项目还有 40+ 处把填充色
+     当文字用（导航选中项、命令面板、抽屉 summary……），凡是文字一律换掉。 */
+  --primary: #b87c16; --primary-hover: #97650f; --primary-light: rgba(192, 135, 28, .13); --primary-soft: #e5c88c; --primary-mid: #d69a28;
+  --primary-ink: #82590c;
+  /* 中性色阶偏暖（暖石），不是纯灰：页面本身要承担品牌，不能只有按钮是彩的 */
+  --bg: #f4f0e9; --card: #fffdf9; --fill: #f8f4ee; --fill-hover: #efe8dc;
+  --text-title: #1f1710; --text-body: #3b322a; --text-secondary: #6b5d49; --text-muted: #706450;
+  --line: rgba(48, 32, 20, .09); --line-soft: rgba(48, 32, 20, .05); --border: rgba(48, 32, 20, .15); --table-header: #f5f1ea;
+  /* 语义色与品牌色拉开色相：琥珀偏黄，warning 压成赭橙偏红，否则两者会撞 */
+  --success-on-light: #276a49; --success: var(--success-on-light); --warning: #9e5312; --danger: #b33225; --info: #2c625b; --neutral: #6f6353;
+  --success-soft: rgba(47, 122, 85, .12); --warning-soft: rgba(194, 90, 30, .08); --danger-soft: rgba(192, 57, 43, .11); --info-soft: rgba(46, 107, 99, .12);
+  --on-primary: #1a1206; --danger-border: rgba(192, 57, 43, .3); --warning-border: rgba(194, 90, 30, .3); --info-border: rgba(46, 107, 99, .3);
+  --footer-bg: #fffdf9; --header-bg: #fffdf9; --menu-text: #3b322a; --menu-icon: #6b5d49; --group-label: var(--text-muted);
+  --chart-axis: #d6cdbd; --chart-split: #efe8dc;
+  --radius: 20px; --radius-control: 13px; --radius-sm: 10px; --radius-xs: 7px;
+  /* 纸不是卡片：收据纸面用极小圆角，否则像 UI 控件而不像一张纸 */
+  --radius-paper: 6px;
+  --input-bg: #faf7f2;
+  /* 阴影是暖调近不可闻的，卡片靠它浮起而不是靠硬边框 */
+  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, .8), 0 1px 3px rgba(60, 38, 20, .05);
+  --shadow-hover: inset 0 1px 0 rgba(255, 255, 255, .9), 0 2px 4px rgba(60, 38, 20, .06), 0 8px 20px rgba(60, 38, 20, .08);
+  --shadow-kpi: inset 0 1px 0 rgba(255, 255, 255, .9), 0 2px 4px rgba(60, 38, 20, .06), 0 6px 18px rgba(60, 38, 20, .07);
+  --shadow-input: inset 0 2px 3px rgba(60, 38, 20, .06), inset 0 -1px 0 rgba(255, 255, 255, .7);
+  --shadow-control: inset 0 1px 0 rgba(255, 255, 255, .3), 0 1px 2px rgba(60, 38, 20, .1);
+  --shadow-chrome: 0 2px 6px rgba(60, 38, 20, .04);
+  --shadow-overlay: inset 0 1px 0 rgba(255, 255, 255, .9), 0 12px 32px rgba(60, 38, 20, .12), 0 28px 64px rgba(60, 38, 20, .16);
+  /* 深色 centerpiece：每屏唯一一块非浅色面板，把「本月收了多少」变成视觉锚点。
+     独立于主题两套色板：它在浅色页面上是暖黑，在暗色页面上提一档，两边都成立。 */
+  --key-bg-1: #241d12; --key-bg-2: #17130d;
+  --key-ink: #f2e9dc; --key-ink-dim: #b8a893;
+  --key-shadow: 0 20px 44px -26px rgba(30, 20, 8, .55);
+  --key-track: rgba(255, 255, 255, .12);
   --sidebar-width: 248px; --control-height: 44px; --input-stepper-width: min(var(--control-height), 44px);
   --fs-2xs: 12.5px; --fs-xs: 14px; --fs-sm: 15px; --fs-md: 16px; --fs-section: 20px; --fs-title: 28px; --fs-kpi: 34px; --fs-icon: 19px; --fs-input-mobile: 16px;
   --fs-chart: var(--fs-xs);
@@ -52,24 +71,32 @@
 html.font-sm { --fs-2xs: 11.5px; --fs-xs: 12.5px; --fs-sm: 13.5px; --fs-md: 14.5px; --fs-section: 18px; --fs-title: 25px; --fs-kpi: 30px; --control-height: 40px; --sp-15: 10px; --sp-2: 14px; --sp-25: 18px; --sp-3: 20px; }
 html.font-xl { --fs-2xs: 13.5px; --fs-xs: 15px; --fs-sm: 16px; --fs-md: 17.5px; --fs-section: 21px; --fs-title: 30px; --fs-kpi: 37px; --control-height: 48px; --sp-1: 9px; --sp-15: 14px; --sp-2: 18px; --sp-25: 22px; --sp-3: 28px; }
 html.font-max { --fs-2xs: 15px; --fs-xs: 17px; --fs-sm: 18px; --fs-md: 20px; --fs-section: 23px; --fs-title: 33px; --fs-kpi: 41px; --control-height: 54px; --sp-1: 10px; --sp-15: 16px; --sp-2: 20px; --sp-25: 26px; --sp-3: 32px; --sp-4: 40px; }
+/* 暗色是独立配色，不是把浅色反过来：面板靠「更亮」浮起（#100e0c → #1b1815 → #232019），
+   阴影几乎不起作用。实测 --ink-3 在卡片上 6.14:1、--primary-ink 10.3:1，均过 4.5:1。 */
 html.dark {
-  --primary: #80c4d4; --primary-hover: #a8d7e1; --primary-light: #213c46; --primary-soft: #305865; --primary-mid: #64abba;
-  --bg: #10212a; --card: #182e38; --fill: #203b46; --fill-hover: #294752;
-  --text-title: #edf6f8; --text-body: #d0e0e6; --text-secondary: #aec6cf; --text-muted: #92afbc;
-  --line: #2d4854; --line-soft: #28434e; --border: #3c5a67; --table-header: #1d3641;
-  --success: #69d6a4; --warning: #f2bc60; --danger: #ff91a0; --info: #81baf1; --neutral: #8ca8b5;
-  --success-soft: #1b4034; --warning-soft: #473b23; --danger-soft: #492c36; --info-soft: #223c59;
-  --on-primary: #132a35; --danger-border: #754652; --warning-border: #745e3d; --info-border: #476b8c;
-  --footer-bg: #182e38; --header-bg: #182e38; --menu-text: #d0e0e6; --menu-icon: #92afbc; --group-label: #92afbc;
-  --chart-axis: #456371; --chart-split: #2d4854;
-  --input-bg: #142832;
-  --shadow-card: inset 0 1px 0 #ffffff08, 0 2px 4px #0000001a, 0 6px 16px #00000014;
-  --shadow-hover: inset 0 1px 0 #ffffff0d, 0 4px 8px #00000024, 0 10px 24px #00000024;
-  --shadow-kpi: inset 0 1px 0 #ffffff0d, 0 2px 4px #00000020, 0 6px 18px #00000029;
-  --shadow-input: inset 0 2px 3px #0000003d, inset 0 -1px 0 #ffffff08;
-  --shadow-control: inset 0 1px 0 #ffffff33, 0 1px 2px #00000040;
-  --shadow-chrome: 0 2px 6px #00000018;
-  --shadow-overlay: inset 0 1px 0 #ffffff0d, 0 12px 32px #00000038, 0 28px 64px #00000052;
+  --primary: #e8a33d; --primary-hover: #f5b855; --primary-light: rgba(232, 163, 61, .15); --primary-soft: #6b4d1f; --primary-mid: #f0bc63;
+  --primary-ink: #f0bc63;
+  --bg: #100e0c; --card: #1b1815; --fill: #232019; --fill-hover: #282419;
+  --text-title: #f4ece0; --text-body: #d3c6b6; --text-secondary: #a2937f; --text-muted: #9a8b70;
+  --line: rgba(255, 244, 224, .09); --line-soft: rgba(255, 244, 224, .05); --border: rgba(255, 244, 224, .16); --table-header: #232019;
+  --success: #3fcb86; --warning: #e8834a; --danger: #ff6b5a; --info: #4fb39f; --neutral: #9a8b70;
+  --success-soft: rgba(63, 203, 134, .14); --warning-soft: rgba(232, 131, 74, .14); --danger-soft: rgba(255, 107, 90, .13); --info-soft: rgba(79, 179, 159, .14);
+  --on-primary: #17110a; --danger-border: rgba(255, 107, 90, .35); --warning-border: rgba(232, 131, 74, .35); --info-border: rgba(79, 179, 159, .35);
+  --footer-bg: #1b1815; --header-bg: #1b1815; --menu-text: #d3c6b6; --menu-icon: #a2937f; --group-label: var(--text-muted);
+  --chart-axis: #4a4238; --chart-split: #2a2620;
+  --input-bg: #17140f;
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, .4);
+  --shadow-hover: 0 4px 12px rgba(0, 0, 0, .45);
+  --shadow-kpi: 0 2px 4px rgba(0, 0, 0, .45), 0 6px 18px rgba(0, 0, 0, .5);
+  --shadow-input: inset 0 2px 3px rgba(0, 0, 0, .4);
+  --shadow-control: inset 0 1px 0 rgba(255, 255, 255, .06), 0 1px 2px rgba(0, 0, 0, .4);
+  --shadow-chrome: 0 2px 6px rgba(0, 0, 0, .3);
+  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, .6), 0 28px 64px rgba(0, 0, 0, .7);
+  /* 暗色下 centerpiece 必须明显亮于卡片，否则会消失在背景里：
+     #2b2214 对 card 只有 1.13:1（几乎不可辨），这里提到 1.51:1，
+     并带一点琥珀调与品牌呼应；暖白文字在它上面仍有 9.75:1。 */
+  --key-bg-1: #463520; --key-bg-2: #2a1e0e;
+  --key-track: rgba(255, 255, 255, .16);
 }
 * { box-sizing: border-box; }
 html { font-size: var(--fs-md); color-scheme: light; }
@@ -79,9 +106,12 @@ button, input, select, textarea { font: inherit; }
 button, a, input, select, textarea, [tabindex] { -webkit-tap-highlight-color: transparent; }
 button { cursor: pointer; }
 a { text-decoration: none; }
-a:not(.app-button) { color: var(--primary); }
+a:not(.app-button) { color: var(--primary-ink); }
 a:not(.app-button):hover { text-decoration: underline; text-underline-offset: 3px; }
-button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+/* 焦点环用 --primary-ink 而不是 --primary：outline 有 offset，间隙露出的可能是任意表面背景，
+   在 --fill-hover 这类更深的一档上 --primary 只有 2.9:1（低于 WCAG 要求的 3:1），
+   --primary-ink 在所有浅色表面上 > 4:1，暗色下换成亮色依然清晰。 */
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--primary-ink); outline-offset: 3px; }
 button:disabled { cursor: not-allowed; }
 h1, h2, h3, p { margin: var(--sp-0); }
 h1, h2, h3 { color: var(--text-title); font-weight: 650; text-wrap: balance; overflow-wrap: break-word; }
@@ -139,11 +169,16 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 .file-type { display: grid; place-items: center; min-width: var(--sp-3); height: var(--sp-3); border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); font-size: var(--fs-2xs); font-weight: 600; }
 .stack-cards { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-15); } .stack-card { min-width: 0; padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); }
 .stack-card > .flex-between { min-width: 0; flex-wrap: wrap; row-gap: var(--sp-1); }
-.kpi-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-0); margin: var(--sp-3) var(--sp-0); }
-.kpi-item { padding: var(--sp-15) var(--sp-3); border-right: 1px solid var(--line); min-width: 0; }
-.kpi-item:first-child { padding-left: var(--sp-0); } .kpi-item:last-child { border-right: 0; }
+/* KPI 窄带：全局统一形态 —— 一条带、发丝线分隔、靠耳语阴影浮起。
+   数字不要用品牌色：四个同色大数字是「颜色当纹理用」，品牌色留给按钮/进度/图标。
+   窄带每格比独立卡窄，所以字号按容器宽度自适应（clamp + 容器查询），
+   不靠 isLongKpiText 的字符数猜阈值——「¥100,000.00」只有 12 字符却放不下。 */
+.kpi-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-0); margin: var(--sp-3) var(--sp-0); background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow-card); overflow: hidden; }
+.kpi-item { padding: var(--sp-15) var(--sp-3); border-left: 1px solid var(--line-soft); min-width: 0; container-type: inline-size; }
+.kpi-item:first-child { border-left: 0; }
 .kpi-label { color: var(--text-secondary); display: flex; align-items: center; gap: var(--sp-1); margin-bottom: var(--sp-1); font-size: var(--fs-sm); }
-.kpi-value { color: var(--primary); font-size: var(--fs-kpi); font-weight: 650; line-height: 1.25; white-space: nowrap; }
+/* KPI 数字用标题色而不是品牌色：四个同色大数字是「颜色当纹理用」，品牌色留给按钮/进度/图标 */
+.kpi-value { color: var(--text-title); font-size: clamp(var(--fs-md), 12cqi, var(--fs-kpi)); font-weight: 650; line-height: 1.25; white-space: nowrap; }
 .kpi-note { font-size: var(--fs-xs); color: var(--text-muted); margin-top: var(--sp-05); }
 .app-button { min-height: var(--control-height); border-radius: var(--radius-control); font-size: var(--fs-sm); font-weight: 550; transition: background-color 150ms, box-shadow 150ms, scale 150ms ease-out; }
 .app-button > [data-slot="leadingIcon"], .app-button > [data-slot="trailingIcon"] { font-size: var(--fs-icon); }
@@ -184,29 +219,32 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 .list-pagination { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-top: var(--sp-3); font-size: var(--fs-xs); }
 .filter-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-05); align-items: center; margin-bottom: var(--sp-2); }
 .filter-tabs button { min-height: var(--control-height); display: inline-flex; align-items: center; gap: var(--sp-1); background: transparent; border: 1px solid transparent; border-radius: var(--radius-control); padding: var(--sp-1) var(--sp-2); color: var(--text-secondary); font-size: var(--fs-sm); }
-.filter-tabs button.active { background: var(--primary-light); color: var(--primary); border-color: var(--primary-soft); font-weight: 600; }
+.filter-tabs button.active { background: var(--primary-light); color: var(--primary-ink); border-color: var(--primary-soft); font-weight: 600; }
 /* 页面内分区切换（components/ui/SectionTabs） */
 .section-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--line-soft); }
 .section-tabs button { display: inline-flex; min-height: var(--control-height); align-items: center; gap: var(--sp-05); flex-shrink: 0; border: 0; border-bottom: 2px solid transparent; background: transparent; padding: var(--sp-15) var(--sp-05); color: var(--text-muted); font-size: var(--fs-md); cursor: pointer; }
-.section-tabs button:hover, .section-tabs button.active { border-bottom-color: var(--primary); color: var(--primary); }
+.section-tabs button:hover, .section-tabs button.active { border-bottom-color: var(--primary-ink); color: var(--primary-ink); }
 .segmented-control { display: inline-flex; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-control); }
 .segmented-control button { min-height: max(var(--control-height), 44px); min-width: max(var(--control-height), 44px); padding: 0 var(--sp-15); border: 0; border-right: 1px solid var(--border); background: var(--card); color: var(--text-secondary); cursor: pointer; }
 .segmented-control button:last-child { border-right: 0; }
 .segmented-control button.active { background: var(--primary); color: var(--on-primary); }
 .segmented-control button:disabled { cursor: not-allowed; opacity: .6; }
 /* 隐藏筛选条件（深链带来的房间等）的可见提示与清除入口 */
-.active-filter { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1); margin-bottom: var(--sp-2); padding: var(--sp-05) var(--sp-15); border-radius: var(--radius-control); background: var(--primary-light); color: var(--primary); font-size: var(--fs-sm); }
+.active-filter { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1); margin-bottom: var(--sp-2); padding: var(--sp-05) var(--sp-15); border-radius: var(--radius-control); background: var(--primary-light); color: var(--primary-ink); font-size: var(--fs-sm); }
 .filter-count { background: var(--fill); color: var(--text-muted); border-radius: var(--radius-xs); min-width: 22px; padding: var(--sp-0) var(--sp-05); font-size: var(--fs-xs); }
 .status-badge { display: inline-flex; align-items: center; gap: var(--sp-05); border-radius: var(--radius-sm); padding: var(--sp-05) var(--sp-1); font-size: var(--fs-xs); font-weight: 500; color: var(--text-muted); background: var(--fill); white-space: nowrap; }
 .status-marker, .state-marker { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 .status-success { color: var(--success); background: var(--success-soft); } .status-warning { color: var(--warning); background: var(--warning-soft); }
 .status-error, .status-danger { color: var(--danger); background: var(--danger-soft); } .status-info { color: var(--info); background: var(--info-soft); }
 .status-strong { font-weight: 650; } .room-code { color: var(--text-title); font-weight: 650; font-size: var(--fs-md); }
-.amount-value { white-space: nowrap; } .tone-ok { color: var(--success); } .tone-bad, .tone-danger { color: var(--danger); } .tone-muted { color: var(--text-muted); } .tone-warning { color: var(--warning); }
+.amount-value { white-space: nowrap; }
+/* 窄带里的金额组件要跟 .kpi-value 同尺寸，否则账单页的汇总数字只有 14.5px，
+   撑不起「汇总」的视觉重量。只给字号字重，颜色交给 tone-*，不覆盖语义色。 */
+.kpi-item .amount-value { font-size: clamp(var(--fs-md), 12cqi, var(--fs-kpi)); font-weight: 650; line-height: 1.25; } .tone-ok { color: var(--success); } .tone-bad, .tone-danger { color: var(--danger); } .tone-muted { color: var(--text-muted); } .tone-warning { color: var(--warning); }
 .charge-breakdown { width: 100%; } .charge-row { display: flex; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-15) var(--sp-0); border-bottom: 1px solid var(--line-soft); }
 .charge-row:last-child { border-bottom: 0; }
 /* 账单类型小标签与行内空态：以前只定义在 BillList 的 scoped 里，收款弹窗、抄表页用了同名类却没有样式（D-15） */
-.bill-type-badge { display: inline-flex; align-items: center; padding: var(--sp-05) var(--sp-1); color: var(--primary); background: var(--primary-light); border-radius: 999px; font-size: var(--fs-xs); white-space: nowrap; }
+.bill-type-badge { display: inline-flex; align-items: center; padding: var(--sp-05) var(--sp-1); color: var(--primary-ink); background: var(--primary-light); border-radius: 999px; font-size: var(--fs-xs); white-space: nowrap; }
 .bill-type-badge.refund { color: var(--warning); background: var(--warning-soft); }
 .empty-state { display: grid; justify-items: center; gap: var(--sp-05); padding: var(--sp-5) var(--sp-3); color: var(--text-muted); text-align: center; }
 .empty-state .iconify { color: var(--primary-mid); font-size: var(--fs-title); margin-bottom: var(--sp-05); }
@@ -237,7 +275,13 @@ body > [role="region"] > ol { z-index: var(--z-toast) !important; }
 .mobile-only { display: none !important; }
 @media (max-width: 1100px) {
   .detail-grid { grid-template-columns: minmax(0, 1fr); }
-  .kpi-value { font-size: calc(var(--fs-kpi) * .85); }
+  /* KPI 窄带在中等视口收成 2 列：再 4 列每格太窄，数字会挤成一小条。
+     统一放全局——以前只有工作台在 scoped 里这么写，账单页/报表页同样视口下仍是 4 列，
+     同一套组件两种表现（规则有副本，正是 ADR-0008 反对的）。 */
+  .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi-item:nth-child(odd), .kpi-strip .kpi-card:nth-child(odd) { border-left: 0; }
+  /* 中等视口 KPI 降到 0.85 档，但仍然用 clamp：写死系数会顶掉容器自适应，长金额又会被裁 */
+  .kpi-value, .kpi-item .amount-value { font-size: clamp(var(--fs-sm), 12cqi, calc(var(--fs-kpi) * .85)); }
 }
 @media (max-width: 767px) {
   .desktop-only { display: none !important; } .mobile-only { display: block !important; } .mobile-only.stack-cards { display: grid !important; }
@@ -245,10 +289,11 @@ body > [role="region"] > ol { z-index: var(--z-toast) !important; }
   .page-header .actions { width: 100%; }
   .page-card { padding: var(--sp-2); }
   .form-grid { grid-template-columns: minmax(0, 1fr); } .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .kpi-item { padding: var(--sp-15); } .kpi-item:nth-child(2) { border-right: 0; } .kpi-item:nth-child(3) { padding-left: var(--sp-0); }
+  /* 2 列时第 3 项是新行开头，不能有左边框（分隔线是 border-left，不是旧的 border-right） */
+  .kpi-item { padding: var(--sp-15); } .kpi-item:nth-child(3) { border-left: 0; }
   /* 手机上 9 位数金额（¥100,041,059.94）超过半列宽：长数字降一档字号，仍放不下时在字符间换行，不压分隔线（U-34） */
-  .kpi-value { white-space: normal; overflow-wrap: anywhere; }
-  .kpi-value.kpi-long { font-size: var(--fs-md); }
+  .kpi-value, .kpi-item .amount-value { white-space: normal; overflow-wrap: anywhere; }
+  .kpi-value.kpi-long, .kpi-item .amount-value.kpi-long { font-size: var(--fs-md); }
   .list-pagination { flex-wrap: wrap; } .list-pagination .actions { flex-wrap: wrap; }
   .app-modal { width: calc(100vw - var(--sp-3)) !important; } .app-drawer { width: 100vw !important; } .overlay-body { padding: var(--sp-2); }
   .filter-bar > * { max-width: 100%; }

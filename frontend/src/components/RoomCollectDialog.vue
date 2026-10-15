@@ -219,9 +219,9 @@ async function sendReceipt(item) {
 .bill-warning > :last-child { grid-column: 2; justify-self: start; }
 .pay-one { justify-self: start; }
 .collect-body { display: grid; gap: var(--sp-2); }
-.collect-progress { padding: var(--sp-1) var(--sp-15); border-radius: var(--radius-control); background: var(--primary-light); color: var(--primary); font-size: var(--fs-sm); }
+.collect-progress { padding: var(--sp-1) var(--sp-15); border-radius: var(--radius-control); background: var(--primary-light); color: var(--primary-ink); font-size: var(--fs-sm); }
 .collect-item-status { font-size: var(--fs-xs); color: var(--text-secondary); }
-.collect-item-status.is-running { color: var(--primary); }
+.collect-item-status.is-running { color: var(--primary-ink); }
 .collect-item-status.is-success { color: var(--success); }
 .collect-item-status.is-error { color: var(--danger); }
 .method-group { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin: 0; padding: 0; border: 0; }

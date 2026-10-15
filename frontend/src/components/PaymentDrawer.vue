@@ -237,11 +237,11 @@ const submit = async () => {
 .cell :deep(.amount-value.tone-bad) { color: var(--danger); }
 .payment-details, .payment-records { border-top: 1px solid var(--line); }
 .payment-details { margin-top: var(--sp-15); }
-.payment-details summary, .payment-records summary { min-height: var(--control-height); display: flex; align-items: center; cursor: pointer; color: var(--primary); font-size: var(--fs-sm); font-weight: 550; list-style: none; }
+.payment-details summary, .payment-records summary { min-height: var(--control-height); display: flex; align-items: center; cursor: pointer; color: var(--primary-ink); font-size: var(--fs-sm); font-weight: 550; list-style: none; }
 .payment-details summary::-webkit-details-marker, .payment-records summary::-webkit-details-marker { display: none; }
 .payment-details summary::after, .payment-records summary::after { content: '⌄'; margin-left: auto; transition: transform 150ms ease; }
 .payment-details[open] summary::after, .payment-records[open] summary::after { transform: rotate(180deg); }
-.payment-details summary:focus-visible, .payment-records summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--radius-xs); }
+.payment-details summary:focus-visible, .payment-records summary:focus-visible { outline: 2px solid var(--primary-ink); outline-offset: 2px; border-radius: var(--radius-xs); }
 .bill-summary :deep(.charge-breakdown) { padding-top: var(--sp-05); }
 .bill-summary :deep(.charge-row) { padding-block: var(--sp-1); font-size: var(--fs-sm); }
 .bill-summary :deep(.charge-row .amount-value) { font-size: var(--fs-section); font-weight: 600; }

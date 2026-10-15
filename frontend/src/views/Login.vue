@@ -19,8 +19,11 @@
         <div class="login-entry-icon" aria-hidden="true"><UIcon name="i-lucide-key-round" /></div>
         <h2 id="login-form-title">登录管理系统</h2><p>请使用管理员分配的账号</p>
         <form @submit.prevent="submit">
-          <UFormField label="登录名" name="username" :error="errors.username"><UInput v-model="form.username" autocomplete="username" autofocus class="w-full" :disabled="loading" /></UFormField>
-          <UFormField label="密码" name="password" :error="errors.password"><UInput v-model="form.password" :type="passwordVisible ? 'text' : 'password'" autocomplete="current-password" class="w-full login-password-input" :disabled="loading"><template #trailing><UButton type="button" class="input-trailing-button" color="neutral" variant="ghost" size="sm" :icon="passwordVisible ? 'i-lucide-eye-off' : 'i-lucide-eye'" :aria-label="passwordVisible ? '隐藏密码' : '显示密码'" @click="passwordVisible = !passwordVisible" /></template></UInput></UFormField>
+                    <!-- error 必须显式转 undefined：:error="''" 会让属性「存在」，Nuxt UI 当成有错，
+               直接给空输入框挂上 ring-error 红框和 aria-invalid（看起来像一直登录失败）。
+               空串是 falsy 但不是 null/undefined，Vue 不会省略这个属性。 -->
+<UFormField label="登录名" name="username" :error="errors.username || undefined"><UInput v-model="form.username" autocomplete="username" autofocus class="w-full" :disabled="loading" /></UFormField>
+          <UFormField label="密码" name="password" :error="errors.password || undefined"><UInput v-model="form.password" :type="passwordVisible ? 'text' : 'password'" autocomplete="current-password" class="w-full login-password-input" :disabled="loading"><template #trailing><UButton type="button" class="input-trailing-button" color="neutral" variant="ghost" size="sm" :icon="passwordVisible ? 'i-lucide-eye-off' : 'i-lucide-eye'" :aria-label="passwordVisible ? '隐藏密码' : '显示密码'" @click="passwordVisible = !passwordVisible" /></template></UInput></UFormField>
           <p class="login-security"><UIcon name="i-lucide-shield-check" />连续登录失败会暂时锁定账号</p>
           <UButton type="submit" class="login-submit" :loading="loading" block>登录</UButton>
         </form>
@@ -144,7 +147,7 @@ const passwordVisible = ref(false)
   border-radius: inherit;
   background: var(--card);
 }
-.login-entry-icon { display: grid; place-items: center; width: 52px; height: 52px; border-radius: var(--radius); background: var(--primary-light); color: var(--primary); border: 1px solid var(--primary-soft); margin-bottom: var(--sp-3); font-size: var(--fs-title); box-shadow: inset 0 1px 0 var(--card), var(--shadow-card); }
+.login-entry-icon { display: grid; place-items: center; width: 52px; height: 52px; border-radius: var(--radius); background: var(--primary-light); color: var(--primary-ink); border: 1px solid var(--primary-soft); margin-bottom: var(--sp-3); font-size: var(--fs-title); box-shadow: inset 0 1px 0 var(--card), var(--shadow-card); }
 .login-form-card > h2 { font-size: var(--fs-title); }
 .login-form-card > p { color: var(--text-muted); margin-top: var(--sp-1); font-size: var(--fs-sm); }
 .login-form-card form { display: grid; gap: var(--sp-3); margin-top: var(--sp-4); }

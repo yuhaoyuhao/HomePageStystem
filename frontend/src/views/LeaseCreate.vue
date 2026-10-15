@@ -6,7 +6,7 @@
       </template>
     </PageHeader>
 
-    <ol class="wizard-steps" aria-label="签约步骤">
+    <ol class="page-card wizard-steps" aria-label="签约步骤">
       <li v-for="(item, index) in steps" :key="item.title" :class="{ active: step === index, done: step > index }">
         <button :id="`lease-create-step-${index}`" type="button" :aria-current="step === index ? 'step' : undefined" :disabled="step < index" @click="step > index && (step = index)">
           <span class="step-index" aria-hidden="true">{{ step > index ? '✓' : index + 1 }}</span>
@@ -252,7 +252,7 @@
         </div>
       </section>
 
-      <aside class="context-panel confirmation-panel">
+      <aside class="page-card context-panel confirmation-panel">
         <div class="context-heading">
           <div>
             <h2>签约确认</h2>
@@ -760,8 +760,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .create-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); align-items: start; gap: var(--sp-2); }
 .create-main { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
-/* 外壳同全局 .panel-card；侧栏 .context-panel 在全局是布局类，这里给它卡片外观 */
-.context-panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-card); }
+/* .context-panel 是布局类，卡片外观交给全局 .page-card（原来在这里抄了一份，改令牌时这里不会跟着变） */
+.context-panel { min-width: 0; }
 .form-panel { padding: var(--sp-25); }
 .panel-heading, .context-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
 .panel-heading h2, .context-heading h2 { margin: 0; color: var(--text-title); font-size: var(--fs-section); }
@@ -771,27 +771,28 @@ onBeforeUnmount(() => {
 .courtyard-field :deep(.compact-select) { width: 100%; min-width: 0; }
 /* 步骤条：一张横条，「圆圈 + 文案 → 连接线 → 圆圈 + 文案」依次排开，线自动填满两步之间的空隙，
    并与圆圈垂直居中（以前按单元格中点绝对定位，线飘在标题文字旁边、和圆圈脱节） */
-.wizard-steps { display: flex; align-items: center; margin: 0; padding: var(--sp-2) var(--sp-3); list-style: none; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); }
+/* 卡片外观由全局 .page-card 提供，这里只写步骤条自己的布局 */
+.wizard-steps { display: flex; align-items: center; margin: 0; padding: var(--sp-2) var(--sp-3); list-style: none; }
 .wizard-steps li { display: flex; flex: 0 0 auto; align-items: center; min-width: 0; }
 .wizard-steps li:not(:last-child) { flex: 1 1 0; }
 .wizard-steps li:not(:last-child)::after { flex: 1 1 auto; min-width: var(--sp-3); height: 2px; margin: 0 var(--sp-2); border-radius: 999px; background: var(--line); content: ''; }
 .wizard-steps li.done:not(:last-child)::after { background: var(--primary); }
 .wizard-steps button { display: flex; align-items: center; gap: var(--sp-15); flex: 0 0 auto; padding: 0; border: 0; background: transparent; color: var(--text-muted); text-align: left; }
 .wizard-steps button:not(:disabled) { cursor: pointer; }
-.wizard-steps button:focus-visible { outline: 2px solid var(--primary); outline-offset: 4px; border-radius: var(--radius-control); }
+.wizard-steps button:focus-visible { outline: 2px solid var(--primary-ink); outline-offset: 4px; border-radius: var(--radius-control); }
 .step-index { display: grid; place-items: center; flex: 0 0 calc(var(--sp-3) + var(--sp-05)); width: calc(var(--sp-3) + var(--sp-05)); height: calc(var(--sp-3) + var(--sp-05)); border: 2px solid var(--border); border-radius: 50%; background: var(--card); color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; transition: background-color .15s, border-color .15s, box-shadow .15s; }
-.wizard-steps .done .step-index { border-color: var(--primary); background: var(--primary); color: var(--on-primary); }
-.wizard-steps .active .step-index { border-color: var(--primary); background: var(--primary); color: var(--on-primary); box-shadow: 0 0 0 4px var(--primary-light); }
+.wizard-steps .done .step-index { border-color: var(--primary-ink); background: var(--primary); color: var(--on-primary); }
+.wizard-steps .active .step-index { border-color: var(--primary-ink); background: var(--primary); color: var(--on-primary); box-shadow: 0 0 0 4px var(--primary-light); }
 .wizard-steps .active .step-copy strong, .wizard-steps .done .step-copy strong { color: var(--text-title); }
-.wizard-steps .done .step-copy small { color: var(--primary); }
+.wizard-steps .done .step-copy small { color: var(--primary-ink); }
 .step-copy { display: flex; flex-direction: column; gap: var(--sp-05); min-width: 0; }
 .step-copy strong { color: var(--text-secondary); font-size: var(--fs-sm); }
 .step-copy small { color: var(--text-muted); font-size: var(--fs-xs); }
 .room-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-15); }
 .pick-room { display: flex; flex-direction: column; gap: var(--sp-1); min-height: var(--sp-6); padding: var(--sp-15); border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--text-body); text-align: left; cursor: pointer; transition: border-color .16s ease, background .16s ease, box-shadow .16s ease; }
-.pick-room:hover, .pick-room.selected { border-color: var(--primary); background: var(--primary-light); box-shadow: var(--shadow-hover); }
+.pick-room:hover, .pick-room.selected { border-color: var(--primary-ink); background: var(--primary-light); box-shadow: var(--shadow-hover); }
 .room-no { color: var(--text-title); font-size: var(--fs-md); font-weight: 600; }
-.room-price { color: var(--primary); font-size: var(--fs-md); font-weight: 600; }
+.room-price { color: var(--primary-ink); font-size: var(--fs-md); font-weight: 600; }
 .room-price small { color: var(--text-muted); font-size: var(--fs-xs); font-weight: 400; }
 .room-meta { min-height: var(--sp-2); color: var(--text-muted); font-size: var(--fs-xs); }
 .embedded-pagination { display: flex; justify-content: flex-end; margin-top: var(--sp-2); }
@@ -800,9 +801,9 @@ onBeforeUnmount(() => {
 .tenant-search { max-width: 360px; margin-bottom: var(--sp-2); }
 .tenant-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-15); min-height: var(--sp-6); }
 .pick-tenant { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; padding: var(--sp-15); border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--text-body); text-align: left; cursor: pointer; }
-.pick-tenant:hover, .pick-tenant.selected { border-color: var(--primary); background: var(--primary-light); }
+.pick-tenant:hover, .pick-tenant.selected { border-color: var(--primary-ink); background: var(--primary-light); }
 .pick-tenant.disabled { border-color: var(--line); background: var(--fill); cursor: not-allowed; opacity: .62; }
-.tenant-avatar { display: grid; place-items: center; flex: 0 0 var(--sp-3); width: var(--sp-3); height: var(--sp-3); border-radius: 50%; background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+.tenant-avatar { display: grid; place-items: center; flex: 0 0 var(--sp-3); width: var(--sp-3); height: var(--sp-3); border-radius: 50%; background: var(--primary-soft); color: var(--primary-ink); font-weight: 600; }
 .tenant-copy { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-05) var(--sp-1); min-width: 0; }
 .tenant-name { flex-basis: 100%; color: var(--text-title); font-weight: 600; }
 .tenant-badges { display: flex; gap: var(--sp-05); }
@@ -813,7 +814,7 @@ onBeforeUnmount(() => {
 .span-two { grid-column: span 2; }
 .fixed-value { display: flex; align-items: center; min-height: var(--control-height); padding: 0 var(--sp-15); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--fill); color: var(--text-body); }
 .reading-note { height: auto; padding-top: var(--sp-1); padding-bottom: var(--sp-1); font-size: var(--fs-sm); line-height: 1.5; }
-.upload-trigger { display: inline-flex; align-items: center; gap: var(--sp-05); min-height: var(--control-height); padding: 0 var(--sp-15); border: 1px dashed var(--primary-soft); border-radius: var(--radius-control); color: var(--primary); cursor: pointer; }
+.upload-trigger { display: inline-flex; align-items: center; gap: var(--sp-05); min-height: var(--control-height); padding: 0 var(--sp-15); border: 1px dashed var(--primary-soft); border-radius: var(--radius-control); color: var(--primary-ink); cursor: pointer; }
 .upload-trigger input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
 .upload-icon { font-size: var(--fs-title); line-height: 1; }
 .file-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: var(--sp-1); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--line); border-radius: var(--radius-control); }
@@ -870,5 +871,5 @@ onBeforeUnmount(() => {
   .file-size, .file-state { grid-column: 2; }
   .file-item > .app-button { grid-column: 3; grid-row: 1; }
 }
-.upload-trigger:focus-within { outline: 2px solid var(--primary); outline-offset: 3px; }
+.upload-trigger:focus-within { outline: 2px solid var(--primary-ink); outline-offset: 3px; }
 </style>
