@@ -16,7 +16,7 @@
         <USelect v-model="query.category" :items="categoryItems" value-key="value" placeholder="全部分类" @update:model-value="reload" />
       </UFormField>
       <UFormField label="搜索" name="keyword" class="keyword-field">
-        <UInput v-model="query.keyword" class="w-full" icon="i-lucide-search" placeholder="工单号 / 问题 / 报修人" @keyup.enter="reload" />
+        <UInput v-model="query.keyword" class="w-full" icon="i-lucide-search" placeholder="工单号 / 问题 / 报修人" @keydown.enter="onPlainEnter($event, reload)" />
       </UFormField>
       <div class="filter-actions">
         <UButton color="neutral" variant="ghost" @click="resetFilters">重置</UButton>
@@ -168,6 +168,7 @@ import { useRoute } from 'vue-router'
 import { listRepairs, createRepair, updateRepair, deleteRepair, listRooms } from '../api'
 import { notify, confirmAction } from '../services/feedback'
 import { money, REPAIR_CATEGORY, REPAIR_STATUS, REPAIR_BEARER } from '../utils/format'
+import { onPlainEnter } from '../utils/keyboard'
 import { useListPage } from '../composables/useListPage'
 import { useUserStore } from '../stores/user'
 import { useMetaStore } from '../stores/meta'

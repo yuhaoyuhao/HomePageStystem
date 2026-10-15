@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { nuxtUIStubs } from '../test/nuxtUIStubs'
+import { deferred, nuxtUIStubs } from '../test/nuxtUIStubs'
 
 const apiMocks = vi.hoisted(() => ({ listBills: vi.fn(), getBill: vi.fn(), payBill: vi.fn(), createReceipt: vi.fn() }))
 const messages = vi.hoisted(() => ({ success: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() }))
@@ -37,6 +37,33 @@ beforeEach(() => {
 })
 
 describe('RoomCollectDialog 按房间收租', () => {
+  it('逐笔展示等待、处理中与已登记，用户能看到批量收款进度', async () => {
+    const wrapper = await mountDialog([bill(1), bill(2)])
+    const first = deferred(), second = deferred()
+    apiMocks.payBill.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+
+    const collecting = wrapper.vm.collectAll()
+    await flushPromises()
+    expect(wrapper.find('[data-test="collect-progress"]').text()).toContain('第 1 / 2 笔，已收 0 笔')
+    expect(wrapper.findAll('[data-test="collect-bill"]').map(row => row.text())).toEqual([
+      expect.stringContaining('正在收款'),
+      expect.stringContaining('等待收款'),
+    ])
+
+    first.resolve({ payment: { id: 11, amount: 1000 } })
+    await flushPromises()
+    expect(wrapper.find('[data-test="collect-progress"]').text()).toContain('第 2 / 2 笔，已收 1 笔')
+    expect(wrapper.findAll('[data-test="collect-bill"]').map(row => row.text())).toEqual([
+      expect.stringContaining('已登记'),
+      expect.stringContaining('正在收款'),
+    ])
+
+    second.resolve({ payment: { id: 12, amount: 1000 } })
+    await collecting
+    expect(wrapper.find('[data-test="collect-done"]').text()).toContain('¥2,000.00')
+    wrapper.unmount()
+  })
+
   it('只取这间房的待收单，退还单不在里面，按应缴日从早到晚收', async () => {
     const wrapper = await mountDialog([bill(9), bill(2, { amount_received: 400 }), bill(5, { type_label: '押金退还', direction: 'out', is_refund: true })])
     expect(apiMocks.listBills).toHaveBeenCalledWith({ room_id: 3, status: 'unpaid', page_size: 100 })
@@ -76,6 +103,7 @@ describe('RoomCollectDialog 按房间收租', () => {
     expect(wrapper.find('[data-test="collect-done"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="collect-left"]').exists()).toBe(true)
     expect(wrapper.findAll('[data-test="collect-bill"]')).toHaveLength(1)
+    expect(wrapper.vm.collectProgress[2]).toBe('error')
 
     const firstKey = apiMocks.payBill.mock.calls[1][1].idempotency_key
     apiMocks.payBill.mockResolvedValueOnce({ payment: { id: 12, amount: 1000 } })

@@ -11,6 +11,7 @@ const apiMocks = vi.hoisted(() => ({
   setBlacklist: vi.fn(),
 }))
 const userMock = vi.hoisted(() => ({ isAdmin: true }))
+const routeMock = vi.hoisted(() => ({ query: {} }))
 const feedbackMocks = vi.hoisted(() => ({
   notify: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
   confirmAction: vi.fn(),
@@ -20,7 +21,7 @@ const feedbackMocks = vi.hoisted(() => ({
 vi.mock('../api', () => apiMocks)
 vi.mock('../stores/user', () => ({ useUserStore: () => userMock }))
 vi.mock('../services/feedback', () => feedbackMocks)
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }), useRoute: () => ({ path: '/tenants', params: {} }) }))
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }), useRoute: () => ({ path: '/tenants', params: {}, query: routeMock.query }) }))
 
 const { default: TenantList } = await import('./TenantList.vue')
 
@@ -45,6 +46,7 @@ const tenant = (overrides = {}) => ({
 beforeEach(() => {
   vi.clearAllMocks()
   userMock.isAdmin = true
+  routeMock.query = {}
   apiMocks.listTenants.mockResolvedValue({ items: [tenant()], total: 1 })
   apiMocks.getTenant.mockResolvedValue(tenant({ id_card_no: '110101199001010021' }))
   apiMocks.setBlacklist.mockResolvedValue({})
@@ -54,6 +56,16 @@ beforeEach(() => {
 })
 
 describe('TenantList 租客档案', () => {
+  it('命令面板的租客深链直接打开对应档案', async () => {
+    routeMock.query = { tenant_id: '1' }
+    const wrapper = mount(TenantList, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    expect(apiMocks.getTenant).toHaveBeenCalledWith(1)
+    expect(wrapper.vm.drawerVisible).toBe(true)
+    expect(wrapper.vm.selectedTenant.name).toBe('刘芳')
+    wrapper.unmount()
+  })
+
   it('列表默认显示脱敏证件号，管理员查看原文走单独接口', async () => {
     const wrapper = mount(TenantList, { global: { stubs: nuxtUIStubs() } })
     await flushPromises()

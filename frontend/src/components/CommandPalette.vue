@@ -1,19 +1,21 @@
 <template>
-  <DialogPanel v-model="visible" title="搜索页面与命令" description="输入页面或功能名称快速跳转；查找具体房间、租客或账单请到对应列表页搜索" width="42rem">
+  <DialogPanel v-model="visible" title="搜索页面与命令" description="输入页面、房号、租客姓名或单据号快速查找" width="42rem">
     <UFormField label="搜索页面与命令" name="command-query">
     <UInput ref="inputRef" v-model="query" autofocus icon="i-lucide-search" placeholder="搜索页面、功能或关键词" aria-label="搜索页面与命令" aria-autocomplete="list"
       class="w-full" role="combobox" :aria-expanded="true" :aria-activedescendant="selectedId || undefined" aria-controls="command-results"
-      @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="run(selected)" />
+      @keydown="onQueryKeydown" @compositionstart="onCompositionStart" @compositionend="onCompositionEnd" />
     </UFormField>
     <div id="command-results" class="command-results" role="listbox" aria-label="可用页面">
       <div v-for="group in grouped" :key="group.name" class="command-group">
         <p>{{ group.name }}</p>
         <button v-for="item in group.items" :id="item.id" :key="item.id" class="command-option" :class="{ selected: selectedId === item.id }"
           type="button" role="option" :aria-selected="selectedId === item.id" @mousemove="selectedId = item.id" @click="run(item)">
-          <UIcon :name="item.icon" /><span v-html="highlightText(item.title, query)" /><UIcon name="i-lucide-arrow-up-right" class="command-arrow" />
+          <UIcon :name="item.icon" /><span class="command-title" v-html="highlightText(item.title, query)" /><small v-if="item.kind === 'entity'" class="command-hint">{{ item.hint }}</small><UIcon name="i-lucide-arrow-up-right" class="command-arrow" />
         </button>
       </div>
-      <p v-if="!results.length" class="load-state">没有匹配的页面，请换个关键词</p>
+      <p v-if="searching" class="command-status" role="status">正在查找房间、租客和账单…</p>
+      <p v-if="searchError" class="command-status">部分业务结果暂时无法加载，页面命令仍可使用</p>
+      <p v-if="!results.length && !searching" class="load-state">{{ query.trim().length < 2 ? '输入至少两个字符查找业务记录' : '没有匹配的页面或业务记录' }}</p>
     </div>
     <template #footer><span class="text-muted text-12">↑↓选择 · Enter进入 · Esc关闭</span></template>
   </DialogPanel>
@@ -22,17 +24,21 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '../stores/user'
+import { listBills, listRooms, listTenants } from '../api'
 import { NAV_GROUPS, PAGES, buildNavCommands, fuzzyMatch } from '../utils/commands'
 import { highlightText } from '../utils/highlight'
+import { isImeKey } from '../utils/keyboard'
 import DialogPanel from './ui/DialogPanel.vue'
 const router = useRouter(), userStore = useUserStore()
 const visible = ref(false), query = ref(''), selectedId = ref(''), inputRef = ref(null)
-let trigger = null, pendingRun = null
+const entityResults = ref([]), searching = ref(false), searchError = ref(false), composing = ref(false)
+let trigger = null, pendingRun = null, searchTimer = null, searchVersion = 0
 const commands = computed(() => buildNavCommands(PAGES, NAV_GROUPS, { router, userStore }))
 const results = computed(() => {
   const q = query.value.trim()
   if (!q) return [...commands.value.filter(item => item.default), ...commands.value.filter(item => !item.default)]
-  return commands.value.map(item => ({ item, score: fuzzyMatch(q, item.title, item.hint, item.keywords) })).filter(result => result.score > 0).sort((a,b) => b.score-a.score).map(result => result.item)
+  const navigation = commands.value.map(item => ({ item, score: fuzzyMatch(q, item.title, item.hint, item.keywords) })).filter(result => result.score > 0).sort((a,b) => b.score-a.score).map(result => result.item)
+  return [...navigation, ...entityResults.value]
 })
 const selected = computed(() => results.value.find(item => item.id === selectedId.value) || results.value[0])
 const grouped = computed(() => {
@@ -41,12 +47,48 @@ const grouped = computed(() => {
   return [...map].map(([name,items]) => ({ name,items }))
 })
 watch(results, items => { if (!items.some(item => item.id === selectedId.value)) selectedId.value = items[0]?.id || '' })
+const pageItems = result => result.status === 'fulfilled' ? result.value?.items || [] : []
+function cancelSearch() {
+  clearTimeout(searchTimer)
+  searchTimer = null
+  ++searchVersion
+  entityResults.value = []
+  searching.value = false
+  searchError.value = false
+}
+async function searchEntities(keyword, version) {
+  const [rooms, tenants, bills] = await Promise.allSettled([
+    listRooms({ keyword, page: 1, page_size: 5 }, { silent: true }),
+    listTenants({ keyword, page: 1, page_size: 5 }, { silent: true }),
+    listBills({ keyword, page: 1, page_size: 5 }, { silent: true }),
+  ])
+  if (version !== searchVersion || !visible.value || query.value.trim() !== keyword) return
+  entityResults.value = [
+    ...pageItems(rooms).map(room => ({ id: `room-${room.id}`, group: '房间', kind: 'entity', icon: 'i-lucide-house', title: room.room_no, hint: room.courtyard_name || '房间详情', run: router => router.push(`/rooms/${room.id}`) })),
+    ...pageItems(tenants).map(tenant => ({ id: `tenant-${tenant.id}`, group: '租客', kind: 'entity', icon: 'i-lucide-user-round', title: tenant.name, hint: tenant.current_lease?.room_no || '租客档案', run: router => router.push({ path: '/tenants', query: { tenant_id: tenant.id } }) })),
+    ...pageItems(bills).map(bill => ({ id: `bill-${bill.id}`, group: '账单', kind: 'entity', icon: 'i-lucide-wallet', title: bill.bill_no, hint: `${bill.room_no || '—'} · ${bill.period || '—'}`, run: router => router.push({ path: '/bills', query: { keyword: bill.bill_no } }) })),
+  ]
+  searching.value = false
+  searchError.value = [rooms, tenants, bills].some(result => result.status === 'rejected')
+}
+function scheduleSearch() {
+  cancelSearch()
+  if (!visible.value) composing.value = false
+  const keyword = query.value.trim()
+  if (!visible.value || composing.value || keyword.length < 2) return
+  const version = searchVersion
+  searching.value = true
+  searchTimer = setTimeout(() => searchEntities(keyword, version), 200)
+}
+watch([query, visible], scheduleSearch)
+function onCompositionStart() { composing.value = true; cancelSearch() }
+function onCompositionEnd() { composing.value = false; scheduleSearch() }
 function open() {
   if (userStore.mustChangePassword) return
   trigger = document.activeElement
   query.value = ''; selectedId.value = results.value[0]?.id || ''; visible.value = true
 }
-function close() { visible.value = false; nextTick(() => trigger?.focus?.()) }
+function close() { visible.value = false; cancelSearch(); nextTick(() => trigger?.focus?.()) }
 function move(direction) {
   if (!results.value.length) return
   const index = results.value.findIndex(item => item.id === selectedId.value)
@@ -58,11 +100,22 @@ function run(item) {
   close(); clearTimeout(pendingRun)
   pendingRun = setTimeout(() => { pendingRun = null; item.run(router, userStore) }, 60)
 }
+function onQueryKeydown(event) {
+  if (composing.value || isImeKey(event)) return
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    move(event.key === 'ArrowDown' ? 1 : -1)
+  } else if (event.key === 'Enter') {
+    event.preventDefault()
+    run(selected.value)
+  }
+}
 function keydown(event) {
+  if (isImeKey(event)) return
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); visible.value ? close() : open() }
 }
 onMounted(() => window.addEventListener('keydown', keydown))
-onBeforeUnmount(() => { window.removeEventListener('keydown', keydown); clearTimeout(pendingRun) })
+onBeforeUnmount(() => { window.removeEventListener('keydown', keydown); clearTimeout(pendingRun); cancelSearch() })
 defineExpose({ open, close })
 </script>
 <style scoped>
@@ -70,5 +123,8 @@ defineExpose({ open, close })
 .command-group > p { font-size: var(--fs-xs); color: var(--text-muted); padding: var(--sp-15) var(--sp-1) var(--sp-05); }
 .command-option { display: flex; align-items: center; gap: var(--sp-15); width: 100%; border: 0; border-radius: var(--radius-control); background: transparent; padding: var(--sp-15); min-height: var(--control-height); text-align: left; color: var(--text-body); }
 .command-option.selected, .command-option:hover { background: var(--primary-light); color: var(--primary); }
+.command-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.command-hint { max-width: 42%; overflow: hidden; color: var(--text-muted); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
+.command-status { padding: var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); }
 .command-arrow { margin-left: auto; opacity: .6; }
 </style>

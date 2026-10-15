@@ -25,7 +25,7 @@ export const updateCourtyard = (id, data) => request.put(`/courtyards/${id}`, da
 export const deleteCourtyard = (id) => request.delete(`/courtyards/${id}`)
 
 // ---------- 房间 ----------
-export const listRooms = (params) => request.get('/rooms', { params })
+export const listRooms = (params, config) => request.get('/rooms', { ...config, params })
 export const getRoomBoard = () => request.get('/rooms/board')
 export const createRoom = (data) => request.post('/rooms', data)
 export const updateRoom = (id, data) => request.put(`/rooms/${id}`, data)
@@ -34,7 +34,7 @@ export const setRoomStatus = (id, status) => request.put(`/rooms/${id}/status`, 
 export const getRoomDetail = (id) => request.get(`/rooms/${id}/detail`)
 
 // ---------- 租客 ----------
-export const listTenants = (params) => request.get('/tenants', { params })
+export const listTenants = (params, config) => request.get('/tenants', { ...config, params })
 export const getTenant = (id, reveal) => request.get(`/tenants/${id}`, { params: reveal ? { reveal: 1 } : undefined })
 export const createTenant = (data) => request.post('/tenants', data)
 export const updateTenant = (id, data) => request.put(`/tenants/${id}`, data)
@@ -66,7 +66,7 @@ export const deleteWaterCharge = (id) => request.delete(`/water-charges/${id}`)
 
 // ---------- 账单 / 收款 ----------
 export const generateBills = (period) => request.post('/bills/generate', { period })
-export const listBills = (params) => request.get('/bills', { params })
+export const listBills = (params, config) => request.get('/bills', { ...config, params })
 export const getBill = (id) => request.get(`/bills/${id}`)
 export const createBill = (data) => request.post('/bills', data)
 export const updateBill = (id, data) => request.put(`/bills/${id}`, data)

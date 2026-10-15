@@ -594,6 +594,56 @@ describe('BillList 调整账单（D2 / D4）与多缴说明', () => {
 })
 
 describe('BillList 展示与异步操作护栏', () => {
+  it('收款后下一笔只取当前列表中后续未结清的普通账单', async () => {
+    apiMocks.listBills.mockResolvedValue({
+      items: [rent, { ...rent, id: 43, status: 'paid' }, refund, { ...rent, id: 44, status: 'partial', amount_received: 200 }],
+      total: 4, summary: { status_counts: {} },
+    })
+    const wrapper = mountList()
+    await flushPromises()
+    wrapper.vm.openPay(42)
+    expect(wrapper.vm.payNextId).toBe(44)
+    wrapper.vm.openPay(44)
+    expect(wrapper.vm.payNextId).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('从抄表返回的账单深链重新打开收款弹窗，并保留房间和账期', async () => {
+    routeMock.query = { period: '2026-10', room_id: '2', pay_bill_id: '42' }
+    const wrapper = mountList()
+    await flushPromises()
+    expect(wrapper.vm.query.period).toBe('2026-10')
+    expect(wrapper.vm.query.room_id).toBe(2)
+    expect(wrapper.vm.payTarget).toBe(42)
+    expect(wrapper.vm.payVisible).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('搜索框确认中文候选词不查询，普通 Enter 才查询', async () => {
+    const wrapper = mountList()
+    await flushPromises()
+    const search = wrapper.find('input[aria-label="搜索账单"]')
+    const initialCalls = apiMocks.listBills.mock.calls.length
+    await search.trigger('keydown', { key: 'Enter', isComposing: true })
+    await search.trigger('keydown', { key: 'Enter', keyCode: 229 })
+    expect(apiMocks.listBills.mock.calls.length).toBe(initialCalls)
+    await search.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(apiMocks.listBills.mock.calls.length).toBe(initialCalls + 1)
+    wrapper.unmount()
+  })
+
+  it('正常待收保持普通金额，逾期余额才用危险色', async () => {
+    apiMocks.listBills.mockResolvedValue({ items: [rent, { ...rent, id: 43, effective_status: 'overdue' }], total: 2, summary: { status_counts: {} } })
+    const wrapper = mountList()
+    await flushPromises()
+    expect(wrapper.findAll('.bill-card-amounts .cell:last-child .amount-value').map((node) => node.classes())).toEqual([
+      expect.arrayContaining(['tone-default']),
+      expect.arrayContaining(['tone-bad']),
+    ])
+    wrapper.unmount()
+  })
+
   it('账单核心列保留识别与余额，费用分项按需展开且不在页面重算', async () => {
     apiMocks.listBills.mockResolvedValue({
       items: [{ ...rent, charge_lines: [{ code: 'rent', label: '租金', amount: 1200 }, { code: 'water', label: '水费', amount: 15 }] }],

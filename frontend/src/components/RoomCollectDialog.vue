@@ -1,8 +1,9 @@
 <template>
   <DialogPanel v-model="visible" :title="title" :description="description" width="40rem" :busy="saving">
-    <LoadState v-if="loadError" :error="loadError" error-description="没取到这间房的账单，请点重试" @retry="load" />
+    <LoadState v-if="loadError && !done.length" :error="loadError" error-description="没取到这间房的账单，请点重试" @retry="load" />
     <LoadState v-else-if="loading && !done.length" loading />
     <div v-else class="collect-body">
+      <div v-if="loadError" class="collect-left" role="alert">已收的记录保留在下面，剩余账单暂时没取到，请重新加载后核对。<UButton color="neutral" variant="outline" @click="load">重新加载</UButton></div>
       <section v-if="done.length" class="collect-done" data-test="collect-done">
         <p class="done-head"><UIcon name="i-lucide-circle-check" />已收 <AmountValue :value="doneTotal" tone="ok" strong /></p>
         <ul class="bill-list">
@@ -14,16 +15,18 @@
       </section>
       <p v-if="!bills.length && !others.length && !done.length" class="collect-empty" data-test="collect-empty"><UIcon name="i-lucide-circle-check" />这间房没有要收的钱。</p>
       <p v-if="done.length && bills.length" class="collect-left" role="alert" data-test="collect-left">下面这些还没收上，请看提示后再点「收齐」。</p>
+      <p v-if="saving && collectCount" class="collect-progress" role="status" data-test="collect-progress">正在处理第 {{ collectStep }} / {{ collectCount }} 笔，已收 {{ completedCount }} 笔</p>
       <ul v-if="bills.length" class="bill-list">
         <li v-for="bill in bills" :key="bill.id" class="bill-item" data-test="collect-bill">
           <div class="bill-head">
             <strong>{{ bill.period }} {{ bill.type_label }}</strong>
             <span class="bill-left">还差 <AmountValue :value="remainingOf(bill)" tone="bad" strong /></span>
           </div>
+          <span v-if="collectProgress[bill.id]" class="collect-item-status" :class="'is-' + collectProgress[bill.id]">{{ PROGRESS_LABEL[collectProgress[bill.id]] }}</span>
           <ChargeBreakdown :lines="bill.charge_lines || []" />
           <div v-if="warningOf(bill)" class="bill-warning" role="alert" data-test="collect-warning">
             <UIcon name="i-lucide-triangle-alert" /><p>{{ warningOf(bill) }}</p>
-            <UButton color="warning" variant="outline" :disabled="saving" :to="{ path: '/meters', query: { period: bill.period, room_id: bill.room_id } }" @click="visible = false">先去抄表</UButton>
+            <UButton color="warning" variant="outline" :disabled="saving" :to="{ path: '/meters', query: { period: bill.period, room_id: bill.room_id, return_bill_id: bill.id } }" @click="visible = false">先去抄表</UButton>
           </div>
           <UButton v-if="bills.length > 1" color="neutral" variant="ghost" class="pay-one" :disabled="saving" @click="paymentBill = bill.id">只收这一笔</UButton>
         </li>
@@ -55,7 +58,7 @@
   <ReceiptShareDialog v-model="receiptVisible" :code="receiptCode" />
 </template>
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { createReceipt, getBill, listBills, payBill } from '../api'
 import { manualPayMethodItems, money } from '../utils/format'
 import { newIdempotencyKey } from '../utils/idempotency'
@@ -78,6 +81,9 @@ const emit = defineEmits(['success'])
 const visible = defineModel({ type: Boolean, default: false })
 
 const bills = ref([]), others = ref([]), done = ref([])
+const PROGRESS_LABEL = { waiting: '等待收款', running: '正在收款', success: '已登记', error: '未收成功，可重试' }
+const collectProgress = reactive({})
+const collectStep = ref(0), collectCount = ref(0), completedCount = ref(0)
 const loading = ref(false), loadError = ref(null), saving = ref(false)
 const payMethod = ref('cash')
 const keys = new Map()
@@ -129,7 +135,11 @@ async function load() {
 }
 
 watch([visible, () => props.room?.id], ([open]) => {
-  if (open) { done.value = []; keys.clear(); payMethod.value = rememberedPayMethod() }
+  if (open) {
+    done.value = []; keys.clear(); payMethod.value = rememberedPayMethod()
+    Object.keys(collectProgress).forEach(id => delete collectProgress[id])
+    collectStep.value = 0; collectCount.value = 0; completedCount.value = 0
+  }
   load()
 }, { immediate: true })
 onBeforeUnmount(() => { disposed = true; ++loadVersion })
@@ -146,10 +156,24 @@ async function collectAll() {
       const go = await confirmAction(warned.map(warningOf).join('\n'), { title: '还没抄表', confirmLabel: '仍然收齐', cancelLabel: '先不收', tone: 'warning' })
       if (!go || disposed || !visible.value) return
     }
+    const queue = [...bills.value]
+    collectCount.value = queue.length
+    collectStep.value = 0
+    completedCount.value = 0
+    queue.forEach(bill => { collectProgress[bill.id] = 'waiting' })
     try {
-      for (const bill of bills.value) {
-        const data = await payBill(bill.id, { amount: remainingOf(bill), pay_method: method, remark: '', idempotency_key: keys.get(bill.id) })
-        paid.push({ bill, payment: data.payment })
+      for (const [index, bill] of queue.entries()) {
+        collectStep.value = index + 1
+        collectProgress[bill.id] = 'running'
+        try {
+          const data = await payBill(bill.id, { amount: remainingOf(bill), pay_method: method, remark: '', idempotency_key: keys.get(bill.id) })
+          paid.push({ bill, payment: data.payment })
+          collectProgress[bill.id] = 'success'
+          completedCount.value += 1
+        } catch (error) {
+          collectProgress[bill.id] = 'error'
+          throw error
+        }
       }
       rememberPayMethod(method)
       notify.success(`已收齐 ${money(paid.reduce((sum, item) => sum + cents(item.payment.amount), 0) / 100)}`)
@@ -195,6 +219,11 @@ async function sendReceipt(item) {
 .bill-warning > :last-child { grid-column: 2; justify-self: start; }
 .pay-one { justify-self: start; }
 .collect-body { display: grid; gap: var(--sp-2); }
+.collect-progress { padding: var(--sp-1) var(--sp-15); border-radius: var(--radius-control); background: var(--primary-light); color: var(--primary); font-size: var(--fs-sm); }
+.collect-item-status { font-size: var(--fs-xs); color: var(--text-secondary); }
+.collect-item-status.is-running { color: var(--primary); }
+.collect-item-status.is-success { color: var(--success); }
+.collect-item-status.is-error { color: var(--danger); }
 .method-group { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin: 0; padding: 0; border: 0; }
 .method-group legend { width: 100%; margin-bottom: var(--sp-1); padding: 0; color: var(--text-title); font-size: var(--fs-md); font-weight: 600; }
 .collect-empty, .done-head { display: flex; align-items: center; gap: var(--sp-1); color: var(--success); font-size: var(--fs-section); }

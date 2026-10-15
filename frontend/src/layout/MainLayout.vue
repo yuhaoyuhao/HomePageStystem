@@ -8,7 +8,7 @@
         <span v-if="!appStore.sidebarCollapsed">收起导航</span>
       </button>
       <USelect v-if="!appStore.sidebarCollapsed" :model-value="courtyardSelection" :items="courtyardItems" class="courtyard-nav" aria-label="选择院落查看房源" @update:model-value="goCourtyard" />
-      <UButton v-else color="neutral" variant="ghost" icon="i-lucide-house" aria-label="查看全部房源" title="查看全部房源" @click="goCourtyard(0)" />
+      <UButton v-else class="courtyard-shortcut" color="neutral" variant="ghost" icon="i-lucide-house" aria-label="查看全部房源" title="查看全部房源" @click="goCourtyard(0)" />
       <nav aria-label="主导航">
         <section v-for="group in navGroups" :key="group.key" class="navigation-group">
           <p v-if="!appStore.sidebarCollapsed">{{ group.name }}</p>
@@ -156,6 +156,7 @@ onBeforeUnmount(() => { disposed = true; ++badgeVersion; window.removeEventListe
 .sidebar-collapsed { --sidebar-width: var(--sidebar-collapsed-width); }
 .sidebar-collapsed .application-sidebar { padding-inline: var(--sp-1); }
 .sidebar-collapsed .application-sidebar > .brand-lockup { align-self: center; }
+.sidebar-collapsed .courtyard-shortcut { width: 100%; justify-content: center; }
 .sidebar-collapsed .navigation-item { justify-content: center; }
 .sidebar-collapsed .sidebar-user { justify-content: center; }
 .sidebar-collapsed .sidebar-user > :last-child { margin-left: 0; }

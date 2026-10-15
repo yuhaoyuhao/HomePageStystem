@@ -8,7 +8,7 @@
       <section class="page-card tenant-list-panel">
         <div class="filter-bar tenant-filters">
           <UFormField label="搜索租客" name="tenant-keyword" class="tenant-search-field">
-            <UInput v-model="query.keyword" icon="i-lucide-search" placeholder="姓名或手机号" class="tenant-search" @keyup.enter="reload" />
+            <UInput v-model="query.keyword" icon="i-lucide-search" placeholder="姓名或手机号" class="tenant-search" @keydown.enter="onPlainEnter($event, reload)" />
           </UFormField>
           <FilterTabs v-model="tenantFilter" :items="filterItems" @update:model-value="applyFilter" />
         </div>
@@ -63,6 +63,7 @@
       </section>
 
       <DialogPanel v-model="drawerVisible" title="租客档案" description="查看租客资料与当前租约" drawer width="420px">
+        <LoadState v-if="tenantDetailLoading && !selectedTenant" loading />
         <template v-if="selectedTenant">
           <div class="tenant-drawer-head">
             <span class="tenant-avatar"><UIcon name="i-lucide-user-round" /></span>
@@ -118,10 +119,11 @@
 
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { listTenants, getTenant, createTenant, updateTenant, deleteTenant, setBlacklist } from '../api'
 import { useListPage } from '../composables/useListPage'
 import { GENDER, LEASE_STATUS, formatDate, genderLabel, genderOptions } from '../utils/format'
+import { onPlainEnter } from '../utils/keyboard'
 import { notify, confirmAction, promptAction } from '../services/feedback'
 import { useUserStore } from '../stores/user'
 import PageHeader from '../components/ui/PageHeader.vue'
@@ -134,6 +136,7 @@ import StatusBadge from '../components/ui/StatusBadge.vue'
 import RoomCode from '../components/ui/RoomCode.vue'
 
 const router = useRouter()
+const route = useRoute()
 const userStore = useUserStore()
 const isAdmin = computed(() => userStore.isAdmin)
 const saving = ref(false)
@@ -184,18 +187,28 @@ const reveal = async (row) => {
 
 const drawerVisible = ref(false)
 const selectedTenant = ref(null)
+const tenantDetailLoading = ref(false)
 let tenantDetailVersion = 0
 const openTenantDrawer = async (row) => {
   const version = ++tenantDetailVersion
-  selectedTenant.value = row
+  selectedTenant.value = row.name ? row : null
   drawerVisible.value = true
+  tenantDetailLoading.value = true
   try {
     const detail = await getTenant(row.id)
-    if (version === tenantDetailVersion && selectedTenant.value?.id === row.id) selectedTenant.value = { ...row, ...detail }
+    if (version === tenantDetailVersion) selectedTenant.value = { ...row, ...detail }
   } catch {
     // 列表行已经可以展示基础档案，详情请求失败时保留它并交给请求层提示。
+    if (version === tenantDetailVersion && !selectedTenant.value) drawerVisible.value = false
+  } finally {
+    if (version === tenantDetailVersion) tenantDetailLoading.value = false
   }
 }
+watch(() => route.query?.tenant_id, value => {
+  const id = Number(Array.isArray(value) ? value[0] : value)
+  if (!Number.isSafeInteger(id) || id <= 0) return
+  openTenantDrawer(items.value.find(tenant => tenant.id === id) || { id })
+}, { immediate: true })
 
 const visible = ref(false)
 const emptyForm = () => ({ id: null, name: '', gender: null, phone: '', id_card_no: '', occupation: '', source: '', emergency_contact: '', remark: '' })

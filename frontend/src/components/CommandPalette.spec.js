@@ -4,8 +4,11 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
 import { useUserStore } from '../stores/user'
-import { nuxtUIStubs } from '../test/nuxtUIStubs'
+import { deferred, nuxtUIStubs } from '../test/nuxtUIStubs'
 import CommandPalette from './CommandPalette.vue'
+
+const apiMocks = vi.hoisted(() => ({ listRooms: vi.fn(), listTenants: vi.fn(), listBills: vi.fn() }))
+vi.mock('../api', () => apiMocks)
 
 const DialogPanelStub = defineComponent({
   name: 'DialogPanel',
@@ -69,10 +72,66 @@ const typeQuery = async (value) => {
   await flushPromises()
 }
 
-beforeEach(() => { document.body.innerHTML = ''; localStorage.clear() })
+beforeEach(() => {
+  document.body.innerHTML = ''; localStorage.clear(); vi.clearAllMocks()
+  apiMocks.listRooms.mockResolvedValue({ items: [] })
+  apiMocks.listTenants.mockResolvedValue({ items: [] })
+  apiMocks.listBills.mockResolvedValue({ items: [] })
+})
 afterEach(() => { document.body.innerHTML = '' })
 
 describe('CommandPalette 命令搜索与执行', () => {
+  it('按业务对象分组搜索，选择后进入房间或租客详情', async () => {
+    apiMocks.listRooms.mockResolvedValue({ items: [{ id: 7, room_no: 'A101', courtyard_name: '南门院' }] })
+    apiMocks.listTenants.mockResolvedValue({ items: [{ id: 8, name: '张三', current_lease: { room_no: 'A101' } }] })
+    apiMocks.listBills.mockResolvedValue({ items: [{ id: 9, bill_no: 'ZD20261015001', room_no: 'A101', period: '2026-10' }] })
+    const { wrapper, router } = await setup({ isAdmin: false })
+    await open(wrapper)
+    await typeQuery('A101')
+    await new Promise(resolve => setTimeout(resolve, 230))
+    await flushPromises()
+    expect(apiMocks.listRooms).toHaveBeenCalledWith({ keyword: 'A101', page: 1, page_size: 5 }, { silent: true })
+    expect([...document.querySelectorAll('.command-group > p')].map(node => node.textContent)).toEqual(['房间', '租客', '账单'])
+    document.getElementById('room-7').click()
+    await new Promise(resolve => setTimeout(resolve, 90))
+    expect(router.currentRoute.value.path).toBe('/rooms/7')
+
+    await open(wrapper)
+    await typeQuery('张三')
+    await new Promise(resolve => setTimeout(resolve, 230))
+    await flushPromises()
+    document.getElementById('tenant-8').click()
+    await new Promise(resolve => setTimeout(resolve, 90))
+    expect(router.currentRoute.value.path).toBe('/tenants')
+    expect(router.currentRoute.value.query.tenant_id).toBe('8')
+
+    await open(wrapper)
+    await typeQuery('ZD2026')
+    await new Promise(resolve => setTimeout(resolve, 230))
+    await flushPromises()
+    document.getElementById('bill-9').click()
+    await new Promise(resolve => setTimeout(resolve, 90))
+    expect(router.currentRoute.value.path).toBe('/bills')
+    expect(router.currentRoute.value.query.keyword).toBe('ZD20261015001')
+    wrapper.unmount()
+  })
+
+  it('迟到的业务搜索结果不能覆盖新关键词', async () => {
+    const old = deferred()
+    apiMocks.listRooms.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ items: [{ id: 2, room_no: 'B202' }] })
+    const { wrapper } = await setup()
+    await open(wrapper)
+    await typeQuery('A101')
+    await new Promise(resolve => setTimeout(resolve, 230))
+    await typeQuery('B202')
+    await new Promise(resolve => setTimeout(resolve, 230))
+    await flushPromises()
+    old.resolve({ items: [{ id: 1, room_no: 'A101' }] })
+    await flushPromises()
+    expect(document.getElementById('room-2')).toBeTruthy()
+    expect(document.getElementById('room-1')).toBeNull()
+    wrapper.unmount()
+  })
   it('默认关闭，open/close 控制语义 dialog，并支持关闭按钮', async () => {
     const { wrapper } = await setup()
     expect(document.querySelector('[role="dialog"]')).toBeNull()
@@ -102,6 +161,8 @@ describe('CommandPalette 命令搜索与执行', () => {
     expect(options().map((node) => node.textContent).join()).toContain('抄表')
     await typeQuery('zzzz不存在')
     expect(options()).toHaveLength(0)
+    await new Promise(resolve => setTimeout(resolve, 230))
+    await flushPromises()
     expect(document.querySelector('.load-state')?.textContent).toContain('没有匹配')
     wrapper.unmount()
   })
@@ -122,6 +183,25 @@ describe('CommandPalette 命令搜索与执行', () => {
     await new Promise((resolve) => setTimeout(resolve, 90))
     expect(router.currentRoute.value.path).toBe('/bills')
     expect(document.querySelector('[role="dialog"]')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('中文输入法确认候选词时不移动选项或执行命令，完成输入后 Enter 才跳转', async () => {
+    const { wrapper, router } = await setup()
+    await open(wrapper)
+    await typeQuery('账单管理')
+    const initial = selectedOption().textContent
+    input().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', isComposing: true, bubbles: true }))
+    input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }))
+    input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true }))
+    await flushPromises()
+    expect(selectedOption().textContent).toBe(initial)
+    expect(router.currentRoute.value.path).toBe('/')
+    expect(document.querySelector('[role="dialog"]')).toBeTruthy()
+
+    input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 90))
+    expect(router.currentRoute.value.path).toBe('/bills')
     wrapper.unmount()
   })
 

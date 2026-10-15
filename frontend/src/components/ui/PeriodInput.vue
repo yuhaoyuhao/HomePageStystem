@@ -11,7 +11,7 @@
     @update:model-value="draft = $event ?? ''"
     @change="commit"
     @blur="commit"
-    @keyup.enter="commit"
+    @keydown.enter="onPlainEnter($event, commit)"
   >
     <template #trailing>
       <UPopover v-model:open="open" :reference="periodInput?.$el" :content="{ align: 'start' }" :ui="{ content: 'period-popover' }">
@@ -49,6 +49,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { normalizePeriod, periodStr } from '../../utils/format'
+import { onPlainEnter } from '../../utils/keyboard'
 import { notify } from '../../services/feedback'
 
 /**

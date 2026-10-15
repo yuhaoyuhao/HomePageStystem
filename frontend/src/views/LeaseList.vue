@@ -26,7 +26,7 @@
           class="w-full"
           placeholder="搜索房间号、租客姓名或合同号"
           icon="i-lucide-search"
-          @keyup.enter="reload"
+          @keydown.enter="onPlainEnter($event, reload)"
         />
       </UFormField>
       <UFormField label="到期范围" name="expiring_within">
@@ -185,6 +185,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listLeases } from '../api'
 import { LEASE_STATUS, PAY_CYCLE } from '../utils/format'
+import { onPlainEnter } from '../utils/keyboard'
 import { useListPage } from '../composables/useListPage'
 import { useMetaStore } from '../stores/meta'
 import CheckoutDialog from '../components/CheckoutDialog.vue'

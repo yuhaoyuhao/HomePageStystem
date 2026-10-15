@@ -28,12 +28,11 @@ from app.models.models import (
     Tenant,
 )
 from app.services.bill_service import create_deposit_bill, generate_bills, q2
+from app.services.meter_chain import attribution_date, covering_lease
 from app.services.utility_billing import unit_price
 from app.services.lease_lifecycle import sync_lease_status
 from app.utils.crypto import digest, encrypt_text
 from app.utils.timez import today as today_fn
-
-random.seed(42)
 
 FACILITIES_POOL = ["独立卫浴", "空调", "洗衣机", "床", "衣柜", "暖气", "宽带", "电磁炉"]
 
@@ -45,6 +44,8 @@ def prev_month(d: date, n: int = 1) -> date:
 
 def add_meter_reading(db, room, mtype, month_start: date, value: Decimal, operator_id: int):
     period = month_start.strftime("%Y-%m")
+    reading_date = month_start + timedelta(days=random.randint(0, 3))
+    lease = covering_lease(db, room.id, attribution_date(period, reading_date))
     prev = (
         db.query(MeterReading)
         .filter(
@@ -62,13 +63,14 @@ def add_meter_reading(db, room, mtype, month_start: date, value: Decimal, operat
     db.add(
         MeterReading(
             room_id=room.id,
+            lease_id=lease.id if lease else None,
             meter_type=mtype,
             reading=value,
             previous_reading=prev_value,
             usage_amount=usage,
             unit_price=price,
             amount=amount,
-            reading_date=month_start + timedelta(days=random.randint(0, 3)),
+            reading_date=reading_date,
             billing_month=period,
             operator_id=operator_id,
         )
@@ -96,6 +98,7 @@ def pay_bill(db, bill: Bill, amount: Decimal, method: str, paid_at: datetime, op
 
 
 def main():
+    random.seed(42)
     init_db()
     db = SessionLocal()
     try:

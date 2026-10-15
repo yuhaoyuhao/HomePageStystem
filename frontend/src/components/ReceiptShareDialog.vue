@@ -7,6 +7,7 @@
     <template #footer>
       <UButton color="neutral" variant="ghost" @click="preview">预览效果</UButton>
       <UButton color="neutral" variant="outline" @click="visible = false">完成</UButton>
+      <UButton v-if="nextLabel" color="primary" @click="continueToNext">{{ nextLabel }}</UButton>
     </template>
   </DialogPanel>
 </template>
@@ -16,8 +17,8 @@ import { computed } from 'vue'
 import DialogPanel from './ui/DialogPanel.vue'
 import { notify } from '../services/feedback'
 
-const props = defineProps({ modelValue: Boolean, code: String })
-const emit = defineEmits(['update:modelValue'])
+const props = defineProps({ modelValue: Boolean, code: String, nextLabel: { type: String, default: '' } })
+const emit = defineEmits(['update:modelValue', 'continue'])
 
 const visible = computed({
   get: () => props.modelValue,
@@ -44,6 +45,7 @@ const copy = async () => {
   else notify.warning('复制失败，请长按或手动选中上面的链接复制')
 }
 const preview = () => window.open(link.value, '_blank')
+const continueToNext = () => { visible.value = false; emit('continue') }
 </script>
 
 <style scoped>

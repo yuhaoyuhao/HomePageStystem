@@ -92,11 +92,16 @@ describe('PaymentDrawer（登记收款）', () => {
   it('输入框不夹值；收款金额超过本次待收时提示并不提交（C-08）', async () => {
     const w = await open()
     expect(w.find('input.payment-amount').attributes('max')).toBeUndefined()
+    const focus = vi.spyOn(w.find('input.payment-amount').element, 'focus')
     w.vm.form.amount = 5000 // 想收 500 敲成 5000：以前失焦被悄悄改成待收全额
     await w.findAll('button').find((b) => b.text() === '确认收款').trigger('click')
     await flushPromises()
     expect(apiMocks.payBill).not.toHaveBeenCalled()
-    expect(messages.warning).toHaveBeenCalledWith(`收款金额不能超过本次待收 ${money(500)}`)
+    expect(w.vm.amountError).toBe(`收款金额不能超过本次待收 ${money(500)}`)
+    expect(focus).toHaveBeenCalledOnce()
+    w.vm.form.amount = 400
+    await flushPromises()
+    expect(w.vm.amountError).toBe('')
     w.unmount()
   })
 
@@ -144,6 +149,27 @@ describe('PaymentDrawer（登记收款）', () => {
     expect(messages.success).toHaveBeenCalledWith(expect.stringContaining('SJ20260901001'))
   })
 
+  it('有下一笔时收据可继续收款，先关闭收据再交回下一张账单 ID', async () => {
+    apiMocks.getBill.mockResolvedValue(bill)
+    apiMocks.payBill.mockResolvedValue({ bill, payment: { id: 9, voucher_no: 'SJ20260901001' } })
+    apiMocks.createReceipt.mockResolvedValue({ code: 'rcpt-abc' })
+    const w = mount(PaymentDrawer, {
+      props: { billId: 5, nextBillId: 6, modelValue: false },
+      global: { stubs: { ...mountOptions.global.stubs, ReceiptShareDialog: false } },
+    })
+    await w.setProps({ modelValue: true })
+    await flushPromises()
+    await w.findAll('button').find(b => b.text() === '确认收款').trigger('click')
+    await flushPromises()
+    const next = w.findAll('button').find(b => b.text() === '下一笔待收')
+    expect(next).toBeTruthy()
+    await next.trigger('click')
+    await flushPromises()
+    expect(w.emitted('next')).toEqual([[6]])
+    expect(w.vm.receiptVisible).toBe(false)
+    w.unmount()
+  })
+
   it('幂等命中时提示已提交过，不再重复记账', async () => {
     const w = await open()
     apiMocks.payBill.mockResolvedValue({ bill, payment: { id: 9, voucher_no: 'SJ1' }, duplicated: true })
@@ -162,7 +188,7 @@ describe('PaymentDrawer（登记收款）', () => {
     await flushPromises()
     await w.findAll('button').find((b) => b.text() === '确认收款').trigger('click')
     await flushPromises()
-    expect(messages.warning).toHaveBeenCalledWith('请输入收款金额')
+    expect(w.vm.amountError).toBe('请输入收款金额')
     expect(apiMocks.payBill).not.toHaveBeenCalled()
   })
 
