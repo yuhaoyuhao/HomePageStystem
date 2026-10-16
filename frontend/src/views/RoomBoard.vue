@@ -35,6 +35,52 @@
         </UFormField>
       </section>
 
+      <!-- 真 bento：2.15fr 1.7fr 1fr 1fr 1fr —— 宽度编码重要性，不靠 span 拼 -->
+      <div class="board-bento">
+        <section class="page-card b-hero">
+          <div class="panel-header"><h2>可立即签约</h2><span class="text-muted text-12">{{ boardStats.vacant.length }} 间空置</span></div>
+          <div v-if="boardStats.vacant.length" class="b-hero-list">
+            <button v-for="room in boardStats.vacant.slice(0, 6)" :key="room.id" type="button" class="b-hero-row" @click="rentThis(room)">
+              <RoomCode :code="room.room_no" />
+              <span class="b-hero-rent num">{{ money(room.rent_price) }}<i>/月</i></span>
+              <UIcon name="i-lucide-chevron-right" />
+            </button>
+          </div>
+          <p v-else class="b-empty">当前没有空置房间</p>
+          <p v-if="boardStats.vacant.length > 6" class="b-more">还有 {{ boardStats.vacant.length - 6 }} 间，见下方院落列表</p>
+        </section>
+
+        <section class="page-card b-mid">
+          <div class="panel-header"><h2>房态分布</h2><span class="text-muted text-12">共 {{ boardStats.total }} 间</span></div>
+          <div class="b-status-list">
+            <div v-for="[value, entry] in Object.entries(ROOM_STATUS)" :key="value" class="b-status-row">
+              <span class="b-status-name">{{ entry.label }}</span>
+              <i class="b-status-bar"><em :style="{ width: boardStats.total ? (scopedCounts[value] || 0) / boardStats.total * 100 + '%' : '0%', background: entry.color }" /></i>
+              <b class="num">{{ scopedCounts[value] || 0 }}</b>
+            </div>
+          </div>
+        </section>
+
+        <!-- 每屏唯一的深色 centerpiece：这个页面要回答的问题是「现在有多少房能马上租出去」 -->
+        <section class="page-card panel-key b-mini">
+          <span class="b-mini-label">可出租</span>
+          <b class="b-mini-big num">{{ boardStats.vacant.length }}</b>
+          <span class="b-mini-sub">间空置待签</span>
+        </section>
+
+        <section class="page-card b-mini">
+          <span class="b-mini-label">入住率</span>
+          <b class="b-mini-big num">{{ boardStats.occupancy == null ? '—' : boardStats.occupancy + '%' }}</b>
+          <i class="b-mini-bar"><em :style="{ width: (boardStats.occupancy || 0) + '%' }" /></i>
+        </section>
+
+        <section class="page-card b-mini">
+          <span class="b-mini-label">本月租金</span>
+          <b class="b-mini-big num">{{ (boardStats.monthlyRent / 10000).toFixed(2) }}<i>万</i></b>
+          <span class="b-mini-sub">{{ money(boardStats.monthlyRent) }} / 月</span>
+        </section>
+      </div>
+
       <section v-for="courtyard in visibleCourtyards" :key="courtyard.id" class="courtyard-section">
         <div class="courtyard-heading">
           <h2 class="courtyard-heading-title">
@@ -120,7 +166,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getRoomBoard } from '../api'
-import { daysBetween, ROOM_STATUS, todayStr } from '../utils/format'
+import { daysBetween, money, ROOM_STATUS, todayStr } from '../utils/format'
 import PageHeader from '../components/ui/PageHeader.vue'
 import LoadState from '../components/ui/LoadState.vue'
 import FilterTabs from '../components/ui/FilterTabs.vue'
@@ -168,6 +214,21 @@ const statusTabs = computed(() => [
   ...Object.entries(ROOM_STATUS).map(([value, entry]) => ({ label: entry.label, value, count: scopedCounts.value[value] || 0, color: entry.color })),
 ])
 
+// bento 的汇总口径：宽度编码重要性，所以先算清楚「有多少能租、住了几成、这个月收多少」
+const boardStats = computed(() => {
+  const rooms = (courtyards.value || []).flatMap((c) => c.rooms || [])
+  const rentable = rooms.filter((r) => r.status !== 'disabled').length
+  const rented = rooms.filter((r) => r.status === 'rented').length
+  return {
+    total: rooms.length,
+    vacant: rooms.filter((r) => r.status === 'vacant'),
+    rentable,
+    rented,
+    monthlyRent: rooms.reduce((sum, r) => sum + Number(r.current_lease?.rent_price ?? r.rent_price ?? 0), 0),
+    occupancy: rentable ? Math.round((rented / rentable) * 100) : null,
+  }
+})
+
 const filteredRooms = (courtyard) => courtyard.rooms.filter((room) => (!filterStatus.value || room.status === filterStatus.value) && matchesKeyword(room))
 
 const toggleCourtyard = (id) => { collapsed[id] = !collapsed[id] }
@@ -209,6 +270,44 @@ onBeforeUnmount(() => { ++loadVersion })
 </script>
 
 <style scoped>
+/* 真 bento：非常规网格，列宽编码重要性 —— 大卡是可签约的房（最想做的事），
+   中卡是房态分布（判断依据），三个小卡是结论数字。1200px 以下收成两列，767px 以下单列。 */
+.board-bento { display: grid; grid-template-columns: 2.15fr 1.7fr 1fr 1fr 1fr; gap: var(--sp-2); align-items: start; margin-bottom: var(--sp-3); }
+.b-hero { grid-column: span 1; }
+.b-mid { grid-column: span 1; }
+.b-mini { display: flex; flex-direction: column; gap: var(--sp-05); }
+.b-mini-label { font-size: var(--fs-xs); color: var(--text-muted); }
+.b-mini-big { font-size: var(--fs-kpi); font-weight: 750; letter-spacing: -.03em; line-height: 1.1; color: var(--text-title); }
+.b-mini-big i { font-size: var(--fs-sm); font-style: normal; color: var(--text-muted); font-weight: 500; margin-left: var(--sp-0); }
+.b-mini-sub { font-size: var(--fs-2xs); color: var(--text-muted); }
+.b-mini-bar { display: block; height: 6px; border-radius: var(--radius-xs); background: var(--primary-light); overflow: hidden; }
+.b-mini-bar em { display: block; height: 100%; border-radius: var(--radius-xs); background: var(--primary-mid);
+  transform-origin: left; animation: draw .8s cubic-bezier(.2,.7,.3,1) both; }
+.panel-key .b-mini-label, .panel-key .b-mini-sub { color: var(--key-ink-dim); }
+.panel-key .b-mini-big { color: var(--key-ink); }
+.b-hero-list { display: grid; }
+.b-hero-row { display: flex; align-items: center; gap: var(--sp-2); width: 100%; padding: var(--sp-1) var(--sp-05);
+  border: 0; border-top: 1px solid var(--line-soft); background: transparent; cursor: pointer; text-align: left;
+  color: var(--text-secondary); border-radius: var(--radius-xs); transition: background .15s; }
+.b-hero-row:first-child { border-top: 0; }
+.b-hero-row:hover { background: var(--fill); }
+.b-hero-row :deep(.room-code) { color: var(--text-title); font-weight: 650; }
+.b-hero-rent { margin-left: auto; font-size: var(--fs-sm); font-weight: 650; color: var(--text-title); }
+.b-hero-rent i { font-style: normal; font-size: var(--fs-2xs); color: var(--text-muted); font-weight: 400; }
+.b-hero-row :deep(svg) { width: 16px; height: 16px; flex-shrink: 0; opacity: .5; }
+.b-empty { font-size: var(--fs-sm); color: var(--text-muted); padding: var(--sp-2) 0; }
+.b-more { font-size: var(--fs-2xs); color: var(--text-muted); margin-top: var(--sp-1); }
+.b-status-list { display: grid; gap: var(--sp-1); }
+.b-status-row { display: grid; grid-template-columns: 4.5rem minmax(0,1fr) 1.5rem; gap: var(--sp-1); align-items: center; font-size: var(--fs-xs); }
+.b-status-name { color: var(--text-secondary); }
+.b-status-bar { display: block; height: 8px; border-radius: var(--radius-xs); background: var(--primary-light); overflow: hidden; }
+.b-status-bar em { display: block; height: 100%; border-radius: var(--radius-xs);
+  transform-origin: left; animation: draw .7s cubic-bezier(.2,.7,.3,1) both; }
+.b-status-row b { text-align: right; color: var(--text-title); font-weight: 650; }
+@media (max-width: 1200px) { .board-bento { grid-template-columns: minmax(0,1fr) minmax(0,1fr); } .b-hero, .b-mid { grid-column: span 2; } }
+@media (max-width: 767px) { .board-bento { grid-template-columns: minmax(0,1fr); } .b-hero, .b-mid { grid-column: span 1; } }
+@media (prefers-reduced-motion: reduce) { .b-mini-bar em, .b-status-bar em { animation: none; transform: none; } }
+
 .board-filters { display: flex; align-items: flex-end; flex-wrap: wrap; }
 .filter-label { display: flex; align-items: center; min-height: var(--control-height); color: var(--text-muted); font-size: var(--fs-sm); flex-shrink: 0; }
 .courtyard-select { width: 180px; }
