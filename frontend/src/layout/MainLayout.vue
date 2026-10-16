@@ -22,20 +22,26 @@
       </UDropdownMenu>
     </aside>
     <div class="application-body">
-      <header class="application-header">
-        <UButton class="mobile-menu-button" color="neutral" variant="ghost" icon="i-lucide-menu" aria-label="打开导航" @click="mobileOpen = true" />
-        <div class="header-navigation">
-          <nav class="breadcrumbs" aria-label="当前位置"><span class="breadcrumb-group">{{ currentGroup }}</span><UIcon name="i-lucide-chevron-right" /><span>{{ route.meta.title }}</span></nav>
-        </div>
-        <div class="header-tools">
-          <button class="command-trigger" type="button" aria-label="搜索页面与命令" @click="palette?.open()"><UIcon name="i-lucide-search" /><span>搜索页面与命令</span><kbd>{{ isMac ? '⌘' : 'Ctrl' }} K</kbd></button>
-          <UButton color="neutral" variant="ghost" :icon="isDark ? 'i-lucide-sun' : 'i-lucide-moon'" :aria-label="isDark ? '切换浅色模式' : '切换暗色模式'" @click="toggleTheme" />
-          <UButton color="neutral" variant="ghost" :aria-label="'切换字号，当前'+appStore.label" @click="appStore.cycle()">{{ appStore.label }}</UButton>
-          <span class="header-date num">{{ todayText }}</span>
-        </div>
-      </header>
       <main id="main-content" class="application-content" tabindex="-1">
-        <RouterView v-if="!forcePwd && !userStore.mustChangePassword" />
+        <!-- 浮层面板把工具条、页头和页面内容收成一块。面板在场外时，页头是悬在页面背景上的
+             第二层横条，和浮板各说各话；收进来之后整屏只有一个视觉块。改密流程不套面板，
+             否则 RouterView 不渲染时会剩一块空白底板。 -->
+        <div v-if="forcePwd || userStore.mustChangePassword" class="application-header"><div class="header-navigation"><nav class="breadcrumbs" aria-label="当前位置"><span class="breadcrumb-group">{{ currentGroup }}</span><UIcon name="i-lucide-chevron-right" /><span>{{ route.meta.title }}</span></nav></div></div>
+        <div v-else class="app-panel">
+          <header class="application-header">
+            <UButton class="mobile-menu-button" color="neutral" variant="ghost" icon="i-lucide-menu" aria-label="打开导航" @click="mobileOpen = true" />
+            <div class="header-navigation">
+              <nav class="breadcrumbs" aria-label="当前位置"><span class="breadcrumb-group">{{ currentGroup }}</span><UIcon name="i-lucide-chevron-right" /><span>{{ route.meta.title }}</span></nav>
+            </div>
+            <div class="header-tools">
+              <button class="command-trigger" type="button" aria-label="搜索页面与命令" @click="palette?.open()"><UIcon name="i-lucide-search" /><span>搜索页面与命令</span><kbd>{{ isMac ? '⌘' : 'Ctrl' }} K</kbd></button>
+              <UButton color="neutral" variant="ghost" :icon="isDark ? 'i-lucide-sun' : 'i-lucide-moon'" :aria-label="isDark ? '切换浅色模式' : '切换暗色模式'" @click="toggleTheme" />
+              <UButton color="neutral" variant="ghost" :aria-label="'切换字号，当前'+appStore.label" @click="appStore.cycle()">{{ appStore.label }}</UButton>
+              <span class="header-date num">{{ todayText }}</span>
+            </div>
+          </header>
+          <RouterView />
+        </div>
       </main>
     </div>
     <DialogPanel v-model="mobileOpen" drawer title="页面导航" width="20rem">
@@ -163,7 +169,7 @@ onBeforeUnmount(() => { disposed = true; ++badgeVersion; window.removeEventListe
 .header-navigation { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
 .sidebar-toggle { display: flex; align-items: center; justify-content: center; gap: var(--sp-1); min-height: var(--control-height); width: 100%; margin-bottom: var(--sp-15); padding: var(--sp-1); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--fill); color: var(--text-secondary); font-size: var(--fs-sm); cursor: pointer; }
 .sidebar-toggle:hover { background: var(--primary-light); color: var(--primary-ink); }
-.application-sidebar { width: var(--sidebar-width); background: var(--card); border-right: 1px solid var(--line); box-shadow: var(--shadow-chrome); padding: var(--sp-2); display: flex; flex-direction: column; position: fixed; inset: var(--sp-0) auto var(--sp-0) var(--sp-0); }
+.application-sidebar { width: var(--sidebar-width); background: var(--rail-bg); border-right: 1px solid var(--line-soft); padding: var(--sp-2); display: flex; flex-direction: column; position: fixed; inset: var(--sp-0) auto var(--sp-0) var(--sp-0); }
 /* 侧边栏不设 z-index：弹窗、下拉框都 portal 到 body 末尾且 z-index 为 auto，侧边栏一旦有
    z-index（原来是 20）就会盖住它们——窗口 800 宽时退租弹窗左侧被遮住。桌面端主内容区本来
    就让出了侧边栏宽度，两者不重叠，不需要层级。 */
@@ -173,23 +179,26 @@ onBeforeUnmount(() => { disposed = true; ++badgeVersion; window.removeEventListe
 .application-sidebar nav { flex: 1; overflow-y: auto; }
 .navigation-group { margin-top: var(--sp-15); }
 .navigation-group > p { color: var(--group-label); font-size: var(--fs-xs); padding: var(--sp-1); }
-.navigation-item { display: flex; align-items: center; gap: var(--sp-15); color: var(--menu-text); padding: var(--sp-15) var(--sp-1); border-radius: var(--radius-control); min-height: var(--control-height); font-size: var(--fs-sm); }
-.navigation-item > :first-child { color: var(--menu-icon); width: 20px; height: 20px; flex-shrink: 0; }
-.navigation-item.active { background: var(--primary-light); color: var(--primary-ink); font-weight: 600; }
+.navigation-item { position: relative; display: flex; align-items: center; gap: var(--sp-15); color: var(--menu-text); padding: var(--sp-15) var(--sp-1); border-radius: var(--radius-control); min-height: var(--control-height); font-size: var(--fs-sm); }
+.navigation-item > :first-child { color: var(--menu-icon); width: var(--fs-icon); height: var(--fs-icon); flex-shrink: 0; }
+/* 选中态：琥珀底 + 左侧 3px 琥珀条。只给条不给色块，颜色留给图标和文字 —— 三样一起上会糊。 */
+.navigation-item.active { background: var(--primary-light); color: var(--text-title); font-weight: 600; }
+.navigation-item.active > :first-child { color: var(--primary-ink); }
+.navigation-item.active::before { content: ''; position: absolute; left: var(--sp-0); top: 50%; transform: translateY(-50%); width: 3px; height: var(--sp-3); border-radius: 0 999px 999px 0; background: var(--primary); }
 .navigation-item:hover { background: var(--fill); text-decoration: none; }
 .nav-count { margin-left: auto; color: var(--warning); font-size: var(--fs-xs); }
 .sidebar-user { display: flex; align-items: center; gap: var(--sp-15); width: 100%; border: 0; background: transparent; color: var(--text-body); text-align: left; padding: var(--sp-2) var(--sp-05) var(--sp-0); border-top: 1px solid var(--line); }
 .sidebar-user > :last-child { margin-left: auto; } .sidebar-user small { display: block; color: var(--text-muted); font-size: var(--fs-2xs); }
-.user-avatar { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--primary-soft); color: var(--primary-ink); flex-shrink: 0; }
+.user-avatar { display: grid; place-items: center; width: var(--control-height); height: var(--control-height); border-radius: var(--radius-sm); background: var(--fill); color: var(--text-secondary); flex-shrink: 0; font-size: var(--fs-sm); font-weight: 600; }
 .application-body { margin-left: var(--sidebar-width); width: calc(100% - var(--sidebar-width)); min-width: 0; }
-.application-header { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-15) var(--sp-3); border-bottom: 1px solid var(--line); background: var(--header-bg); box-shadow: var(--shadow-chrome); }
+.application-header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-0) var(--sp-0) var(--sp-2); }
 .breadcrumbs { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; font-size: var(--fs-sm); white-space: nowrap; }
 .breadcrumbs .breadcrumb-group { color: var(--text-muted); } .breadcrumbs > :last-child { color: var(--text-title); font-weight: 550; }
 .breadcrumbs > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .header-tools { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; } .header-date { color: var(--text-secondary); font-size: var(--fs-xs); white-space: nowrap; }
 .command-trigger { display: flex; align-items: center; gap: var(--sp-1); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius-control); padding: var(--sp-1) var(--sp-15); color: var(--text-muted); min-height: var(--control-height); font-size: var(--fs-xs); }
 .command-trigger kbd { background: var(--card); border-radius: var(--radius-xs); padding: var(--sp-0) var(--sp-05); color: var(--text-muted); }
-.application-content { padding: var(--sp-3); max-width: 1800px; margin: var(--sp-0) auto; }
+.application-content { padding: var(--sp-3) var(--sp-3) var(--sp-5); max-width: 1800px; margin: var(--sp-0) auto; }
 .mobile-menu-button { display: none; } .mobile-navigation { display: grid; gap: var(--sp-1); margin-top: var(--sp-3); }
 @media (max-width: 1050px) { .header-date, .command-trigger > span { display: none; } }
 @media (max-width: 767px) {

@@ -39,6 +39,10 @@
   --footer-bg: #fffdf9; --header-bg: #fffdf9; --menu-text: #3b322a; --menu-icon: #6b5d49; --group-label: var(--text-muted);
   --chart-axis: #d6cdbd; --chart-split: #efe8dc;
   --radius: 20px; --radius-control: 13px; --radius-sm: 10px; --radius-xs: 7px;
+  /* 浮层面板：内容区那一整块底板。比卡片大一档（卡片 20 / 面板 32），
+     再配 --shadow-panel 的巨投影，整页才是「浮起来的一块」而不是平铺在背景上。
+     卡片圆角不能拿来当面板圆角 —— 同值会让内层卡片边缘和外层面板边缘读成同一条弧。 */
+  --radius-panel: 32px;
   /* 纸不是卡片：收据纸面用极小圆角，否则像 UI 控件而不像一张纸 */
   --radius-paper: 6px;
   --input-bg: #faf7f2;
@@ -50,6 +54,13 @@
   --shadow-control: inset 0 1px 0 rgba(255, 255, 255, .3), 0 1px 2px rgba(60, 38, 20, .1);
   --shadow-chrome: 0 2px 6px rgba(60, 38, 20, .04);
   --shadow-overlay: inset 0 1px 0 rgba(255, 255, 255, .9), 0 12px 32px rgba(60, 38, 20, .12), 0 28px 64px rgba(60, 38, 20, .16);
+  /* 浮层面板的巨投影：偏移远、扩散大、透明度低，所以读作「整块浮在暖底上」而不是「贴了个灰影」。
+     暖调偏移（60 38 20），纯黑会让暖石底发脏。 */
+  --shadow-panel: 0 40px 90px -50px rgba(60, 38, 20, .34);
+  /* 主 CTA 的发光。只给主按钮和品牌标记 —— 发光到处都是就没有主次了 */
+  --glow: rgba(192, 135, 28, .34);
+  /* 侧栏底色比页面底色更亮一档：侧栏是「壳」，主区是「浮板」，两者要分得开 */
+  --rail-bg: #fdfbf7;
   /* 深色 centerpiece：每屏唯一一块非浅色面板，把「本月收了多少」变成视觉锚点。
      独立于主题两套色板：它在浅色页面上是暖黑，在暗色页面上提一档，两边都成立。 */
   --key-bg-1: #241d12; --key-bg-2: #17130d;
@@ -58,6 +69,9 @@
   --key-track: rgba(255, 255, 255, .12);
   --sidebar-width: 248px; --control-height: 44px; --input-stepper-width: min(var(--control-height), 44px);
   --fs-2xs: 12.5px; --fs-xs: 14px; --fs-sm: 15px; --fs-md: 16px; --fs-section: 20px; --fs-title: 28px; --fs-kpi: 34px; --fs-icon: 19px; --fs-input-mobile: 16px;
+  /* 深色 centerpiece 上的巨号数字（回收率）。单列一档：它比 KPI 还大，
+     是这一屏里唯一需要「先看到它再读别的」的数字。 */
+  --fs-hero: 44px;
   --fs-chart: var(--fs-xs);
   --sp-0: 0; --sp-05: 4px; --sp-1: 8px; --sp-15: 12px; --sp-2: 16px; --sp-25: 20px;
   --sp-3: 24px; --sp-4: 32px; --sp-5: 40px; --sp-6: 48px;
@@ -68,9 +82,9 @@
   --ui-text-muted: var(--text-muted); --ui-text-dimmed: var(--text-muted); --ui-border: var(--border);
   --ui-border-muted: var(--line); --ui-border-accented: var(--border); --ui-radius: var(--radius-control);
 }
-html.font-sm { --fs-2xs: 11.5px; --fs-xs: 12.5px; --fs-sm: 13.5px; --fs-md: 14.5px; --fs-section: 18px; --fs-title: 25px; --fs-kpi: 30px; --control-height: 40px; --sp-15: 10px; --sp-2: 14px; --sp-25: 18px; --sp-3: 20px; }
-html.font-xl { --fs-2xs: 13.5px; --fs-xs: 15px; --fs-sm: 16px; --fs-md: 17.5px; --fs-section: 21px; --fs-title: 30px; --fs-kpi: 37px; --control-height: 48px; --sp-1: 9px; --sp-15: 14px; --sp-2: 18px; --sp-25: 22px; --sp-3: 28px; }
-html.font-max { --fs-2xs: 15px; --fs-xs: 17px; --fs-sm: 18px; --fs-md: 20px; --fs-section: 23px; --fs-title: 33px; --fs-kpi: 41px; --control-height: 54px; --sp-1: 10px; --sp-15: 16px; --sp-2: 20px; --sp-25: 26px; --sp-3: 32px; --sp-4: 40px; }
+html.font-sm { --fs-2xs: 11.5px; --fs-xs: 12.5px; --fs-sm: 13.5px; --fs-md: 14.5px; --fs-section: 18px; --fs-title: 25px; --fs-kpi: 30px; --fs-hero: 39px; --control-height: 40px; --sp-15: 10px; --sp-2: 14px; --sp-25: 18px; --sp-3: 20px; }
+html.font-xl { --fs-2xs: 13.5px; --fs-xs: 15px; --fs-sm: 16px; --fs-md: 17.5px; --fs-section: 21px; --fs-title: 30px; --fs-kpi: 37px; --fs-hero: 48px; --control-height: 48px; --sp-1: 9px; --sp-15: 14px; --sp-2: 18px; --sp-25: 22px; --sp-3: 28px; }
+html.font-max { --fs-2xs: 15px; --fs-xs: 17px; --fs-sm: 18px; --fs-md: 20px; --fs-section: 23px; --fs-title: 33px; --fs-kpi: 41px; --fs-hero: 53px; --control-height: 54px; --sp-1: 10px; --sp-15: 16px; --sp-2: 20px; --sp-25: 26px; --sp-3: 32px; --sp-4: 40px; }
 /* 暗色是独立配色，不是把浅色反过来：面板靠「更亮」浮起（#100e0c → #1b1815 → #232019），
    阴影几乎不起作用。实测 --ink-3 在卡片上 6.14:1、--primary-ink 10.3:1，均过 4.5:1。 */
 html.dark {
@@ -92,6 +106,10 @@ html.dark {
   --shadow-control: inset 0 1px 0 rgba(255, 255, 255, .06), 0 1px 2px rgba(0, 0, 0, .4);
   --shadow-chrome: 0 2px 6px rgba(0, 0, 0, .3);
   --shadow-overlay: 0 12px 32px rgba(0, 0, 0, .6), 0 28px 64px rgba(0, 0, 0, .7);
+  /* 暗色下靠「面板比页面更亮」浮起，不靠投影（深色上的黑影几乎看不见） */
+  --shadow-panel: 0 40px 90px -50px rgba(0, 0, 0, .8);
+  --glow: rgba(232, 163, 61, .28);
+  --rail-bg: #15120f;
   /* 暗色下 centerpiece 必须明显亮于卡片，否则会消失在背景里：
      #2b2214 对 card 只有 1.13:1（几乎不可辨），这里提到 1.51:1，
      并带一点琥珀调与品牌呼应；暖白文字在它上面仍有 9.75:1。 */
@@ -131,6 +149,39 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 .page-header > div { min-width: 0; }
 .page-header p { color: var(--text-muted); margin-top: var(--sp-1); font-size: var(--fs-sm); line-height: 1.6; text-wrap: pretty; }
 .page-header .actions { flex-shrink: 0; }
+/* 浮层面板 —— 整页的视觉地基。
+   内容区不是直接贴在页面底色上，而是浮在一块 32px 圆角的底板上：巨投影 + 右上角一缕品牌色微光。
+   没有这层，卡片就是一堆浮在平色上的方块，页面读不出「一整块」的完成感。 */
+.app-panel {
+  background: var(--card); border-radius: var(--radius-panel); padding: var(--sp-25) var(--sp-3) var(--sp-4);
+  box-shadow: var(--shadow-panel); min-width: 0;
+  background-image: radial-gradient(320px 220px at 92% -12%, var(--primary-light), transparent 62%);
+}
+/* 深色下角落微光几乎不可见，改用「面板比页面更亮」来分层，投影只留一丝暖边 */
+html.dark .app-panel { background: var(--fill); }
+/* 入场动效：首屏六拍递进。只动 transform / opacity，不触发重排。
+   全部写死在终态（both），reduced-motion 下直接落终态而不是空白。 */
+@keyframes app-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes app-draw { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.reveal { animation: app-rise .5s cubic-bezier(.2, .7, .3, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .reveal { animation: none !important; opacity: 1 !important; transform: none !important; }
+}
+/* chip：语义标签的统一形态。soft 底 + 同色字，不靠色块糊脸 */
+.app-chip { display: inline-flex; align-items: center; gap: var(--sp-05); padding: var(--sp-05) var(--sp-1); border-radius: 999px; background: var(--fill); color: var(--text-secondary); font-size: var(--fs-xs); font-weight: 600; }
+.app-chip-accent { background: var(--primary-light); color: var(--primary-ink); }
+.app-chip-up { background: var(--success-soft); color: var(--success); }
+.app-chip-down { background: var(--danger-soft); color: var(--danger); }
+.app-chip-warn { background: var(--warning-soft); color: var(--warning); }
+.app-chip-info { background: var(--info-soft); color: var(--info); }
+/* icon-chip：KPI 卡与待办行共用的图标方块。语义色底 + 同色图标，
+   让「哪一档紧急」在扫视列表时不用读文字就能分出来。 */
+.app-icon-chip { display: grid; place-items: center; width: var(--control-height); height: var(--control-height); border-radius: var(--radius-sm); background: var(--primary-light); color: var(--primary-ink); flex-shrink: 0; }
+.app-icon-chip > :first-child { width: var(--fs-icon); height: var(--fs-icon); }
+.app-icon-chip-up { background: var(--success-soft); color: var(--success); }
+.app-icon-chip-down { background: var(--danger-soft); color: var(--danger); }
+.app-icon-chip-warn { background: var(--warning-soft); color: var(--warning); }
+.app-icon-chip-info { background: var(--info-soft); color: var(--info); }
 .page-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-25); min-width: 0; box-shadow: var(--shadow-card); }
 /* 页面外壳的第二种写法：无内边距的卡片（内部是表格 / 筛选条，自己管 padding）。以前 5 个页面各抄一份（D-08） */
 .panel-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-card); min-width: 0; }
