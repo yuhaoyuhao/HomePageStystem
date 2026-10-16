@@ -10,6 +10,14 @@
     <div class="context-panel" role="group" aria-label="抄表筛选与状态">
       <USelect v-model="courtyardId" :items="courtyardItems" value-key="value" placeholder="全部院落" aria-label="院落" :disabled="saving" @update:model-value="onContextChange" />
       <PeriodInput v-model="period" aria-label="账期" :disabled="saving" @change="onContextChange" />
+      <!-- 四色计数条：2px 间隙露出底色当分隔线，每格左侧一道语义色标 -->
+      <div class="counters" aria-label="本页房间状态">
+        <div class="ct done"><span>已录入</span><b class="num">{{ roomTally.done }}</b><i>间</i></div>
+        <div class="ct prefill"><span>水费待确认</span><b class="num">{{ roomTally.prefill }}</b><i>间</i></div>
+        <div class="ct locked"><span>已结算锁定</span><b class="num">{{ roomTally.locked }}</b><i>间</i></div>
+        <div class="ct blank"><span>未录入</span><b class="num">{{ roomTally.blank }}</b><i>间</i></div>
+      </div>
+
       <div class="context-status" role="status" aria-label="本页抄表状态">
         <span v-if="dirtyCount" class="status-item status-warn"><StateMarker color="var(--warning)" />{{ dirtyCount }} 项未保存</span>
         <span v-if="pendingWaterCount" class="status-item status-info"><StateMarker color="var(--info)" />{{ pendingWaterCount }} 项预填待确认</span>
@@ -310,6 +318,24 @@ const allDirtyCount = computed(() =>
   rows.value.reduce((acc, row) => acc + (waterState(row.water) === 'dirty' ? 1 : 0) + (isCellChanged(row.electric) ? 1 : 0), 0)
 )
 // 筛选房间后仅保存可见项目；离开页面仍检查整页的未保存输入。
+// 抄表页顶部：四格把「这一页有多少间处于哪种状态」一次说清。
+// 与下面的 status chip 语义不同 —— 那几个讲的是「我改了什么、还没保存什么」，
+// 这四个讲的是整页快照。判定优先级与表格里的 renderStatus 保持一致（锁定 > 预填 > 未填 > 已录入）。
+const roomTally = computed(() => {
+  const list = rows.value || []
+  const tally = { total: list.length, done: 0, prefill: 0, locked: 0, blank: 0 }
+  for (const row of list) {
+    if ((row.cells || []).some((cell) => cell.locked)) { tally.locked++; continue }
+    if (waterState(row.water) === 'prefill') { tally.prefill++; continue }
+    const electric = row.electric || {}
+    const firstReading = electric.previous_reading == null
+    const untouched = !isCellChanged(electric) && waterState(row.water) === 'empty' && !waterHasRecord(row.water)
+    if (untouched && !firstReading && isBlankValue(electric.edit)) { tally.blank++; continue }
+    tally.done++
+  }
+  return tally
+})
+
 const dirtyCount = computed(() =>
   saveRows.value.reduce((acc, row) => acc + (waterState(row.water) === 'dirty' ? 1 : 0) + (isCellChanged(row.electric) ? 1 : 0), 0)
 )
@@ -698,6 +724,25 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+/* 四色计数条：格与格之间露出 2px 底色当分隔线（不画边框），每格左侧一道语义色标。
+   零值也占位 —— 这四格是快照不是操作入口，「0 间未录入」本身就是该知道的信息。 */
+.counters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-05);
+  background: var(--line-soft); border-radius: var(--radius-sm); overflow: hidden;
+  margin-bottom: var(--sp-2); box-shadow: var(--shadow-card); }
+.ct { background: var(--card); padding: var(--sp-15) var(--sp-2); position: relative; min-width: 0; }
+.ct::before { content: ''; position: absolute; inset-block: 0; inset-inline-start: 0; width: var(--sp-05);
+  background: var(--line); }
+.ct.done::before { background: var(--success); }
+.ct.prefill::before { background: var(--info); }
+.ct.locked::before { background: var(--neutral); }
+.ct span { display: block; font-size: var(--fs-xs); color: var(--text-muted); font-weight: 500; }
+.ct b { font-size: var(--fs-title); font-weight: 750; color: var(--text-title); }
+.ct i { font-style: normal; font-size: var(--fs-xs); color: var(--text-muted); margin-left: var(--sp-05); }
+.ct.done b { color: var(--success); }
+.ct.prefill b { color: var(--info); }
+@media (max-width: 767px) { .counters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (prefers-reduced-motion: reduce) { .counters { box-shadow: var(--shadow-card); } }
+
 :deep(.meter-table-wrap) { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-control); }
 :deep(.usage) { font-size:var(--fs-xs); color: var(--success); font-weight: 600; }
 :deep(.segment-tag) { padding: var(--sp-0) var(--sp-05); border-radius: var(--radius-control); background: var(--info-soft); color: var(--info); font-size: var(--fs-xs); white-space: nowrap; }
