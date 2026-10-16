@@ -384,6 +384,6 @@ defineExpose({ items, total, summary, loading, loaded, error, query, load, reloa
 .radio-grid label.disabled { cursor: not-allowed; opacity: .55; }
 .radio-grid input { accent-color: var(--primary); }
 .form-hint { color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.6; }
-@media (max-width: 900px) { .filter-bar { grid-template-columns: 1fr 1fr; } .keyword-field { grid-column: span 2; } .filter-actions { justify-content: flex-start; } }
+@media (max-width: 1100px) { .filter-bar { grid-template-columns: 1fr 1fr; } .keyword-field { grid-column: span 2; } .filter-actions { justify-content: flex-start; } }
 @media (max-width: 767px) { .filter-bar { grid-template-columns: 1fr; padding: var(--sp-2); } .keyword-field { grid-column: auto; } .list-footer { align-items: flex-start; flex-direction: column; } }
 </style>

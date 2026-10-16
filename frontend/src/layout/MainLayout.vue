@@ -191,18 +191,18 @@ onBeforeUnmount(() => { disposed = true; ++badgeVersion; window.removeEventListe
 .command-trigger kbd { background: var(--card); border-radius: var(--radius-xs); padding: var(--sp-0) var(--sp-05); color: var(--text-muted); }
 .application-content { padding: var(--sp-3); max-width: 1800px; margin: var(--sp-0) auto; }
 .mobile-menu-button { display: none; } .mobile-navigation { display: grid; gap: var(--sp-1); margin-top: var(--sp-3); }
-@media (max-width: 1050px) { .header-date, .command-trigger > span { display: none; } }
+@media (max-width: 1100px) { .header-date, .command-trigger > span { display: none; } }
 @media (max-width: 767px) {
   .sidebar-toggle { display: none; }
-  .header-navigation { flex: 1; }
+  .header-navigation { flex: 1; min-width: 0; }
   .application-sidebar { display: none; }
   .application-body { margin-left: var(--sp-0); width: 100%; }
-  .application-header { flex-wrap: wrap; padding: var(--sp-1) var(--sp-2); height: auto; min-height: 60px; }
+  .application-header { flex-wrap: nowrap; padding: var(--sp-1) var(--sp-2); height: auto; min-height: 60px; }
   .mobile-menu-button { display: inline-flex; flex: 0 0 auto; }
   .application-content { padding: var(--sp-2); }
   .breadcrumbs { flex: 1 1 0; }
   .breadcrumbs > .breadcrumb-group, .breadcrumbs > [class*="iconify"] { display: none; }
-  .header-tools { flex: 1 1 100%; justify-content: flex-end; flex-wrap: wrap; }
+  .header-tools { flex: 0 0 auto; justify-content: flex-end; flex-wrap: nowrap; }
   .command-trigger { min-width: var(--control-height); padding-inline: var(--sp-0); justify-content: center; }
   .command-trigger kbd { display: none; }
 }

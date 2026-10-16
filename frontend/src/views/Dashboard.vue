@@ -143,8 +143,8 @@ function renderCharts() {
     animation: false, tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: money }, legend: legend(t),
     grid: { left: 16, right: 16, top: 26, bottom: t.font + 20, containLabel: true }, xAxis: axisX(t, trend.months), yAxis: axisY(t, { formatter: money }),
     series: trendMode.value === 'total'
-      ? [{ name: '总收入', type: 'line', smooth: true, data: trend.months.map((_,i) => Number(trend.rent[i]) + Number(trend.utility[i]) + Number(trend.other[i])), itemStyle: { color: t.primary }, areaStyle: { color: withAlpha(t.primary, .1) } }]
-      : ['rent','utility','other'].map((key,index) => ({ name: ['租金','水电','其他'][index], type: 'line', smooth: true, stack: 'income', data: trend[key], itemStyle: { color: [t.primary,t.success,t.muted][index] }, areaStyle: { color: withAlpha([t.primary,t.success,t.muted][index], .08) } })),
+      ? [{ name: '总收入', type: 'line', smooth: false, data: trend.months.map((_,i) => Number(trend.rent[i]) + Number(trend.utility[i]) + Number(trend.other[i])), itemStyle: { color: t.primary }, areaStyle: { color: withAlpha(t.primary, .1) } }]
+      : ['rent','utility','other'].map((key,index) => ({ name: ['租金','水电','其他'][index], type: 'line', smooth: false, stack: 'income', data: trend[key], itemStyle: { color: [t.primary,t.success,t.muted][index] }, areaStyle: { color: withAlpha([t.primary,t.success,t.muted][index], .08) } })),
   })
   const roomChart = charts[1]
   const rooms = Object.entries(stats.room_status || {}).filter(([,value]) => value > 0).map(([key,value]) => ({ name: ROOM_STATUS[key]?.label || key, value, itemStyle: { color: { vacant:t.muted,booked:t.info,rented:t.success,repairing:t.warning,disabled:t.axisLine }[key] || t.muted } }))
@@ -213,13 +213,13 @@ onBeforeUnmount(() => { disposed = true; ++loadVersion; disposeCharts(); window.
 .kpi-card:hover { text-decoration: none; }
 .kpi-strip .kpi-card { container-type: inline-size; padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-kpi); }
 .kpi-strip .kpi-card:hover { border-color: var(--primary-soft); box-shadow: var(--shadow-hover); }
-.kpi-strip .kpi-value.kpi-long { font-size: clamp(var(--fs-md), 10cqi, var(--fs-kpi)); white-space: nowrap; overflow-wrap: normal; word-break: normal; }
+.kpi-strip .kpi-value { font-size: clamp(var(--fs-section), 10cqi, var(--fs-kpi)); white-space: nowrap; overflow-wrap: normal; word-break: normal; }
 /* 4 张卡只排 4 / 2 列：auto-fit 在 800px 左右会排成 3+1，最后一张孤零零一行（L-2） */
 .kpi-strip { gap: var(--sp-2); grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 1100px) { .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 767px) { .kpi-value { font-size: var(--fs-section); } .kpi-strip.kpi-strip-long { grid-template-columns: minmax(0,1fr); } .kpi-strip.kpi-strip-long .kpi-value.kpi-long { font-size: clamp(var(--fs-md), 8vw, var(--fs-kpi)); white-space: nowrap; overflow-wrap: normal; word-break: normal; } }
+@media (max-width: 767px) { .kpi-strip.kpi-strip-long { grid-template-columns: minmax(0,1fr); } }
 @media (max-width: 374px) { .kpi-strip { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 1050px) { .dashboard-layout { grid-template-columns: 1fr; grid-template-rows: auto; }.dashboard-main { grid-column: 1; grid-row: 2; }.dashboard-tasks { grid-column: 1; grid-row: 1; }.dashboard-extra { grid-column: 1; grid-row: 3; }.dashboard-payments { grid-column: 1; grid-row: 4; } }
+@media (max-width: 1100px) { .dashboard-layout { grid-template-columns: 1fr; grid-template-rows: auto; }.dashboard-main { grid-column: 1; grid-row: 2; }.dashboard-tasks { grid-column: 1; grid-row: 1; }.dashboard-extra { grid-column: 1; grid-row: 3; }.dashboard-payments { grid-column: 1; grid-row: 4; } }
 @media (max-width: 767px) { .dashboard-extra { grid-template-columns: 1fr; }.collection-row { grid-template-columns: 68px minmax(0,1fr) 58px; }.task-value { font-size: var(--fs-xs); } }
 .period-not-billed { margin: 0 0 var(--sp-2); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--warning-border); border-radius: var(--radius-control); background: var(--warning-soft); color: var(--warning); font-size: var(--fs-sm); }
 </style>

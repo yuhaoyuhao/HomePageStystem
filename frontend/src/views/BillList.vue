@@ -310,16 +310,17 @@ const billKpis = computed(() => [
 ])
 
 const billColumns = [
-  { key: 'room', label: '院落 / 房间 / 租客 / 单据号', width: '15rem', sticky: 'start' },
-  { key: 'type', label: '类型', width: '6rem' },
-  { key: 'period', label: '账期', width: '6rem' },
-  { key: 'charges', label: '费用明细', width: '7rem' },
+  // 金额三列紧跟识别列：窄屏横向滚动时先露出的是钱，不是类型和账期
+  { key: 'room', label: '院落 / 房间 / 租客 / 单据号', width: '13rem', sticky: 'start' },
   { key: 'due', label: '应收 / 应退', align: 'right', width: '8rem' },
   { key: 'received', label: '已收 / 已退', align: 'right', width: '8rem' },
   { key: 'remaining', label: '待收 / 待退', align: 'right', width: '8rem' },
-  { key: 'dueDate', label: '应缴日', width: '8rem' },
   { key: 'status', label: '状态', width: '7rem' },
-  { key: 'actions', label: '操作', width: '11rem', sticky: 'end' },
+  { key: 'type', label: '类型', width: '6rem' },
+  { key: 'period', label: '账期', width: '6rem' },
+  { key: 'dueDate', label: '应缴日', width: '8rem' },
+  { key: 'charges', label: '费用明细', width: '7rem' },
+  { key: 'actions', label: '操作', width: '14rem', sticky: 'end' },
 ]
 
 // 费用构成由后端 bill_presentation.charge_lines 提供。列表只展示原始行项目，
@@ -644,7 +645,7 @@ watch(() => route.query, (params) => {
 .bills-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); align-items: center; margin-bottom: 0; }
 .bills-filters > * { min-width: 0; }
 .bill-filter-actions { align-self: end; }
-.bill-kpis { gap: var(--sp-15); grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); margin: 0 0 var(--sp-1); }
+.bill-kpis { gap: var(--sp-15); grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 0 var(--sp-1); }
 .bill-kpis .kpi-item { container-type: inline-size; padding: var(--sp-15); border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .bill-kpis .kpi-label { margin-bottom: var(--sp-05); font-size: var(--fs-xs); }
 .bill-kpis .amount-value { display: block; font-size: clamp(var(--fs-md), 8cqi, var(--fs-title)); line-height: 1.25; white-space: normal; overflow-wrap: anywhere; }
@@ -661,6 +662,12 @@ watch(() => route.query, (params) => {
 .bill-charges :deep(.charge-row), .bill-card-details :deep(.charge-row) { display: flex; justify-content: space-between; gap: var(--sp-1); padding: var(--sp-05) 0; font-size: var(--fs-xs); }
 .bill-charges :deep(.charge-row + .charge-row), .bill-card-details :deep(.charge-row + .charge-row) { border-top: 1px solid var(--line); }
 .table-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-05); }
+/* 容器窄于 42rem（窗口约 1100px 以下）时不再把操作列钉在右边：14rem 的钉住列会盖掉一半金额列 */
+@container (max-width: 41.99rem) {
+  .data-table-frame :deep(.table-pinned-end) { position: static; box-shadow: none; }
+}
+/* 桌面表格里操作永远一行：有无「更多」不再让行高忽高忽低 */
+.data-table-frame .table-actions { flex-wrap: nowrap; white-space: nowrap; }
 .list-footer { margin-top: var(--sp-2); }
 .bill-card-meta { display: flex; align-items: center; gap: var(--sp-1); margin-top: var(--sp-1); }
 .bill-card-amounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: 0; margin: var(--sp-1) 0; padding: var(--sp-05); background: var(--fill); border-radius: var(--radius-control); }

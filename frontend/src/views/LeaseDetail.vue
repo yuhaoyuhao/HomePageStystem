@@ -611,7 +611,7 @@ defineExpose({ lease, loading, error, occupantsVisible, occupantsDraft, canEditO
   .lease-context-back { width: var(--control-height); min-width: var(--control-height); padding: var(--sp-0); justify-content: center; }
 }
 
-@media (max-width: 1000px) {
+@media (max-width: 1100px) {
   .detail-grid { grid-template-columns: 1fr; }
   .detail-side { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
 }

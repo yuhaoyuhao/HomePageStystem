@@ -151,8 +151,8 @@ const meterColumnGroups = [
 ]
 // 分组只组织表头；叶子列顺序保持不变，Enter 继续按当前行的水费、电表顺序跳格。
 const meterColumns = [
-  { key: 'room', label: '房间 / 租客', width: '8.5rem' },
-  { key: 'waterEdit', label: '人数 / 金额录入', width: '25rem', class: 'meter-water-column meter-water-start' },
+  { key: 'room', label: '房间 / 租客', width: '8.5rem', sticky: 'start' },
+  { key: 'waterEdit', label: '人数 / 金额录入', width: '22rem', class: 'meter-water-column meter-water-start' },
   { key: 'waterAmount', label: '水费（元）', align: 'right', width: '4.5rem', class: 'meter-water-column' },
   { key: 'electricPrevious', label: '上次读数', align: 'right', width: '4rem', class: 'meter-electric-column meter-electric-start' },
   { key: 'electricEdit', label: '本次读数（度）', width: '8rem', class: 'meter-electric-column meter-electric-edit' },

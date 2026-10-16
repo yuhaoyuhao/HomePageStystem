@@ -318,6 +318,7 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
 .filter-keyword { min-width: 0; }
 .filter-actions, .row-actions { display: flex; align-items: center; gap: var(--sp-05); }
 .filter-actions { justify-content: flex-end; }
+.filter-actions :deep(.app-button) { white-space: nowrap; }
 /* 筛选条与摘要条上下相连成一张卡：包在 .filter-summary 里，没有 gap，只留一条分隔线；阴影给整张卡 */
 .filter-summary { border-radius: var(--radius); box-shadow: var(--shadow-card); }
 .filter-summary .filter-bar { margin-bottom: var(--sp-0); border-bottom-left-radius: var(--sp-0); border-bottom-right-radius: var(--sp-0); box-shadow: none; }
@@ -339,7 +340,7 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
 .lease-card-main { display: grid; gap: var(--sp-1); width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .lease-card .row-actions:empty { display: none; }
 
-@media (max-width: 900px) {
+@media (max-width: 1100px) {
   .filter-bar { grid-template-columns: 1fr 1fr; }
   .filter-keyword { grid-column: span 2; }
   .filter-actions { justify-content: flex-start; }

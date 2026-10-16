@@ -293,7 +293,7 @@ onBeforeUnmount(() => { ++loadVersion })
 .payment-choice > span { display: grid; gap: var(--sp-05); }
 .payment-choice small { color: var(--text-muted); font-size: var(--fs-xs); }
 
-@media (max-width: 900px) {
+@media (max-width: 1100px) {
   .room-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .room-kpis .kpi-item { border-right: 0; }
   .room-kpis .facilities-kpi { grid-column: 1 / -1; }

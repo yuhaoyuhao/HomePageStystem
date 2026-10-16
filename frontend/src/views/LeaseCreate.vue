@@ -61,7 +61,7 @@
             >
               <span class="room-no">{{ room.room_no }}</span>
               <span class="room-price num">{{ money(room.rent_price) }}<small>/月</small></span>
-              <span class="room-meta">{{ room.area ? `${room.area}m² · ` : '' }}{{ (room.facilities || []).slice(0, 2).join(' · ') || '暂无设施信息' }}</span>
+              <span class="room-meta">{{ [room.area ? `${room.area}m²` : '', ...(room.facilities || []).slice(0, 2)].filter(Boolean).join(' · ') }}</span>
             </button>
           </div>
           <div v-if="vacantTotal > roomPageSize" class="embedded-pagination">
@@ -848,7 +848,7 @@ onBeforeUnmount(() => {
 .deposit-total { color: var(--text-title); font-weight: 600; }
 .deposit-note { margin: var(--sp-1) 0 0; color: var(--text-muted); font-size: var(--fs-xs); }
 
-@media (max-width: 1000px) {
+@media (max-width: 1100px) {
   .create-layout { grid-template-columns: 1fr; }
   .confirmation-panel { position: static; }
 }

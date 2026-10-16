@@ -18,7 +18,7 @@
         <div class="kpi-strip report-kpis income-kpis" aria-label="收入摘要">
           <div v-for="card in incomeCards" :key="card.label" class="kpi-item">
             <span class="kpi-label">{{ card.label }}</span>
-            <AmountValue class="report-kpi-value" :value="card.value" :tone="card.label === '维修成本' ? 'bad' : card.label === '净收入' ? netTone(card.value) : 'default'" strong />
+            <AmountValue class="report-kpi-value" :value="card.value" :tone="card.label === '维修成本' ? (Number(card.value) > 0 ? 'bad' : 'muted') : card.label === '净收入' ? netTone(card.value) : 'default'" strong />
           </div>
         </div>
         <p class="income-formula text-muted" data-test="income-formula">净收入 = 租金 + 水电 + 其他 − 维修成本；「其他」= 赔偿、报修收费、手工开单、退租追加扣款等。</p>
@@ -67,7 +67,7 @@
 
       <section v-if="isAdmin" v-show="tab === 'cost'" class="report-section">
         <div class="kpi-strip report-kpis cost-kpis" aria-label="维修成本摘要">
-          <div class="kpi-item"><span class="kpi-label">房东承担合计</span><AmountValue class="report-kpi-value" :value="cost.total" tone="bad" strong /></div>
+          <div class="kpi-item"><span class="kpi-label">房东承担合计</span><AmountValue class="report-kpi-value" :value="cost.total" :tone="cost.total > 0 ? 'bad' : 'muted'" strong /></div>
           <div class="kpi-item"><span class="kpi-label">已转租客承担</span><AmountValue class="report-kpi-value" :value="cost.tenant_billed" tone="default" strong /></div>
           <div class="kpi-item"><span class="kpi-label">已完成工单</span><span class="num report-kpi-value">{{ cost.order_count || 0 }}</span></div>
         </div>
@@ -313,7 +313,7 @@ const renderIncome = () => {
       { name: '应收', type: 'bar', barWidth: 14, data: rows.map((r) => r.due), itemStyle: { color: t.primarySoft, borderRadius: [5, 5, 0, 0] } },
       { name: '租金实收', type: 'bar', barWidth: 14, data: rows.map((r) => r.rent_received), itemStyle: { color: t.primary, borderRadius: [5, 5, 0, 0] } },
       { name: '水电实收', type: 'bar', barWidth: 14, data: rows.map((r) => r.utility_received), itemStyle: { color: t.success, borderRadius: [5, 5, 0, 0] } },
-      { name: '实收合计', type: 'line', smooth: true, symbolSize: 6, data: rows.map((r) => r.received), itemStyle: { color: t.warning } },
+      { name: '实收合计', type: 'line', smooth: false, symbolSize: 6, data: rows.map((r) => r.received), itemStyle: { color: t.warning } },
     ],
   }, { notMerge: true })
 }
@@ -337,7 +337,7 @@ const renderOccupancy = () => {
     xAxis: axisX(t, rows.map((r) => r.month)),
     yAxis: { ...axisY(t), max: 100, axisLabel: { color: t.muted, fontSize: t.font, formatter: '{value}%' } },
     series: [{
-      type: 'line', smooth: true, symbol: 'circle', symbolSize: 8,
+      type: 'line', smooth: false, symbol: 'circle', symbolSize: 8,
       data: rows.map((r) => r.rate),
       itemStyle: { color: t.primary },
       lineStyle: { width: 3, color: t.primary },
@@ -551,7 +551,7 @@ onBeforeUnmount(() => {
 @media (max-width: 1280px) {
   .income-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 992px) {
+@media (max-width: 1100px) {
   .cost-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .deposit-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

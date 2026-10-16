@@ -11,7 +11,6 @@
       </div>
       <div class="login-brand-footer">
         <p class="login-caption">为小型院落房东量身打造的租赁管理工具。</p>
-        <div class="login-values"><span>房态清晰</span><span>收支可查</span><span>合同有序</span></div>
       </div>
     </section>
     <section class="login-form-panel" aria-labelledby="login-form-title">
@@ -101,20 +100,17 @@ const passwordVisible = ref(false)
   max-width: 1440px;
   margin: var(--sp-0) auto;
   padding: var(--sp-5) var(--sp-6);
-  background: radial-gradient(ellipse at 30% 60%, var(--primary-light), transparent 65%);
 }
 .login-brand { min-width: 0; position: relative; }
 .login-brand > .brand-lockup { font-size: var(--fs-section); }
 .login-intro { margin-top: var(--sp-4); position: relative; z-index: 1; }
-.login-intro h1 { font-size: calc(var(--fs-kpi) * 1.4); line-height: 1.3; letter-spacing: .02em; }
+.login-intro h1 { font-size: calc(var(--fs-kpi) * 1.4); line-height: 1.3; }
 .login-intro h1 br { display: none; }
 .login-intro > p { font-size: var(--fs-md); color: var(--text-secondary); margin-top: var(--sp-2); }
 .courtyard-scene { position: relative; max-width: 620px; margin: var(--sp-2) calc(var(--sp-3) * -1) var(--sp-0); }
 .courtyard-illustration { display: block; width: 100%; height: auto; }
 .login-brand-footer { margin-top: var(--sp-1); }
 .login-caption { color: var(--text-secondary); font-size: var(--fs-sm); }
-.login-values { display: flex; flex-wrap: wrap; gap: var(--sp-2); color: var(--text-muted); margin-top: var(--sp-15); font-size: var(--fs-xs); }
-.login-values span + span { border-left: 1px solid var(--border); padding-left: var(--sp-2); }
 .login-form-panel { display: flex; justify-content: center; min-width: 0; padding: var(--sp-4) var(--sp-0); }
 .login-form-card {
   position: relative;
@@ -126,15 +122,6 @@ const passwordVisible = ref(false)
   border-radius: calc(var(--radius) * 2);
   padding: var(--sp-5);
   box-shadow: var(--shadow-overlay);
-}
-.login-form-card::before {
-  content: '';
-  position: absolute;
-  inset: var(--sp-15) calc(var(--sp-15) * -1) calc(var(--sp-15) * -1) var(--sp-15);
-  z-index: -1;
-  border-radius: inherit;
-  border: 1px solid var(--border);
-  background: var(--fill);
 }
 .login-form-card::after {
   content: '';

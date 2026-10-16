@@ -229,7 +229,7 @@ onBeforeUnmount(() => { ++loadVersion })
 .room-card-head, .room-metrics, .room-lease-line { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: var(--sp-1); }
 .room-card-head :deep(.room-code) { min-width: 0; font-size: calc(var(--fs-title) * .9); }
 .room-card-head :deep(.status-badge) { flex-shrink: 0; }
-.room-tenant { display: flex; min-width: 0; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-2); color: var(--text-title); font-size: var(--fs-md); }
+.room-tenant { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: var(--sp-05); margin-top: var(--sp-2); color: var(--text-title); font-size: var(--fs-md); }
 .room-tenant strong { min-width: 0; overflow-wrap: anywhere; }
 .room-tenant .text-muted { font-size: var(--fs-sm); }
 .room-lease-line { margin-top: var(--sp-15); color: var(--text-muted); font-size: var(--fs-sm); }
@@ -255,6 +255,9 @@ onBeforeUnmount(() => { ++loadVersion })
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .room-card { transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
   .room-card:hover { transform: translateY(-1px); }
+}
+@media (max-width: 1100px) {
+  .board-status-tabs { order: 3; flex-basis: 100%; }
 }
 @media (max-width: 767px) {
   .board-filters { align-items: stretch; }

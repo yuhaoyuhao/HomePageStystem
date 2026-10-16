@@ -30,12 +30,13 @@
   --chart-axis: #c7d6dc; --chart-split: #edf1f2;
   --radius: 12px; --radius-control: 8px; --radius-sm: 6px; --radius-xs: 4px;
   --input-bg: #f7f9f9;
-  --shadow-card: inset 0 1px 0 #ffffffcc, 0 1px 2px #172b3608, 0 4px 12px #172b3608;
+  /* 静止的卡片、指标、输入框、按钮靠 1px 边框和底色分层，不再叠阴影；只有悬停抬起和浮层保留阴影 */
+  --shadow-card: 0 0 transparent;
   --shadow-hover: inset 0 1px 0 #ffffff, 0 2px 4px #172b360a, 0 8px 20px #172b3614;
-  --shadow-kpi: inset 0 1px 0 #ffffff, 0 2px 4px #172b360a, 0 6px 18px #172b360d;
-  --shadow-input: inset 0 2px 3px #172b360d, inset 0 -1px 0 #ffffff88;
-  --shadow-control: inset 0 1px 0 #ffffff33, 0 1px 2px #172b361a;
-  --shadow-chrome: 0 2px 6px #172b3605;
+  --shadow-kpi: 0 0 transparent;
+  --shadow-input: 0 0 transparent;
+  --shadow-control: 0 0 transparent;
+  --shadow-chrome: 0 0 transparent;
   --shadow-overlay: inset 0 1px 0 #ffffffcc, 0 12px 32px #172b361a, 0 28px 64px #172b3620;
   --sidebar-width: 248px; --control-height: 44px; --input-stepper-width: min(var(--control-height), 44px);
   --fs-2xs: 12.5px; --fs-xs: 14px; --fs-sm: 15px; --fs-md: 16px; --fs-section: 20px; --fs-title: 28px; --fs-kpi: 34px; --fs-icon: 19px; --fs-input-mobile: 16px;
@@ -63,12 +64,12 @@ html.dark {
   --footer-bg: #182e38; --header-bg: #182e38; --menu-text: #d0e0e6; --menu-icon: #92afbc; --group-label: #92afbc;
   --chart-axis: #456371; --chart-split: #2d4854;
   --input-bg: #142832;
-  --shadow-card: inset 0 1px 0 #ffffff08, 0 2px 4px #0000001a, 0 6px 16px #00000014;
+  --shadow-card: 0 0 transparent;
   --shadow-hover: inset 0 1px 0 #ffffff0d, 0 4px 8px #00000024, 0 10px 24px #00000024;
-  --shadow-kpi: inset 0 1px 0 #ffffff0d, 0 2px 4px #00000020, 0 6px 18px #00000029;
-  --shadow-input: inset 0 2px 3px #0000003d, inset 0 -1px 0 #ffffff08;
-  --shadow-control: inset 0 1px 0 #ffffff33, 0 1px 2px #00000040;
-  --shadow-chrome: 0 2px 6px #00000018;
+  --shadow-kpi: 0 0 transparent;
+  --shadow-input: 0 0 transparent;
+  --shadow-control: 0 0 transparent;
+  --shadow-chrome: 0 0 transparent;
   --shadow-overlay: inset 0 1px 0 #ffffff0d, 0 12px 32px #00000038, 0 28px 64px #00000052;
 }
 * { box-sizing: border-box; }
