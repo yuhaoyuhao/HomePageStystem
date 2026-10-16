@@ -87,7 +87,7 @@ describe('工作台图表文字布局', () => {
         rect.applyTransform(group.getComputedTransform())
         return rect
       }
-      for (const chart of [charts[0], charts[2]]) {
+      for (const chart of [charts[0]]) {
         expect(chart.getOption().tooltip[0].valueFormatter(11362.900000000001, 9)).toBe('¥11,362.90')
         expect(chart.getOption().yAxis[0].axisLabel.formatter(12000, 6)).toBe('¥12,000.00')
         const axis = bounds(chart, 'xAxis'), legend = bounds(chart, 'legend')
@@ -299,7 +299,7 @@ describe('Dashboard 失败态与卸载', () => {
     wrapper = mountDashboard()
     await flushPromises()
     const chartHandles = echartsMocks.init.mock.results.map(result => result.value)
-    expect(chartHandles).toHaveLength(3)
+    expect(chartHandles).toHaveLength(1)
 
     wrapper.unmount()
     expect(chartHandles.every(chart => chart.dispose.mock.calls.length === 1)).toBe(true)
@@ -320,8 +320,9 @@ describe('Dashboard 局部刷新与结构顺序', () => {
     await flushPromises()
 
     const headings = wrapper.findAll('h2').map(node => node.text())
-    expect(headings.indexOf('今日待办')).toBeLessThan(headings.indexOf('本账期收款进度'))
-    expect(headings.indexOf('最近收付')).toBeGreaterThan(headings.indexOf('近6个月应收与实收'))
+    // 复刻原型的阅读顺序：先待办，再右栏的收款进度与最近收付，图表整条沉到最后
+    expect(headings.indexOf('今日待办')).toBeLessThan(headings.indexOf('最近收付'))
+    expect(headings.indexOf('最近收付')).toBeLessThan(headings.indexOf('近12个月收入'))
     const trendElement = wrapper.find('.dashboard-trend').element
     const oldKpi = wrapper.findAll('[data-test="kpi-value"]')[0].text()
     const oldLink = wrapper.find('.kpi-strip .kpi-card').attributes('to') || wrapper.find('.kpi-strip .kpi-card').attributes('href')
@@ -334,7 +335,7 @@ describe('Dashboard 局部刷新与结构顺序', () => {
     expect(wrapper.find('.dashboard-trend').element).toBe(trendElement)
     expect(wrapper.findAll('[data-test="kpi-value"]')[0].text()).toBe(oldKpi)
     expect(wrapper.find('.kpi-strip .kpi-card').attributes('to') || wrapper.find('.kpi-strip .kpi-card').attributes('href')).toBe(oldLink)
-    expect(echartsMocks.init).toHaveBeenCalledTimes(3)
+    expect(echartsMocks.init).toHaveBeenCalledTimes(1)
 
     refresh.resolve(statsPayload({ period: '2026-09', kpi: { ...statsPayload().kpi, month_due: 900 } }))
     await flushPromises()
@@ -343,7 +344,7 @@ describe('Dashboard 局部刷新与结构顺序', () => {
     expect(wrapper.find('.kpi-strip .kpi-card').attributes('to') || wrapper.find('.kpi-strip .kpi-card').attributes('href')).toBe('/bills?period=2026-09')
     expect(wrapper.findAll('[data-test="kpi-value"]')[0].text()).toBe('¥900.00')
     expect(wrapper.find('.dashboard-trend').element).toBe(trendElement)
-    expect(echartsMocks.init).toHaveBeenCalledTimes(3)
+    expect(echartsMocks.init).toHaveBeenCalledTimes(1)
     const chart = echartsMocks.init.mock.results[0].value
     expect(chart.setOption.mock.calls.at(-1)[1]).toEqual({ notMerge: true })
   })
@@ -400,9 +401,11 @@ describe('Dashboard 局部刷新与结构顺序', () => {
   })
 })
 
-describe('工作台跳转与收付备注', () => {
-  it('未处理报修按工单号跳转（报修搜索不支持房间号），最近收付有备注才显示', async () => {
+describe('工作台待办跳转与收付备注', () => {
+  it('未处理报修在待办里按状态跳转，最近收付有备注才显示', async () => {
+    const base = statsPayload()
     wrapper = mountView(statsPayload({
+      kpi: { ...base.kpi, repair_open: 2, repair_year_cost: 3840 },
       open_repairs: [{ id: 3, order_no: 'BX20261001001', room_no: 'A101', title: '漏水', status: 'pending' }],
       recent_payments: [
         { id: 1, amount: 500, direction: 'in', pay_method: 'cash', paid_at: '2026-10-01T09:00:00', room_no: 'A101', remark: '押一付一首期' },
@@ -410,8 +413,10 @@ describe('工作台跳转与收付备注', () => {
       ],
     }))
     await flushPromises()
-    const repairLink = wrapper.findAllComponents({ name: 'UButton' }).find((button) => button.text() === '查看工单')
-    expect(repairLink.vm.$attrs.to).toEqual({ path: '/repairs', query: { keyword: 'BX20261001001' } })
+    // 复刻后工作台不再放报修表格，明细由待办这一行直达筛选后的工单列表
+    const repairRow = wrapper.findAll('.task-row').find((row) => row.text().includes('未处理报修'))
+    expect(repairRow.attributes('to') || repairRow.attributes('href')).toBe('/repairs?status=open')
+    expect(repairRow.text()).toContain('¥3,840.00')
     const remarks = wrapper.findAll('.payment-remark')
     expect(remarks).toHaveLength(1)
     expect(remarks[0].text()).toBe('备注：押一付一首期')
