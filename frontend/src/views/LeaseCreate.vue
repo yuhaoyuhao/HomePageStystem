@@ -165,11 +165,27 @@
             </div>
             <div class="form-grid">
               <UFormField label="起租日期" name="start_date" data-field="start_date" :error="fieldError('start_date')" required>
-                <UInput v-model="form.start_date" type="date" />
+                <UInput v-model="form.start_date" type="date" @update:model-value="onStartDateChange" />
+              </UFormField>
+              <UFormField label="租期" name="term_months" data-field="term_months" help="按「起租日 + 租期 - 1 天」推算；起租日是月末则取目标月月末。算出的值可直接改，改了就转自定义">
+                <USelect
+                  :model-value="form.term_months"
+                  :items="TERM_OPTIONS"
+                  value-key="value"
+                  class="term-select"
+                  aria-label="选择租期"
+                  @update:model-value="applyTermMonths"
+                />
               </UFormField>
               <UFormField label="到期日期" name="end_date" data-field="end_date" :error="fieldError('end_date')" required>
-                <UInput v-model="form.end_date" type="date" :min="form.start_date" />
+                <UInput v-model="form.end_date" type="date" :min="form.start_date" @update:model-value="onEndDateChange" />
               </UFormField>
+              <!-- 由起租日 + 租期推导出来，写给人核对；真正提交的仍是 end_date -->
+              <div v-if="derivedTerm.endDate" class="derived">
+                <span class="dv"><i>到期日</i><b class="num">{{ derivedTerm.endDate }}</b></span>
+                <span class="dv" v-if="derivedTerm.periods"><i>期数</i><b class="num">{{ derivedTerm.periods }}</b></span>
+                <span class="dv" v-if="derivedTerm.firstDue"><i>首期应收</i><b class="num">{{ derivedTerm.firstDue }}</b></span>
+              </div>
               <UFormField label="月租（元）" name="rent_price" data-field="rent_price" :error="fieldError('rent_price')" required>
                 <UInputNumber v-model="form.rent_price" :min="0" :max="limits.moneyMax" :step="50" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" @update:model-value="markDraftEdited" />
               </UFormField>
@@ -423,11 +439,66 @@ const uploadFailed = computed(() => Object.values(uploadStates).some((file) => f
 const contractFiles = computed(() => Object.values(uploadStates).filter((file) => file.status === 'success').map((file) => file.url))
 
 const isBlank = (value) => value === null || value === undefined || value === '' || !Number.isFinite(Number(value))
+// 租期月数 → 到期日。原来只有起租日 / 到期日两个手填框，房东得自己心算
+// 「11-01 起租 12 个月到期是几号」—— 跨年、2 月都可能算错，而到期日错了
+// 后面每一期账期都会跟着错。到期日仍可手动改（改了就切成「自定义」）。
+const TERM_OPTIONS = [
+  { value: 3, label: '3 个月' }, { value: 6, label: '6 个月' },
+  { value: 12, label: '12 个月' }, { value: 24, label: '24 个月' },
+  { value: 0, label: '自定义（手动填到期日）' },
+]
+const termManual = ref(false)
+function computeEndDate(start, months) {
+  if (!start || !months) return ''
+  const [y, m, d] = String(start).split('-').map(Number)
+  if (!y || !m || !d) return ''
+  const target = new Date(y, m - 1 + months, 1) // 目标月 1 号
+  const ty = target.getFullYear(), tm = target.getMonth()
+  const targetLast = new Date(ty, tm + 1, 0).getDate()
+  const pad = (n) => String(n).padStart(2, '0')
+  // 规则（后端没有定义这条，periods.py 只管账期年月；所以写在代码里也写进界面 help）：
+  //   1) 起租日恰是当月最后一天 → 到期日取目标月最后一天（整月租整月，不因短月少一天）
+  //   2) 否则 → 目标月的同一天减一天；目标月没有这一天时先夹到月末（8-30 起租 6 个月 → 2027-02-27）
+  if (d === new Date(y, m, 0).getDate()) return `${ty}-${pad(tm + 1)}-${pad(targetLast)}`
+  const end = new Date(ty, tm, Math.min(d, targetLast))
+  end.setDate(end.getDate() - 1)
+  return `${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())}`
+}
+function applyTermMonths(months) {
+  form.term_months = months
+  if (!months) return // 自定义：不动 end_date
+  const computed = computeEndDate(form.start_date, months)
+  if (computed) { form.end_date = computed; termManual.value = false }
+  markDraftEdited()
+}
+function onStartDateChange(value) {
+  if (!termManual.value && form.term_months) {
+    const computed = computeEndDate(value, form.term_months)
+    if (computed) form.end_date = computed
+  }
+  markDraftEdited()
+}
+function onEndDateChange(value) {
+  // 手动改了到期日就别再被租期覆盖
+  if (value !== computeEndDate(form.start_date, form.term_months)) termManual.value = true
+  markDraftEdited()
+}
+// 起租日 + 租期 → 期数与首期应收日，写给人看而不是写进后端
+const derivedTerm = computed(() => {
+  const months = Number(form.term_months || 0)
+  return {
+    endDate: form.end_date || computeEndDate(form.start_date, months),
+    periods: months || null,
+    firstDue: form.start_date || '',
+  }
+})
+
 const form = reactive({
   room_id: null,
   tenant_id: null,
   start_date: todayStr(),
   end_date: '',
+  term_months: 12,
   rent_price: 0,
   deposit: 0,
   payment_day: 1,
@@ -758,6 +829,13 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+/* 起租日 + 租期 → 到期日 / 期数 / 首期应收。人可以核对，但改不改都随他。 */
+.derived { display: flex; flex-wrap: wrap; gap: var(--sp-4); padding: var(--sp-15) var(--sp-2);
+  border-top: 1px dashed var(--line); margin-bottom: var(--sp-15); }
+.derived .dv i { display: block; font-style: normal; font-size: var(--fs-2xs); color: var(--text-muted); }
+.derived .dv b { font-size: var(--fs-sm); font-weight: 650; color: var(--text-title); }
+
+
 .create-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); align-items: start; gap: var(--sp-2); }
 .create-main { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
 /* .context-panel 是布局类，卡片外观交给全局 .page-card（原来在这里抄了一份，改令牌时这里不会跟着变） */
