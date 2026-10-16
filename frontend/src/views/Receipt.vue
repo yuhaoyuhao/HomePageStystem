@@ -11,6 +11,13 @@
       <section class="receipt-total"><span>{{ isRefund ? (data.is_payment_receipt ? '本次退款' : '已退金额') : (data.is_payment_receipt ? '本次收款' : '已收金额') }}</span><strong class="num">{{ money(paidAmount()) }}</strong></section>
       <p class="receipt-balance num">{{ isRefund ? '已退合计' : '已收合计' }} {{ money(data.bill.amount_received) }} · <template v-if="data.bill.remaining >= 0">{{ isRefund ? '待退' : '剩余待收' }} {{ money(data.bill.remaining) }}</template><template v-else-if="isRefund">应退结余 {{ money(-data.bill.remaining) }}</template><template v-else>剩余待收 {{ money(0) }}（{{ overpaidNote(-data.bill.remaining) }}）</template></p>
       <section v-if="data.payments?.length" class="receipt-payments"><h2>{{ isRefund ? '退款记录' : '收款记录' }}</h2><div v-for="payment in data.payments" :key="payment.voucher_no" class="receipt-payment"><span class="num">{{ money(payment.amount) }}</span><span>{{ payment.method }} · {{ payment.paid_at }}</span><span class="num">{{ payment.voucher_no }}</span></div></section>
+      <footer class="receipt-sign">
+        <div class="receipt-signature"><span>收款人签字</span><i /></div>
+        <!-- 财务专用章：低透明度、旋转，像盖上去的；aria-hidden 因为它纯装饰，
+             aria 不该读到一个空的假控件。颜色用 --rc-seal（琥珀），不用红色 ——
+             红色在本系统是「异常/资金风险」语义，印章不该占用那个信号。 -->
+        <div class="receipt-seal" aria-hidden="true"><span>{{ companyName }}</span><b>财务专用章</b></div>
+      </footer>
       <footer class="receipt-foot"><p>本凭证不含联系电话与证件号，承租人姓名按凭证惯例保留。</p><p>由 {{ companyName }} 生成 · {{ data.generated_at }} · 可凭账单号向房东核实</p></footer>
     </article>
   </main>
@@ -81,6 +88,19 @@ const printReceipt = () => window.print()
 .receipt-balance { margin: var(--sp-1) var(--sp-0) var(--sp-3); color: var(--rc-sub); font-size: var(--fs-xs); }.receipt-payments { border-top: 1px dashed var(--rc-line); padding-top: var(--sp-2); }.receipt-payments h2 { font-size: var(--fs-sm); margin-bottom: var(--sp-1); }
 .receipt-status.receipt-pending { color: var(--rc-sub); opacity: .55; transform: none; }
 .receipt-payment { display: grid; grid-template-columns: minmax(6rem, auto) minmax(0, 1fr) auto; align-items: baseline; gap: var(--sp-15); font-size: var(--fs-xs); padding: var(--sp-1) var(--sp-0); border-bottom: 1px solid var(--rc-line); }.receipt-payment:last-child { border-bottom: 0; }.receipt-payment > :first-child { font-weight: 600; }.receipt-payment > :last-child { text-align: right; }
+/* 签字区 + 财务专用章 */
+.receipt-sign { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--sp-4); margin-top: var(--sp-4); }
+.receipt-signature { display: flex; flex-direction: column; gap: var(--sp-6); }
+.receipt-signature span { font-size: var(--fs-2xs); color: var(--rc-sub); }
+.receipt-signature i { display: block; width: 130px; border-bottom: 1px solid var(--rc-border); }
+.receipt-seal {
+  width: 72px; height: 72px; flex-shrink: 0; display: grid; place-content: center; text-align: center;
+  border: 2px solid currentColor; border-radius: 50%; color: var(--rc-seal);
+  transform: rotate(-12deg); opacity: .42;
+}
+.receipt-seal span { display: block; font-size: var(--fs-2xs); letter-spacing: .04em; }
+.receipt-seal b { display: block; font-size: var(--fs-xs); font-weight: 700; margin-top: var(--sp-05); }
+
 .receipt-foot { margin-top: var(--sp-3); padding-top: var(--sp-2); border-top: 1px dashed var(--rc-line); color: var(--rc-sub); font-size: var(--fs-2xs); }
 @media (max-width: 600px) { .receipt-toolbar { padding: var(--sp-15) var(--sp-2); }.receipt-toolbar .brand-lockup { font-size: var(--fs-sm); }.receipt-paper { width: calc(100% - var(--sp-3)); padding: var(--sp-3) var(--sp-2); }.receipt-details { grid-template-columns: 1fr; column-gap: 0; margin-top: var(--sp-2); }.receipt-details > div { grid-template-columns: 90px 1fr; }.receipt-total { flex-wrap: wrap; gap: var(--sp-1); }.receipt-total strong { font-size: var(--fs-kpi); }.receipt-payment { grid-template-columns: minmax(5.5rem, auto) 1fr; }.receipt-payment > :last-child { grid-column: 1 / -1; text-align: left; color: var(--rc-sub); } }
 @media print { .receipt-page { min-height: 0; background: var(--rc-card); padding: var(--sp-0); }.receipt-toolbar { display: none; }.receipt-paper { width: 100%; border: 0; padding: var(--sp-0); margin: var(--sp-0); box-shadow: none; border-radius: 0; }.receipt-payment { break-inside: avoid; } }
