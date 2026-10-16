@@ -28,6 +28,72 @@ export const money = (v) => {
   return `${negative ? MINUS : ''}¥${text}`
 }
 
+// ---------- 金额大写 ----------
+/**
+ * 人民币金额转中文大写，收据与合同要写「贰仟肆佰捌拾陆元整」。
+ * 自己实现而不是引依赖：本项目只出中文凭证，用不到其他币种。
+ *
+ * 读法按四位一节（个 / 万 / 亿 / 万亿），连续零合并成一个「零」——
+ * 1005 必须读「壹仟零伍」而不是「壹仟零零伍」，1001 必须读「壹仟零壹」
+ * 而不是「壹仟壹」。中间整节为零时也要占一个零（10001 → 壹万零壹）。
+ */
+const CN_DIGITS = ['零', '壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖']
+const CN_UNITS = ['', '拾', '佰', '仟']
+const CN_GROUPS = ['', '万', '亿', '万亿']
+
+export const amountToChinese = (value) => {
+  const n = toAmount(value)
+  if (n === null) return '—'
+  if (n === 0) return '零元整'
+  // 先按分取整再拆，避免 0.1 + 0.2 这类浮点误差把 0.30 读成「贰角玖分」
+  const cents = Math.round(Math.abs(n) * 100)
+  const integer = Math.floor(cents / 100)
+  const jiao = Math.floor((cents % 100) / 10)
+  const fen = cents % 10
+
+  const groups = []
+  for (let rest = integer; rest > 0; rest = Math.floor(rest / 10000)) groups.push(rest % 10000)
+
+  let integerText = ''
+  for (let gi = groups.length - 1; gi >= 0; gi--) {
+    const group = groups[gi]
+    if (group === 0) {
+      /* 整节为零。只在「更低的节里还有非零内容」时才占一个零 ——
+         10000 的个节是 0，读「壹万元整」；100000000 的万节是 0，读「壹亿元整」。
+         反过来 1000001 的万节之后还有个 1，就必须是「壹佰万零壹」。 */
+      const lowerHasValue = groups.slice(0, gi).some((value) => value !== 0)
+      if (integerText && lowerHasValue && !integerText.endsWith(CN_DIGITS[0])) integerText += CN_DIGITS[0]
+      continue
+    }
+    let text = ''
+    let pendingZero = false
+    for (let i = 3; i >= 0; i--) {
+      const digit = Math.floor(group / 10 ** i) % 10
+      if (digit === 0) {
+        if (text) pendingZero = true
+        continue
+      }
+      if (pendingZero) { text += CN_DIGITS[0]; pendingZero = false }
+      text += CN_DIGITS[digit] + CN_UNITS[i]
+    }
+    // 跨节补零：本节不足四位（高位有零）才补 —— 4567 接在「壹佰贰拾叁万」后面
+    // 读「肆仟伍佰陆拾柒」，不该多一个零；1001 接在「壹万」后面才读「零壹」
+    if (integerText && group < 1000 && !integerText.endsWith(CN_DIGITS[0])) integerText += CN_DIGITS[0]
+    integerText += text + CN_GROUPS[gi]
+  }
+
+  /* 不足 1 元不念「零元」：0.50 读「伍角整」而不是「零元伍角整」，
+     这才是中文凭证的惯例。整数部分为 0 且角分也全为 0 时才回到「零元整」。 */
+  let text = integer > 0 ? integerText + '元' : ''
+  if (jiao === 0 && fen === 0) text += integer > 0 ? '整' : CN_DIGITS[0] + '元整'
+  else {
+    if (jiao > 0) text += CN_DIGITS[jiao] + '角'
+    else if (integer > 0) text += CN_DIGITS[0]
+    text += fen > 0 ? CN_DIGITS[fen] + '分' : '整'
+  }
+  return (n < 0 ? '负' : '') + text
+}
+
 // ---------- 百分比 ----------
 /**
  * 比率（回收率等）按后端给的两位小数显示，向下截断：不足 100 的 99.995 不能显示成 100.00%（U-29）。

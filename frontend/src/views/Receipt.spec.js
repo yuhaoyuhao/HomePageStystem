@@ -53,12 +53,14 @@ describe('Receipt 退款凭证', () => {
     expect(text).toContain('退款账单凭证')
     expect(text).toContain('已退金额')
     expect(text).toContain('已退')
-    expect(text).toContain('退款记录')
+    expect(text).toContain('退款流水')
     expect(text).toContain('TK1')
     expect(text).not.toContain('收款记录')
+    // 退钱的事盖「已收讫」是把退写成收。凭证上的章必须跟着资金方向走。
+    expect(wrapper.find('.receipt-status').text()).toBe('已退讫')
   })
 
-  it('部分退款显示部分已退与待退金额', async () => {
+  it('部分退款显示部分退讫与待退金额', async () => {
     apiMocks.getPublicReceipt.mockResolvedValue(refundReceipt(
       'partial',
       300,
@@ -69,9 +71,9 @@ describe('Receipt 退款凭证', () => {
     await flushPromises()
 
     const text = wrapper.text()
-    expect(text).toContain('部分已退')
+    expect(text).toContain('部分退讫')
     expect(text).toContain('待退')
-    expect(text).toContain('退款记录')
+    expect(text).toContain('退款流水')
     expect(text).not.toContain('收款记录')
   })
 })

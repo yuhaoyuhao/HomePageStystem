@@ -231,14 +231,17 @@ html.dark .app-panel { background: var(--fill); }
 /* KPI 数字用标题色而不是品牌色：四个同色大数字是「颜色当纹理用」，品牌色留给按钮/进度/图标 */
 .kpi-value { color: var(--text-title); font-size: clamp(var(--fs-md), 12cqi, var(--fs-kpi)); font-weight: 650; line-height: 1.25; white-space: nowrap; }
 .kpi-note { font-size: var(--fs-xs); color: var(--text-muted); margin-top: var(--sp-05); }
-.app-button { min-height: var(--control-height); border-radius: var(--radius-control); font-size: var(--fs-sm); font-weight: 550; transition: background-color 150ms, box-shadow 150ms, scale 150ms ease-out; }
+.app-button { min-height: var(--control-height); border-radius: var(--radius-control); font-size: var(--fs-sm); font-weight: 550; transition: background-color 150ms, box-shadow 150ms, transform 150ms, scale 150ms ease-out; }
 .app-button > [data-slot="leadingIcon"], .app-button > [data-slot="trailingIcon"] { font-size: var(--fs-icon); }
-.app-button.bg-primary:not(:disabled), .app-button.bg-error:not(:disabled) { box-shadow: var(--shadow-control); }
+/* 主 CTA 是全屏唯一发光的按钮：每屏有几十个控件，发光给多了就等于没给。
+   泛红/error 按钮不给 glow —— 发光是品牌的语气，不是危险的语气。 */
+.app-button.bg-primary:not(:disabled) { box-shadow: 0 4px 12px var(--glow); }
+.app-button.bg-error:not(:disabled) { box-shadow: var(--shadow-control); }
 .app-button.bg-primary:active { background-color: var(--primary-hover); }
 .app-button.bg-error:active { background-color: var(--danger); }
 @media (hover: hover) {
-  .app-button.bg-primary:hover { background-color: var(--primary-hover); }
-  .app-button.bg-error:hover { background-color: var(--danger); }
+  .app-button.bg-primary:hover:not(:disabled) { background-color: var(--primary-hover); box-shadow: 0 6px 18px var(--glow); transform: translateY(-1px); }
+  .app-button.bg-error:hover:not(:disabled) { background-color: var(--danger); transform: translateY(-1px); }
 }
 @media (prefers-reduced-motion: no-preference) { .app-button:active:not(:disabled):not(.input-trailing-button) { scale: .96; } .app-input-number-root .app-button:active:not(:disabled) { scale: 1; } }
 /* 注入 Tailwind 的内阴影层，保留 Nuxt UI 原有的聚焦环与错误色环。 */

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   addDays,
+  amountToChinese,
   normalizePeriod,
   addMonths,
   applyEnums,
@@ -271,5 +272,56 @@ describe('比率与 KPI 长度', () => {
     expect(isLongKpiText('¥9,999,999.99')).toBe(true)
     expect(isLongKpiText('¥999,999.99')).toBe(false)
     expect(isLongKpiText(null)).toBe(false)
+  })
+})
+
+describe('金额大写（收据凭证）', () => {
+  // 连续零合并成一个「零」，中间整节为零也要占位 —— 这是中文大写最容易读错的地方
+  it.each([
+    [2486, '贰仟肆佰捌拾陆元整'],
+    [86, '捌拾陆元整'],
+    [2000, '贰仟元整'],
+    [100, '壹佰元整'],
+    [1005, '壹仟零伍元整'],
+    [1001, '壹仟零壹元整'],
+    [1050, '壹仟零伍拾元整'],
+  ])('%s → %s', (input, want) => {
+    expect(amountToChinese(input)).toBe(want)
+  })
+
+  // 整节为零：低位节不该念「零」（10000 是「壹万元整」不是「壹万零元整」），
+  // 但低位还有非零内容时必须补（10001 是「壹万零壹」）
+  it.each([
+    [10000, '壹万元整'],
+    [10001, '壹万零壹元整'],
+    [100000, '壹拾万元整'],
+    [1000000, '壹佰万元整'],
+    [1000001, '壹佰万零壹元整'],
+    [100000000, '壹亿元整'],
+    [1234567.89, '壹佰贰拾叁万肆仟伍佰陆拾柒元捌角玖分'],
+    [999999.99, '玖拾玖万玖仟玖佰玖拾玖元玖角玖分'],
+  ])('%s → %s', (input, want) => {
+    expect(amountToChinese(input)).toBe(want)
+  })
+
+  // 不足 1 元不念「零元」：0.50 读「伍角整」，这才是中文凭证惯例
+  it.each([
+    [0, '零元整'],
+    [0.05, '伍分'],
+    [0.3, '叁角整'],
+    [0.5, '伍角整'],
+    [0.86, '捌角陆分'],
+    [-2486, '负贰仟肆佰捌拾陆元整'],
+  ])('%s → %s', (input, want) => {
+    expect(amountToChinese(input)).toBe(want)
+  })
+
+  it('缺失与非数字显示 —，不给一个假的零元整', () => {
+    for (const value of [null, undefined, '', NaN]) expect(amountToChinese(value)).toBe('—')
+  })
+
+  // 0.1 + 0.2 在浮点里是 0.30000000000000004，按分取整后必须读「叁角整」而不是「贰角玖分」
+  it('浮点误差不改变读法', () => {
+    expect(amountToChinese(0.1 + 0.2)).toBe('叁角整')
   })
 })
