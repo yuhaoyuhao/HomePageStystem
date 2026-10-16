@@ -307,7 +307,12 @@ const billKpis = computed(() => [
   { label: isRefundTab.value ? '应退金额' : '经营应收', value: summary.value[isRefundTab.value ? 'refund_due' : 'income_due'], tone: 'default' },
   { label: isRefundTab.value ? '已退金额' : '经营已收', value: summary.value[isRefundTab.value ? 'refund_received' : 'income_received'], tone: 'default' },
   { label: isRefundTab.value ? '待退金额' : '经营待收', value: summary.value[isRefundTab.value ? 'refund_remaining' : 'income_remaining'], tone: appliedStatus.value === 'overdue' ? 'bad' : 'default' },
+  // 押金单列一格，不混进上面三格：它是负债不是经营收入，混在一起会让人把
+  // 「本账期收了多少钱」算大（ADR-0005）。tone 用 muted，语义上也别给它上好/坏色。
+  { label: '押金结余（不计经营收入）', value: depositNet.value, tone: 'muted' },
 ])
+
+const depositNet = computed(() => Number(summary.value.deposit_received || 0) - Number(summary.value.refund_received || 0))
 
 const billColumns = [
   { key: 'room', label: '院落 / 房间 / 租客 / 单据号', width: '15rem', sticky: 'start' },

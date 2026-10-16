@@ -258,16 +258,20 @@ describe('BillList 汇总口径', () => {
     await wrapper.vm.$nextTick()
 
     // 只改了尚未提交的选择时，旧汇总仍描述旧查询；成功查询后才切换汇总口径。
-    expect(wrapper.vm.billKpis.map((card) => card.label)).toEqual(['经营应收', '经营已收', '经营待收'])
+    // 前三格是经营口径；第四格是押金结余（负债，不计入经营收入），所以只对前三格断言口径
+    expect(wrapper.vm.billKpis.slice(0, 3).map((card) => card.label)).toEqual(['经营应收', '经营已收', '经营待收'])
+    expect(wrapper.vm.billKpis[3]).toMatchObject({ label: '押金结余（不计经营收入）', tone: 'muted' })
     await wrapper.vm.reload()
-    expect(wrapper.vm.billKpis.map((card) => [card.label, card.value])).toEqual([
+    expect(wrapper.vm.billKpis.slice(0, 3).map((card) => [card.label, card.value])).toEqual([
       ['应退金额', 500], ['已退金额', 125], ['待退金额', 375],
     ])
+    // 押金结余 = 收取 1200 − 已退 125，不并入上面任何一格
+    expect(wrapper.vm.billKpis[3].value).toBe(1075)
     expect(wrapper.text()).toContain('押金收取 ¥1,200.00')
     // 「待退还」Tab（只看没退完的退还单）用同一套退款口径的汇总
     wrapper.vm.query.status = 'refund_pending'
     await wrapper.vm.$nextTick()
-    expect(wrapper.vm.billKpis.map((card) => card.label)).toEqual(['应退金额', '已退金额', '待退金额'])
+    expect(wrapper.vm.billKpis.slice(0, 3).map((card) => card.label)).toEqual(['应退金额', '已退金额', '待退金额'])
     wrapper.unmount()
   })
 })
