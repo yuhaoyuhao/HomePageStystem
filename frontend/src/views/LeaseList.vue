@@ -322,7 +322,10 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
 .filter-summary { border-radius: var(--radius); box-shadow: var(--shadow-card); }
 .filter-summary .filter-bar { margin-bottom: var(--sp-0); border-bottom-left-radius: var(--sp-0); border-bottom-right-radius: var(--sp-0); box-shadow: none; }
 .filter-summary .kpi-strip { margin: var(--sp-0); border-top: 0; border-top-left-radius: var(--sp-0); border-top-right-radius: var(--sp-0); box-shadow: none; }
-.kpi-strip { display: grid; grid-template-columns: repeat(3, 1fr); overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-kpi); }
+/* 只有 3 个 KPI，所以列数写 3（全局是 4 列）；其余外观跟随全局 .kpi-strip。
+   原先这里连边框和阴影都抄了一份，硬边框比全局重，而且 scoped 特异性更高，
+   导致全局 1100px 的两列断点对它失效 —— 手机上仍是三列。 */
+.kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .kpi-item { display: flex; align-items: baseline; gap: var(--sp-1); min-height: var(--sp-5); padding: var(--sp-15) var(--sp-25); border-right: 0; }
 .kpi-item + .kpi-item { border-left: 1px solid var(--line-soft); }
 .kpi-label { color: var(--text-secondary); font-size: var(--fs-sm); }
@@ -340,6 +343,8 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
 .lease-card .row-actions:empty { display: none; }
 
 @media (max-width: 900px) {
+  .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi-item:nth-child(3) { border-left: 0; }
   .filter-bar { grid-template-columns: 1fr 1fr; }
   .filter-keyword { grid-column: span 2; }
   .filter-actions { justify-content: flex-start; }

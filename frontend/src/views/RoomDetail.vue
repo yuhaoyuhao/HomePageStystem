@@ -97,7 +97,7 @@
           </div>
 
           <aside class="room-side-column">
-            <section class="context-panel" v-if="detail.room.current_lease">
+            <section class="page-card context-panel" v-if="detail.room.current_lease">
               <div class="panel-header"><h2>当前租客</h2><UButton color="neutral" variant="outline" icon="i-lucide-pencil" @click="goCurrentLease">编辑</UButton></div>
               <div class="tenant-summary"><span class="tenant-avatar"><UIcon name="i-lucide-user-round" /></span><div><strong>{{ detail.room.current_lease.tenant_name || '未命名租客' }}</strong><StatusBadge :map="LEASE_STATUS" :status="detail.room.current_lease.status" /></div></div>
               <dl class="detail-list compact">
@@ -105,7 +105,7 @@
                 <div class="detail-row"><dt>合同期限</dt><dd class="num">{{ detail.room.current_lease.start_date }} 至 {{ detail.room.current_lease.end_date }}</dd></div>
               </dl>
             </section>
-            <section class="context-panel">
+            <section class="page-card context-panel">
               <div class="panel-header"><h2>房间信息</h2><UButton color="neutral" variant="ghost" icon="i-lucide-house" @click="router.push('/rooms')">返回房源</UButton></div>
               <dl class="detail-list compact">
                 <div class="detail-row"><dt>所属院落</dt><dd>{{ detail.room.courtyard_name || '—' }}</dd></div>
@@ -278,7 +278,8 @@ onBeforeUnmount(() => { ++loadVersion })
 .record-section .panel-header > :first-child { min-width: 0; }
 .panel-header { align-items: baseline; }
 .room-side-column { display: grid; gap: var(--sp-2); }
-.context-panel { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); padding: var(--sp-2); }
+/* .context-panel 是布局类，卡片外观交给全局 .page-card（原来在这里抄了一份，改令牌时不会跟着变） */
+.context-panel { min-width: 0; }
 .context-panel .panel-header { margin-bottom: var(--sp-2); }
 .tenant-summary { display: flex; align-items: center; gap: var(--sp-1); border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); padding: var(--sp-15) 0; }
 .tenant-summary > div { display: flex; min-width: 0; align-items: center; gap: var(--sp-1); flex-wrap: wrap; }

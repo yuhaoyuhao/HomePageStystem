@@ -107,7 +107,7 @@
           <ListPagination v-if="roomTotal > roomPageSize" v-model:page="roomPage" v-model:page-size="roomPageSizeModel" :total="roomTotal" @change="onPageChange" />
         </section>
 
-        <aside v-if="current" class="context-panel">
+        <aside v-if="current" class="page-card context-panel">
           <div class="panel-header">
             <div><h2>院落设置</h2><p class="text-muted">当前院落的默认参数</p></div>
             <UButton color="neutral" variant="ghost" icon="i-lucide-pencil" @click="openCourtyardDialog(current)">编辑</UButton>
@@ -413,7 +413,8 @@ watch(() => route.query?.courtyard_id, () => {
 .table-sub { display: block; color: var(--text-muted); font-size: var(--fs-xs); }
 .facility-list { color: var(--text-body); overflow-wrap: anywhere; }
 .row-actions { display: inline-flex; min-width: 0; align-items: center; justify-content: flex-end; gap: var(--sp-05); flex-wrap: wrap; }
-.context-panel { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); padding: var(--sp-2); }
+/* .context-panel 是布局类，卡片外观交给全局 .page-card（原来在这里抄了一份，改令牌时不会跟着变） */
+.context-panel { min-width: 0; }
 .context-panel .panel-header { margin-bottom: var(--sp-1); }
 .context-note { display: flex; align-items: flex-start; gap: var(--sp-05); margin: var(--sp-2) 0 0; color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.5; }
 

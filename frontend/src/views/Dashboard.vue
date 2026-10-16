@@ -242,7 +242,6 @@ onBeforeUnmount(() => { disposed = true; ++loadVersion; disposeCharts(); window.
 .kpi-strip .kpi-card { container-type: inline-size; padding: var(--sp-15) var(--sp-2); border: 0; border-left: 1px solid var(--line-soft); border-radius: 0; background: var(--card); box-shadow: none; transition: background .15s; }
 .kpi-strip .kpi-card:first-child { border-left: 0; }
 .kpi-strip .kpi-card:hover { background: var(--fill); }
-.kpi-strip { gap: 0; background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow-card); overflow: hidden; }
 /* 窄带的容器形态与自适应字号已在 styles/index.css 全局定义，这里只补本页特有的：
    卡片是 <RouterLink>，所以有 hover 反馈；超长数字不许在字符间断开。 */
 .kpi-strip .kpi-card:hover { background: var(--fill); }
