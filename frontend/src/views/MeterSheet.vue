@@ -200,7 +200,7 @@ const headcountInput = (cell, key, text, min, max, ariaLabel, disabled, muted = 
     max,
     step: 1,
     disabled,
-    class: 'meter-input water-count',
+    class: ['meter-input', 'water-count', { 'is-dirty': waterState(cell) === 'dirty' }],
     'data-meter-input': true,
     'aria-label': ariaLabel,
     onKeyup: (event) => { if (event.key === 'Enter') onMeterEnter(event) },
@@ -367,7 +367,7 @@ const MeterInput = defineComponent({
     unit: { type: String, default: '' },
   },
   setup(props, { emit }) {
-    return () => h('div', { class: 'meter-input-wrap' }, [
+    return () => h('div', { class: ['meter-input-wrap', { 'is-dirty': isCellChanged(props.cell) }] }, [
       h(UInputNumber, {
         modelValue: props.cell.edit,
         'onUpdate:modelValue': (value) => emit('change', value),
@@ -380,7 +380,7 @@ const MeterInput = defineComponent({
         formatOptions: { minimumFractionDigits: 2, maximumFractionDigits: 2 },
         disabled: cellDisabled(props.cell),
         placeholder: '读数',
-        class: 'meter-input',
+        class: ['meter-input', { 'is-dirty': isCellChanged(props.cell) }],
         'data-meter-input': true,
         'aria-label': `${props.row.room_no}${segmentLabel(props.row) ? `（${segmentLabel(props.row)}）` : ''}本次${props.unit}读数`,
         onKeyup: (event) => { if (event.key === 'Enter') onMeterEnter(event) },
@@ -724,6 +724,28 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+/* 改动过的读数格：琥珀描边 + 左上角角标。
+   原来只有顶部「N 项未保存」的总数 —— 在十几行的抄表表里，房东改完根本看不出
+   是哪几格改了，只能自己逐行对照。角标是形状，不只靠颜色，灰度截图也读得出。
+
+   注意：UInputNumber 的 class 落在 data-slot="root" 的外层容器上（内部 input 是
+   data-slot="base"），所以描边要加在 .meter-input 上，不能去 :deep() 找内部元素 ——
+   项目里根本没有 .app-input 这个类，之前那版规则匹配不到任何东西。 */
+.meter-input-wrap { position: relative; }
+/* 双保险：既走 Nuxt UI 自己的变量通道（--ui-*，项目就是用它统一控件外观的），
+   也直接压 border/background，防止组件用的是 ring 而不是 border。 */
+.meter-input.is-dirty {
+  --ui-border: var(--primary); --ui-border-muted: var(--primary); --ui-bg: var(--primary-light);
+  border-color: var(--primary); background-color: var(--primary-light); font-weight: 650;
+}
+.meter-input.is-dirty :deep(input) { color: var(--text-title); font-weight: 650; }
+.meter-input-wrap.is-dirty::before {
+  content: ''; position: absolute; top: 0; left: 0; z-index: 1;
+  width: var(--sp-05); height: var(--sp-05);
+  border-radius: 0 0 var(--radius-xs) 0; background: var(--primary);
+}
+
+
 /* 四色计数条：格与格之间露出 2px 底色当分隔线（不画边框），每格左侧一道语义色标。
    零值也占位 —— 这四格是快照不是操作入口，「0 间未录入」本身就是该知道的信息。 */
 .counters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-05);
