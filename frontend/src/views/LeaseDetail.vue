@@ -24,6 +24,18 @@
           <div class="summary-item summary-term">
             <span class="summary-label">租期</span>
             <strong class="num">{{ lease.start_date }} 至 {{ lease.end_date }}</strong>
+            <!-- 租期进度：光给两个日期看不出还剩多久，房东最常问的就是这个 -->
+            <div v-if="termProgress.totalDays > 0" class="term">
+              <div class="term-track">
+                <i :style="{ width: termProgress.pct + '%' }" :class="{ expired: termProgress.daysLeft <= 0 }" />
+                <em v-if="termProgress.daysLeft > 0" class="term-now" :style="{ left: termProgress.pct + '%' }" />
+              </div>
+              <div class="term-ends">
+                <span v-if="termProgress.daysLeft > 0">已过 {{ termProgress.monthsPassed }} 个月</span>
+                <span v-else class="tone-danger">已到期 {{ -termProgress.daysLeft }} 天</span>
+                <span>剩余 {{ Math.max(0, termProgress.daysLeft) }} 天</span>
+              </div>
+            </div>
             <small v-if="lease.status === 'expired'" class="tone-danger">到期待退租，仍占用房间</small>
           </div>
           <div class="summary-item">
@@ -307,7 +319,22 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getLease, createBill, signFileUrl, updateLease } from '../api'
 import { notify } from '../services/feedback'
-import { money, billOverpaid, overpaidNote, MANUAL_BILL_TYPE, BILL_STATUS, LEASE_STATUS, PAY_CYCLE, todayStr, billTypeLabelOf } from '../utils/format'
+// 租期进度：用 todayStr() 取业务时区的今天（与项目其他处一致），别直接 new Date()
+const termProgress = computed(() => {
+  const start = lease.value.start_date
+  const end = lease.value.end_date
+  if (!start || !end) return { pct: 0, daysLeft: 0, monthsPassed: 0, totalDays: 0 }
+  const totalDays = daysBetween(start, end)
+  const passedDays = daysBetween(start, todayStr())
+  return {
+    totalDays,
+    pct: totalDays > 0 ? Math.min(100, Math.max(0, (passedDays / totalDays) * 100)) : 0,
+    daysLeft: daysBetween(todayStr(), end),
+    monthsPassed: Math.floor(Math.max(0, passedDays) / 30),
+  }
+})
+
+import { daysBetween, money, billOverpaid, overpaidNote, MANUAL_BILL_TYPE, BILL_STATUS, LEASE_STATUS, PAY_CYCLE, todayStr, billTypeLabelOf } from '../utils/format'
 import { useMetaStore } from '../stores/meta'
 import { useUserStore } from '../stores/user'
 import CheckoutDialog from '../components/CheckoutDialog.vue'
@@ -536,6 +563,20 @@ defineExpose({ lease, loading, error, occupantsVisible, occupantsDraft, canEditO
 </script>
 
 <style scoped>
+/* 租期进度：轨道 + 已过部分 + 今天的位置标记。已到期时进度条转危险色，
+   这样一眼能看出「这单还活着」还是「到期了却还没退租」。 */
+.term { margin-top: var(--sp-05); min-width: 0; }
+.term-track { position: relative; height: 6px; border-radius: var(--radius-xs); background: var(--fill); overflow: visible; }
+.term-track i { display: block; height: 100%; border-radius: var(--radius-xs); background: var(--primary-mid);
+  transform-origin: left; animation: draw .8s cubic-bezier(.2,.7,.3,1) both; }
+.term-track i.expired { background: var(--danger); }
+.term-now { position: absolute; top: calc(var(--sp-05) * -1); width: 2px; height: calc(var(--sp-5) + var(--sp-05));
+  background: var(--text-title); border-radius: var(--radius-xs); transform: translateX(-1px); }
+.term-ends { display: flex; justify-content: space-between; gap: var(--sp-1); margin-top: var(--sp-05);
+  font-size: var(--fs-2xs); color: var(--text-muted); }
+@media (prefers-reduced-motion: reduce) { .term-track i { animation: none; transform: none; } }
+
+
 .lease-context-bar { position: sticky; inset-block-start: max(var(--sp-1), env(safe-area-inset-top)); z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); margin-bottom: var(--sp-0); padding: var(--sp-15) var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); }
 .lease-context-bar :deep(h1) { font-size: var(--fs-section); }
 .lease-context-bar :deep(.actions) { gap: var(--sp-1); }
