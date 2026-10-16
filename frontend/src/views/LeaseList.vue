@@ -346,8 +346,6 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
 }
 
 @media (max-width: 640px) {
-  .kpi-strip { grid-template-columns: 1fr; }
-  .kpi-item + .kpi-item { border-top: 1px solid var(--line-soft); border-left: 0; }
   .filter-bar { grid-template-columns: 1fr; padding: var(--sp-2); }
   .filter-keyword { grid-column: auto; }
   .list-footer { align-items: flex-start; flex-direction: column; }

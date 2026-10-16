@@ -300,4 +300,11 @@ body > [role="region"] > ol { z-index: var(--z-toast) !important; }
   .app-input, .app-select, .native-select { font-size: max(var(--fs-input-mobile), var(--fs-sm)); }
   .business-td .app-button { min-height: var(--control-height); }
 }
+/* 极窄屏（<375px）KPI 收成单列。原先没有这一档，窄机上仍是两列挤在一起；
+   LeaseList 又自己用 640px 单列，结果 375~640px 区间它单列、别的页两列。统一到这里。 */
+@media (max-width: 374px) {
+  .kpi-strip { grid-template-columns: minmax(0, 1fr); }
+  .kpi-item, .kpi-strip .kpi-card { border-left: 0; }
+  .kpi-item + .kpi-item, .kpi-strip .kpi-card + .kpi-card { border-top: 1px solid var(--line-soft); }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
