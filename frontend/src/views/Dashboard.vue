@@ -21,9 +21,12 @@
       </div>
       <div class="dashboard-layout">
         <section class="page-card dashboard-context dashboard-tasks"><div class="panel-header"><h2>今日待办</h2></div>
-          <RouterLink v-for="task in tasks" :key="task.label" :to="task.to" class="task-row kpi-card">
-            <span class="task-icon" :class="'task-' + task.tone"><UIcon :name="task.icon" /></span><div class="task-description"><strong>{{ task.label }}</strong><small>{{ task.sub }}</small></div><span class="task-value num">{{ task.value }}</span><UIcon name="i-lucide-chevron-right" />
-          </RouterLink>
+          <div v-for="group in taskGroups" :key="group.key" class="todo-group">
+            <div class="todo-group-label" :class="'todo-group-' + group.key"><i />{{ group.label }}</div>
+            <RouterLink v-for="task in group.tasks" :key="task.label" :to="task.to" class="task-row kpi-card">
+              <span class="task-icon" :class="'task-' + task.tone"><UIcon :name="task.icon" /></span><div class="task-description"><strong>{{ task.label }}</strong><small>{{ task.sub }}</small></div><span class="task-value num">{{ task.value }}</span><UIcon name="i-lucide-chevron-right" />
+            </RouterLink>
+          </div>
         </section>
         <div class="dashboard-main">
           <section class="page-card panel-key">
@@ -122,6 +125,15 @@ const tasks = computed(() => {
     { label: '待退押金', value: money(k.deposit_refund_pending), sub: Number(k.deposit_overpaid_pending) > 0 ? '另有待退多缴 ' + money(k.deposit_overpaid_pending) + '，未含在上数' : Number(k.deposit_refund_pending) > 0 ? '退租已结算，待登记退款' : '没有待退押金', tone: 'info', icon: 'i-lucide-shield-check', to: '/bills?status=refund_pending' },
   ]
 })
+// 待办按紧急度分三层（原型：需要今天处理 / 本周内 / 不急但别忘）。
+// 平铺一个列表时，房东得自己判断哪件最急 —— 而 tone 本来就分好了三档。
+// 空组不渲染：没有待退租就别占一行标题。
+const taskGroups = computed(() => [
+  { key: 'error', label: '需要今天处理', tasks: tasks.value.filter((t) => t.tone === 'error') },
+  { key: 'warning', label: '本周内', tasks: tasks.value.filter((t) => t.tone === 'warning') },
+  { key: 'info', label: '不急，但别忘', tasks: tasks.value.filter((t) => t.tone === 'info') },
+].filter((group) => group.tasks.length))
+
 const billColumns = [{ key: 'room', label: '房间' },{ key: 'tenant_name', label: '租客' },{ key: 'period', label: '账期' },{ key: 'amount_remaining', label: '待收金额', align: 'right' },{ key: 'days_overdue', label: '状态' },{ key: 'actions', label: '操作' }]
 const leaseColumns = [{ key: 'room', label: '房间' },{ key: 'tenant_name', label: '租客' },{ key: 'tenant_phone', label: '电话' },{ key: 'end_date', label: '到期日' },{ key: 'days_left', label: '状态' },{ key: 'actions', label: '操作' }]
 const repairColumns = [{ key: 'order_no', label: '工单号' },{ key: 'room_no', label: '房间' },{ key: 'title', label: '问题' },{ key: 'status', label: '状态' },{ key: 'actions', label: '操作' }]
@@ -214,6 +226,14 @@ onBeforeUnmount(() => { disposed = true; ++loadVersion; disposeCharts(); window.
 /* 已收 / 应收分两行：窄容器里折行时不会只剩一个孤零零的「/」，宽容器也多一层口径 */
 .collection-amount { margin-top: var(--sp-05); display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-0); font-size: var(--fs-2xs); white-space: nowrap; }
 .collection-due { color: var(--text-muted); }
+/* 分组标题：色点 + 文案。用颜色而不是加粗来分档，是因为三组的差别在「多急」不在「多重」 */
+.todo-group-label { display: flex; align-items: center; gap: var(--sp-1); padding: var(--sp-15) var(--sp-2) var(--sp-05); font-size: var(--fs-xs); font-weight: 650; color: var(--text-secondary); }
+.todo-group-label i { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.todo-group-error i { background: var(--danger); }
+.todo-group-warning i { background: var(--warning); }
+.todo-group-info i { background: var(--info); }
+.todo-group + .todo-group .task-row:first-of-type { border-top: 0; }
+
 /* 待办卡是本页主体：更宽松的行高、左侧色标、悬停时整行浮起。
    色标同时带形状（圆点）与颜色，色觉障碍和截图转灰度都还能分辨。 */
 .dashboard-tasks .panel-header h2 { font-size: var(--fs-section); }
