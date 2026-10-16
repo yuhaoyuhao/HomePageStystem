@@ -118,21 +118,26 @@ const hasLongKpi = computed(() => primaryCards.value.some(card => isLongKpiText(
 const tasks = computed(() => {
   const k = stats.kpi || {}
   return [
-    { label: '逾期账单', value: (k.overdue_count ?? 0) + '笔', sub: money(k.overdue_amount) + ' 待催缴', tone: 'error', icon: 'i-lucide-circle-alert', to: '/bills?status=overdue' },
-    { label: '到期待退租', value: (k.expired_pending ?? 0) + '份', sub: '仍占用房间，需办理续约或退租', tone: 'warning', icon: 'i-lucide-calendar-clock', to: '/leases?status=expired' },
-    { label: (k.reminder_days ?? 30) + '天内到期', value: (k.expiring_30 ?? 0) + '份', sub: '跟进续约与租期安排', tone: 'info', icon: 'i-lucide-calendar', to: '/leases?expiring=1' },
-    { label: '未处理报修', value: (k.repair_open ?? 0) + '项', sub: '今年维修支出 ' + money(k.repair_year_cost), tone: 'info', icon: 'i-lucide-wrench', to: '/repairs?status=open' },
+    // 前四项数量为 0 就不列：「到期待退租 0 份」对房东没有任何行动价值，只是占一行。
+    // 待退押金是例外，恒定显示 —— 0 时写「没有待退押金」是一句「已检查、无异常」的确认。
+    { label: '逾期账单', hidden: !(k.overdue_count ?? 0), value: (k.overdue_count ?? 0) + '笔', sub: money(k.overdue_amount) + ' 待催缴', tone: 'error', icon: 'i-lucide-circle-alert', to: '/bills?status=overdue' },
+    { label: '到期待退租', hidden: !(k.expired_pending ?? 0), value: (k.expired_pending ?? 0) + '份', sub: '仍占用房间，需办理续约或退租', tone: 'warning', icon: 'i-lucide-calendar-clock', to: '/leases?status=expired' },
+    { label: (k.reminder_days ?? 30) + '天内到期', hidden: !(k.expiring_30 ?? 0), value: (k.expiring_30 ?? 0) + '份', sub: '跟进续约与租期安排', tone: 'info', icon: 'i-lucide-calendar', to: '/leases?expiring=1' },
+    { label: '未处理报修', hidden: !(k.repair_open ?? 0), value: (k.repair_open ?? 0) + '项', sub: '今年维修支出 ' + money(k.repair_year_cost), tone: 'info', icon: 'i-lucide-wrench', to: '/repairs?status=open' },
     { label: '待退押金', value: money(k.deposit_refund_pending), sub: Number(k.deposit_overpaid_pending) > 0 ? '另有待退多缴 ' + money(k.deposit_overpaid_pending) + '，未含在上数' : Number(k.deposit_refund_pending) > 0 ? '退租已结算，待登记退款' : '没有待退押金', tone: 'info', icon: 'i-lucide-shield-check', to: '/bills?status=refund_pending' },
   ]
 })
 // 待办按紧急度分三层（原型：需要今天处理 / 本周内 / 不急但别忘）。
 // 平铺一个列表时，房东得自己判断哪件最急 —— 而 tone 本来就分好了三档。
 // 空组不渲染：没有待退租就别占一行标题。
-const taskGroups = computed(() => [
-  { key: 'error', label: '需要今天处理', tasks: tasks.value.filter((t) => t.tone === 'error') },
-  { key: 'warning', label: '本周内', tasks: tasks.value.filter((t) => t.tone === 'warning') },
-  { key: 'info', label: '不急，但别忘', tasks: tasks.value.filter((t) => t.tone === 'info') },
-].filter((group) => group.tasks.length))
+const taskGroups = computed(() => {
+  const live = tasks.value.filter((t) => !t.hidden)
+  return [
+    { key: 'error', label: '需要今天处理', tasks: live.filter((t) => t.tone === 'error') },
+    { key: 'warning', label: '本周内', tasks: live.filter((t) => t.tone === 'warning') },
+    { key: 'info', label: '不急，但别忘', tasks: live.filter((t) => t.tone === 'info') },
+  ].filter((group) => group.tasks.length)
+})
 
 const billColumns = [{ key: 'room', label: '房间' },{ key: 'tenant_name', label: '租客' },{ key: 'period', label: '账期' },{ key: 'amount_remaining', label: '待收金额', align: 'right' },{ key: 'days_overdue', label: '状态' },{ key: 'actions', label: '操作' }]
 const leaseColumns = [{ key: 'room', label: '房间' },{ key: 'tenant_name', label: '租客' },{ key: 'tenant_phone', label: '电话' },{ key: 'end_date', label: '到期日' },{ key: 'days_left', label: '状态' },{ key: 'actions', label: '操作' }]

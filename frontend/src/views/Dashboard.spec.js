@@ -105,6 +105,41 @@ describe('工作台图表文字布局', () => {
 })
 
 describe('Dashboard KPI 口径', () => {
+  // 原型复刻：待办按紧急度分三层。跑绿不代表分组渲染出来了，这里直接断言 DOM。
+  it('复刻：今日待办按「今天 / 本周内 / 不急」分三层，空组不渲染标题', async () => {
+    wrapper = mountView(statsPayload({
+      kpi: {
+        ...statsPayload().kpi,
+        overdue_count: 2, expired_pending: 1, expiring_30: 3,
+        repair_open: 4, deposit_refund_pending: 0,
+      },
+    }))
+    await flushPromises()
+
+    const groups = wrapper.findAll('.todo-group')
+    expect(groups).toHaveLength(3)
+    expect(groups.map((g) => g.find('.todo-group-label').text()))
+      .toEqual(['需要今天处理', '本周内', '不急，但别忘'])
+    // error 组只有逾期账单一条
+    expect(groups[0].findAll('.task-row')).toHaveLength(1)
+    expect(groups[0].text()).toContain('逾期账单')
+    // info 组：到期 + 报修 + 待退押金（「没有待退押金」也算一条待办，仍在组内）
+    expect(groups[2].findAll('.task-row').length).toBeGreaterThanOrEqual(3)
+  })
+
+  // 空组不留标题。没有待退租时不该挂一个空的「本周内」。
+  // 注意 info 组常驻：待退押金即使为 0 也显示「没有待退押金」，那是对「已检查、无异常」的确认，不是死值。
+  it('复刻：没有待退租时不渲染空的「本周内」分组', async () => {
+    wrapper = mountView(statsPayload({
+      kpi: { ...statsPayload().kpi, expired_pending: 0 },
+    }))
+    await flushPromises()
+
+    const labels = wrapper.findAll('.todo-group-label').map((n) => n.text())
+    expect(labels).not.toContain('本周内')
+    expect(wrapper.findAll('.todo-group-label').length).toBe(labels.filter(Boolean).length)
+  })
+
   it('入住率副行用可租房间数做分母，主数字与副行能互相推导', async () => {
     wrapper = mountView()
     await flushPromises()

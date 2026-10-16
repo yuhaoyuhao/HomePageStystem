@@ -30,6 +30,26 @@ beforeEach(() => {
 })
 
 describe('RoomBoard 房态看板', () => {
+  // 原型复刻的 bento 五卡：跑绿不代表它渲染出来了，这里直接断言 DOM 里真有
+  it('复刻：顶部五卡 bento 全部渲染，宽度用 2.15fr/1.7fr/1fr… 编码重要性', async () => {
+    const wrapper = mount((await import('./RoomBoard.vue')).default, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+
+    const bento = wrapper.find('.board-bento')
+    expect(bento.exists()).toBe(true)
+    expect(bento.find('.b-hero').exists()).toBe(true)   // 可立即签约
+    expect(bento.find('.b-mid').exists()).toBe(true)    // 房态分布
+    expect(bento.findAll('.b-mini')).toHaveLength(3)     // 可出租 / 入住率 / 本月租金
+    // 可出租那张是深色 centerpiece
+    expect(bento.find('.b-mini.panel-key').exists()).toBe(true)
+    // 数字真的算出来了：1 间空置、入住率 50%（1 在租 / 2 间可租）、月租 2180
+    expect(bento.find('.b-mini.panel-key .b-mini-big').text()).toContain('1')
+    expect(bento.findAll('.b-mini')[1].text()).toContain('50%')
+    expect(bento.findAll('.b-mini')[2].text()).toContain('0.22')
+    // 空置房进了大卡，可点去签约
+    expect(bento.findAll('.b-hero-row')).toHaveLength(1)
+  })
+
   it('空院落是成功空态，文案不是接口失败提示', async () => {
     apiMocks.getRoomBoard.mockResolvedValue({ courtyards: [], total: {} })
     const wrapper = mount((await import('./RoomBoard.vue')).default, { global: { stubs: nuxtUIStubs() } })
