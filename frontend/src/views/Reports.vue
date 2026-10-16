@@ -21,6 +21,19 @@
             <AmountValue class="report-kpi-value" :value="card.value" :tone="card.label === '维修成本' ? 'bad' : card.label === '净收入' ? netTone(card.value) : 'default'" strong />
           </div>
         </div>
+        <!-- 收入构成：堆叠条的高度就是三项之和，不必再单画合计线（原型 income-tab 的 b-wide 卡） -->
+        <div class="report-chart-panel composition-panel">
+          <div class="panel-header"><h2>收入构成</h2><span class="text-muted">所选时间范围累计</span></div>
+          <div class="composition-bar" role="img" :aria-label="compositionAria">
+            <i class="seg-rent" :style="{ flex: incomeTotal.rent || 0 }" /><i class="seg-utility" :style="{ flex: incomeTotal.utility || 0 }" /><i class="seg-other" :style="{ flex: incomeTotal.other || 0 }" />
+          </div>
+          <div class="composition-legend">
+            <span><i class="seg-rent" />租金 <b class="num">{{ money(incomeTotal.rent) }}</b></span>
+            <span><i class="seg-utility" />水电 <b class="num">{{ money(incomeTotal.utility) }}</b></span>
+            <span><i class="seg-other" />其他 <b class="num">{{ money(incomeTotal.other) }}</b></span>
+          </div>
+        </div>
+
         <p class="income-formula text-muted" data-test="income-formula">净收入 = 租金 + 水电 + 其他 − 维修成本；「其他」= 赔偿、报修收费、手工开单、退租追加扣款等。</p>
         <div class="report-chart-panel">
           <div class="panel-header"><h2>收入趋势</h2><span class="text-muted">近 {{ months }} 个月</span></div>
@@ -236,6 +249,12 @@ watch(tab, (name) => onTabChange(name))
 watch(isAdmin, (admin) => {
   if (!admin && tab.value === 'cost') tab.value = 'income'
 })
+
+const incomeTotal = computed(() => {
+  const t = income.value.total || {}
+  return { rent: Number(t.rent || 0), utility: Number(t.utility || 0), other: Number(t.other || 0) }
+})
+const compositionAria = computed(() => `收入构成：租金 ${money(incomeTotal.value.rent)}，水电 ${money(incomeTotal.value.utility)}，其他 ${money(incomeTotal.value.other)}`)
 
 const incomeCards = computed(() => {
   const t = income.value.total || {}
@@ -534,6 +553,21 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+/* 收入构成：单根堆叠条 + 下方图例。堆叠高度天然等于三项之和，
+   所以不再单画一根「合计」线（原型的做法就是不用它）。零值段自动消失。 */
+.composition-bar { display: flex; height: 30px; gap: var(--sp-05); margin: var(--sp-2) 0 var(--sp-15); }
+.composition-bar i { display: block; border-radius: var(--radius-xs); min-width: 2px;
+  transform-origin: left; animation: draw .8s cubic-bezier(.2,.7,.3,1) both; }
+.seg-rent { background: var(--primary); }
+.seg-utility { background: var(--success); }
+.seg-other { background: var(--neutral); }
+.composition-legend { display: grid; gap: var(--sp-1); }
+.composition-legend span { display: flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-xs); color: var(--text-secondary); }
+.composition-legend i { width: 9px; height: 9px; border-radius: var(--radius-xs); flex-shrink: 0; }
+.composition-legend b { margin-left: auto; color: var(--text-title); font-weight: 650; }
+@media (prefers-reduced-motion: reduce) { .composition-bar i { animation: none; transform: none; } }
+
+
 .report-tabs { margin-bottom: var(--sp-3); }
 .report-section { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-3); }
 .report-section > * { min-width: 0; }
