@@ -829,6 +829,16 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+/* 第 3 步内部的三个子块（租期与租金 / 合同附件 / 签约确认）之间要一眼分得开。
+   原型用的是编号方块 sec-n，但这里的流程本来就有 step-index 圆圈编号，
+   再放一组 1/2/3 会出现两个含义不同的编号，所以只取 sec-head 的「分区」意图：
+   加大标题 + 细分隔线，不用数字。 */
+.terms-step .panel-heading,
+.terms-step .context-heading { padding-bottom: var(--sp-15); border-bottom: 1px solid var(--line-soft); margin-bottom: var(--sp-3); }
+.terms-step .panel-heading h2,
+.terms-step .context-heading h2 { font-size: var(--fs-section); font-weight: 700; letter-spacing: -.01em; color: var(--text-title); }
+
+
 /* 起租日 + 租期 → 到期日 / 期数 / 首期应收。人可以核对，但改不改都随他。 */
 .derived { display: flex; flex-wrap: wrap; gap: var(--sp-4); padding: var(--sp-15) var(--sp-2);
   border-top: 1px dashed var(--line); margin-bottom: var(--sp-15); }
