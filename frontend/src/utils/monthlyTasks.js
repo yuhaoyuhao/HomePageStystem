@@ -39,4 +39,4 @@ export function monthlySteps(rows) {
 }
 
 /** 第一个没做完的步骤；全做完（或没有在租房间）时为 undefined */
-export const currentStep = (steps) => steps.find((step) => step.state !== 'done')
+export const currentStep = (steps) => steps.find((step) => step.state === 'todo')

@@ -41,4 +41,8 @@ describe('monthlySteps 本月三步', () => {
     expect(steps.every((step) => step.state === 'done')).toBe(true)
     expect(currentStep(steps)).toBeUndefined()
   })
+
+  it('没有在租房间时没有当前步骤', () => {
+    expect(currentStep(monthlySteps([]))).toBeUndefined()
+  })
 })

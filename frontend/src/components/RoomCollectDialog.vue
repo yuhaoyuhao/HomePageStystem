@@ -179,6 +179,7 @@ async function collectAll() {
       notify.success(`已收齐 ${money(paid.reduce((sum, item) => sum + cents(item.payment.amount), 0) / 100)}`)
     } catch {
       // 出错的那张由请求层提示原因；已收的照常列出，没收上的重新取数后留在下面，可以再点一次
+      for (const bill of queue) if (collectProgress[bill.id] === 'waiting') delete collectProgress[bill.id]
       if (paid.length) notify.warning(`已收 ${paid.length} 笔，还有没收上的，请看提示后再试`)
     }
   } finally {
