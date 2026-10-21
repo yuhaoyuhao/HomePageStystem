@@ -189,7 +189,7 @@ onBeforeUnmount(() => { disposed = true; ++badgeVersion; window.removeEventListe
 .header-tools { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; } .header-date { color: var(--text-secondary); font-size: var(--fs-xs); white-space: nowrap; }
 .command-trigger { display: flex; align-items: center; gap: var(--sp-1); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius-control); padding: var(--sp-1) var(--sp-15); color: var(--text-muted); min-height: var(--control-height); font-size: var(--fs-xs); }
 .command-trigger kbd { background: var(--card); border-radius: var(--radius-xs); padding: var(--sp-0) var(--sp-05); color: var(--text-muted); }
-.application-content { padding: var(--sp-3); max-width: 1800px; margin: var(--sp-0) auto; }
+.application-content { padding: var(--sp-3); max-width: var(--content-max-width); margin: var(--sp-0) auto; }
 .mobile-menu-button { display: none; } .mobile-navigation { display: grid; gap: var(--sp-1); margin-top: var(--sp-3); }
 @media (max-width: 1100px) { .header-date, .command-trigger > span { display: none; } }
 @media (max-width: 767px) {

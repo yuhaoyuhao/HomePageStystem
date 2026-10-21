@@ -39,6 +39,10 @@
   --shadow-chrome: 0 0 transparent;
   --shadow-overlay: inset 0 1px 0 #ffffffcc, 0 12px 32px #172b361a, 0 28px 64px #172b3620;
   --sidebar-width: 248px; --control-height: 44px; --input-stepper-width: min(var(--control-height), 44px);
+  /* 内容区宽度上限：2560 宽的屏减去 248 侧栏只剩 2312，原来的 1800 会让两侧各空出
+     200 多像素，表格列被拉散、看板一屏放不下几间房。2400 能铺满主流大屏，
+     更宽的屏（4K）仍留一段居中的边，避免一行文字拉到 3500px 没法读。 */
+  --content-max-width: 2400px;
   --fs-2xs: 12.5px; --fs-xs: 14px; --fs-sm: 15px; --fs-md: 16px; --fs-section: 20px; --fs-title: 28px; --fs-kpi: 34px; --fs-icon: 19px; --fs-input-mobile: 16px;
   --fs-chart: var(--fs-xs);
   --sp-0: 0; --sp-05: 4px; --sp-1: 8px; --sp-15: 12px; --sp-2: 16px; --sp-25: 20px;
