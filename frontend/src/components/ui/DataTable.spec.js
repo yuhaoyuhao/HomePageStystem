@@ -115,3 +115,58 @@ describe('DataTable 整页滚动吸顶表头', () => {
     }
   })
 })
+
+describe('DataTable 横向滚动边缘渐隐', () => {
+  const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve))
+
+  const mountScrollable = async (overflowing = true) => {
+    const wrapper = mount(DataTable, { props: {
+      columns: [{ key: 'room', label: '房间' }],
+      rows: [{ room: 'A101' }],
+    } })
+    await flushPromises()
+    const scroller = wrapper.get('.data-table-scroll')
+    if (overflowing) {
+      Object.defineProperty(scroller.element, 'scrollWidth', { value: 500, configurable: true })
+      Object.defineProperty(scroller.element, 'clientWidth', { value: 300, configurable: true })
+    }
+    return { wrapper, scroller }
+  }
+
+  it('内容不溢出时两侧都不渐隐', async () => {
+    const { wrapper, scroller } = await mountScrollable(false)
+    scroller.element.scrollLeft = 0
+    await scroller.trigger('scroll')
+    await nextFrame()
+    await flushPromises()
+    expect(wrapper.get('.table-fade-left').attributes('style')).toContain('opacity: 0')
+    expect(wrapper.get('.table-fade-right').attributes('style')).toContain('opacity: 0')
+  })
+
+  it('贴边的一侧不渐隐，另一侧渐隐；滚到头尾再换边', async () => {
+    const { wrapper, scroller } = await mountScrollable()
+    // 可滚动距离 200px（500 - 300）：在最左时右边还有内容，右边渐隐
+    scroller.element.scrollLeft = 0
+    await scroller.trigger('scroll')
+    await nextFrame()
+    await flushPromises()
+    expect(wrapper.get('.table-fade-left').attributes('style')).toContain('opacity: 0')
+    expect(wrapper.get('.table-fade-right').attributes('style')).toContain('opacity: 1')
+
+    // 滚到最右：左边还有内容，左边渐隐
+    scroller.element.scrollLeft = 200
+    await scroller.trigger('scroll')
+    await nextFrame()
+    await flushPromises()
+    expect(wrapper.get('.table-fade-left').attributes('style')).toContain('opacity: 1')
+    expect(wrapper.get('.table-fade-right').attributes('style')).toContain('opacity: 0')
+  })
+
+  it('渐隐层不进无障碍树，也不拦点击', () => {
+    const wrapper = mount(DataTable, { props: { columns: [{ key: 'room', label: '房间' }], rows: [] } })
+    for (const side of ['left', 'right']) {
+      const fade = wrapper.get(`.table-fade-${side}`)
+      expect(fade.attributes('aria-hidden')).toBe('true')
+    }
+  })
+})

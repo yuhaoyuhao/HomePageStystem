@@ -4,6 +4,7 @@
   <div v-if="stickyHeader" ref="stickyAnchor" class="table-sticky-header" :class="{ active: stickyActive }" aria-hidden="true" inert>
     <div ref="stickyViewport" class="table-sticky-viewport" />
   </div>
+  <div class="data-table-body">
   <UTable ref="tableRef" :data="rows" :columns="tableColumns" :loading="loading" :empty="emptyLabel" class="data-table"
     :tabindex="overflowing ? 0 : undefined" :aria-label="overflowing ? '表格，可左右滚动查看全部列' : undefined" :aria-describedby="overflowing ? hintId : undefined"
     :on-select="selectable ? selectRow : undefined" :ui="{ root: 'data-table-scroll', base: 'business-table', th: 'business-th', td: 'business-td', tfoot: 'business-tfoot' }">
@@ -12,6 +13,11 @@
     </template>
     <template v-if="$slots.empty" #empty><slot name="empty" /></template>
   </UTable>
+  <!-- 横向滚动的边缘渐隐：滚到头/尾时自动淡出，替代「这里还有内容」的暗示。
+       z-index 低于固定列（.table-pinned-* 是 2），所以渐隐盖不住钉住的列。 -->
+  <span class="table-fade table-fade-left" :style="{ opacity: fadeLeft }" aria-hidden="true" />
+  <span class="table-fade table-fade-right" :style="{ opacity: fadeRight }" aria-hidden="true" />
+  </div>
   </div>
 </template>
 <script setup>
@@ -27,10 +33,26 @@ const props = defineProps({
 const emit = defineEmits(['select'])
 const tableRef = ref(null), overflowing = ref(false), hintId = 'table-scroll-' + useId()
 const stickyViewport = ref(null), stickyAnchor = ref(null), stickyActive = ref(false)
-let observer
+// 横向滚动的边缘渐隐强度：贴边时最深，滚过去就淡出
+const fadeLeft = ref(0), fadeRight = ref(0)
+const FADE_DISTANCE = 40
+let observer, fadeFrame = 0
+function updateFades() {
+  const element = tableRef.value?.$el
+  const max = element ? element.scrollWidth - element.clientWidth : 0
+  if (!element || max <= 0) { fadeLeft.value = 0; fadeRight.value = 0; return }
+  const left = element.scrollLeft
+  fadeLeft.value = Math.min(1, Math.max(0, left / FADE_DISTANCE))
+  fadeRight.value = Math.min(1, Math.max(0, (max - left) / FADE_DISTANCE))
+}
+function scheduleFades() {
+  if (fadeFrame) return
+  fadeFrame = requestAnimationFrame(() => { fadeFrame = 0; updateFades() })
+}
 function measureOverflow() {
   const element = tableRef.value?.$el
   overflowing.value = !!element && element.scrollWidth > element.clientWidth + 1
+  updateFades()
   rebuildStickyHeader(element)
 }
 function rebuildStickyHeader(element) {
@@ -68,6 +90,8 @@ function syncStickyHeader() {
 }
 onMounted(() => {
   measureOverflow()
+  const scroller = tableRef.value?.$el
+  if (scroller) scroller.addEventListener('scroll', scheduleFades, { passive: true })
   if (props.stickyHeader) window.addEventListener('scroll', syncStickyHeader, { capture: true, passive: true })
   if (typeof ResizeObserver === 'undefined') return
   observer = new ResizeObserver(measureOverflow)
@@ -82,7 +106,12 @@ watch(() => props.stickyHeader, async (enabled) => {
   await nextTick()
   measureOverflow()
 })
-onBeforeUnmount(() => { observer?.disconnect(); window.removeEventListener('scroll', syncStickyHeader, true) })
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  window.removeEventListener('scroll', syncStickyHeader, true)
+  tableRef.value?.$el?.removeEventListener('scroll', scheduleFades)
+  if (fadeFrame) cancelAnimationFrame(fadeFrame)
+})
 function read(row, key) { return key.split('.').reduce((value, part) => value?.[part], row) }
 const leafColumns = computed(() => props.columns.map(column => {
   const classes = [column.class, column.sticky && `table-pinned-${column.sticky}`, column.align === 'right' && 'align-right'].filter(Boolean).join(' ')

@@ -47,6 +47,10 @@
   --fs-chart: var(--fs-xs);
   --sp-0: 0; --sp-05: 4px; --sp-1: 8px; --sp-15: 12px; --sp-2: 16px; --sp-25: 20px;
   --sp-3: 24px; --sp-4: 32px; --sp-5: 40px; --sp-6: 48px;
+  /* 动效：出场比入场快（出场利落才不拖沓，入场稍慢才跟得上视线）；
+     只走 transform / opacity，不动 layout。数值与 utils/motion.js 的 DURATION 一一对应，改一处要改两处 */
+  --dur-fast: 120ms; --dur-enter: 200ms; --dur-exit: 140ms;
+  --ease-out-strong: cubic-bezier(0.22, 1, 0.36, 1);
   /* Nuxt UI 的语义色全部接到设计令牌：没接的会用 Tailwind 默认色（warning 是 yellow-500，白底上读不清，D-10） */
   --ui-primary: var(--primary); --ui-error: var(--danger); --ui-success: var(--success); --ui-warning: var(--warning); --ui-info: var(--info);
   --ui-bg: var(--card); --ui-bg-muted: var(--fill); --ui-bg-elevated: var(--card);
@@ -179,6 +183,13 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 .app-textarea { min-height: 92px; }
 .native-select { background: var(--input-bg); border: 1px solid var(--border); color: var(--text-body); border-radius: var(--radius-control); min-height: var(--control-height); padding: var(--sp-1) var(--sp-15); box-shadow: var(--shadow-input); }
 .data-table-scroll { overflow-x: auto; }
+/* 横向滚动的边缘渐隐。z-index 刻意用 0：盖得住普通流里的表格内容，
+   又低于钉住的固定列（.table-pinned-start 是 1、.table-pinned-end 是 2），
+   所以固定列会自然穿透渐隐，不会被糊住。 */
+.data-table-body { position: relative; }
+.table-fade { position: absolute; top: 0; bottom: 0; width: 40px; z-index: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-out-strong); }
+.table-fade-left { left: 0; background: linear-gradient(to right, var(--card), transparent); }
+.table-fade-right { right: 0; background: linear-gradient(to left, var(--card), transparent); }
 .business-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm); }
 .business-th { background: var(--table-header); color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.5; font-weight: 550; padding: var(--sp-15) var(--sp-2); border-bottom: 1px solid var(--line); white-space: nowrap; }
 .business-td { padding: var(--sp-2); border-bottom: 1px solid var(--line-soft); color: var(--text-body); font-size: var(--fs-sm); line-height: 1.5; vertical-align: middle; }
@@ -187,13 +198,24 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 /* 触屏（含平板横屏的宽表格）点击目标至少 44px（DESIGN）；鼠标操作的桌面密集表格才允许 34px 紧凑按钮（D-18） */
 @media (pointer: coarse) { .app-button, .business-td .app-button, .app-input, .app-select, .native-select, .filter-tabs button, .section-tabs button { min-height: max(var(--control-height), 44px); } }
 .list-pagination { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-top: var(--sp-3); font-size: var(--fs-xs); }
-.filter-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-05); align-items: center; margin-bottom: var(--sp-2); }
-.filter-tabs button { min-height: var(--control-height); display: inline-flex; align-items: center; gap: var(--sp-1); background: transparent; border: 1px solid transparent; border-radius: var(--radius-control); padding: var(--sp-1) var(--sp-2); color: var(--text-secondary); font-size: var(--fs-sm); }
+.filter-tabs { position: relative; display: flex; flex-wrap: wrap; gap: var(--sp-05); align-items: center; margin-bottom: var(--sp-2); }
+/* position/z-index 不是摆设：指示层是绝对定位（层叠第 6 层），按钮文字是行内级内容（第 5 层），
+   不给按钮抬 z-index，指示层会把 active 标签的文字整块盖住。 */
+.filter-tabs button { min-height: var(--control-height); display: inline-flex; align-items: center; gap: var(--sp-1); background: transparent; border: 1px solid transparent; border-radius: var(--radius-control); padding: var(--sp-1) var(--sp-2); color: var(--text-secondary); font-size: var(--fs-sm); position: relative; z-index: 1; }
 .filter-tabs button.active { background: var(--primary-light); color: var(--primary); border-color: var(--primary-soft); font-weight: 600; }
 /* 页面内分区切换（components/ui/SectionTabs） */
-.section-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--line-soft); }
-.section-tabs button { display: inline-flex; min-height: var(--control-height); align-items: center; gap: var(--sp-05); flex-shrink: 0; border: 0; border-bottom: 2px solid transparent; background: transparent; padding: var(--sp-15) var(--sp-05); color: var(--text-muted); font-size: var(--fs-md); cursor: pointer; }
+.section-tabs { position: relative; display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--line-soft); }
+.section-tabs button { display: inline-flex; min-height: var(--control-height); align-items: center; gap: var(--sp-05); flex-shrink: 0; border: 0; border-bottom: 2px solid transparent; background: transparent; padding: var(--sp-15) var(--sp-05); color: var(--text-muted); font-size: var(--fs-md); cursor: pointer; position: relative; z-index: 1; }
 .section-tabs button:hover, .section-tabs button.active { border-bottom-color: var(--primary); color: var(--primary); }
+/* 滑动高亮：选中标记在页签/筛选项之间滑动。指示层测不到位置时不出现（has-indicator 缺席），
+   选中样式由按钮自身承担——降级路径永远保留原样的选中态。 */
+.filter-tabs-indicator { position: absolute; left: 0; top: 0; width: 0; height: 0; background: var(--primary-light); border: 1px solid var(--primary-soft); border-radius: var(--radius-control); pointer-events: none; }
+.filter-tabs-indicator.animated { transition: transform var(--dur-enter) var(--ease-out-strong), width var(--dur-enter) var(--ease-out-strong), height var(--dur-enter) var(--ease-out-strong); }
+.filter-tabs.has-indicator button.active { background: transparent; border-color: transparent; }
+.section-tabs-indicator { position: absolute; left: 0; top: 0; width: 0; height: 0; background: var(--primary); pointer-events: none; }
+.section-tabs-indicator.animated { transition: transform var(--dur-enter) var(--ease-out-strong), width var(--dur-enter) var(--ease-out-strong); }
+.section-tabs.has-indicator button.active { border-bottom-color: transparent; }
+.section-tabs.has-indicator button:hover { border-bottom-color: var(--primary-soft); }
 .segmented-control { display: inline-flex; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-control); }
 .segmented-control button { min-height: max(var(--control-height), 44px); min-width: max(var(--control-height), 44px); padding: 0 var(--sp-15); border: 0; border-right: 1px solid var(--border); background: var(--card); color: var(--text-secondary); cursor: pointer; }
 .segmented-control button:last-child { border-right: 0; }

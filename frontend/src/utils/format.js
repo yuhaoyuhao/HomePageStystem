@@ -7,8 +7,11 @@ import { reactive } from 'vue'
  * 为什么要多这一层：调用点常写 `money(row.water_price ?? fallback ?? '—')` 这种
  * 兜底链，而 '—' 本身是字符串。旧的 money() 只挡 null/undefined/空串，'—' 会漏过去，
  * 走到 `Number('—')` = NaN，页面直接显示 **¥NaN**（房间详情页真出过这个问题）。
+ *
+ * 这也是全站唯一的取数口径：布尔、数组、对象、空白串都是「无数据」，
+ * 不能显示成 ¥1.00 / ¥0.00（U-32）。要判断「有没有数」的地方都调它，不要另写一份。
  */
-const toAmount = (v) => {
+export const toAmount = (v) => {
   // 只认数字与数字字符串：布尔、数组、对象、空白串都是「无数据」，不能显示成 ¥1.00 / ¥0.00（U-32）
   if (typeof v === 'number') return Number.isFinite(v) ? v : null
   if (typeof v !== 'string' || !v.trim()) return null

@@ -17,3 +17,4 @@
 | [0008](0008-one-owner-per-rule.md) | 每条规则只有一个所有者，写入点不得重推 | 已采纳 |
 | [0009](0009-ui-rebuilt-with-nuxt-ui.md) | 全前端使用Nuxt UI新组件体系 | 已采纳 |
 | [0010](0010-electric-deposit-and-per-person-water.md) | 电费押金单独开单、退租与房屋押金合并结算；水费按人计 | 已采纳 |
+| [0011](0011-motion-single-owner-and-state-change-only.md) | 动效参数单一所有者，动效只用于状态变化 | 已采纳 |

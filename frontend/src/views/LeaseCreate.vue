@@ -9,7 +9,7 @@
     <ol class="wizard-steps" aria-label="签约步骤">
       <li v-for="(item, index) in steps" :key="item.title" :class="{ active: step === index, done: step > index }">
         <button :id="`lease-create-step-${index}`" type="button" :aria-current="step === index ? 'step' : undefined" :disabled="step < index" @click="step > index && (step = index)">
-          <span class="step-index" aria-hidden="true">{{ step > index ? '✓' : index + 1 }}</span>
+          <span class="step-index" aria-hidden="true"><AnimatedIcon v-if="step > index" name="i-lucide-check" /><template v-else>{{ index + 1 }}</template></span>
           <span class="step-copy">
             <strong>{{ item.title }}</strong>
             <small>{{ step > index ? '已完成' : step === index ? '当前步骤' : item.description }}</small>
@@ -22,7 +22,7 @@
       <section class="create-main" @input.capture="markDraftEdited" @change.capture="markDraftEdited">
         <p v-if="validationProblem?.step === step && ['room_id', 'tenant_id'].includes(validationProblem.field)" class="wizard-error" role="alert">{{ validationProblem.message }}</p>
         <!-- Step 1: 选房 -->
-        <section v-show="step === 0" id="lease-create-step-room" role="region" aria-labelledby="lease-create-step-0" class="panel-card form-panel">
+        <section v-show="step === 0" id="lease-create-step-room" role="region" aria-labelledby="lease-create-step-0" class="panel-card form-panel" :class="enterClass">
           <div class="panel-heading">
             <div>
               <h2 tabindex="-1">选择房间</h2>
@@ -70,7 +70,7 @@
         </section>
 
         <!-- Step 2: 选客 -->
-        <section v-show="step === 1" id="lease-create-step-tenant" role="region" aria-labelledby="lease-create-step-1" class="panel-card form-panel">
+        <section v-show="step === 1" id="lease-create-step-tenant" role="region" aria-labelledby="lease-create-step-1" class="panel-card form-panel" :class="enterClass">
           <div class="panel-heading compact-heading">
             <div>
               <h2 tabindex="-1">选择租客</h2>
@@ -150,7 +150,7 @@
         </section>
 
         <!-- Step 3: 条款 -->
-        <div v-show="step === 2" id="lease-create-step-terms" role="region" aria-labelledby="lease-create-step-2" class="terms-step">
+        <div v-show="step === 2" id="lease-create-step-terms" role="region" aria-labelledby="lease-create-step-2" class="terms-step" :class="enterClass">
           <section v-if="pickedTenant?.is_blacklist" class="blacklist-alert" role="alert">
             <span class="alert-icon" aria-hidden="true">!</span>
             <span>该租客在黑名单中，需勾选“强制签约”才能提交。</span>
@@ -330,8 +330,10 @@ import { confirmAction, notify } from '../services/feedback'
 import { useMetaStore } from '../stores/meta'
 import { addDays, addMonths, configValueOf, genderOptions, money, todayStr, PAY_CYCLE, ROOM_STATUS } from '../utils/format'
 import { sumAmounts } from '../utils/meterMoney'
+import { DURATION } from '../utils/motion'
 import { headcountLimits, childrenOrZero, headcountError, headcountText } from '../utils/headcount'
 import ListPagination from '../components/ui/ListPagination.vue'
+import AnimatedIcon from '../components/ui/AnimatedIcon.vue'
 import LoadState from '../components/ui/LoadState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import DialogPanel from '../components/ui/DialogPanel.vue'
@@ -394,6 +396,17 @@ watch([step, validationProblem], async () => {
   target?.focus()
   target?.scrollIntoView?.({ block: 'center', behavior: 'auto' })
 })
+// 步骤切换的入场方向：前进从右进，后退从左进。
+// 只做入场不做离场——离场动画会让新旧内容短暂重叠，也会把「当前是第几步」变模糊。
+const enterDirection = ref('')
+let enterTimer = 0
+watch(step, (next, prev) => {
+  enterDirection.value = next > prev ? 'forward' : 'back'
+  window.clearTimeout(enterTimer)
+  enterTimer = window.setTimeout(() => { enterDirection.value = '' }, DURATION.enter * 1000 + 60)
+})
+onBeforeUnmount(() => window.clearTimeout(enterTimer))
+const enterClass = computed(() => enterDirection.value === 'forward' ? 'step-enter-forward' : enterDirection.value === 'back' ? 'step-enter-back' : '')
 function revealProblem(problem) {
   validationProblem.value = problem
   step.value = problem.step
@@ -763,6 +776,11 @@ onBeforeUnmount(() => {
 /* 外壳同全局 .panel-card；侧栏 .context-panel 在全局是布局类，这里给它卡片外观 */
 .context-panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-card); }
 .form-panel { padding: var(--sp-25); }
+/* 步骤切换的入场：前进从右进，后退从左进。只动 opacity 与 transform，不动 layout。 */
+.step-enter-forward { animation: step-enter-forward var(--dur-enter) var(--ease-out-strong); }
+.step-enter-back { animation: step-enter-back var(--dur-enter) var(--ease-out-strong); }
+@keyframes step-enter-forward { from { opacity: 0; transform: translateX(var(--sp-1)); } to { opacity: 1; transform: none; } }
+@keyframes step-enter-back { from { opacity: 0; transform: translateX(calc(var(--sp-1) * -1)); } to { opacity: 1; transform: none; } }
 .panel-heading, .context-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
 .panel-heading h2, .context-heading h2 { margin: 0; color: var(--text-title); font-size: var(--fs-section); }
 .panel-heading p, .context-heading p { margin: var(--sp-05) 0 0; color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.4; }

@@ -323,6 +323,7 @@ import SectionTabs from '../components/ui/SectionTabs.vue'
 import { useLeaseCancel } from '../composables/useLeaseCancel'
 import { sumAmounts } from '../utils/meterMoney'
 import { headcountLimits, childrenOrZero, headcountError, headcountText } from '../utils/headcount'
+import { scrollBehavior } from '../utils/motion'
 
 // 入住人数上下限取自后端（GET /config 的 `_limits`，所有者 domain/limits.py）
 const hc = computed(headcountLimits)
@@ -494,7 +495,7 @@ const selectTab = (tab) => {
   activeTab.value = tab
   nextTick(() => {
     const target = document.getElementById(`lease-section-${tab}`)
-    if (typeof target?.scrollIntoView === 'function') target.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })
+    if (typeof target?.scrollIntoView === 'function') target.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
   })
 }
 

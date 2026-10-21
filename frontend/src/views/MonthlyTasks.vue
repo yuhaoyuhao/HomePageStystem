@@ -8,7 +8,7 @@
     <ol v-else class="monthly-steps">
       <li v-for="step in steps" :key="step.key" class="page-card step-card" :class="['step-' + step.state, { 'step-current': step.key === currentKey }]" :data-test="'step-' + step.key">
         <div class="step-head">
-          <span class="step-number" aria-hidden="true"><UIcon v-if="step.state === 'done'" name="i-lucide-check" /><template v-else>{{ step.no }}</template></span>
+          <span class="step-number" aria-hidden="true"><AnimatedIcon v-if="step.state === 'done'" name="i-lucide-check" /><template v-else>{{ step.no }}</template></span>
           <div class="step-title">
             <h2>第 {{ step.no }} 步：{{ step.title }}</h2>
             <p class="step-status" data-test="step-status">{{ step.status }}</p>
@@ -64,6 +64,7 @@ import LoadState from '../components/ui/LoadState.vue'
 import PeriodInput from '../components/ui/PeriodInput.vue'
 import RoomCode from '../components/ui/RoomCode.vue'
 import AmountValue from '../components/ui/AmountValue.vue'
+import AnimatedIcon from '../components/ui/AnimatedIcon.vue'
 import PaymentDrawer from '../components/PaymentDrawer.vue'
 
 const PREVIEW = 5

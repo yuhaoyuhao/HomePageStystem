@@ -127,7 +127,9 @@ describe('Reports 独立缓存与异步状态', () => {
       wrapper = mount(Reports, mountOptions)
       await flushPromises()
 
-      const observer = resizeObserverMocks.instances[0]
+      // Reports 自己的图表 observer 在父组件 onMounted 里创建，排在子组件之后
+      // （子组件也可能有自己的 ResizeObserver，比如滑动高亮指示层），所以取最后一个。
+      const observer = resizeObserverMocks.instances[resizeObserverMocks.instances.length - 1]
       expect(observer).toBeTruthy()
       expect(observer.observed.size).toBe(3)
       expect(chartMocks.init).toHaveBeenCalledTimes(1)

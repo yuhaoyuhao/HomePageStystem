@@ -17,7 +17,7 @@
       <IntegrityAlert v-if="stats.integrity" :integrity="stats.integrity" @checked="onIntegrityChecked" />
       <p v-if="periodNotBilled" class="period-not-billed" data-test="period-not-billed">{{ displayPeriod }} 还没有出账，应收、已收与回收率暂时都是 0；在租房间的租金单要先在<RouterLink :to="'/bills?period=' + displayPeriod">账单管理</RouterLink>里生成。</p>
       <div class="kpi-strip" :class="{ 'kpi-strip-long': hasLongKpi }">
-        <RouterLink v-for="card in primaryCards" :key="card.label" :to="card.to" class="kpi-item kpi-card"><div class="kpi-label"><UIcon :name="card.icon" />{{ card.label }}</div><div class="kpi-value num" :class="{ 'kpi-long': isLongKpiText(card.value) }" data-test="kpi-value">{{ card.value }}</div><div class="kpi-note">{{ card.sub }}<span v-if="card.delta != null" class="kpi-delta"> · {{ card.delta > 0 ? '+' : '' }}{{ card.delta }}% 较上期</span></div></RouterLink>
+        <RouterLink v-for="card in primaryCards" :key="card.label" :to="card.to" class="kpi-item kpi-card"><div class="kpi-label"><UIcon :name="card.icon" />{{ card.label }}</div><div class="kpi-value num" :class="{ 'kpi-long': isLongKpiText(card.value) }" data-test="kpi-value"><AnimatedValue :value="card.raw" :format="card.format" /></div><div class="kpi-note">{{ card.sub }}<span v-if="card.delta != null" class="kpi-delta"> · {{ card.delta > 0 ? '+' : '' }}{{ card.delta }}% 较上期</span></div></RouterLink>
       </div>
       <div class="dashboard-layout">
         <section class="page-card dashboard-context dashboard-tasks"><div class="panel-header"><h2>今日待办</h2></div>
@@ -75,6 +75,7 @@ import echarts, { chartTokens, baseTooltip, axisX, axisY, legend, emptyChartOpti
 import PageHeader from '../components/ui/PageHeader.vue'
 import DataTable from '../components/ui/DataTable.vue'
 import AmountValue from '../components/ui/AmountValue.vue'
+import AnimatedValue from '../components/ui/AnimatedValue.vue'
 import RoomCode from '../components/ui/RoomCode.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import FilterTabs from '../components/ui/FilterTabs.vue'
@@ -105,10 +106,10 @@ const primaryCards = computed(() => {
   const k = stats.kpi || {}
   const period = displayPeriod.value
   return [
-    { label: period === periodStr() ? '本月应收' : '账期应收', value: money(k.month_due), icon: 'i-lucide-wallet', sub: period + '账期账单', delta: monthDelta('due'), to: '/bills?period=' + period },
-    { label: period === periodStr() ? '本月已收' : '账期已收', value: money(k.month_received), icon: 'i-lucide-badge-check', sub: '本账期已收金额', delta: monthDelta('received'), to: '/bills?period=' + period },
-    { label: '回收率', value: rateText(k.recovery_rate), icon: 'i-lucide-chart-pie', sub: k.recovery_rate == null ? '暂无应收' : '已收 / 应收', to: '/bills?period=' + period },
-    { label: '入住率', value: percentText(k.occupancy_rate), icon: 'i-lucide-house', sub: '在租 ' + (stats.room_status?.rented ?? 0) + ' / ' + (k.rentable_rooms ?? '—') + ' 间可租', to: '/board' },
+    { label: period === periodStr() ? '本月应收' : '账期应收', value: money(k.month_due), raw: k.month_due, format: 'money', icon: 'i-lucide-wallet', sub: period + '账期账单', delta: monthDelta('due'), to: '/bills?period=' + period },
+    { label: period === periodStr() ? '本月已收' : '账期已收', value: money(k.month_received), raw: k.month_received, format: 'money', icon: 'i-lucide-badge-check', sub: '本账期已收金额', delta: monthDelta('received'), to: '/bills?period=' + period },
+    { label: '回收率', value: rateText(k.recovery_rate), raw: k.recovery_rate, format: 'rate', icon: 'i-lucide-chart-pie', sub: k.recovery_rate == null ? '暂无应收' : '已收 / 应收', to: '/bills?period=' + period },
+    { label: '入住率', value: percentText(k.occupancy_rate), raw: k.occupancy_rate, format: 'percent', icon: 'i-lucide-house', sub: '在租 ' + (stats.room_status?.rented ?? 0) + ' / ' + (k.rentable_rooms ?? '—') + ' 间可租', to: '/board' },
   ]
 })
 const hasLongKpi = computed(() => primaryCards.value.some(card => isLongKpiText(card.value)))
