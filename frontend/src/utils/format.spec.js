@@ -266,6 +266,18 @@ describe('比率与 KPI 长度', () => {
     for (const value of [null, undefined, '', true, NaN]) expect(rateText(value)).toBe('—')
   })
 
+  it('很小的正数不显示成 0.00%：0.0032% 是「几乎没收到」，不是「零」', () => {
+    // 向下截断会把 0.0032% 压成 0.00%，读起来像一分钱没收到
+    expect(rateText(0.0032)).toBe('<0.01%')
+    expect(rateText(0.000001)).toBe('<0.01%')
+    expect(rateText(0.009)).toBe('<0.01%')
+    // 真的是零还是写零
+    expect(rateText(0)).toBe('0.00%')
+    // 刚好到一位小数就正常显示
+    expect(rateText(0.01)).toBe('0.01%')
+    expect(rateText(0.1)).toBe('0.10%')
+  })
+
   it('U-34：13 个字符以上算长 KPI', () => {
     expect(isLongKpiText('¥100,041,059.94')).toBe(true)
     expect(isLongKpiText('¥10,000,000.00')).toBe(true)

@@ -1,10 +1,10 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h, nextTick } from 'vue'
+import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { useUserStore } from '../stores/user'
-import { NAV_GROUPS, PAGES } from '../utils/commands'
+import { PAGES } from '../utils/commands'
 import { nuxtUIStubs } from '../test/nuxtUIStubs'
 import MainLayout from './MainLayout.vue'
 
@@ -59,6 +59,7 @@ const View = (label) => defineComponent({ template: `<div class="business-view">
 function makeRouter() {
   const routes = [
     { path: '/dashboard', component: View('工作台'), meta: { title: '工作台' } },
+    { path: '/monthly', component: View('本月要做的事'), meta: { title: '本月要做的事' } },
     { path: '/board', component: View('房态看板'), meta: { title: '房态看板' } },
     { path: '/rooms', component: View('院落与房间'), meta: { title: '院落与房间' } },
     { path: '/tenants', component: View('租客管理'), meta: { title: '租客管理' } },
@@ -107,86 +108,65 @@ afterEach(() => {
   document.documentElement.classList.remove('dark')
 })
 
-const navLinks = (wrapper) => wrapper.findAll('a.navigation-item')
+const navLinks = (wrapper) => wrapper.findAll('a.topbar-nav-item')
+// 「更多」里的入口不在 <a> 上，是下拉项。权限断言要连它们一起看，
+// 否则「某个页面从顶栏挪进更多」会被误判成「入口丢了」。
+// 直接读计算属性：它是这份导航数据的所有者，DOM 结构（下拉项渲染在 portal 里）不该被测试依赖
+const overflowLabels = (wrapper) => wrapper.vm.overflowNav.map((page) => page.title)
 
-describe('MainLayout 新导航与权限', () => {
-  it('左侧导航可收起、记住偏好，收起后链接仍可导航并能展开', async () => {
-    const { wrapper, router } = await mountLayout()
-    await wrapper.find('.application-sidebar [aria-label="收起左侧导航"]').trigger('click')
-    expect(wrapper.classes()).toContain('sidebar-collapsed')
-    expect(localStorage.getItem('sidebar-collapsed')).toBe('true')
-    const roomsLink = wrapper.find('a.navigation-item[aria-label="院落与房间"]')
-    expect(roomsLink.attributes('title')).toBe('院落与房间')
-    await roomsLink.trigger('click')
-    await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/rooms')
+describe('MainLayout 顶栏导航与权限', () => {
+  it('顶栏承载全部可见入口，并高亮当前页', async () => {
+    const { wrapper } = await mountLayout({ path: '/bills' })
+    const active = wrapper.findAll('a.topbar-nav-item.active')
+    expect(active).toHaveLength(1)
+    expect(active[0].text()).toBe('账单管理')
+    expect(active[0].attributes('aria-current')).toBe('page')
+    // 其余入口不带 aria-current，读屏才不会把整排导航都念成「当前页」
+    expect(wrapper.findAll('a.topbar-nav-item[aria-current="page"]')).toHaveLength(1)
     wrapper.unmount()
-
-    const restored = await mountLayout()
-    expect(restored.wrapper.classes()).toContain('sidebar-collapsed')
-    await restored.wrapper.find('.application-sidebar [aria-label="展开左侧导航"]').trigger('click')
-    expect(restored.wrapper.classes()).not.toContain('sidebar-collapsed')
-    expect(localStorage.getItem('sidebar-collapsed')).toBe('false')
-    restored.wrapper.unmount()
   })
 
-  it('房管员只看到 PAGES 中的非管理员入口，管理员能看到系统设置', async () => {
+  it('房管员看到的入口 = 常驻项 + 更多，且不含管理员专属页', async () => {
     const staff = await mountLayout()
     const staffPaths = navLinks(staff.wrapper).map((link) => link.attributes('href'))
-    expect(staffPaths).toEqual(expect.arrayContaining(PAGES.filter((page) => !page.adminOnly).map((page) => page.path)))
+    const staffOverflow = overflowLabels(staff.wrapper)
+    const staffAll = [...navLinks(staff.wrapper).map((link) => link.text()), ...staffOverflow]
+    const expected = PAGES.filter((page) => !page.adminOnly).map((page) => page.title)
+    // 每个非管理员页面都必须可达：要么在顶栏，要么在「更多」里
+    expect(staffAll).toEqual(expect.arrayContaining(expected))
     expect(staffPaths).not.toContain('/system')
+    expect(staffOverflow).not.toContain('系统设置')
     staff.wrapper.unmount()
 
     const admin = await mountLayout({ isAdmin: true })
-    expect(navLinks(admin.wrapper).map((link) => link.attributes('href'))).toContain('/system')
-    expect(admin.wrapper.findAll('.navigation-group > p').map((node) => node.text())).toEqual(NAV_GROUPS.map((group) => group.name))
+    expect(overflowLabels(admin.wrapper)).toContain('系统设置')
     admin.wrapper.unmount()
   })
 
-  it('侧栏链接使用真实 MemoryRouter，并能把院落选择导航到带 query 的房间页', async () => {
+  it('顶栏链接走真实 MemoryRouter 完成导航', async () => {
     const { wrapper, router } = await mountLayout()
     const roomsLink = navLinks(wrapper).find((link) => link.attributes('href') === '/rooms')
     await roomsLink.trigger('click')
     await router.isReady()
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/rooms')
-
-    expect(typeof wrapper.vm.goCourtyard).toBe('function')
-    await wrapper.vm.goCourtyard(2)
-    await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/rooms')
-    expect(router.currentRoute.value.query).toEqual({ courtyard_id: '2' })
+    expect(wrapper.find('a.topbar-nav-item.active').text()).toBe('院落与房间')
     wrapper.unmount()
   })
 
-  it('报修角标读取接口结果，并保留顶栏命令面板入口', async () => {
+  it('报修角标读取接口结果，命令面板入口只承诺搜页面与命令', async () => {
     apiMocks.listRepairs.mockResolvedValue({ total: 3 })
     const { wrapper } = await mountLayout()
     await flushPromises()
     expect(wrapper.find('.nav-count').text()).toBe('3')
     expect(wrapper.find('.command-trigger').text()).toContain('Ctrl K')
-    // 命令面板只能搜页面与命令，入口文案不能承诺搜房间/租客/账单
     expect(wrapper.find('.command-trigger').text()).toContain('搜索页面与命令')
     expect(wrapper.find('.command-trigger').attributes('aria-label')).toBe('搜索页面与命令')
-    expect(wrapper.find('.command-trigger').text()).not.toMatch(/租客|账单/)
+    // 命令面板只能搜页面与命令，入口文案不能承诺搜房间/租客/账单
+    expect(wrapper.find('.command-trigger').text()).not.toMatch(/租客|账单|单据/)
     await wrapper.find('.command-trigger').trigger('click')
     await flushPromises()
     expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
-    wrapper.unmount()
-  })
-
-  it('移动端导航先关闭导航再打开修改密码弹窗', async () => {
-    const { wrapper } = await mountLayout()
-    await wrapper.find('.mobile-menu-button').trigger('click')
-    expect(wrapper.find('[role="dialog"][aria-label="页面导航"]').exists()).toBe(true)
-
-    const passwordButton = wrapper.find('[role="dialog"][aria-label="页面导航"]').findAll('button').find((button) => button.text() === '修改密码')
-    await passwordButton.trigger('click')
-    await flushPromises()
-
-    expect(wrapper.find('[role="dialog"][aria-label="页面导航"]').exists()).toBe(false)
-    expect(wrapper.find('[role="dialog"][aria-label="修改密码"]').exists()).toBe(true)
-    expect(wrapper.findAll('[role="dialog"]')).toHaveLength(1)
     wrapper.unmount()
   })
 

@@ -29,21 +29,29 @@ echarts.use([
 export function chartTokens() {
   const s = getComputedStyle(document.documentElement)
   const v = (name, fallback) => s.getPropertyValue(name).trim() || fallback
+  const primary = v('--primary', '#2f5d50')
+  const info = v('--info', '#47698c')
+  const muted = v('--text-muted', '#6e6a60')
   return {
-    primary: v('--primary', '#b87c16'),
-    primarySoft: v('--primary-soft', '#e5c88c'),
-    success: v('--success', '#2f7a55'),
-    warning: v('--warning', '#c25a1e'),
-    danger: v('--danger', '#c0392b'),
-    info: v('--info', '#2e6b63'),
-    secondary: v('--text-secondary', '#6b5d49'),
-    muted: v('--text-muted', '#7d7059'),
-    title: v('--text-title', '#1f1710'),
-    font: parseFloat(v('--fs-chart', '13px')) || 13,
-    axisLine: v('--chart-axis', '#d6cdbd'),
-    splitLine: v('--chart-split', '#efe8dc'),
-    tooltipBg: v('--card', '#fffdf9'),
-    tooltipBorder: v('--border', 'rgba(48, 32, 20, .15)'),
+    primary,
+    primarySoft: v('--primary-soft', '#c3d6cf'),
+    success: v('--success', '#2f5d50'),
+    warning: v('--warning', '#8a5f14'),
+    danger: v('--danger', '#a8432c'),
+    info,
+    secondary: v('--text-secondary', '#5d5a51'),
+    muted,
+    // 图表系列色板：主数据色（品牌墨绿）、第二色相（蓝灰）、第三色（中性灰）。
+    // 三个系列必须能互相认出来 —— 图例上两块一样的色块，等于没图例。
+    // 不能拿 success 当第二色：--success 与 --primary 同值（都是 #2f5d50），
+    // 堆叠图里租金和水电会叠成同一层颜色。
+    series: [primary, info, muted],
+    title: v('--text-title', '#24231f'),
+    font: parseFloat(v('--fs-chart', '12.5px')) || 12.5,
+    axisLine: v('--chart-axis', '#d9d2c2'),
+    splitLine: v('--chart-split', '#efeade'),
+    tooltipBg: v('--card', '#ffffff'),
+    tooltipBorder: v('--border', 'rgba(36, 35, 31, .15)'),
   }
 }
 
@@ -53,7 +61,7 @@ export function baseTooltip(tokens) {
     backgroundColor: tokens.tooltipBg,
     borderColor: tokens.tooltipBorder,
     textStyle: { color: tokens.secondary, fontSize: tokens.font },
-    extraCssText: 'box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12); border-radius: 10px;',
+    extraCssText: 'box-shadow: 0 8px 24px rgba(36, 35, 31, .12); border-radius: 8px;', // taste-skill-ignore tooltip 是真浮层，投影给的是层级不是装饰
   }
 }
 

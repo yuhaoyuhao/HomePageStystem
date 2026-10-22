@@ -82,51 +82,56 @@
 
     <!-- 业务参数 -->
     <template v-else-if="tab === 'config'">
-      <section class="page-card section-card narrow-card">
-        <div class="panel-header"><div><h2>业务参数</h2><p class="text-muted">修改后会立即同步到全站页面</p></div></div>
-        <LoadState :error="configError" :loading="configLoading" :empty="false" error-description="业务参数加载失败，请重试" @retry="loadConfig" />
-        <template v-if="!configLoading && !configError">
-          <div class="form-stack">
-            <UFormField label="系统名称"><UInput v-model="configForm.company_name" /></UFormField>
-            <UFormField label="到期提前提醒（天）" help="合同剩余天数进入该窗口后标记为“即将到期”，并出现在工作台待办。">
-              <UInputNumber v-model="configForm.reminder_days" :min="1" :max="365" :step="1" />
-            </UFormField>
-            <UFormField label="逾期宽限（天）" help="应缴日过后多少天才算逾期；填 0 表示当天未缴即逾期。">
-              <UInputNumber v-model="configForm.overdue_grace_days" :min="0" :max="90" :step="1" />
-            </UFormField>
-            <UFormField label="大人每月水费（元）" help="抄表页按人数计水费：金额 = 大人数 × 大人单价 + 小孩数 × 小孩单价。调价只影响之后新录的水费，已录记录保留当时单价。">
-              <UInputNumber v-model="configForm.water_fee_per_adult" aria-label="大人每月水费（元）" :min="MONEY_CONFIG.water_fee_per_adult?.min" :max="MONEY_CONFIG.water_fee_per_adult?.max" :step="1" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
-            </UFormField>
-            <UFormField label="小孩每月水费（元）" help="小孩由录入人判断，系统不按年龄自动区分。">
-              <UInputNumber v-model="configForm.water_fee_per_child" aria-label="小孩每月水费（元）" :min="MONEY_CONFIG.water_fee_per_child?.min" :max="MONEY_CONFIG.water_fee_per_child?.max" :step="1" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
-            </UFormField>
-            <UFormField label="新签电费押金默认（元）" help="签约页电费押金默认带出该金额，可在签约时修改；填 0 表示默认不收。">
-              <UInputNumber v-model="configForm.electric_deposit_default" aria-label="新签电费押金默认（元）" :min="MONEY_CONFIG.electric_deposit_default?.min" :max="MONEY_CONFIG.electric_deposit_default?.max" :step="50" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
-            </UFormField>
-          </div>
-          <div class="form-footer"><UButton color="primary" :loading="configSaving" @click="saveConfig">保存参数</UButton></div>
-        </template>
-      </section>
-
-      <section v-if="userStore.isAdmin" class="page-card section-card narrow-card backfill-card">
-        <div class="panel-header">
-          <div>
-            <h2>为在租合同补开电费押金</h2>
-            <p class="text-muted">给仍占用房间、还没有电费押金的合同各开一张待收的电费押金单（续约链只给最新那份），金额取「新签电费押金默认」。可重复执行，已开过的不会重复开。</p>
-          </div>
-          <UButton color="neutral" variant="outline" icon="i-lucide-search" :loading="backfillPreviewing" :disabled="backfillRunning" @click="previewBackfill">预览</UButton>
-        </div>
-        <div v-if="backfillPreview" class="backfill-preview" role="status">
-          <p v-if="!backfillPreview.count" class="text-muted">没有需要补开电费押金的合同。</p>
-          <template v-else>
-            <p>将为 <strong class="num">{{ backfillPreview.count }}</strong> 份合同各开一张 <strong class="num">{{ money(backfillPreview.amount) }}</strong> 的电费押金单（待收，应缴日为执行当天）。</p>
-            <ul class="backfill-list">
-              <li v-for="item in backfillPreview.leases" :key="item.lease_id"><span class="num">{{ item.lease_no }}</span><span>{{ item.room_no || '—' }}</span><span>{{ item.tenant_name || '—' }}</span></li>
-            </ul>
-            <div class="form-footer"><UButton color="primary" :loading="backfillRunning" :disabled="backfillPreviewing" @click="runBackfill">确认补开</UButton></div>
+      <!-- 两卡并排占满宽度：这个 tab 之前只有左半边一块 720px 的卡，右半页全空，
+           而同一页的表格 tab 是全宽的 —— 切一次 tab 卡片宽度就跳一次。
+           「参数设置」和「批量补开」本来就是两件事，并排正好互补。 -->
+      <div class="config-grid">
+        <section class="page-card section-card">
+          <div class="panel-header"><div><h2>业务参数</h2><p class="text-muted">修改后会立即同步到全站页面</p></div></div>
+          <LoadState :error="configError" :loading="configLoading" :empty="false" error-description="业务参数加载失败，请重试" @retry="loadConfig" />
+          <template v-if="!configLoading && !configError">
+            <div class="form-stack">
+              <UFormField label="系统名称"><UInput v-model="configForm.company_name" /></UFormField>
+              <UFormField label="到期提前提醒（天）" help="合同剩余天数进入该窗口后标记为“即将到期”，并出现在工作台待办。">
+                <UInputNumber v-model="configForm.reminder_days" :min="1" :max="365" :step="1" />
+              </UFormField>
+              <UFormField label="逾期宽限（天）" help="应缴日过后多少天才算逾期；填 0 表示当天未缴即逾期。">
+                <UInputNumber v-model="configForm.overdue_grace_days" :min="0" :max="90" :step="1" />
+              </UFormField>
+              <UFormField label="大人每月水费（元）" help="抄表页按人数计水费：金额 = 大人数 × 大人单价 + 小孩数 × 小孩单价。调价只影响之后新录的水费，已录记录保留当时单价。">
+                <UInputNumber v-model="configForm.water_fee_per_adult" aria-label="大人每月水费（元）" :min="MONEY_CONFIG.water_fee_per_adult?.min" :max="MONEY_CONFIG.water_fee_per_adult?.max" :step="1" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
+              </UFormField>
+              <UFormField label="小孩每月水费（元）" help="小孩由录入人判断，系统不按年龄自动区分。">
+                <UInputNumber v-model="configForm.water_fee_per_child" aria-label="小孩每月水费（元）" :min="MONEY_CONFIG.water_fee_per_child?.min" :max="MONEY_CONFIG.water_fee_per_child?.max" :step="1" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
+              </UFormField>
+              <UFormField label="新签电费押金默认（元）" help="签约页电费押金默认带出该金额，可在签约时修改；填 0 表示默认不收。">
+                <UInputNumber v-model="configForm.electric_deposit_default" aria-label="新签电费押金默认（元）" :min="MONEY_CONFIG.electric_deposit_default?.min" :max="MONEY_CONFIG.electric_deposit_default?.max" :step="50" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
+              </UFormField>
+            </div>
+            <div class="form-footer"><UButton color="primary" :loading="configSaving" @click="saveConfig">保存参数</UButton></div>
           </template>
-        </div>
-      </section>
+        </section>
+
+        <section v-if="userStore.isAdmin" class="page-card section-card backfill-card">
+          <div class="panel-header">
+            <div>
+              <h2>为在租合同补开电费押金</h2>
+              <p class="text-muted">给仍占用房间、还没有电费押金的合同各开一张待收的电费押金单（续约链只给最新那份），金额取「新签电费押金默认」。可重复执行，已开过的不会重复开。</p>
+            </div>
+            <UButton color="neutral" variant="outline" icon="i-lucide-search" :loading="backfillPreviewing" :disabled="backfillRunning" @click="previewBackfill">预览</UButton>
+          </div>
+          <div v-if="backfillPreview" class="backfill-preview" role="status">
+            <p v-if="!backfillPreview.count" class="text-muted">没有需要补开电费押金的合同。</p>
+            <template v-else>
+              <p>将为 <strong class="num">{{ backfillPreview.count }}</strong> 份合同各开一张 <strong class="num">{{ money(backfillPreview.amount) }}</strong> 的电费押金单（待收，应缴日为执行当天）。</p>
+              <ul class="backfill-list">
+                <li v-for="item in backfillPreview.leases" :key="item.lease_id"><span class="num">{{ item.lease_no }}</span><span>{{ item.room_no || '—' }}</span><span>{{ item.tenant_name || '—' }}</span></li>
+              </ul>
+              <div class="form-footer"><UButton color="primary" :loading="backfillRunning" :disabled="backfillPreviewing" @click="runBackfill">确认补开</UButton></div>
+            </template>
+          </div>
+        </section>
+      </div>
     </template>
 
     <!-- 操作日志 -->
@@ -533,7 +538,8 @@ onMounted(async () => {
 .system-tabs { margin-bottom: var(--sp-2); }
 .system-head-note { display: inline-flex; align-items: center; gap: var(--sp-05); border: 1px solid var(--border); border-radius: var(--radius-control); padding: var(--sp-1) var(--sp-15); color: var(--text-muted); font-size: var(--fs-xs); }
 .section-card { min-width: 0; }
-.narrow-card { max-width: 720px; }
+/* 「参数设置」和「批量补开」两卡并排，宽度由网格决定，不再单独限宽 */
+.config-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); align-items: start; }
 .backfill-card { margin-top: var(--sp-2); }
 .backfill-preview { display: grid; gap: var(--sp-1); }
 .backfill-preview p { margin: 0; }
@@ -600,6 +606,6 @@ onMounted(async () => {
 .integrity-issue p { margin: 0 0 var(--sp-1); }
 .integrity-issue ul { margin: 0; padding-left: var(--sp-2); color: var(--text-secondary); font-size: var(--fs-sm); }
 
-@media (max-width: 1100px) { .system-bottom-grid { grid-template-columns: 1fr; } .import-grid { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .system-bottom-grid { grid-template-columns: 1fr; } .import-grid { grid-template-columns: 1fr; } .config-grid { grid-template-columns: 1fr; } }
 @media (max-width: 767px) { .system-head-note { display: none; } .panel-header { flex-direction: column; } .log-filters, .date-range { align-items: stretch; flex-direction: column; } .date-range { width: 100%; } .date-range :deep(input) { width: 100%; } }
 </style>

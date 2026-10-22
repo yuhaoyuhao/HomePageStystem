@@ -35,8 +35,8 @@
             <div class="pending-room"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.courtyard_name }}</span></div>
             <div class="pending-tenant">{{ row.tenant_name || '未填租客' }}</div>
             <div class="pending-detail">
-              <template v-if="step.key === 'meter'">还没录：{{ missingUtilityText(row.missing) }}</template>
-              <template v-else-if="step.key === 'bill'">还没有本月账单</template>
+              <template v-if="step.key === 'meter'"><span class="pending-tag">待录 {{ missingUtilityText(row.missing) }}</span></template>
+              <template v-else-if="step.key === 'bill'"><span class="pending-tag">未出账单</span></template>
               <template v-else>
                 <span class="pending-due">还差 <AmountValue :value="row.bill.remaining" tone="bad" strong /></span>
                 <span v-if="row.missing.length && !row.locked" class="pending-warn" data-test="pending-warn"><UIcon name="i-lucide-triangle-alert" />还没抄表</span>
@@ -122,7 +122,9 @@ onBeforeUnmount(() => { ++loadVersion })
 <style scoped>
 .monthly-steps { display: grid; gap: var(--sp-2); margin: 0; padding: 0; list-style: none; }
 .step-card { display: grid; gap: var(--sp-15); }
-.step-current { border-color: var(--primary-ink); box-shadow: var(--shadow-hover); }
+/* 当前步骤：靠主色边框与淡底区分，不给投影。
+   投影是给「浮起来的东西」用的，卡片静止时挂着阴影只会让整页发灰。 */
+.step-current { border-color: var(--primary-ink); background: var(--primary-light); }
 .step-head { display: flex; align-items: center; gap: var(--sp-15); }
 .step-number { display: grid; place-items: center; width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%; background: var(--primary-light); color: var(--primary-ink); font-size: var(--fs-section); font-weight: 700; }
 .step-done .step-number { background: var(--success-soft); color: var(--success); }
@@ -137,12 +139,17 @@ onBeforeUnmount(() => { ++loadVersion })
 .step-hint { color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.6; }
 .step-actions { display: flex; flex-wrap: wrap; gap: var(--sp-15); }
 .pending-list { display: grid; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line-soft); }
-.pending-row { display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(5rem, 1fr) minmax(0, 2fr) auto; align-items: center; gap: var(--sp-15); padding: var(--sp-15) 0; border-bottom: 1px solid var(--line-soft); font-size: var(--fs-md); }
+/* 待办行：三列各按内容收口，剩余宽度给前两列。
+   右列原来占 2fr，内容却只有几个字，31 行下来整列都是空白。 */
+.pending-row { display: grid; grid-template-columns: minmax(6rem, 1fr) minmax(6rem, 1fr) max-content auto; align-items: center; gap: var(--sp-15); padding: var(--sp-1) 0; border-bottom: 1px solid var(--line-soft); font-size: var(--fs-md); }
 .pending-room { display: grid; min-width: 0; }
-.pending-room :deep(.room-code) { font-size: var(--fs-section); font-weight: 650; color: var(--text-title); }
+.pending-room :deep(.room-code) { font-size: var(--fs-lg); font-weight: 650; color: var(--text-title); }
 .pending-room .text-muted { font-size: var(--fs-xs); }
 .pending-tenant { min-width: 0; overflow-wrap: anywhere; }
 .pending-detail { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); min-width: 0; color: var(--text-secondary); }
+/* 待办状态做成徽标而不是整句话：同一列重复 31 遍的「还没录：电表读数」读起来像一句废话，
+   做成徽标后这一列就是一列整齐的状态。 */
+.pending-tag { display: inline-flex; align-items: center; gap: var(--sp-05); padding: 0 var(--sp-1); border-radius: var(--radius-sm); background: var(--warning-soft); color: var(--warning); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
 .pending-due :deep(.amount-value) { font-size: var(--fs-section); }
 .pending-warn { display: inline-flex; align-items: center; gap: var(--sp-05); padding: 0 var(--sp-1); border-radius: var(--radius-sm); background: var(--warning-soft); color: var(--warning); font-size: var(--fs-sm); }
 .pending-more { justify-self: start; }

@@ -42,7 +42,7 @@ describe('MonthlyTasks 本月要做的事', () => {
     const meter = wrapper.find('[data-test="step-meter"]')
     expect(meter.classes()).toContain('step-current')
     expect(meter.text()).toContain('还差 1 户没录（共 2 户）')
-    expect(meter.text()).toContain('还没录：电表读数')
+    expect(meter.text()).toContain('待录 电表读数')
     expect(wrapper.find('[data-test="step-bill"]').text()).toContain('A102')
     const rent = wrapper.find('[data-test="step-rent"]')
     expect(rent.text()).toContain('还差 1 户没收齐')

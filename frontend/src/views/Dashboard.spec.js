@@ -13,7 +13,9 @@ const chartFont = vi.hoisted(() => ({ value: 13 }))
 vi.mock('../utils/echarts', async () => ({
   ...await vi.importActual('../utils/echarts'),
   default: echartsMocks,
-  chartTokens: () => ({ primary: '#111', primarySoft: '#222', success: '#333', warning: '#444', danger: '#555', muted: '#666', secondary: '#777', font: chartFont.value, axisLine: '#888', splitLine: '#999', tooltipBg: '#fff', tooltipBorder: '#ddd' }),
+  // series 是图表的系列色板（主数据色 / 第二色相 / 中性灰），
+  // 少了它工作台的堆叠图拿不到颜色，setOption 会静默失败
+  chartTokens: () => ({ primary: '#111', primarySoft: '#222', success: '#333', warning: '#444', danger: '#555', info: '#222', muted: '#666', secondary: '#777', series: ['#111', '#222', '#666'], font: chartFont.value, axisLine: '#888', splitLine: '#999', tooltipBg: '#fff', tooltipBorder: '#ddd' }),
   baseTooltip: () => ({}),
   emptyChartOption: () => ({}),
   bindThemeChange: () => vi.fn(),

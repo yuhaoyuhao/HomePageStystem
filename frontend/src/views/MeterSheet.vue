@@ -749,20 +749,20 @@ onBeforeUnmount(() => {
 /* 四色计数条：格与格之间露出 2px 底色当分隔线（不画边框），每格左侧一道语义色标。
    零值也占位 —— 这四格是快照不是操作入口，「0 间未录入」本身就是该知道的信息。 */
 .counters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-05);
-  background: var(--line-soft); border-radius: var(--radius-sm); overflow: hidden;
-  margin-bottom: var(--sp-2); box-shadow: var(--shadow-card); }
-.ct { background: var(--card); padding: var(--sp-15) var(--sp-2); position: relative; min-width: 0; }
+  flex: 1 1 100%; background: var(--line-soft); border-radius: var(--radius-sm); overflow: hidden; }
+.ct { background: var(--card); padding: var(--sp-15) var(--sp-2); position: relative; min-width: 0; align-self: start; }
 .ct::before { content: ''; position: absolute; inset-block: 0; inset-inline-start: 0; width: var(--sp-05);
   background: var(--line); }
 .ct.done::before { background: var(--success); }
 .ct.prefill::before { background: var(--info); }
 .ct.locked::before { background: var(--neutral); }
-.ct span { display: block; font-size: var(--fs-xs); color: var(--text-muted); font-weight: 500; }
-.ct b { font-size: var(--fs-title); font-weight: 750; color: var(--text-title); }
-.ct i { font-style: normal; font-size: var(--fs-xs); color: var(--text-muted); margin-left: var(--sp-05); }
+.ct span { display: block; font-size: var(--fs-xs); line-height: 1.3; color: var(--text-muted); font-weight: 500; }
+/* 数字与单位要同一行：b 用 inline-block，后面的「间」才不会掉到下一行 */
+.ct b { display: inline-block; margin-top: var(--sp-05); font-size: var(--fs-kpi); font-weight: 700; letter-spacing: -.03em; line-height: 1.15; color: var(--text-title); }
+.ct i { font-style: normal; font-size: var(--fs-xs); color: var(--text-muted); margin-left: var(--sp-05); line-height: 1.15; }
 .ct.done b { color: var(--success); }
 .ct.prefill b { color: var(--info); }
-@media (max-width: 767px) { .counters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 767px) { .counters { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ct { padding: var(--sp-1) var(--sp-15); } }
 @media (prefers-reduced-motion: reduce) { .counters { box-shadow: var(--shadow-card); } }
 
 :deep(.meter-table-wrap) { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-control); }
@@ -868,10 +868,11 @@ onBeforeUnmount(() => {
 .meter-save-result.has-issues { color: var(--warning); background: var(--warning-soft); }
 .meter-prices { margin-inline-start: auto; color: var(--text-secondary); font-size: var(--fs-xs); white-space: nowrap; }
 .meter-enter-help { white-space: nowrap; }
-.context-panel { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-15); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius-control); }
+.context-panel { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-15); background: var(--fill); border: 1px solid var(--border); border-radius: var(--radius-control); }
 .context-panel > * { min-width: 0; }
 .context-panel > :nth-child(1) { flex: 0 0 13rem; }
 .context-panel > :nth-child(2) { flex: 0 1 var(--period-control-width); }
+.context-panel > .context-status { flex: 1 1 100%; }
 .meter-save-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-top: var(--sp-2); padding: var(--sp-15) var(--sp-2); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-card); }
 @media (max-width: 767px) {
   :deep(.meter-input input) { min-height: 2.75rem; font-size: max(var(--fs-input-mobile), var(--fs-md)); }

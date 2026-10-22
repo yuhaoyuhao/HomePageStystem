@@ -15,8 +15,19 @@
 
     <template v-else>
       <section v-show="tab === 'income'" class="report-section">
+        <!-- 深色 centerpiece：到账月实收是这一屏的结论，单独占一块深色面，其余七项留在白底窄带。
+             全屏只此一块深色（深色 centerpiece 规则）。
+             口径写在面板里：到账月 ≠ 账期，房东对账要的是「这个月实际收到多少」。 -->
+        <section class="key-panel report-hero">
+          <div class="report-hero-head">
+            <span class="key-label report-hero-label">实收（到账月）</span>
+            <span class="report-hero-range">近 {{ months }} 个月</span>
+          </div>
+          <AmountValue class="report-hero-value" :value="incomeHero.value" strong />
+          <p class="report-hero-note">按收款发生的月份计入，不是账期口径；窄带里的「账期实收」才是按账单所属账期算的。</p>
+        </section>
         <div class="kpi-strip report-kpis income-kpis" aria-label="收入摘要">
-          <div v-for="card in incomeCards" :key="card.label" class="kpi-item" :class="{ 'kpi-hero': card.hero }">
+          <div v-for="card in incomeCards" :key="card.label" class="kpi-item">
             <span class="kpi-label">{{ card.label }}</span>
             <AmountValue class="report-kpi-value" :value="card.value" :tone="card.label === '维修成本' ? 'bad' : card.label === '净收入' ? netTone(card.value) : 'default'" strong />
           </div>
@@ -261,7 +272,6 @@ const incomeCards = computed(() => {
   return [
     { label: '累计应收', value: t.due || 0, color: SEMANTIC.primary },
     { label: '账期实收', value: t.period_received || 0, color: SEMANTIC.success },
-    { label: '实收(到账月)', value: t.received || 0, color: SEMANTIC.success, hero: true },
     { label: '租金收入', value: t.rent || 0, color: SEMANTIC.info },
     { label: '水电收入', value: t.utility || 0, color: SEMANTIC.warning },
     { label: '其他收入', value: t.other || 0, color: SEMANTIC.muted },
@@ -269,6 +279,8 @@ const incomeCards = computed(() => {
     { label: '净收入', value: t.net || 0, color: SEMANTIC.title },
   ]
 })
+// 到账月实收：整页的结论，单独一块深色面板（模板里的 .report-hero）
+const incomeHero = computed(() => ({ value: income.value.total?.received || 0 }))
 const netTone = (value) => Number(value) < 0 ? 'bad' : 'ok'
 // 入住率 / 空置率：总房日为 0 时后端给 null，显示「—」而不是 0%（U-31）
 const hasRate = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
@@ -556,7 +568,7 @@ onBeforeUnmount(() => {
 /* 收入构成：单根堆叠条 + 下方图例。堆叠高度天然等于三项之和，
    所以不再单画一根「合计」线（原型的做法就是不用它）。零值段自动消失。 */
 .composition-bar { display: flex; height: 30px; gap: var(--sp-05); margin: var(--sp-2) 0 var(--sp-15); }
-.composition-bar i { display: block; border-radius: var(--radius-xs); min-width: 2px;
+.composition-bar i { display: block; border-radius: var(--radius-xs); min-width: 4px;
   transform-origin: left; animation: draw .8s cubic-bezier(.2,.7,.3,1) both; }
 .seg-rent { background: var(--primary); }
 .seg-utility { background: var(--success); }
@@ -571,21 +583,39 @@ onBeforeUnmount(() => {
 .report-tabs { margin-bottom: var(--sp-3); }
 .report-section { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-3); }
 .report-section > * { min-width: 0; }
-.report-kpis { grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr)); gap: var(--sp-1); margin-bottom: 0; }
-.cost-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-/* 收入摘要有 8 张卡：固定每行 4 张（2 行整齐），而不是按最小宽度塞满一行——一行 8 张每张只剩 ~230px，十几位的金额放不下 */
+.report-kpis { margin-bottom: var(--sp-0); }
+/* 收入摘要有 7 格：固定每行 4 张（2 行），而不是按最小宽度塞满一行——
+   一行 7 张每张只剩 ~190px，十几位的金额放不下（金额是固定 17px，不随格子缩）。
+   窄带现在是 grid（全局），所以这里的列数是真能生效的。 */
 .income-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.deposit-kpis { grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr)); }
+.cost-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.deposit-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+/* 固定列数时最后一行往往填不满（7 格排 4 列 = 4 + 3），窄带右侧会空一块米色，
+   看着像坏掉的格子。让最后一项跨到末列把整行填满——
+   「净收入」是这一行的结论，占两格也是重要性编码，不是补丁。
+   （全局窄带用 auto-fit 不需要这条：auto-fit 会自己折叠空轨道。） */
+.income-kpis .kpi-item:last-child { grid-column: 3 / -1; }
 .income-overpaid-note { margin-bottom: var(--sp-15); }
+/* 深色 centerpiece：到账月实收独占一块。形态归全局 .key-panel（纯色、圆角、无投影），
+   这里只写这一块自己的排版。 */
+.report-hero { display: grid; gap: var(--sp-05); }
+/* grid 子项默认 min-width:auto：内容最小宽度比格子宽时，它不缩而是把格子撑破。
+   深色块在 320px 下只有 238px，「实收（到账月）」+「近 12 个月」最小宽度就有 241px */
+.report-hero > * { min-width: 0; }
+.report-hero-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap; }
+.report-hero-label { font-size: var(--fs-sm); font-weight: 600; }
+.report-hero-range { font-size: var(--fs-xs); color: var(--key-ink-dim); }
+.report-hero-value { display: block; font-size: var(--fs-hero); font-weight: 700; letter-spacing: -.02em; line-height: 1.15; color: var(--key-ink); font-variant-numeric: tabular-nums; }
+.report-hero-note { font-size: var(--fs-xs); line-height: 1.6; color: var(--key-ink-dim); }
 /* container-type 让金额字号可以按「卡片自己的宽度」缩放（下面的 cqi），金额再长也不会撑出方框 */
-.report-kpis .kpi-item { min-width: 0; container-type: inline-size; padding: var(--sp-15) var(--sp-2); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-control); box-shadow: var(--shadow-kpi); }
-/* 到账月实收是整页的结论，单独做深色 centerpiece 并跨两列：宽度直接编码重要性。
-   色值来自 index.css 的 --key-* 令牌（深浅两套），不是写死的暗色块。 */
-.income-kpis .kpi-item.kpi-hero { grid-column: span 2; background: linear-gradient(158deg, var(--key-bg-1), var(--key-bg-2)); border-color: transparent; box-shadow: var(--key-shadow); }
-.income-kpis .kpi-item.kpi-hero .kpi-label { color: var(--key-ink-dim); }
-.income-kpis .kpi-item.kpi-hero .report-kpi-value { color: var(--key-ink); font-size: min(var(--fs-kpi), 11cqi); }
-.income-kpis .kpi-item.kpi-hero .kpi-note { color: var(--key-ink-dim); }
+.report-kpis .kpi-item { min-width: 0; padding: var(--sp-15) var(--sp-25); background: var(--card); border: 0; border-radius: 0; }
+/* 概览条的金额不走容器查询字号：container-type: inline-size 在 flex 子项上
+   会与「按宽度算字号」互相牵制，实测金额会缩到几乎看不见。
+   这里直接给定档位，长金额靠 .kpi-value 的省略兜底。 */
 .report-kpis .kpi-label { display: block; color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.35; margin-bottom: var(--sp-05); white-space: normal; }
+/* 十几位的金额比任何「每行 4 格」的排布都宽：允许它自己撑开格子，
+   一行放不下就换行，而不是让相邻两格的数字叠在一起。 */
+.report-kpis .report-kpi-value { display: block; font-size: var(--fs-section); font-weight: 700; letter-spacing: -.02em; line-height: 1.25; color: var(--text-title); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .report-kpi-value { display: block; max-width: 100%; overflow: visible; overflow-wrap: anywhere; font-size: min(var(--fs-title), 8.5cqi); font-variant-numeric: tabular-nums; font-weight: 700; line-height: 1.25; letter-spacing: -.02em; }
 .income-formula { margin: calc(var(--sp-1) * -1) 0 0; font-size: var(--fs-xs); line-height: 1.6; }
 .kpi-note { display: block; margin-top: var(--sp-05); font-size: var(--fs-2xs); }
@@ -593,10 +623,15 @@ onBeforeUnmount(() => {
 /* 内容区 = 窗口宽 − 侧边栏，窗口 1280 以下一行 4 张每张只剩 ~190px，字号被压得太小，改一行 2 张 */
 @media (max-width: 1280px) {
   .income-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* 两列时「跨到末列」就是跨满整行 */
+  .income-kpis .kpi-item:last-child { grid-column: 1 / -1; }
 }
 @media (max-width: 992px) {
   .cost-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .deposit-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* 5 格排 2 列，最后一项占满整行，右侧不留空地 */
+  .deposit-kpis .kpi-item:last-child { grid-column: 1 / -1; }
+  .cost-kpis .kpi-item:last-child { grid-column: 1 / -1; }
 }
 .report-chart-panel { padding: var(--sp-2); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-card); }
 /* 图表卡的标题行比全局 .panel-header 紧凑 */
@@ -613,7 +648,9 @@ onBeforeUnmount(() => {
 .report-count-note { margin-bottom: var(--sp-1); }
 @media (max-width: 767px) {
   .report-tabs { margin-bottom: var(--sp-2); }
-  .report-kpis { grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr)); }
+  /* 固定两列，不用 auto-fit：auto-fit 会折叠空轨道，和「最后一项跨列」的规则相冲 */
+  .report-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .report-kpis .kpi-item:last-child { grid-column: 1 / -1; }
   .cost-kpis { grid-template-columns: 1fr; }
   .report-kpis .kpi-item { padding: var(--sp-15); }
   .report-kpi-value { font-size: min(var(--fs-section), 8.5cqi); }

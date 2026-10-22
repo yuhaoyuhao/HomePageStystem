@@ -105,6 +105,9 @@ export const rateText = (value, digits = 2) => {
   const scale = 10 ** digits
   // 加一个极小量抵消 99.98 * 100 = 9997.999… 这类二进制误差，再向下截断
   const floored = Math.floor(n * scale + 1e-6) / scale
+  // 向下截断会把很小的正数压成 0：「已收 3,244 元 / 应收 1 亿」写成 0.00% 是假的，
+  // 读起来像一分钱没收到。真的是零才写 0.00%，小的正数写 <0.01%。
+  if (floored === 0 && n > 0) return `<${(1 / scale).toFixed(digits)}%`
   return `${floored.toFixed(digits)}%`
 }
 

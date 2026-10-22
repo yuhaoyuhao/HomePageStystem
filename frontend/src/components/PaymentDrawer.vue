@@ -229,11 +229,13 @@ const submit = async () => {
   border-radius: var(--radius-control);
   overflow: hidden;
 }
-.cell { display: flex; flex-direction: column; align-items: center; gap: var(--sp-05); padding: var(--sp-1) 0; min-width: 0; }
+.cell { display: flex; flex-direction: column; align-items: center; gap: var(--sp-05); padding: var(--sp-1) 0; min-width: 0; container-type: inline-size; }
 .cell + .cell { border-left: 1px solid var(--line); }
 .cell .k { font-size:var(--fs-xs); color: var(--text-muted); }
-.cell :deep(.amount-value) { font-size:var(--fs-section); font-weight: 600; color: var(--text-title); }
-.cell:last-child :deep(.amount-value) { font-size: var(--fs-title); }
+/* 金额按格子自己的宽度缩放：这一格只有抽屉半宽的三分之一，
+   写死 17px / 32px 时，「¥1,040.00」会顶出格子右缘被裁掉一半。 */
+.cell :deep(.amount-value) { font-size: clamp(var(--fs-sm), 20cqi, var(--fs-section)); font-weight: 600; color: var(--text-title); }
+.cell:last-child :deep(.amount-value) { font-size: clamp(var(--fs-md), 23cqi, var(--fs-kpi)); }
 .cell :deep(.amount-value.tone-bad) { color: var(--danger); }
 .payment-details, .payment-records { border-top: 1px solid var(--line); }
 .payment-details { margin-top: var(--sp-15); }

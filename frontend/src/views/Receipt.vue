@@ -82,7 +82,7 @@
       <footer class="receipt-sign">
         <div class="receipt-signature"><span>收款人签字</span><i /></div>
         <!-- 财务专用章：低透明度、旋转，像盖上去的；aria-hidden 因为它纯装饰，
-             aria 不该读到一个空的假控件。颜色用 --rc-seal（琥珀），不用红色 ——
+             aria 不该读到一个空的假控件。颜色用 --rc-seal（主色墨绿），不用红色 ——
              红色在本系统是「异常/资金风险」语义，印章不该占用那个信号。 -->
         <div class="receipt-seal" aria-hidden="true"><span>{{ companyName }}</span><b>财务专用章</b></div>
       </footer>
@@ -172,11 +172,14 @@ const companyName = computed(() => data.value?.company_name && data.value.compan
 const printReceipt = () => window.print()
 </script>
 <style scoped>
-.receipt-page { --rc-canvas: #f4f0e9; --rc-bg: #f8f4ee; --rc-card: #fffdf9; --rc-ink: #2a2419; --rc-sub: #7d7059; --rc-line: rgba(48, 32, 20, .1); --rc-brand: #b87c16; --rc-seal: #b87c16; --rc-success: var(--success-on-light); --primary: var(--rc-brand); --text-title: var(--rc-ink); --text-body: var(--rc-ink); --text-muted: var(--rc-sub); --card: var(--rc-card); --line: var(--rc-line); --ui-primary: var(--rc-brand);
+/* 收据是凭证，不是网页。它有自己的纸面色板（--rc-*），但品牌色跟系统一致：
+   租客拿走的那张纸和系统里是同一个机构，不该印着一个已经换掉的琥珀色。
+   --rc-sub 从 3.5:1 提到 ~7:1：次要文字也要读得清，印出来才发现看不清就晚了。 */
+.receipt-page { --rc-canvas: #f2efe7; --rc-bg: #f8f6f0; --rc-card: #fffdf9; --rc-ink: #24231f; --rc-sub: #5d5749; --rc-line: rgba(36, 35, 31, .1); --rc-brand: #2f5d50; --rc-seal: #2f5d50; --rc-success: var(--success-on-light); --primary: var(--rc-brand); --text-title: var(--rc-ink); --text-body: var(--rc-ink); --text-muted: var(--rc-sub); --card: var(--rc-card); --line: var(--rc-line); --ui-primary: var(--rc-brand);
   /* 纸面始终浅色：Nuxt UI 的 --ui-* 在 :root 已按暗色代入（自定义属性在声明处解析），改 --card 管不到它们，
      暗色下「打印收据」按钮仍是暗底浅字；品牌标识用的 --primary-light / --primary-soft 同理（D-19） */
-  --rc-brand-light: rgba(192, 135, 28, .13); --rc-brand-soft: #e5c88c; --rc-fill: #f8f4ee; --rc-border: rgba(48, 32, 20, .15);
-  --rc-brand-deep: #8f6410; --rc-on-brand: #1a1206; --rc-glow: rgba(184, 124, 22, .32);
+  --rc-brand-light: rgba(47, 93, 80, .12); --rc-brand-soft: #c3d6cf; --rc-fill: #f8f6f0; --rc-border: rgba(36, 35, 31, .15);
+  --rc-brand-deep: #24483e; --rc-on-brand: #ffffff;
   --primary-light: var(--rc-brand-light); --primary-soft: var(--rc-brand-soft); --fill: var(--rc-fill); --border: var(--rc-border);
   --ui-bg: var(--rc-card); --ui-bg-muted: var(--rc-fill); --ui-bg-elevated: var(--rc-card); --ui-bg-accented: var(--rc-fill);
   --ui-text: var(--rc-ink); --ui-text-highlighted: var(--rc-ink); --ui-text-muted: var(--rc-sub); --ui-text-dimmed: var(--rc-sub);
@@ -193,7 +196,7 @@ const printReceipt = () => window.print()
 /* 抬头：机构在左、单据号在右。收据是凭证，抬头得像凭证而不像网页标题栏 */
 .receipt-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); }
 .receipt-org { display: flex; align-items: center; gap: var(--sp-15); min-width: 0; }
-.receipt-mark { display: grid; place-items: center; width: var(--sp-5); height: var(--sp-5); flex-shrink: 0; border-radius: var(--radius-sm); background: linear-gradient(150deg, var(--rc-brand), var(--rc-brand-deep)); color: var(--rc-on-brand); font-size: var(--fs-md); font-weight: 800; box-shadow: 0 4px 10px var(--rc-glow); }
+.receipt-mark { display: grid; place-items: center; width: var(--sp-5); height: var(--sp-5); flex-shrink: 0; border-radius: var(--radius-sm); background: var(--rc-brand); color: var(--rc-on-brand); font-size: var(--fs-md); font-weight: 800; }
 .receipt-org b { display: block; font-size: var(--fs-sm); color: var(--rc-ink); font-weight: 700; }
 .receipt-org small { display: block; font-size: var(--fs-2xs); color: var(--rc-sub); }
 .receipt-no { text-align: right; flex-shrink: 0; }
@@ -203,8 +206,11 @@ const printReceipt = () => window.print()
 .receipt-title-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin: var(--sp-3) var(--sp-0) var(--sp-15); padding-bottom: var(--sp-15); border-bottom: 2px solid var(--rc-ink); }
 .receipt-title-row h1 { font-size: var(--fs-title); margin: var(--sp-0); color: var(--rc-ink); letter-spacing: .02em; }
 /* 收讫章：财务凭证惯例是红色印章，但红色在本系统里是「异常 / 资金风险」的语义色，
-   用琥珀色做章——有章的样子，又不会和「这里出问题了」撞色。 */
-.receipt-status { flex-shrink: 0; padding: var(--sp-05) var(--sp-15); font-size: var(--fs-xs); font-weight: 700; letter-spacing: .08em; color: var(--rc-seal); border: 2px solid currentColor; border-radius: var(--radius-paper); transform: rotate(-4deg); opacity: .8; }
+   用主色墨绿做章——有章的样子，又不会和「这里出问题了」撞色。 */
+/* 印章是旋转的，旋转后右侧会伸出原位（72px 圆章转 12° 多出约 7px）。
+   打印时这点超出正好被纸边切掉，所以给它留出等量余量。
+   （A4 宽 794px 下量到的就是：章右缘 795 / 801，视口 794。） */
+.receipt-status { flex-shrink: 0; margin-right: var(--sp-05); padding: var(--sp-05) var(--sp-15); font-size: var(--fs-xs); font-weight: 700; letter-spacing: .08em; color: var(--rc-seal); border: 2px solid currentColor; border-radius: var(--radius-paper); transform: rotate(-4deg); opacity: .8; }
 .receipt-status.receipt-pending { color: var(--rc-sub); border-width: 1px; opacity: .7; transform: none; }
 .receipt-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--sp-4); margin: var(--sp-0); }.receipt-details > div { display: grid; grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr); gap: var(--sp-1); align-items: baseline; padding: var(--sp-1) var(--sp-0); border-bottom: 1px dashed var(--rc-line); }.receipt-details dt { color: var(--rc-sub); }.receipt-details dd { min-width: 0; margin: var(--sp-0); overflow-wrap: anywhere; }
 .receipt-block { margin-top: var(--sp-3); }
@@ -237,7 +243,9 @@ const printReceipt = () => window.print()
 .receipt-seal {
   width: 72px; height: 72px; flex-shrink: 0; display: grid; place-content: center; text-align: center;
   border: 2px solid currentColor; border-radius: 50%; color: var(--rc-seal);
-  transform: rotate(-12deg); opacity: .42;
+  /* 转 12° 后右侧多伸出约 7px：留出余量，否则打印时被纸边切掉 */
+  margin-right: var(--sp-1);
+  transform: rotate(-12deg); opacity: .58;
 }
 .receipt-seal span { display: block; font-size: var(--fs-2xs); letter-spacing: .04em; }
 .receipt-seal b { display: block; font-size: var(--fs-xs); font-weight: 700; margin-top: var(--sp-05); }

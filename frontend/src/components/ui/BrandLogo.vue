@@ -12,7 +12,7 @@ defineProps({ name: { type: String, default: '院落经营台' }, compact: Boole
 .brand-lockup { display: inline-flex; min-width: 0; align-items: center; gap: var(--sp-15); color: var(--text-title); font-weight: 650; font-size: var(--fs-md); }
 /* 品牌块是首屏唯一「实心发光」的元件：侧栏全是浅色纸面，没有一个实心块，
    品牌不靠它就只是导航上方的一行文字。琥珀渐变 + glow 是整屏的视觉落款。 */
-.brand-emblem { display: grid; place-items: center; width: var(--control-height); height: var(--control-height); flex-shrink: 0; border: 0; border-radius: var(--radius-sm); background: linear-gradient(150deg, var(--primary-mid), var(--primary)); box-shadow: 0 4px 10px var(--glow); }
+.brand-emblem { display: grid; place-items: center; width: var(--control-height); height: var(--control-height); flex-shrink: 0; border: 0; border-radius: var(--radius-sm); background: var(--primary); }
 .brand-emblem :deep(.courtyard-mark) { width: var(--fs-icon); height: var(--fs-icon); }
 /* 压在琥珀块上的院落图标改单色深色：原来的多层填色是为浅底设计的，
    放到实心琥珀上，墙的近白色会把整块打散。 */

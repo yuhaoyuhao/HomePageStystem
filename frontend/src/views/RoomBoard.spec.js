@@ -8,7 +8,6 @@ const routeMock = vi.hoisted(() => ({ path: '/board', params: {}, query: {} }))
 
 vi.mock('../api', () => apiMocks)
 vi.mock('vue-router', () => ({ useRouter: () => routerMock, useRoute: () => routeMock }))
-vi.mock('../components/RoomCollectDialog.vue', () => ({ default: { name: 'RoomCollectDialog', props: ['room', 'modelValue'], template: '<div />' } }))
 
 const board = (suffix = '') => ({
   courtyards: [{
@@ -30,24 +29,37 @@ beforeEach(() => {
 })
 
 describe('RoomBoard 房态看板', () => {
-  // 原型复刻的 bento 五卡：跑绿不代表它渲染出来了，这里直接断言 DOM 里真有
-  it('复刻：顶部五卡 bento 全部渲染，宽度用 2.15fr/1.7fr/1fr… 编码重要性', async () => {
+  // 平面图是这一页的全部：跑绿不代表它渲染出来了，这里直接断言 DOM 里真有
+  it('每个院落一张平面图，房间按房态上色，空房方块直接摆着月租', async () => {
     const wrapper = mount((await import('./RoomBoard.vue')).default, { global: { stubs: nuxtUIStubs() } })
     await flushPromises()
 
-    const bento = wrapper.find('.board-bento')
-    expect(bento.exists()).toBe(true)
-    expect(bento.find('.b-hero').exists()).toBe(true)   // 可立即签约
-    expect(bento.find('.b-mid').exists()).toBe(true)    // 房态分布
-    expect(bento.findAll('.b-mini')).toHaveLength(3)     // 可出租 / 入住率 / 本月租金
-    // 可出租那张是深色 centerpiece
-    expect(bento.find('.b-mini.panel-key').exists()).toBe(true)
-    // 数字真的算出来了：1 间空置、入住率 50%（1 在租 / 2 间可租）、月租 2180
-    expect(bento.find('.b-mini.panel-key .b-mini-big').text()).toContain('1')
-    expect(bento.findAll('.b-mini')[1].text()).toContain('50%')
-    expect(bento.findAll('.b-mini')[2].text()).toContain('0.22')
-    // 空置房进了大卡，可点去签约
-    expect(bento.findAll('.b-hero-row')).toHaveLength(1)
+    const plans = wrapper.findAll('.plan-card')
+    // 只有院落平面图：可出租清单已并进方块里的租金，不再单独占一张卡
+    expect(plans).toHaveLength(1)
+    expect(wrapper.find('.plan-vacant').exists()).toBe(false)
+
+    expect(wrapper.findAll('.plan-room')).toHaveLength(2)
+    // 颜色编码的是状态本身，不只是文案
+    expect(wrapper.find('.plan-room.is-rented').text()).toContain('A101')
+    expect(wrapper.find('.plan-room.is-vacant').text()).toContain('A102')
+
+    // 概览条把结论数字算出来了：2 间、1 在租、1 空置
+    const values = wrapper.findAll('.kpi-value').map((node) => node.text())
+    expect(values[0]).toContain('2')
+    expect(values[1]).toContain('1')
+    expect(values[2]).toContain('1')
+    expect(wrapper.text()).toContain('50%')
+
+    // 空置方块上写着这间房的月租——「哪间空」和「空房值多少」在同一个方块里回答
+    const vacantRoom = wrapper.find('.plan-room.is-vacant')
+    expect(vacantRoom.find('.plan-room-rent').text()).toBe('¥980.00')
+    // 在租房不显示月租：那不是它现在要回答的问题
+    expect(wrapper.find('.plan-room.is-rented').find('.plan-room-rent').exists()).toBe(false)
+
+    // 点空置方块直接去签约
+    await vacantRoom.trigger('click')
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/leases/create', query: { room_id: 2 } })
   })
 
   it('空院落是成功空态，文案不是接口失败提示', async () => {
@@ -70,13 +82,12 @@ describe('RoomBoard 房态看板', () => {
 
     wrapper.vm.rentThis(wrapper.vm.courtyards[0].rooms[1])
     expect(routerMock.push).toHaveBeenCalledWith({ path: '/leases/create', query: { room_id: 2 } })
-    // 收租在看板上直接弹窗，弹窗拿到的是这间房（按房间 id 取单），不再跳去账单列表
-    const room = wrapper.vm.courtyards[0].rooms[0]
-    const collect = wrapper.findAll('button').find((button) => button.text().includes('收租'))
-    await collect.trigger('click')
-    expect(wrapper.vm.collectOpen).toBe(true)
-    expect(wrapper.vm.collectRoom).toEqual(room)
-    expect(routerMock.push).not.toHaveBeenCalledWith(expect.objectContaining({ path: '/bills' }))
+    // 空置方块点开直接进新签合同：空房的下一步就是把它租出去
+    await wrapper.findAll('.plan-room')[1].trigger('click')
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/leases/create', query: { room_id: 2 } })
+    // 在租方块点开进房间详情：收款在详情页完成（那里有「登记收款」）
+    await wrapper.findAll('.plan-room')[0].trigger('click')
+    expect(routerMock.push).toHaveBeenCalledWith('/rooms/1')
   })
 
   it('带 ?status=vacant 进来时只看空房', async () => {
@@ -120,10 +131,10 @@ describe('RoomBoard 房态看板', () => {
     wrapper.vm.selectedCourtyard = '2'
     await flushPromises()
     expect(wrapper.findAll('.board-status-tabs .filter-count').map(node => node.text())).toEqual(['2', '0', '0', '1', '1', '0'])
-    expect(wrapper.findAll('.room-card')).toHaveLength(2)
+    expect(wrapper.findAll('.plan-room')).toHaveLength(2)
     await wrapper.get('.board-status-tabs').findAll('button')[4].trigger('click')
-    expect(wrapper.findAll('.room-card')).toHaveLength(1)
-    expect(wrapper.get('.room-card').text()).toContain('B102')
+    expect(wrapper.findAll('.plan-room')).toHaveLength(1)
+    expect(wrapper.get('.plan-room').text()).toContain('B102')
     expect(wrapper.findAll('.board-status-tabs .filter-count').map(node => node.text())).toEqual(['2', '0', '0', '1', '1', '0'])
     wrapper.unmount()
   })
@@ -133,14 +144,13 @@ describe('RoomBoard 房态看板', () => {
     await flushPromises()
     wrapper.vm.keyword = '13800001122'
     await flushPromises()
-    expect(wrapper.findAll('.room-card')).toHaveLength(1)
+    expect(wrapper.findAll('.plan-room')).toHaveLength(1)
     expect(wrapper.findAll('.board-status-tabs .filter-count').map(node => node.text())).toEqual(['1', '0', '0', '1', '0', '0'])
     await wrapper.get('.board-status-tabs').findAll('button')[1].trigger('click')
-    expect(wrapper.findAll('.room-card')).toHaveLength(0)
-    expect(wrapper.text()).toContain('当前显示 0 间')
+    expect(wrapper.findAll('.plan-room')).toHaveLength(0)
     wrapper.vm.keyword = ''
     await flushPromises()
-    expect(wrapper.findAll('.room-card')).toHaveLength(1)
+    expect(wrapper.findAll('.plan-room')).toHaveLength(1)
     expect(wrapper.findAll('.board-status-tabs .filter-count').map(node => node.text())).toEqual(['2', '1', '0', '1', '0', '0'])
     wrapper.unmount()
   })
@@ -161,7 +171,7 @@ describe('RoomBoard 房态看板', () => {
 })
 
 describe('RoomBoard 状态文案', () => {
-  it('非在租房间的状态文案取枚举标签（停用而不是自写的暂停出租），维修中可跳到该房间工单', async () => {
+  it('非在租房间的方块副标题取枚举标签（停用而不是自写的暂停出租）', async () => {
     const { ROOM_STATUS } = await import('../utils/format')
     apiMocks.getRoomBoard.mockResolvedValue({
       courtyards: [{ id: 1, name: '槐树院', status_count: {}, rooms: [
@@ -172,10 +182,11 @@ describe('RoomBoard 状态文案', () => {
     })
     const wrapper = mount((await import('./RoomBoard.vue')).default, { global: { stubs: nuxtUIStubs() } })
     await flushPromises()
-    const copies = wrapper.findAll('.vacant-copy').map((node) => node.text())
+    const copies = wrapper.findAll('.plan-room-sub').map((node) => node.text())
     expect(copies).toEqual([ROOM_STATUS.disabled.label, ROOM_STATUS.repairing.label])
     expect(wrapper.text()).not.toContain('暂停出租')
-    await wrapper.findAll('button').find((button) => button.text() === '查看工单').trigger('click')
-    expect(routerMock.push).toHaveBeenCalledWith({ path: '/repairs', query: { room_id: 4 } })
+    // 方块点开进房间详情，报修单从详情页或报修页进
+    await wrapper.findAll('.plan-room')[1].trigger('click')
+    expect(routerMock.push).toHaveBeenCalledWith('/rooms/4')
   })
 })

@@ -261,8 +261,7 @@ onBeforeUnmount(() => { ++loadVersion })
 .room-summary-title { display: flex; align-items: center; gap: var(--sp-1); }
 .room-summary-note { min-width: 0; max-width: min(45ch, 100%); overflow-wrap: anywhere; text-align: end; }
 .room-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 0; }
-.room-kpis .kpi-item { position: relative; min-width: 0; border-right: 1px solid var(--line-soft); }
-.room-kpis .kpi-item:last-child { border-right: 0; }
+.room-kpis .kpi-item { position: relative; min-width: 0; }
 .room-kpis .kpi-item > svg, .room-kpis .kpi-item > :deep(.iconify) { color: var(--primary-ink); }
 .kpi-item { display: flex; align-items: baseline; gap: var(--sp-05); }
 .kpi-item > span { color: var(--text-muted); font-size: var(--fs-sm); }

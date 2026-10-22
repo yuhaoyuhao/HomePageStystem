@@ -324,10 +324,10 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
 .filter-summary .kpi-strip { margin: var(--sp-0); border-top: 0; border-top-left-radius: var(--sp-0); border-top-right-radius: var(--sp-0); box-shadow: none; }
 /* 只有 3 个 KPI，所以列数写 3（全局是 4 列）；其余外观跟随全局 .kpi-strip。
    原先这里连边框和阴影都抄了一份，硬边框比全局重，而且 scoped 特异性更高，
-   导致全局 1100px 的两列断点对它失效 —— 手机上仍是三列。 */
+   导致全局 1100px 的两列断点对它失效 —— 手机上仍是三列。
+   分隔线跟着全局走间隙法，本页不要再画自己的竖线（换行后必然错位）。 */
 .kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.kpi-item { display: flex; align-items: baseline; gap: var(--sp-1); min-height: var(--sp-5); padding: var(--sp-15) var(--sp-25); border-right: 0; }
-.kpi-item + .kpi-item { border-left: 1px solid var(--line-soft); }
+.kpi-item { display: flex; align-items: baseline; gap: var(--sp-1); min-height: var(--sp-5); padding: var(--sp-15) var(--sp-25); }
 .kpi-label { color: var(--text-secondary); font-size: var(--fs-sm); }
 .kpi-item strong { margin-left: auto; color: var(--text-title); font-size: var(--fs-kpi); line-height: 1; }
 .kpi-unit { color: var(--text-muted); font-size: var(--fs-xs); }
@@ -344,7 +344,6 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
 
 @media (max-width: 900px) {
   .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .kpi-item:nth-child(3) { border-left: 0; }
   .filter-bar { grid-template-columns: 1fr 1fr; }
   .filter-keyword { grid-column: span 2; }
   .filter-actions { justify-content: flex-start; }
@@ -354,5 +353,12 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
   .filter-bar { grid-template-columns: 1fr; padding: var(--sp-2); }
   .filter-keyword { grid-column: auto; }
   .list-footer { align-items: flex-start; flex-direction: column; }
+}
+
+@media (max-width: 767px) {
+  /* 每个 KPI 里是「标签 + 数字 + 单位」三段，横排时标签被数字挤扁，
+     「30天内到期」会缩成「30天内到…」。窄屏改成竖排：标签独占一行。 */
+  .kpi-item { flex-direction: column; align-items: flex-start; gap: var(--sp-05); }
+  .kpi-item strong { margin-left: 0; }
 }
 </style>

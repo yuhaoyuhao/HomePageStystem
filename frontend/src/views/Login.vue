@@ -104,7 +104,10 @@ const passwordVisible = ref(false)
   max-width: 1440px;
   margin: var(--sp-0) auto;
   padding: var(--sp-5) var(--sp-6);
-  background: radial-gradient(ellipse at 30% 60%, var(--primary-light), transparent 65%);
+  /* 底色留给纸面本身：以前这里铺了一层墨绿光晕（radial-gradient），
+     那是个装饰性色块，读成「发光的背景」。左侧的院落平面插画已经是这一屏的主视觉，
+     背景不再需要第二重装饰。 */
+  background: transparent;
 }
 .login-brand { min-width: 0; position: relative; }
 .login-brand > .brand-lockup { font-size: var(--fs-section); }
@@ -126,9 +129,10 @@ const passwordVisible = ref(false)
   max-width: 440px;
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: calc(var(--radius) * 2);
+  border-radius: var(--radius);
   padding: var(--sp-5);
-  box-shadow: var(--shadow-overlay);
+  /* 表单卡是纸面，不是浮层：靠 1px 描边与双层底衬分层，不挂大投影 */
+  box-shadow: var(--shadow-card);
 }
 .login-form-card::before {
   content: '';
@@ -153,8 +157,10 @@ const passwordVisible = ref(false)
 .login-form-card form { display: grid; gap: var(--sp-3); margin-top: var(--sp-4); }
 .login-security { display: flex; align-items: flex-start; gap: var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); }
 .login-security :deep(.iconify) { flex-shrink: 0; margin-top: .2em; } /* token-ok: 图标与首行文字光学对齐，随字号走 em */
-.login-submit { width: 100%; margin-top: var(--sp-0); justify-content: center; box-shadow: 0 3px 0 var(--primary-hover), 0 8px 16px color-mix(in srgb, var(--primary) 18%, transparent); }
-.login-submit:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 var(--primary-hover); }
+/* 登录按钮是全屏唯一的主 CTA，但仍然是平色：发光与 3D 按压边是消费级 App 的做法，
+   这套设计里唯一被强调的是墨绿本身。按下时靠颜色加深与轻微下沉反馈。 */
+.login-submit { width: 100%; margin-top: var(--sp-0); justify-content: center; }
+.login-submit:active:not(:disabled) { transform: translateY(1px); }
 .login-form-card .login-deploy-hint { font-size: var(--fs-xs); margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--line); line-height: 1.7; }
 @media (max-width: 1100px) {
   .login-page { gap: var(--sp-4); padding: var(--sp-4); grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }

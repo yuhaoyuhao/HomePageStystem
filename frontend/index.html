@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#8f6410">
+  <meta name="theme-color" content="#ffffff">
   <meta name="description" content="院落经营台：管理房源、租客、合同、抄表与账单">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -12,17 +12,17 @@
     try {
       if (localStorage.getItem('theme') === 'dark') {
         document.documentElement.classList.add('dark')
-        document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1b1815')
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1b1a16')
       }
       var font = localStorage.getItem('font')
       if (['sm','xl','max'].includes(font)) document.documentElement.classList.add('font-' + font)
     } catch (error) {}
   </script>
   <style>
-    .boot-splash { min-height: 100dvh; display: grid; place-content: center; gap: 16px; text-align: center; background: #f4f0e9; color: #8f6410; font-family: "PingFang SC",sans-serif; }
+    .boot-splash { min-height: 100dvh; display: grid; place-content: center; gap: 16px; text-align: center; background: #f2efe7; color: #2f5d50; font-family: "PingFang SC",sans-serif; }
     .boot-splash svg { width: 48px; height: 48px; margin: auto; }
     .boot-name { font-size: 16px; letter-spacing: .04em; }
-    html.dark .boot-splash { background: #100e0c; color: #e8a33d; }
+    html.dark .boot-splash { background: #131210; color: #4f9c84; }
     body { margin: 0; }
   </style>
 </head>

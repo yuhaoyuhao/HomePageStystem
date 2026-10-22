@@ -20,7 +20,9 @@
 
     <div class="create-layout">
       <section class="create-main" @input.capture="markDraftEdited" @change.capture="markDraftEdited">
-        <p v-if="validationProblem?.step === step && ['room_id', 'tenant_id'].includes(validationProblem.field)" class="wizard-error" role="alert">{{ validationProblem.message }}</p>
+        <!-- tabindex=-1：错误出现时焦点直接落到这条提示上，读屏读到的是「请选择房间」，
+             而不是只有一句「选择房间」的标题；不占 Tab 顺序 -->
+        <p v-if="validationProblem?.step === step && ['room_id', 'tenant_id'].includes(validationProblem.field)" class="wizard-error" role="alert" tabindex="-1">{{ validationProblem.message }}</p>
         <!-- Step 1: 选房 -->
         <section v-show="step === 0" id="lease-create-step-room" role="region" aria-labelledby="lease-create-step-0" class="panel-card form-panel">
           <div class="panel-heading">
@@ -404,8 +406,12 @@ watch([step, validationProblem], async () => {
   const region = document.getElementById(['lease-create-step-room', 'lease-create-step-tenant', 'lease-create-step-terms'][step.value])
   if (!region) return
   const problem = validationProblem.value
+  // 焦点落点：先给出错的字段本身；选房 / 选租客是整块选择，没有单个字段，
+  // 就落到那条错误提示上——读屏要听到「请选择房间」，而不是只听到一个步骤标题。
   const target = problem?.step === step.value
-    ? region.querySelector(`[data-field="${problem.field}"] input, [data-field="${problem.field}"] button`) || region.querySelector('h2')
+    ? region.querySelector(`[data-field="${problem.field}"] input, [data-field="${problem.field}"] button`)
+      || document.querySelector('.wizard-error')
+      || region.querySelector('h2')
     : region.querySelector('h2')
   target?.focus()
   target?.scrollIntoView?.({ block: 'center', behavior: 'auto' })
@@ -876,13 +882,17 @@ onBeforeUnmount(() => {
 .step-copy { display: flex; flex-direction: column; gap: var(--sp-05); min-width: 0; }
 .step-copy strong { color: var(--text-secondary); font-size: var(--fs-sm); }
 .step-copy small { color: var(--text-muted); font-size: var(--fs-xs); }
-.room-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-15); }
-.pick-room { display: flex; flex-direction: column; gap: var(--sp-1); min-height: var(--sp-6); padding: var(--sp-15); border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--text-body); text-align: left; cursor: pointer; transition: border-color .16s ease, background .16s ease, box-shadow .16s ease; }
-.pick-room:hover, .pick-room.selected { border-color: var(--primary-ink); background: var(--primary-light); box-shadow: var(--shadow-hover); }
+.room-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1); }
+.pick-room { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline;
+  column-gap: var(--sp-2); row-gap: var(--sp-05); padding: var(--sp-15); border: 1px solid var(--border);
+  border-radius: var(--radius-control); background: var(--card); color: var(--text-body); text-align: left;
+  cursor: pointer; transition: border-color .16s ease, background .16s ease; }
+.pick-room .room-meta { grid-column: 1 / -1; }
+.pick-room:hover, .pick-room.selected { border-color: var(--primary-ink); background: var(--primary-light); }
 .room-no { color: var(--text-title); font-size: var(--fs-md); font-weight: 600; }
 .room-price { color: var(--primary-ink); font-size: var(--fs-md); font-weight: 600; }
 .room-price small { color: var(--text-muted); font-size: var(--fs-xs); font-weight: 400; }
-.room-meta { min-height: var(--sp-2); color: var(--text-muted); font-size: var(--fs-xs); }
+.room-meta { color: var(--text-muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .embedded-pagination { display: flex; justify-content: flex-end; margin-top: var(--sp-2); }
 .field-control { width: 100%; }
 .field-control button { flex: 1; }

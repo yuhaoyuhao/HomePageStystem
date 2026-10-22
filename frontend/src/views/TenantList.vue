@@ -286,8 +286,10 @@ const remove = async (row) => {
 .drawer-empty p { margin: var(--sp-1) 0 0; }
 
 @media (max-width: 767px) {
-  .tenant-filters { align-items: stretch; flex-direction: column; }
-  .tenant-search-field { width: 100%; min-width: 0; }
-  .tenant-filters :deep(.filter-tabs) { width: 100%; flex-basis: auto; }
+  .tenant-filters { align-items: stretch; flex-direction: column; gap: var(--sp-1); }
+  /* 列方向下 flex-basis 作用于高度：不清掉会让搜索框被撑成 240px 高，
+     搜索框与筛选条之间出现一大片空白 */
+  .tenant-search-field { width: 100%; min-width: 0; flex: 0 0 auto; }
+  .tenant-filters :deep(.filter-tabs) { width: 100%; flex: 0 0 auto; }
 }
 </style>

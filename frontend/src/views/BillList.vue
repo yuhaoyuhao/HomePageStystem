@@ -650,8 +650,8 @@ watch(() => route.query, (params) => {
 .bills-filters > * { min-width: 0; }
 .bill-filter-actions { align-self: end; }
 .bill-kpis { gap: var(--sp-15); grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); margin: 0 0 var(--sp-1); }
-.bill-kpis .kpi-item { container-type: inline-size; padding: var(--sp-15); border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.bill-kpis .kpi-label { margin-bottom: var(--sp-05); font-size: var(--fs-xs); }
+.bill-kpis .kpi-item { container-type: inline-size; padding: var(--sp-15); border: 0; border-radius: 0; background: var(--card); box-shadow: none; }
+.bill-kpis .kpi-label { margin-bottom: var(--sp-05); font-size: var(--fs-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bill-kpis .amount-value { display: block; font-size: clamp(var(--fs-md), 8cqi, var(--fs-title)); line-height: 1.25; white-space: normal; overflow-wrap: anywhere; }
 .bill-income-note { display: flex; align-items: center; gap: var(--sp-1); margin: 0; color: var(--text-muted); font-size: var(--fs-xs); }
 .bill-identity { display: grid; gap: var(--sp-05); min-width: 0; }
