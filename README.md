@@ -215,6 +215,12 @@ npm run build  # 检查、全部前端测试、打包
 
 前端测试已接进 `npm run build`：导入检查 → lint → 测试 → 打包，任一步失败都不出产物。
 
+视觉走查另有一个不进 build 的工具（需要本机 Chrome 与已启动的 dev 服务）：
+`npm run walk` 用真实浏览器逐页量测横向溢出、文字裁切、渐变残留，并在多宽度 / 明暗 / 字号档下出图。
+专项模式：`--print <路径>` 导出 A4 打印视图与 PDF、`--focus` 检查焦点环、`--empty` 看空态、
+`--error` 注入 500 看错误态、`--longtext` 塞长文本、`--keys` 走键盘闭环（Tab 顺序 / 焦点陷阱 / Esc 关闭 / 焦点归还）、
+`--validate` 看表单校验态、`--shot <选择器>` 定点截某个区块、`--click <选择器>` 定点截图前先点一下（验证「点 A 落到 B」）。登录用 `WALK_AUTH` 环境变量传 JSON。设计规范见 `DESIGN.md`。
+
 CI 同样固定金额算例的业务日期，常规与功能套件在独立 job、独立测试库运行。
 后端测试安装使用与生产相同的 `requirements.lock` 约束。JWT 只允许 HS256，
 依赖审计中的精确例外及其验证依据见 `.github/workflows/ci.yml` 和 `backend/tests/test_dependency_policy.py`。
