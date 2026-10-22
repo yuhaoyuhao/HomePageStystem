@@ -12,6 +12,7 @@
  *   npm run walk -- --theme dark --fonts default,xl
  *   npm run walk -- --print /receipt/xxx   # 打印视图（media=print）
  *   npm run walk -- --focus                 # 焦点环可见性
+ *   npm run walk -- --text-page dashboard --text '.kpi-value'   # 读页面渲染出来的文字
  *
  * 登录用环境变量 WALK_AUTH 传 JSON（{"username":"...","password":"..."}）。
  * 不传则走匿名模式，只能看公开页（如收据）。
@@ -50,6 +51,10 @@ const CLICK = flag('click', '')
 const KEYS = has('keys')
 // 表单校验态：错误提示可见性、是否被裁、焦点有没有归到出错字段
 const VALIDATE = has('validate')
+// 读页面实际渲染出来的文字：验证「数字怎么显示」这类问题——
+// 盒子和截图只能看出大小位置，看不出这个百分比到底写的是 0.00% 还是 <0.01%
+const TEXT = flag('text', '')
+const TEXT_PAGE = flag('text-page', '')
 
 const ALL_PAGES = ['login', 'dashboard', 'monthly', 'board', 'rooms', 'room-detail', 'tenants', 'leases', 'lease-create', 'lease-detail', 'repairs', 'meters', 'bills', 'reports', 'system', 'receipt']
 const ROOM_ID = 1
@@ -517,6 +522,39 @@ async function main() {
       }
     }
 
+    // ---- 读渲染出来的文字：验证「数字怎么显示」
+    if (TEXT) {
+      const list = (TEXT_PAGE ? [TEXT_PAGE] : PAGES).map((p) => ({
+        name: p,
+        path: p === 'room-detail' ? '/rooms/' + ROOM_ID
+          : p === 'lease-detail' ? '/leases/' + LEASE_ID
+          : p === 'receipt' ? '/receipt/32a80fd04da97980'
+          : '/' + p,
+      }))
+      console.log('\n页面文字：' + TEXT)
+      for (const t of list) {
+        await navigate(BASE + t.path)
+        await waitContent()
+        const items = await evaluate(`(() => {
+          const sel = ${JSON.stringify(TEXT)};
+          const out = [];
+          for (const el of document.querySelectorAll(sel)) {
+            const r = el.getBoundingClientRect();
+            if (!r.width || !r.height) continue;                 // 不可见的不算渲染出来的
+            const txt = (el.innerText || el.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ');
+            if (!txt) continue;
+            out.push({ text: txt.slice(0, 80), tag: el.tagName.toLowerCase(),
+              cls: (typeof el.className === 'string' ? el.className.trim().split(/\\s+/).slice(0,2).join('.') : '') });
+          }
+          return out;
+        })()`)
+        if (!items.length) { console.log('   ' + t.name + '：没有匹配的元素'); continue }
+        console.log('   ' + t.name + '（' + items.length + ' 处）：')
+        items.forEach(i => console.log('      ' + i.text + '   ← ' + i.tag + '.' + i.cls))
+        rows.push({ text: { page: t.name, items } })
+      }
+    }
+
     // ---- 键盘闭环验收：焦点陷阱、Esc 关闭、焦点归还
     if (KEYS) {
       const keys = []
@@ -713,7 +751,7 @@ async function main() {
     }
 
     // ---- 常规逐页量测
-    if (!PRINT_PATH && !FOCUS && !EMPTY && !ERROR && !LONG && !SHOT && !KEYS && !VALIDATE) {
+    if (!PRINT_PATH && !FOCUS && !EMPTY && !ERROR && !LONG && !SHOT && !KEYS && !VALIDATE && !TEXT) {
       const targets = PAGES.map((p) => ({
         name: p,
         path: p === 'room-detail' ? '/rooms/' + ROOM_ID

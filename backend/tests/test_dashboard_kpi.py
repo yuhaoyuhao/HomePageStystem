@@ -224,8 +224,8 @@ def test_dashboard_courtyard_collection_aligns_with_period_kpi(client, admin, ba
     empty = collection[empty_courtyard_id]
     assert first["amount_due"] == pytest.approx(rent1["amount_due"])
     assert first["amount_received"] == pytest.approx(partial)
-    # 规则变化（U-29，2026-10）：回收率两位小数、向下取（不足 100 不进位到 100）
-    assert first["recovery_rate"] == _rate_floor2(partial, rent1["amount_due"])
+    # 规则变化（U-29，2026-10）：回收率向下取（不足 100 不进位到 100），传输精度六位小数
+    assert first["recovery_rate"] == _rate_floor6(partial, rent1["amount_due"])
     assert second["amount_due"] == pytest.approx(rent2["amount_due"])
     assert second["amount_received"] == pytest.approx(rent2["amount_due"])
     assert second["recovery_rate"] == 100.0
@@ -239,7 +239,7 @@ def test_dashboard_courtyard_collection_aligns_with_period_kpi(client, admin, ba
     assert stats["kpi"]["month_received"] == pytest.approx(
         sum(row["amount_received"] for row in collection.values())
     )
-    assert stats["kpi"]["recovery_rate"] == _rate_floor2(stats["kpi"]["month_received"], stats["kpi"]["month_due"])
+    assert stats["kpi"]["recovery_rate"] == _rate_floor6(stats["kpi"]["month_received"], stats["kpi"]["month_due"])
 
 
 def test_dashboard_income_excludes_deposit_refund_and_voided_bill(client, admin, base_data):
@@ -376,8 +376,11 @@ def test_dashboard_rejects_invalid_period(period, client, admin):
     assert response.status_code == 422, response.text
 
 
-def _rate_floor2(received, due) -> float:
-    """回收率口径（U-29）：两位小数向下取，独立用 Decimal 复算。"""
+def _rate_floor6(received, due) -> float:
+    """回收率口径（U-29）：六位小数向下取，独立用 Decimal 复算。
+
+    独立复算而不是调被测的 recovery_rate——自己判自己卷子等于没判。
+    """
     from decimal import ROUND_DOWN, Decimal
 
-    return float((Decimal(str(received)) * 100 / Decimal(str(due))).quantize(Decimal("0.01"), rounding=ROUND_DOWN))
+    return float((Decimal(str(received)) * 100 / Decimal(str(due))).quantize(Decimal("0.000001"), rounding=ROUND_DOWN))

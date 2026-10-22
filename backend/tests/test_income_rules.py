@@ -264,12 +264,32 @@ def test_dashboard_trend_has_no_float_noise(client, admin, base_data):
 
 @needs_frozen_today
 def test_recovery_rate_rounds_down():
-    assert recovery_rate(Decimal("100021129.16"), Decimal("100039906.40")) == 99.98
-    assert recovery_rate(Decimal("99999999.98"), Decimal("99999999.99")) == 99.99
+    """回收率向下取，传输精度六位小数（U-29）。
+
+    「向下取」这条语义不变：99.995% 不会进位成 100%。量化位数从两位提到六位，
+    是为了让很小的正数（如 0.0032%）不被抹成 0——显示层（前端 rateText）拿到
+    真值后自己决定写 0.00% 还是 <0.01%。
+    """
+    assert recovery_rate(Decimal("100021129.16"), Decimal("100039906.40")) == 99.98123
+    assert recovery_rate(Decimal("99999999.98"), Decimal("99999999.99")) == 99.999999
     assert recovery_rate(Decimal("1000"), Decimal("1000")) == 100.0
-    assert recovery_rate(Decimal("1"), Decimal("3")) == 33.33
-    assert recovery_rate(Decimal("2"), Decimal("3")) == 66.66
+    assert recovery_rate(Decimal("1"), Decimal("3")) == 33.333333
+    assert recovery_rate(Decimal("2"), Decimal("3")) == 66.666666
     assert recovery_rate(Decimal("0"), Decimal("0")) is None
+
+
+@needs_frozen_today
+def test_recovery_rate_keeps_tiny_positive():
+    """很小的正数不能被抹成 0：「已收 3,244 / 应收 1 亿」是 0.0032%，不是 0%。
+
+    量化到两位时它是 0.0，前端分不出「真的是零」和「小到看不见」——
+    工作台会写 0.00%，读起来像一分钱没收到。
+    """
+    assert recovery_rate(Decimal("3244.30"), Decimal("100032898.85")) == 0.003243
+    # 现实场景的极小值：应收 10 万、实收 1 元 = 0.001%，同样要留住
+    assert recovery_rate(Decimal("1"), Decimal("100000")) == 0.001
+    # 真的是零仍然是零（前端据此写 0.00% 而不是 <0.01%）
+    assert recovery_rate(Decimal("0"), Decimal("1000")) == 0.0
 
 
 @needs_frozen_today
@@ -280,7 +300,9 @@ def test_dashboard_recovery_rate_below_100(client, admin, base_data):
     b = rent_bill(client, h, lease, "2026-09")
     pay(client, h, b["id"], "9999.98")
     kpi = client.get(f"{API}/dashboard/stats", headers=h, params={"period": "2026-09"}).json()["data"]["kpi"]
-    assert kpi["recovery_rate"] == 99.99
+    # 9999.98 / 9999.99 = 99.999899…% → 六位小数向下取 99.999899（显示层再截成 99.99%）
+    assert kpi["recovery_rate"] == 99.999899
+    assert kpi["recovery_rate"] < 100
 
 
 @needs_frozen_today

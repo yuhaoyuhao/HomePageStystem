@@ -2,7 +2,7 @@
 //   npx vitest run --root ../backend/tests_functional/t3_frontend --config vitest.config.mjs
 // 说明：T3 对 utils/format.js、utils/meterMoney.js 的独立性质测试（参照实现用 BigInt/字符串自写）。不在 frontend/src 内，不属于 npm test。
 // 第二轮（U-32 / U-29 修复后）：负数统一「−¥x」（U+2212 在 ¥ 前），-0 与舍入后为 0 的极小负数不带符号；
-// 空白串 / 布尔 / 数组 / 对象显示「—」；回收率 rateText 两位小数向下截断，不足 100 不显示 100.00%。
+// 空白串 / 布尔 / 数组 / 对象显示「—」；回收率 rateText 向下截断，不足 100 不显示 100.00%。
 // T3 独立性质测试：frontend/src/utils/format.js 的 money()、meterMoney.js 的定点算法。
 // 参照实现用字符串/BigInt 自己写，不复用被测代码。
 import { money, rateText, billRemaining, billOverpaid } from '../../../frontend/src/utils/format.js'
@@ -82,11 +82,13 @@ describe('money() 千分位/两位小数/浮点', () => {
   })
 })
 
-// ---- 回收率：两位小数向下截断（U-29） ----
+// ---- 回收率：向下截断（U-29） ----
 describe('rateText 向下截断', () => {
   // 参照：received/due 都是分（BigInt），rate = floor(received*10000/due) / 100
+  // 两位取整后是 0 但精确率 > 0 → <0.01%（真的是零才写 0.00%）
   const refRate = (rc, dc) => {
     const bp = (rc * 10000n) / dc
+    if (bp === 0n) return rc > 0n ? '<0.01%' : '0.00%'
     return `${bp / 100n}.${(bp % 100n).toString().padStart(2, '0')}%`
   }
   it('后端给的两位小数原样显示（含二进制误差形态 99.98、0.29、57.01）', () => {
@@ -103,10 +105,19 @@ describe('rateText 向下截断', () => {
     for (let i = 0; i < 20000; i++) {
       const dc = 1n + BigInt(Math.floor(r() * 1e10))
       const rc = BigInt(Math.floor(r() * Number(dc)))          // 实收 ≤ 应收
-      // 后端已经给两位小数（向下取）；前端只负责显示，不得再进位
-      const backend = Number((rc * 10000n) / dc) / 100
+      // 后端给六位小数的传输精度（向下取）；前端再截到两位——向下取幂等，结果与直接取两位相同
+      const backend = Number((rc * 1000000n) / dc) / 10000
       expect(rateText(backend)).toBe(refRate(rc, dc))
     }
+  })
+  it('极小的正数不显示成 0.00%（后端给足传输精度才接得住）', () => {
+    // 285864 分 / 9777412559 分 ≈ 0.0029%：两位传输会把它抹成 0，六位才留得住
+    const rc = 285864n
+    const dc = 9777412559n
+    const six = Number((rc * 1000000n) / dc) / 10000
+    expect(rateText(six)).toBe('<0.01%')
+    // 真的是零还是写零
+    expect(rateText(0)).toBe('0.00%')
   })
   it('缺失显示 —', () => {
     for (const v of [null, undefined, '', 'x', NaN, true]) expect(rateText(v)).toBe('—')

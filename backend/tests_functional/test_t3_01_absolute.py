@@ -104,11 +104,15 @@ VACANCY = {
 
 
 def floor_rate(received, due):
-    """回收率口径（U-29）：实收 ÷ 应收 × 100，保留两位小数向下取；应收为 0 → None。"""
+    """回收率口径（U-29）：实收 ÷ 应收 × 100，六位小数向下取；应收为 0 → None。
+
+    向下取的语义不变；量化位数是传输精度（让很小的正数不被抹成 0），
+    显示层再截到两位——向下取幂等，两次截断结果相同。
+    """
     due, received = D(due), D(received)
     if due <= 0:
         return None
-    return float((received * 100 / due).quantize(D("0.01"), rounding=ROUND_DOWN))
+    return float((received * 100 / due).quantize(D("0.000001"), rounding=ROUND_DOWN))
 
 
 # ======================================================================================
@@ -134,12 +138,12 @@ def test_dashboard_kpi_absolute(client, admin):
     assert k["total_rooms"] == 62 and k["rentable_rooms"] == 62 and k["vacant_rooms"] == 27
     # 入住率 = 在租 34 / 可租 62 = 54.838…% → 一位小数 54.8
     assert k["occupancy_rate"] == round(34 / 62 * 100, 1) == 54.8
-    # 回收率 = 150026389.17 / 150044943.01 = 99.98763…% → 两位小数向下取 99.98（U-29）
-    assert k["recovery_rate"] == floor_rate(EXP_KPI["month_received"], EXP_KPI["month_due"]) == 99.98
+    # 回收率 = 150026389.17 / 150044943.01 = 99.987634…% → 六位小数向下取 99.987634（显示层截成 99.98%）
+    assert k["recovery_rate"] == floor_rate(EXP_KPI["month_received"], EXP_KPI["month_due"]) == 99.987634
 
 
 def test_dashboard_recovery_rate_not_overstated(client, admin):
-    """未收齐（还差 18553.84）时回收率不得显示成 100（上一轮 BUG-T3-01，U-29 已修：两位小数向下取）。"""
+    """未收齐（还差 18553.84）时回收率不得显示成 100（上一轮 BUG-T3-01，U-29 已修：向下取）。"""
     k = get(client, admin, "/dashboard/stats")["kpi"]
     assert money(k["month_received"]) < money(k["month_due"])
     assert k["recovery_rate"] < 100.0
@@ -160,14 +164,14 @@ def test_dashboard_courtyard_collection_absolute(client, admin):
     rows = {r["name"]: r for r in get(client, admin, "/dashboard/stats")["courtyard_collection"]}
     y3, y2, y1 = rows["场景三院（极值）"], rows["场景二院"], rows["场景一院"]
     assert (money(y3["amount_due"]), money(y3["amount_received"])) == (D("149999999.99"), D("149999999.98"))
-    assert y3["recovery_rate"] == floor_rate("149999999.98", "149999999.99") == 99.99
+    assert y3["recovery_rate"] == floor_rate("149999999.98", "149999999.99") == 99.999999
     assert (money(y2["amount_due"]), money(y2["amount_received"])) == (D("840.02"), D("0.00"))
     assert y2["recovery_rate"] == 0.0
     due1 = D(EXP_KPI["month_due"]) - D("840.02") - D("149999999.99")
     rec1 = D(EXP_KPI["month_received"]) - D("0.00") - D("149999999.98")
     assert (due1, rec1) == (D("44103.00"), D("26389.19"))
     assert (money(y1["amount_due"]), money(y1["amount_received"])) == (due1, rec1)
-    assert y1["recovery_rate"] == floor_rate(rec1, due1) == 59.83
+    assert y1["recovery_rate"] == floor_rate(rec1, due1) == 59.835362
 
 
 def test_deposit_ledger_absolute(client, admin):

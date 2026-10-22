@@ -2,7 +2,7 @@
 
 第二轮（2026-10 修复轮后）新规则：账期口径 = Σ least(已收, 应收) 且应收为公平值（E1，不 floor）；
 工作台 = 报表 = 账单列表 summary；收入报表 Σ 三桶 = 合计；净收入 = 租金 + 水电 + 其他 − 维修成本（E3）；
-回收率两位小数向下取、未收齐不显示 100（U-29）；金额无浮点噪声（U-28）。
+回收率向下取、未收齐不显示 100（U-29）；金额无浮点噪声（U-28）。
 
 只读，不改数据，不占用 SC。期望值都用「账单列表里逐张账单 + 流水」在测试里**独立重算**（Decimal），
 不是拿一个接口去核另一个接口的同一实现。
@@ -24,11 +24,15 @@ def _is_overpaid_transfer(p) -> bool:
 
 
 def floor_rate(received, due):
-    """回收率（U-29）：实收 ÷ 应收 × 100，两位小数向下取；应收 ≤ 0 → None。"""
+    """回收率（U-29）：实收 ÷ 应收 × 100，六位小数向下取；应收 ≤ 0 → None。
+
+    向下取的语义不变；量化位数是传输精度（让很小的正数不被抹成 0），
+    显示层再截到两位——向下取幂等，两次截断结果相同。
+    """
     received, due = D(received), D(due)
     if due <= 0:
         return None
-    return float((received * 100 / due).quantize(D("0.01"), rounding=ROUND_DOWN))
+    return float((received * 100 / due).quantize(D("0.000001"), rounding=ROUND_DOWN))
 
 
 # ---------------- 独立重算所需的数据 ----------------
@@ -97,7 +101,7 @@ def test_courtyard_collection_sums_to_kpi(client, admin, period):
     rows = st["courtyard_collection"]
     assert sum((money(r["amount_due"]) for r in rows), D(0)) == money(st["kpi"]["month_due"])
     assert sum((money(r["amount_received"]) for r in rows), D(0)) == money(st["kpi"]["month_received"])
-    for r in rows:     # 院落行回收率同一口径：两位小数向下取，未收齐不显示 100
+    for r in rows:     # 院落行回收率同一口径：向下取，未收齐不显示 100
         assert r["recovery_rate"] == floor_rate(r["amount_received"], r["amount_due"]), r["name"]
         assert money(r["amount_received"]) <= money(r["amount_due"]), f"{r['name']} 实收超过应收（多缴没冲回）"
 
