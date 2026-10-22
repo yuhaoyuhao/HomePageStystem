@@ -13,7 +13,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check:contrast": "node scripts/check-contrast.mjs"
+    "check:contrast": "node scripts/check-contrast.mjs",
+    "walk": "node scripts/walk.mjs"
   },
   "dependencies": {
     "@iconify-json/lucide": "1.2.138",

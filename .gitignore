@@ -10,6 +10,9 @@ __pycache__/
 node_modules/
 dist/
 
+# 走查产物（截图与报告）：本地产物，不进版本库
+.taste-skill/
+
 # 运行数据与敏感配置
 .env
 backend/.env
