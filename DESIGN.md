@@ -83,6 +83,9 @@
   没摆进去的房间列在平面图下面。
 - 纹理（维修斜纹、天井点阵）用 SVG `<pattern>`，颜色走令牌；全站不用 CSS 渐变。
 - 维修中是琥珀色（与 `ROOM_STATUS.repairing` 一致），网格视图也跟着改成琥珀。
+- 院落与「平面 / 网格」切换用 `SectionTabs variant="pill"`（灰底胶囊），不另写一套标签样式。
+- 1280 以下检视器排到平面图下面，房间详情改走抽屉（`FloorDetail` 两处共用）；
+  手机宽度默认网格视图，平面图可手动切过去。
 - 「本月未收」= 到本月底该交而没交的钱，口径在 `services/overdue.outstanding_by_room`。
 
 ## 视觉与排版

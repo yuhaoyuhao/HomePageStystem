@@ -211,7 +211,9 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 /* 数据条里的格子贴着容器边缘，焦点环画在外侧会被裁掉半截（键盘用户只看到两条短线）。
    改成向内画：负 outline-offset 是 WCAG 认可的做法，环完整落在格子里。 */
 .stat-strip :focus-visible { outline-offset: -3px; }
-.stat-value { display: block; color: var(--text-title); font-size: clamp(var(--fs-md), 10cqi, var(--fs-kpi)); font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.15; letter-spacing: -.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 13cqi：等宽数字约 0.6em 宽，「¥100,000.00」12 个字符正好排满一格；
+   原来的 10cqi 留了三成余量，六格的数据条（房态看板）数字只有 14px，跟标签差不多大 */
+.stat-value { display: block; color: var(--text-title); font-size: clamp(var(--fs-md), 13cqi, var(--fs-kpi)); font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.15; letter-spacing: -.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stat-value small { margin-left: var(--sp-05); color: var(--text-muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0; }
 /* 标签与补充说明写在同一行（「未收 · 12 户」）：三行一格会把数据条撑成四张矮卡 */
 .stat-label { color: var(--text-muted); font-size: var(--fs-2xs); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -271,6 +273,13 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 .section-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--line-soft); }
 .section-tabs button { display: inline-flex; min-height: var(--control-height); align-items: center; gap: var(--sp-05); flex-shrink: 0; border: 0; border-bottom: 2px solid transparent; background: transparent; padding: var(--sp-15) var(--sp-05); color: var(--text-muted); font-size: var(--fs-md); cursor: pointer; }
 .section-tabs button:hover, .section-tabs button.active { border-bottom-color: var(--primary-ink); color: var(--primary-ink); }
+/* 胶囊形态：灰底轨道 + 白底选中格，选中态与 .filter-tabs 同一套（白底、描边、加粗），工具条里与按钮同高 */
+.section-tabs.is-pill { display: inline-flex; flex-wrap: nowrap; gap: 2px; /* token-ok: 胶囊之间的细缝 */ padding: 3px; /* token-ok: 轨道内缩，让选中格的描边不贴边 */ border: 0; border-radius: var(--radius-control); background: var(--fill-hover); overflow-x: auto; max-width: 100%; }
+.section-tabs.is-pill button { min-height: calc(var(--control-height) - 6px); padding: var(--sp-0) var(--sp-15); border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--text-secondary); font-size: var(--fs-sm); white-space: nowrap; }
+.section-tabs.is-pill button:hover { border-color: transparent; color: var(--text-title); }
+.section-tabs.is-pill button.active { background: var(--card); border-color: var(--border); color: var(--text-title); font-weight: 600; }
+/* 胶囊按钮的高度规则写在上面那条触屏规则之后，特异性又更高，触屏上要在这里再抬回 44px */
+@media (pointer: coarse) { .section-tabs.is-pill button { min-height: 44px; } }
 .segmented-control { display: inline-flex; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-control); }
 .segmented-control button { min-height: max(var(--control-height), 44px); min-width: max(var(--control-height), 44px); padding: 0 var(--sp-15); border: 0; border-right: 1px solid var(--border); background: var(--card); color: var(--text-secondary); cursor: pointer; }
 .segmented-control button:last-child { border-right: 0; }
@@ -288,7 +297,7 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 .amount-value { white-space: nowrap; }
 /* 数据条里的金额组件要跟 .stat-value 同尺寸，否则账单页的汇总数字只有 14.5px，
    撑不起「汇总」的视觉重量。只给字号字重，颜色交给 tone-*，不覆盖语义色。 */
-.stat .amount-value { display: block; overflow: hidden; text-overflow: ellipsis; font-size: clamp(var(--fs-md), 10cqi, var(--fs-kpi)); font-weight: 650; line-height: 1.15; letter-spacing: -.03em; } .stat .amount-value.tone-default { color: var(--text-title); } .tone-ok { color: var(--success); } .tone-bad, .tone-danger { color: var(--danger); } .tone-muted { color: var(--text-muted); } .tone-warning { color: var(--warning); }
+.stat .amount-value { display: block; overflow: hidden; text-overflow: ellipsis; font-size: clamp(var(--fs-md), 13cqi, var(--fs-kpi)); font-weight: 650; line-height: 1.15; letter-spacing: -.03em; } .stat .amount-value.tone-default { color: var(--text-title); } .tone-ok { color: var(--success); } .tone-bad, .tone-danger { color: var(--danger); } .tone-muted { color: var(--text-muted); } .tone-warning { color: var(--warning); }
 .charge-breakdown { width: 100%; } .charge-row { display: flex; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-15) var(--sp-0); border-bottom: 1px solid var(--line-soft); }
 .charge-row:last-child { border-bottom: 0; }
 /* 账单类型小标签与行内空态：以前只定义在 BillList 的 scoped 里，收款弹窗、抄表页用了同名类却没有样式（D-15） */

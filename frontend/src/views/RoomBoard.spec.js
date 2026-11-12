@@ -138,6 +138,45 @@ describe('RoomBoard 平面视图', () => {
     expect(wrapper.findAll('.plan-room')).toHaveLength(1)
   })
 
+  it('当天空出的房写「今天起空置」，不写「空置 0 天」', async () => {
+    const payload = board()
+    payload.courtyards[0].rooms[1].board.vacant_days = 0
+    apiMocks.getRoomBoard.mockResolvedValue(payload)
+    const wrapper = await mountBoard()
+    expect(wrapper.get('.floor-room.is-vacant').text()).toContain('今天起空置')
+    expect(wrapper.text()).not.toContain('空置 0 天')
+  })
+
+  it('院落与视图切换都是胶囊形态，和工具条按钮排在一行', async () => {
+    const wrapper = await mountBoard()
+    const pills = wrapper.findAll('.section-tabs.is-pill')
+    expect(pills).toHaveLength(2)
+    expect(pills[1].text()).toContain('平面')
+    await pills[1].findAll('button')[1].trigger('click')
+    expect(wrapper.vm.view).toBe('grid')
+  })
+
+  it('窄屏点房间：详情走抽屉，右侧面板留着本月概览', async () => {
+    const wrapper = await mountBoard()
+    wrapper.vm.isNarrow = true
+    await wrapper.get('.floor-room.is-rented').trigger('click')
+    expect(wrapper.vm.drawerOpen).toBe(true)
+    expect(wrapper.get('[data-test="floor-inspector"]').text()).toContain('本月概览')
+    wrapper.vm.drawerOpen = false
+    expect(wrapper.vm.selectedRoomId).toBe(null)
+  })
+
+  it('手机宽度默认给网格视图', async () => {
+    const original = window.matchMedia
+    window.matchMedia = (query) => ({ matches: query.includes('767'), addEventListener() {}, removeEventListener() {} })
+    try {
+      const wrapper = await mountBoard()
+      expect(wrapper.vm.view).toBe('grid')
+    } finally {
+      window.matchMedia = original
+    }
+  })
+
   it('纹理用 SVG 图案，不用渐变（全站不用渐变）', () => {
     const source = readFileSync(resolve(root, 'src/views/RoomBoard.vue'), 'utf8')
     expect(source).not.toMatch(/linear-gradient|radial-gradient/)

@@ -784,7 +784,7 @@ async function main() {
               wide.push(el.tagName.toLowerCase() + '.' + (typeof el.className === 'string' ? el.className.trim().split(/\\s+/).slice(0,2).join('.') : ''));
             }
             const clipped = [];
-            for (const el of document.querySelectorAll('.kpi-value,.business-td,.amount-value,.kpi-label,.report-kpi-value,.panel-header button')) {
+            for (const el of document.querySelectorAll('.kpi-value,.stat-value,.business-td,.amount-value,.kpi-label,.report-kpi-value,.panel-header button')) {
               if (el.scrollWidth > el.clientWidth + 2 && el.clientWidth > 0) {
                 const cs = getComputedStyle(el);
                 if (cs.overflow === 'visible' && cs.textOverflow !== 'ellipsis') continue;

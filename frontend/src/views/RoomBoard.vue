@@ -51,16 +51,13 @@
       </div>
 
       <div class="floor-bar">
-        <SectionTabs v-if="view === 'plan'" v-model="activeCourtyardId" :items="courtyardTabs" label="院落" class="floor-courts" />
+        <SectionTabs v-if="view === 'plan'" v-model="activeCourtyardId" :items="courtyardTabs" label="院落" variant="pill" class="floor-courts" />
         <span v-else />
         <div class="floor-tools">
           <button v-if="view === 'plan'" type="button" class="floor-heat" :aria-pressed="heatOn" @click="heatOn = !heatOn">
             欠费热力<span class="floor-switch" :class="{ 'is-on': heatOn }" aria-hidden="true" />
           </button>
-          <div class="segmented-control floor-views" role="group" aria-label="视图">
-            <button type="button" :class="{ active: view === 'plan' }" :aria-pressed="view === 'plan'" @click="view = 'plan'">平面</button>
-            <button type="button" :class="{ active: view === 'grid' }" :aria-pressed="view === 'grid'" @click="view = 'grid'">网格</button>
-          </div>
+          <SectionTabs v-model="view" :items="viewTabs" label="视图" variant="pill" class="floor-views" />
         </div>
       </div>
 
@@ -147,21 +144,17 @@
           </footer>
         </section>
 
-        <aside ref="inspectorRef" class="floor-inspector" aria-live="polite" data-test="floor-inspector">
-          <template v-if="selectedRoom">
+        <aside class="floor-inspector" aria-live="polite" data-test="floor-inspector">
+          <!-- 窄屏上检视器排在平面图下面，点了房间看不见，详情改走抽屉；这里只留本月概览 -->
+          <template v-if="selectedRoom && !isNarrow">
             <div class="floor-inspector-head">
               <p class="floor-eyebrow">{{ courtyardNameOf(selectedRoom) }}</p>
               <h2>{{ selectedRoom.room_no }}</h2>
-              <p class="floor-sub">{{ ROOM_STATUS[selectedRoom.status]?.label }}<template v-if="selectedRoom.current_lease?.tenant_name"> · {{ selectedRoom.current_lease.tenant_name }}</template></p>
+              <p class="floor-sub">{{ roomSubline(selectedRoom) }}</p>
               <UButton class="floor-inspector-close" color="neutral" variant="ghost" size="sm" icon="i-lucide-x" aria-label="返回本月概览" @click="selectedRoomId = null" />
             </div>
             <div class="floor-inspector-body">
-              <dl class="floor-rows">
-                <div v-for="row in detailRows" :key="row[0]" class="floor-row"><dt>{{ row[0] }}</dt><dd :class="row[2]">{{ row[1] }}</dd></div>
-              </dl>
-              <div class="floor-actions">
-                <UButton v-for="(action, i) in detailActions" :key="action.label" :color="i === 0 ? 'primary' : 'neutral'" :variant="i === 0 ? 'solid' : 'outline'" block @click="router.push(action.to)">{{ action.label }}</UButton>
-              </div>
+              <FloorDetail :rows="detailRows" :actions="detailActions" @go="runAction" />
             </div>
           </template>
           <template v-else>
@@ -182,14 +175,15 @@
                 </li>
                 <li v-if="!todos.length" class="is-quiet"><strong>没有要跟进的事</strong><small>钱收齐了，也没有空房和维修</small></li>
               </ul>
-              <div class="floor-actions">
-                <UButton color="primary" block :disabled="!owed.amount" @click="router.push(owed.overdue ? '/bills?status=overdue' : '/bills?status=unpaid')">去催缴</UButton>
-                <UButton color="neutral" variant="outline" block :disabled="!boardStats.vacant" @click="showVacant">看空置房</UButton>
-              </div>
+              <FloorDetail :actions="overviewActions" @go="runAction" />
             </div>
           </template>
         </aside>
       </div>
+
+      <DialogPanel v-model="drawerOpen" :title="selectedRoom ? selectedRoom.room_no : '房间'" :description="selectedRoom ? `${courtyardNameOf(selectedRoom)} · ${roomSubline(selectedRoom)}` : ''" drawer width="424px">
+        <FloorDetail v-if="selectedRoom" :rows="detailRows" :actions="detailActions" @go="runAction" />
+      </DialogPanel>
 
       <!-- 网格视图：所有院落按房号排，带房态筛选与搜索 -->
       <template v-if="view === 'grid'">
@@ -241,7 +235,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getRoomBoard } from '../api'
 import { daysBetween, money, moneyBrief, ROOM_STATUS, todayStr } from '../utils/format'
@@ -249,6 +243,8 @@ import PageHeader from '../components/ui/PageHeader.vue'
 import LoadState from '../components/ui/LoadState.vue'
 import FilterTabs from '../components/ui/FilterTabs.vue'
 import SectionTabs from '../components/ui/SectionTabs.vue'
+import DialogPanel from '../components/ui/DialogPanel.vue'
+import FloorDetail from '../components/FloorDetail.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -261,14 +257,23 @@ const statusFromQuery = () => {
 }
 const filterStatus = ref(statusFromQuery())
 watch(() => route?.query?.status, () => { filterStatus.value = statusFromQuery() })
-// 带房态筛选进来（工作台「空置 N 间」）要的是一张清单，直接给网格
-const view = ref(filterStatus.value ? 'grid' : 'plan')
+const media = (query) => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query) : null)
+// 两种情况直接给网格：带房态筛选进来（工作台「空置 N 间」）要的是一张清单；
+// 手机上平面图一格只有六七十像素，只放得下房号和月租，位置关系不如清单好用。平面图仍可手动切过去
+const view = ref(filterStatus.value || media('(max-width: 767px)')?.matches ? 'grid' : 'plan')
+const viewTabs = [{ label: '平面', value: 'plan' }, { label: '网格', value: 'grid' }]
 const selectedCourtyard = ref('all')
 const keyword = ref('')
 const activeCourtyardId = ref(null)
 const selectedRoomId = ref(null)
 const heatOn = ref(false)
-const inspectorRef = ref(null)
+
+// 1280 以下检视器排到平面图下面：房间详情改走抽屉，否则点了房间要往下翻才看得到
+const narrowQuery = media('(max-width: 1279px)')
+const isNarrow = ref(Boolean(narrowQuery?.matches))
+const onNarrowChange = (event) => { isNarrow.value = event.matches }
+onMounted(() => narrowQuery?.addEventListener?.('change', onNarrowChange))
+onBeforeUnmount(() => narrowQuery?.removeEventListener?.('change', onNarrowChange))
 
 const allRooms = computed(() => courtyards.value.flatMap((c) => c.rooms || []))
 const countStatus = (status) => allRooms.value.filter((r) => r.status === status).length
@@ -377,20 +382,28 @@ function leaseLine(room) {
   return `${lease.end_date} 到期`
 }
 
+// 「空置 0 天」读着像没空过：当天退租或当天建档的房写「今天起空置」
+const vacantText = (days) => (days === 0 ? '今天起空置' : `空置 ${days} 天`)
+
 function tagOf(room) {
-  if (room.status === 'vacant') return room.board?.vacant_days != null ? `空置 ${room.board.vacant_days} 天` : ROOM_STATUS.vacant.label
+  if (room.status === 'vacant') return room.board?.vacant_days != null ? vacantText(room.board.vacant_days) : ROOM_STATUS.vacant.label
   return ROOM_STATUS[room.status]?.label || room.status
 }
+
+const roomSubline = (room) => [ROOM_STATUS[room.status]?.label, room.current_lease?.tenant_name].filter(Boolean).join(' · ')
 
 const selectedRoom = computed(() => allRooms.value.find((r) => r.id === selectedRoomId.value) || null)
 
 function selectRoom(room) {
   selectedRoomId.value = selectedRoomId.value === room.id ? null : room.id
-  // 窄屏上检视器排在平面图下面，点了房间要把它带进视野，不然看起来像没反应
-  if (selectedRoomId.value && typeof window !== 'undefined' && window.matchMedia?.('(max-width: 1279px)').matches) {
-    nextTick(() => inspectorRef.value?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }))
-  }
 }
+
+const drawerOpen = computed({
+  get: () => isNarrow.value && selectedRoom.value !== null,
+  set: (open) => { if (!open) selectedRoomId.value = null },
+})
+
+const runAction = (action) => (action.run ? action.run() : router.push(action.to))
 
 const detailRows = computed(() => {
   const room = selectedRoom.value
@@ -406,7 +419,7 @@ const detailRows = computed(() => {
     rows.push(['合同到期', `${lease.end_date} · ${left >= 0 ? left + ' 天' : '已过 ' + -left + ' 天'}`, left < 0 ? 'is-red' : ''])
   }
   if (lease || arrearsOf(room) > 0) rows.push(['本月账单', arrearsOf(room) > 0 ? `欠 ${moneyBrief(arrearsOf(room))}` : '已结清', arrearsOf(room) > 0 ? 'is-red' : ''])
-  if (room.status === 'vacant' && room.board?.vacant_days != null) rows.push(['空置天数', `${room.board.vacant_days} 天`])
+  if (room.status === 'vacant' && room.board?.vacant_days != null) rows.push(['空置', room.board.vacant_days === 0 ? '今天起' : `${room.board.vacant_days} 天`])
   const repair = room.board?.open_repair
   if (repair) rows.push(['报修', [repair.title, repair.handler_name].filter(Boolean).join(' · ')])
   if (room.area) rows.push(['面积', `${room.area} m²`])
@@ -447,7 +460,7 @@ const todos = computed(() => {
     .filter((r) => r.status === 'vacant' && r.board?.vacant_days != null)
     .sort((a, b) => b.board.vacant_days - a.board.vacant_days)[0]
   if (vacant) {
-    list.push({ key: 'vacant', title: `${vacant.room_no} 空置 ${vacant.board.vacant_days} 天`, sub: `${courtyardNameOf(vacant)} · 月租 ${moneyBrief(vacant.rent_price)}，是现在空得最久的一间` })
+    list.push({ key: 'vacant', title: `${vacant.room_no} ${vacantText(vacant.board.vacant_days)}`, sub: `${courtyardNameOf(vacant)} · 月租 ${moneyBrief(vacant.rent_price)}，是现在空得最久的一间` })
   }
   allRooms.value.filter((r) => r.status === 'repairing').slice(0, 2).forEach((r) => {
     const repair = r.board?.open_repair
@@ -464,6 +477,11 @@ function showVacant() {
   filterStatus.value = 'vacant'
   view.value = 'grid'
 }
+
+const overviewActions = computed(() => [
+  { label: '去催缴', to: owed.value.overdue ? '/bills?status=overdue' : '/bills?status=unpaid', disabled: !owed.value.amount },
+  { label: '看空置房', run: showVacant, disabled: !boardStats.value.vacant },
+])
 
 // ---------------------------------------------------------------- 网格视图
 const courtyardOptions = computed(() => [
@@ -581,7 +599,7 @@ const load = async () => {
 onMounted(load)
 onBeforeUnmount(() => { ++loadVersion })
 
-defineExpose({ courtyards, filterStatus, selectedCourtyard, keyword, view, heatOn, selectedRoomId, activeCourtyardId, floor, owed, todos, detailRows, detailActions, filteredRooms, rentThis, goManageRooms, load })
+defineExpose({ courtyards, filterStatus, selectedCourtyard, keyword, view, heatOn, isNarrow, drawerOpen, selectedRoomId, activeCourtyardId, floor, owed, todos, detailRows, detailActions, filteredRooms, rentThis, goManageRooms, load })
 </script>
 
 <style scoped>
@@ -591,14 +609,13 @@ defineExpose({ courtyards, filterStatus, selectedCourtyard, keyword, view, heatO
 
 /* ── 视图条 ─────────────────────────────────────────────────── */
 .floor-bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--sp-15); margin-bottom: var(--sp-15); }
-.floor-courts { border-bottom: 0; }
+.floor-courts { min-width: 0; }
 .floor-tools { display: flex; align-items: center; gap: var(--sp-1); margin-left: auto; }
 .floor-heat { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--control-height); padding: var(--sp-0) var(--sp-15); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--card); color: var(--text-secondary); font-size: var(--fs-sm); cursor: pointer; }
 .floor-switch { position: relative; width: 30px; height: 18px; border-radius: 999px; background: var(--line); transition: background .16s ease; }
 .floor-switch::after { content: ''; position: absolute; top: 2px; /* token-ok: 开关滑块的内缩，图形不是间距 */ left: 2px; /* token-ok: 同上 */ width: 14px; height: 14px; border-radius: 50%; background: var(--card); transition: transform .16s ease; }
 .floor-switch.is-on { background: var(--danger); }
 .floor-switch.is-on::after { transform: translateX(12px); }
-.floor-views button { min-height: var(--control-height); min-width: 3.5rem; font-size: var(--fs-sm); }
 
 /* ── 主区：平面 + 检视器 ─────────────────────────────────────── */
 .floor-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; gap: var(--sp-2); align-items: start; }
@@ -707,14 +724,6 @@ defineExpose({ courtyards, filterStatus, selectedCourtyard, keyword, view, heatO
 .floor-todos strong { font-weight: 600; color: var(--text-title); }
 .floor-todos small { font-size: var(--fs-2xs); color: var(--text-muted); }
 
-.floor-rows { margin: var(--sp-0); }
-.floor-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-15); padding: var(--sp-1) var(--sp-0); border-bottom: 1px solid var(--line-soft); font-size: var(--fs-xs); }
-.floor-row:last-child { border-bottom: 0; }
-.floor-row dt { color: var(--text-muted); white-space: nowrap; }
-.floor-row dd { margin: var(--sp-0); font-weight: 550; color: var(--text-title); text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.floor-row dd.is-red { color: var(--danger); }
-
-.floor-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-1); margin-top: var(--sp-15); }
 
 /* ── 网格视图 ───────────────────────────────────────────────── */
 .board-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-15); margin-bottom: var(--sp-2); }
