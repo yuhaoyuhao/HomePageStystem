@@ -73,21 +73,19 @@
       </div>
     </div>
 
-    <div class="kpi-strip" aria-label="合同摘要">
-      <div class="kpi-item">
-        <span class="kpi-label">履行中</span>
-        <strong class="num">{{ activeCount }}</strong>
-        <span class="kpi-unit">当前列表</span>
+    <!-- 数据条：数的是下面这张列表。0 不上色——「到期待退租 0」标红是假警报 -->
+    <div class="stat-strip" aria-label="合同摘要">
+      <div class="stat">
+        <strong class="stat-value num">{{ activeCount }}<small>份</small></strong>
+        <span class="stat-label">履行中 · 当前列表</span>
       </div>
-      <div class="kpi-item">
-        <span class="kpi-label">{{ reminderDays }}天内到期</span>
-        <strong class="num tone-warning">{{ expiringCount }}</strong>
-        <span class="kpi-unit">当前列表</span>
+      <div class="stat" :class="{ 'is-warn': expiringCount > 0 }">
+        <strong class="stat-value num">{{ expiringCount }}<small>份</small></strong>
+        <span class="stat-label">{{ reminderDays }}天内到期 · 当前列表</span>
       </div>
-      <div class="kpi-item">
-        <span class="kpi-label">到期待退租</span>
-        <strong class="num tone-danger">{{ expiredCount }}</strong>
-        <span class="kpi-unit">仍占用房间</span>
+      <div class="stat" :class="{ 'is-alert': expiredCount > 0 }">
+        <strong class="stat-value num">{{ expiredCount }}<small>份</small></strong>
+        <span class="stat-label">到期待退租 · 仍占用房间</span>
       </div>
     </div>
     </div>
@@ -110,7 +108,7 @@
       selectable
       :loading="loading"
       :empty-label="query.status ? '该状态下暂无合同' : '暂无合同'"
-      @select="openDetail"
+      @select="openLeaseDrawer"
     >
         <template #lease_no="{ row }">
           <span class="num lease-no">{{ row.lease_no }}</span>
@@ -179,7 +177,7 @@
     <!-- 手机上 9 列宽表只能横滑：改成卡片（D-11，DESIGN「高频列表保留移动卡片」） -->
     <div class="mobile-only stack-cards">
       <article v-for="row in items" :key="row.id" class="stack-card lease-card">
-        <button type="button" class="lease-card-main" @click="openDetail(row)">
+        <button type="button" class="lease-card-main" @click="openLeaseDrawer(row)">
           <span class="flex-between">
             <span class="room-cell-inline"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.courtyard_name || '—' }}</span></span>
             <StatusBadge :map="LEASE_STATUS" :status="row.status" />
@@ -204,6 +202,34 @@
       <ListPagination v-model:page="query.page" v-model:page-size="query.page_size" :total="total" @change="load" />
     </div>
 
+    <!-- 点行出抽屉：这份合同的要点都在行数据里，看一眼不用跳页；要办续约、退租或看账单再进合同页 -->
+    <DialogPanel v-model="leaseDrawerVisible" :title="leaseDrawer ? `合同 ${leaseDrawer.lease_no}` : '合同'" description="租客、房间、租期与欠款" drawer width="424px">
+      <template v-if="leaseDrawer">
+        <div class="drawer-head" data-test="lease-drawer">
+          <StatusBadge :map="LEASE_STATUS" :status="leaseDrawer.status" />
+          <span v-if="leaseDrawer.status === 'expired'" class="text-danger">仍占用</span>
+          <AmountValue :value="leaseDrawer.rent_price" strong /><span class="text-muted">/ 月</span>
+        </div>
+        <h3 class="drawer-group">租客与房间</h3>
+        <dl class="detail-list compact">
+          <div class="detail-row"><dt>租客</dt><dd>{{ leaseDrawer.tenant_name || '—' }}</dd></div>
+          <div class="detail-row"><dt>电话</dt><dd class="num">{{ leaseDrawer.tenant_phone || '—' }}</dd></div>
+          <div class="detail-row"><dt>房间</dt><dd><RoomCode :code="leaseDrawer.room_no" /> {{ leaseDrawer.courtyard_name || '' }}</dd></div>
+        </dl>
+        <h3 class="drawer-group">租期与欠款</h3>
+        <dl class="detail-list compact">
+          <div class="detail-row"><dt>起租日</dt><dd class="num">{{ leaseDrawer.start_date }}</dd></div>
+          <div class="detail-row"><dt>到期日</dt><dd class="num">{{ leaseDrawer.end_date }}</dd></div>
+          <div class="detail-row"><dt>待缴</dt><dd><AmountValue v-if="Number(leaseDrawer.unpaid_amount) > 0" :value="leaseDrawer.unpaid_amount" tone="bad" strong /><span v-else class="text-muted">没有欠款</span></dd></div>
+        </dl>
+      </template>
+      <template #footer>
+        <UButton v-if="leaseDrawer && canCheckout(leaseDrawer)" color="error" variant="ghost" @click="fromDrawer(openCheckout)">退租</UButton>
+        <UButton v-if="leaseDrawer && canRenew(leaseDrawer)" color="neutral" variant="outline" @click="fromDrawer(openRenew)">续约</UButton>
+        <UButton v-if="leaseDrawer" color="primary" @click="openDetail(leaseDrawer)">打开合同</UButton>
+      </template>
+    </DialogPanel>
+
     <CheckoutDialog v-model="checkoutVisible" :lease="checkoutTarget" @success="load" />
     <RenewDialog v-model="renewVisible" :lease="renewTarget" @success="load" />
   </section>
@@ -221,6 +247,7 @@ import CheckoutDialog from '../components/CheckoutDialog.vue'
 import RenewDialog from '../components/RenewDialog.vue'
 import AmountValue from '../components/ui/AmountValue.vue'
 import DataTable from '../components/ui/DataTable.vue'
+import DialogPanel from '../components/ui/DialogPanel.vue'
 import FilterTabs from '../components/ui/FilterTabs.vue'
 import ListPagination from '../components/ui/ListPagination.vue'
 import LoadState from '../components/ui/LoadState.vue'
@@ -352,6 +379,21 @@ const cancelPending = async (row) => {
   if (await cancelPendingLease(row)) load()
 }
 const openDetail = (row) => router.push(`/leases/${row.id}`)
+
+// 抽屉只存合同 id，内容从当前列表里取：续约、退租后列表刷新，抽屉里不会留一份旧副本
+const leaseDrawerId = ref(null)
+const leaseDrawer = computed(() => items.value.find((row) => row.id === leaseDrawerId.value) || null)
+const leaseDrawerVisible = computed({
+  get: () => leaseDrawer.value !== null,
+  set: (open) => { if (!open) leaseDrawerId.value = null },
+})
+const openLeaseDrawer = (row) => { leaseDrawerId.value = row.id }
+// 从抽屉里办续约 / 退租：先收起抽屉再开弹窗，两个浮层不叠在一起
+const fromDrawer = (action) => {
+  const row = leaseDrawer.value
+  leaseDrawerId.value = null
+  if (row) action(row)
+}
 const resetFilters = () => {
   query.status = ''
   query.courtyard_id = null
@@ -378,7 +420,7 @@ watch(
 onMounted(loadTimeline)
 onMounted(() => meta.ensure())
 
-defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRenew, canRenew, canCheckout })
+defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRenew, canRenew, canCheckout, openLeaseDrawer, leaseDrawer })
 </script>
 
 <style scoped>
@@ -411,18 +453,11 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
 /* 筛选条与摘要条上下相连成一张卡：包在 .filter-summary 里，没有 gap，只留一条分隔线；阴影给整张卡 */
 .filter-summary { border-radius: var(--radius); box-shadow: var(--shadow-card); }
 .filter-summary .filter-bar { margin-bottom: var(--sp-0); border-bottom-left-radius: var(--sp-0); border-bottom-right-radius: var(--sp-0); box-shadow: none; }
-.filter-summary .kpi-strip { margin: var(--sp-0); border-top: 0; border-top-left-radius: var(--sp-0); border-top-right-radius: var(--sp-0); box-shadow: none; }
-/* 只有 3 个 KPI，所以列数写 3（全局是 4 列）；其余外观跟随全局 .kpi-strip。
-   原先这里连边框和阴影都抄了一份，硬边框比全局重，而且 scoped 特异性更高，
-   导致全局 1100px 的两列断点对它失效 —— 手机上仍是三列。
-   分隔线跟着全局走间隙法，本页不要再画自己的竖线（换行后必然错位）。 */
-.kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.kpi-item { display: flex; align-items: baseline; gap: var(--sp-1); min-height: var(--sp-5); padding: var(--sp-15) var(--sp-25); }
-.kpi-label { color: var(--text-secondary); font-size: var(--fs-sm); }
-.kpi-item strong { margin-left: auto; color: var(--text-title); font-size: var(--fs-kpi); line-height: 1; }
-.kpi-unit { color: var(--text-muted); font-size: var(--fs-xs); }
-.kpi-item strong.tone-warning { color: var(--warning); }
-.kpi-item strong.tone-danger { color: var(--danger); }
+.filter-summary .stat-strip { margin: var(--sp-0); border-top: 0; border-top-left-radius: var(--sp-0); border-top-right-radius: var(--sp-0); box-shadow: none; }
+/* 外观全部跟全局 .stat-strip（列数、断点、分隔线都不在这里再写一份）：
+   原先本页抄过边框和列数，scoped 特异性更高，全局 1100px 的两列断点对它失效。
+   这里只把左右内边距对齐上面的筛选条。 */
+.filter-summary .stat { padding-inline: var(--sp-25); }
 .room-cell, .tenant-cell, .status-cell { display: flex; flex-direction: column; gap: var(--sp-05); }
 .tenant-cell strong, .lease-no { color: var(--text-title); }
 .status-cell { align-items: flex-start; }
@@ -433,7 +468,6 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
 .lease-card .row-actions:empty { display: none; }
 
 @media (max-width: 900px) {
-  .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filter-bar { grid-template-columns: 1fr 1fr; }
   .filter-keyword { grid-column: span 2; }
   .filter-actions { justify-content: flex-start; }
@@ -443,12 +477,5 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
   .filter-bar { grid-template-columns: 1fr; padding: var(--sp-2); }
   .filter-keyword { grid-column: auto; }
   .list-footer { align-items: flex-start; flex-direction: column; }
-}
-
-@media (max-width: 767px) {
-  /* 每个 KPI 里是「标签 + 数字 + 单位」三段，横排时标签被数字挤扁，
-     「30天内到期」会缩成「30天内到…」。窄屏改成竖排：标签独占一行。 */
-  .kpi-item { flex-direction: column; align-items: flex-start; gap: var(--sp-05); }
-  .kpi-item strong { margin-left: 0; }
 }
 </style>

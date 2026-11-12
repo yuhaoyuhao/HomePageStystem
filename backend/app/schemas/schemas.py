@@ -1,9 +1,9 @@
 """请求入参模型（响应统一由接口组装 dict，保持灵活）。"""
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Literal, Optional, Union
 
-from pydantic import AfterValidator, BaseModel, Field, StringConstraints, model_validator
+from pydantic import AfterValidator, BaseModel, Field, StrictInt, StringConstraints, model_validator
 from pydantic_core import PydanticCustomError
 
 from ..domain import bill_kind, enums, limits, periods
@@ -115,6 +115,12 @@ class CourtyardIn(BaseModel):
     water_price: Decimal = Field(default=Decimal("5.00"), ge=0, le=limits.MONEY_MAX)
     electric_price: Decimal = Field(default=Decimal("1.50"), ge=0, le=limits.MONEY_MAX)
     remark: Optional[opt_text(500)] = None
+
+
+class CourtyardLayoutIn(BaseModel):
+    # 格子的取值与矩形约束由 domain/floor_plan.validate 判（要知道院落里有哪些房间）；
+    # 这里只挡类型。null / [] = 清掉布局
+    layout: Optional[list[list[Union[StrictInt, Literal["yard"], None]]]] = None
 
 
 # ---------- 房间 ----------

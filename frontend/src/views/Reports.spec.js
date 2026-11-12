@@ -310,8 +310,9 @@ describe('Reports 押金台账副行语义', () => {
     await flushPromises()
 
     const text = wrapper.text()
-    expect(text).toContain('累计退还押金¥1,000.00')
-    expect(text).toContain('待退给租客¥2,000.00')
+    // 数据条是「数字在上、标签在下、副行最后」：副行里的「上数」指的就是这一格顶上的主数字
+    expect(text).toContain('¥1,000.00累计退还押金另有多缴退还 ¥300.00（未含在上数）')
+    expect(text).toContain('¥2,000.00待退给租客另有多缴待退 ¥300.00（未含在上数）')
     expect(text).toContain('另有多缴退还 ¥300.00（未含在上数）')
     expect(text).toContain('另有多缴待退 ¥300.00（未含在上数）')
     // 旧文案说「含多缴」，按「累计收 − 累计退」人工核对必然对不上
@@ -404,10 +405,10 @@ describe('Reports 本轮修复（E3 / U-30 / U-31）', () => {
     })
     wrapper = mount(Reports, mountOptions)
     await flushPromises()
-    const labels = wrapper.findAll('.kpi-label').map((node) => node.text())
+    const labels = wrapper.findAll('.stat-label').map((node) => node.text())
     expect(labels).toContain('其他收入')
     expect(labels.indexOf('其他收入')).toBe(labels.indexOf('水电收入') + 1)
-    const other = wrapper.findAll('.kpi-item').find((node) => node.text().includes('其他收入'))
+    const other = wrapper.findAll('.stat').find((node) => node.text().includes('其他收入'))
     expect(other.text()).toContain('¥450.50')
     const formula = wrapper.find('[data-test="income-formula"]').text()
     expect(formula).toContain('净收入 = 租金 + 水电 + 其他 − 维修成本')

@@ -49,6 +49,29 @@ describe('MonthlyTasks 本月要做的事', () => {
     expect(rent.find('[data-test="pending-warn"]').exists()).toBe(true)
   })
 
+  it('流程条一行读完三步进度：数字是「做完 / 总数」，当前步骤与步骤卡是同一步', async () => {
+    const wrapper = await mountPage()
+    const meter = wrapper.find('[data-test="pipe-meter"]')
+    expect(meter.classes()).toContain('is-current')
+    expect(meter.text()).toContain('1/ 2 户')
+    expect(meter.text()).toContain('还差 1 户')
+    expect(wrapper.find('[data-test="pipe-bill"]').classes()).not.toContain('is-current')
+    // 收租的总数是「已出账的户」，不是全部在租户：没出账的那户还谈不上收
+    expect(wrapper.find('[data-test="pipe-rent"]').text()).toContain('0/ 1 户')
+    // 前一步没做完，通往下一步的连接点不变绿
+    expect(wrapper.findAll('.pipe-link.is-done')).toHaveLength(0)
+  })
+
+  it('三步都做完时流程条全绿，且没有当前步骤', async () => {
+    const wrapper = await mountPage([
+      { lease_id: 1, room_id: 1, room_no: 'A101', courtyard_name: '东院', tenant_name: '张三', missing: [], locked: true, bill: { id: 11, remaining: 0 } },
+    ])
+    expect(wrapper.findAll('.pipe-step.is-done')).toHaveLength(3)
+    expect(wrapper.findAll('.pipe-step.is-current')).toHaveLength(0)
+    expect(wrapper.findAll('.pipe-link.is-done')).toHaveLength(2)
+    expect(wrapper.find('[data-test="pipe-rent"]').text()).toContain('已完成')
+  })
+
   it('收租列表点「收款」打开这户的收款弹窗', async () => {
     const wrapper = await mountPage()
     const pay = wrapper.find('[data-test="step-rent"]').findAll('button').find((button) => button.text() === '收款')

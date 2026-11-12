@@ -22,19 +22,19 @@ const rule = (selector) => {
 describe('全局样式契约', () => {
   it('概览条允许换行：格数会从 4 变到 8，硬撑一行会把长金额压成省略号', () => {
     // grid 的 auto-fit + minmax 天然换行，列数只由容器宽度决定，格数增加也撑不破
-    expect(rule('.kpi-strip')).toMatch(/grid-template-columns:\s*repeat\(auto-fit/)
+    expect(rule('.stat-strip')).toMatch(/grid-template-columns:\s*repeat\(auto-fit/)
   })
 
   it('概览格有最小宽度：8 格等分时每格放不下 ¥250,197,666.08', () => {
-    expect(rule('.kpi-strip')).toMatch(/minmax\(min\(9rem, 100%\), 1fr\)/)
+    expect(rule('.stat-strip')).toMatch(/minmax\(min\(9rem, 100%\), 1fr\)/)
   })
 
   it('概览条的分隔线不靠每格的左边框：窄带会换行，行首格子会多挂一条竖线', () => {
     // 竖线只在「每格一条边框」的写法下成立，nth-child(odd) 那种补丁在换行后必然错位。
     // 现在用「1px 间隙 + 容器底色」画线，任何列数都正确。
-    expect(rule('.kpi-strip')).toMatch(/gap:\s*1px/)
-    expect(rule('.kpi-item')).not.toMatch(/border-left/)
-    expect(css).not.toMatch(/kpi-item:nth-child/)
+    expect(rule('.stat-strip')).toMatch(/gap:\s*1px/)
+    expect(rule('.stat')).not.toMatch(/border-left/)
+    expect(css).not.toMatch(/stat:nth-child/)
   })
 
   it('状态徽标不自带圆点：圆点归 StatusBadge 组件的 .status-marker，两处都画会出现两个点', () => {
@@ -122,11 +122,11 @@ describe('全局样式契约', () => {
     expect(reports).not.toMatch(/\.panel-key\s*\{/)
   })
 
-  it('窄屏下 KPI 窄带改用 flex：grid 固定两列时 5 个格子会排成 2+2+1，最后一格旁边空一块', () => {
+  it('窄屏下 数据条改用 flex：grid 固定两列时 5 个格子会排成 2+2+1，最后一格旁边空一块', () => {
     const css = readFileSync(resolve(root, 'src/styles/index.css'), 'utf8')
     const narrow = css.slice(css.indexOf('@media (max-width: 1100px)'))
-    expect(narrow).toMatch(/\.kpi-strip \{[^}]*display:\s*flex/)
-    expect(narrow).toMatch(/\.kpi-item \{[^}]*flex:\s*1 1 calc\(50% - \.5px\)/)
+    expect(narrow).toMatch(/\.stat-strip \{[^}]*display:\s*flex/)
+    expect(narrow).toMatch(/\.stat \{[^}]*flex:\s*1 1 calc\(50% - \.5px\)/)
   })
 
   it('手机上导航是侧滑菜单，不是折行的导航条：10 个入口折三行像一堵字墙', () => {
@@ -150,7 +150,7 @@ describe('全局样式契约', () => {
 
   it('窄带里的焦点环向内画：格子贴着容器边缘，向外画会被裁掉半截', () => {
     // 键盘用户 Tab 过去只看到两条短线，就不知道焦点落在哪一格了
-    expect(css).toMatch(/\.kpi-strip :focus-visible \{[^}]*outline-offset:\s*-3px/)
+    expect(css).toMatch(/\.stat-strip :focus-visible \{[^}]*outline-offset:\s*-3px/)
   })
 
   it('面板头右侧的操作区不能被标题挤扁：按钮会被压到两个字宽，文字竖排成两行', () => {
@@ -161,7 +161,7 @@ describe('全局样式契约', () => {
     // 同特异性下只有后出现的规则生效。报表页 hero 的窄屏回退规则曾写在基础规则之前，
     // 被后面那行 color 整段压掉，浅底浅字等于看不见。
     const reports = readFileSync(resolve(root, 'src/views/Reports.vue'), 'utf8')
-    const heroBase = reports.indexOf('.report-kpi-value {')
+    const heroBase = reports.indexOf('.report-stat-value {')
     const heroMedia = reports.indexOf('@media (max-width: 767px) {')
     expect(heroBase).toBeGreaterThan(-1)
     expect(heroMedia).toBeGreaterThan(heroBase)
@@ -169,10 +169,10 @@ describe('全局样式契约', () => {
 
   it('概览金额不允许靠 nowrap 溢出格子：相邻两格的数字会叠在一起', () => {
     const reports = readFileSync(resolve(root, 'src/views/Reports.vue'), 'utf8')
-    const rule = reports.slice(reports.indexOf('.report-kpis .report-kpi-value {'), reports.indexOf('}', reports.indexOf('.report-kpis .report-kpi-value {')))
+    const rule = reports.slice(reports.indexOf('.report-stats .report-stat-value {'), reports.indexOf('}', reports.indexOf('.report-stats .report-stat-value {')))
     expect(rule).toMatch(/white-space:\s*nowrap/)
     // 配套约束：窄带按列分配宽度（grid），列数写死，金额再长也不叠到隔壁格
-    expect(reports).toMatch(/\.income-kpis \{[^}]*grid-template-columns:/)
+    expect(reports).toMatch(/\.income-stats \{[^}]*grid-template-columns:/)
   })
 
   it('列方向的 flex 容器里，子项不能留 row 方向的 flex-basis', () => {

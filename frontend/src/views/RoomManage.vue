@@ -22,6 +22,7 @@
             </span>
           </button>
           <div class="courtyard-card-actions" @click.stop @keydown.stop>
+            <UButton color="neutral" variant="ghost" icon="i-lucide-layout-grid" aria-label="摆平面布局" title="摆平面布局" @click="openLayoutDialog(courtyard)" />
             <UButton color="neutral" variant="ghost" icon="i-lucide-pencil" aria-label="编辑院落" @click="openCourtyardDialog(courtyard)" />
             <UButton v-if="isAdmin" color="error" variant="ghost" icon="i-lucide-trash-2" aria-label="删除院落" @click="removeCourtyard(courtyard)" />
           </div>
@@ -74,7 +75,7 @@
             :loading="loading"
             :empty-label="current ? '该院落下暂无符合条件的房间' : '请先选择或新增院落'"
             selectable
-            @select="viewRoom"
+            @select="openRoomDrawer"
           >
             <template #room_no="{ row }"><RoomCode :code="row.room_no" :title="`查看 ${row.room_no}`" /></template>
             <template #status="{ row }"><StatusBadge :map="ROOM_STATUS" :status="row.status" /></template>
@@ -124,6 +125,35 @@
       </div>
     </template>
 
+    <!-- 点行出抽屉：档案、定价、当前合同都在行数据里，不跳页、不再发请求；关掉仍站在原来那一行 -->
+    <DialogPanel v-model="roomDrawerVisible" :title="roomDrawer ? `${current?.name || '房间'} · ${roomDrawer.room_no}` : '房间档案'" description="房间档案、定价与当前合同" drawer width="424px">
+      <template v-if="roomDrawer">
+        <div class="drawer-head" data-test="room-drawer">
+          <StatusBadge :map="ROOM_STATUS" :status="roomDrawer.status" />
+          <AmountValue :value="roomDrawer.rent_price" strong /><span class="text-muted">/ 月</span>
+        </div>
+        <h3 class="drawer-group">档案</h3>
+        <dl class="detail-list compact">
+          <div class="detail-row"><dt>面积</dt><dd class="num">{{ roomDrawer.area ? `${roomDrawer.area} m²` : '—' }}</dd></div>
+          <div class="detail-row"><dt>电价</dt><dd class="num">{{ money(roomDrawer.electric_price ?? current?.electric_price) }} / 度<span v-if="roomDrawer.electric_price == null" class="text-muted"> · 沿用院落默认</span></dd></div>
+          <div class="detail-row"><dt>水费</dt><dd>按人每月计</dd></div>
+          <div class="detail-row"><dt>设施</dt><dd>{{ roomDrawer.facilities?.length ? roomDrawer.facilities.join(' · ') : '—' }}</dd></div>
+          <div class="detail-row"><dt>备注</dt><dd>{{ roomDrawer.remark || '—' }}</dd></div>
+        </dl>
+        <h3 class="drawer-group">当前合同</h3>
+        <dl v-if="roomDrawer.current_lease" class="detail-list compact">
+          <div class="detail-row"><dt>租客</dt><dd>{{ roomDrawer.current_lease.tenant_name || '—' }}</dd></div>
+          <div class="detail-row"><dt>到期日</dt><dd class="num">{{ roomDrawer.current_lease.end_date || '—' }}</dd></div>
+        </dl>
+        <p v-else class="text-muted drawer-none">这间房当前没有合同</p>
+      </template>
+      <template #footer>
+        <UButton v-if="roomDrawer?.current_lease" color="neutral" variant="outline" @click="router.push(`/leases/${roomDrawer.current_lease.id}`)">查看合同</UButton>
+        <UButton v-if="roomDrawer" color="neutral" variant="outline" @click="editFromDrawer">编辑档案</UButton>
+        <UButton v-if="roomDrawer" color="primary" @click="viewRoom(roomDrawer)">全部记录</UButton>
+      </template>
+    </DialogPanel>
+
     <DialogPanel v-model="cyVisible" :title="cyForm.id ? '编辑院落' : '新增院落'" description="院落默认电价会用于未单独覆盖的房间；水费按人每月计，单价见系统设置" :busy="saving">
       <div class="form-stack">
         <UFormField label="院落名称" required><UInput v-model="cyForm.name" placeholder="如：幸福小院" /></UFormField>
@@ -137,6 +167,14 @@
       <template #footer>
         <UButton color="neutral" variant="outline" :disabled="saving" @click="cyVisible = false">取消</UButton>
         <UButton color="primary" :loading="saving" @click="saveCourtyard">保存</UButton>
+      </template>
+    </DialogPanel>
+
+    <DialogPanel v-model="layoutVisible" :title="`${layoutCourtyard?.name || '院落'} · 平面布局`" description="房间在院子里的位置，房态看板按它画平面图" :busy="saving" width="760px">
+      <FloorLayoutEditor v-if="layoutCourtyard" ref="layoutEditor" :key="layoutCourtyard.id" :layout="layoutCourtyard.layout" :rooms="layoutRooms" />
+      <template #footer>
+        <UButton color="neutral" variant="outline" :disabled="saving" @click="layoutVisible = false">取消</UButton>
+        <UButton color="primary" :loading="saving" @click="saveLayout">保存布局</UButton>
       </template>
     </DialogPanel>
 
@@ -164,7 +202,8 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { createCourtyard, updateCourtyard, deleteCourtyard, getRoomBoard, createRoom, updateRoom, deleteRoom, setRoomStatus } from '../api'
+import { createCourtyard, updateCourtyard, updateCourtyardLayout, deleteCourtyard, getRoomBoard, createRoom, updateRoom, deleteRoom, setRoomStatus } from '../api'
+import FloorLayoutEditor from '../components/FloorLayoutEditor.vue'
 import { money, ROOM_STATUS } from '../utils/format'
 import { useUserStore } from '../stores/user'
 import { useMetaStore } from '../stores/meta'
@@ -284,6 +323,45 @@ const onPageChange = ({ page, pageSize } = {}) => {
 }
 const viewRoom = (room) => router.push(`/rooms/${room.id}`)
 
+// 抽屉只存房间 id，内容从当前列表里取：编辑保存后列表刷新，抽屉里的数跟着变，不会留一份旧副本
+const roomDrawerId = ref(null)
+const roomDrawer = computed(() => roomsAll.value.find((room) => room.id === roomDrawerId.value) || null)
+const roomDrawerVisible = computed({
+  get: () => roomDrawer.value !== null,
+  set: (open) => { if (!open) roomDrawerId.value = null },
+})
+const openRoomDrawer = (room) => { roomDrawerId.value = room.id }
+const editFromDrawer = () => {
+  const room = roomDrawer.value
+  roomDrawerId.value = null
+  if (room) openRoomDialog(room)
+}
+
+// 平面布局：单独一个对话框，保存走单独的接口（院落档案表单不带布局，见后端 update_layout）
+const layoutVisible = ref(false)
+const layoutCourtyardId = ref(null)
+const layoutEditor = ref(null)
+const layoutCourtyard = computed(() => courtyards.value.find((courtyard) => courtyard.id === layoutCourtyardId.value) || null)
+const layoutRooms = computed(() => roomsAll.value
+  .filter((room) => room.courtyard_id === layoutCourtyardId.value)
+  .sort((a, b) => String(a.room_no).localeCompare(String(b.room_no), 'zh-CN', { numeric: true })))
+const openLayoutDialog = (courtyard) => {
+  layoutCourtyardId.value = courtyard.id
+  layoutVisible.value = true
+}
+const saveLayout = async () => {
+  if (saving.value || !layoutEditor.value) return
+  saving.value = true
+  try {
+    await updateCourtyardLayout(layoutCourtyardId.value, layoutEditor.value.value())
+    notify.success('布局已保存')
+    layoutVisible.value = false
+    await meta.refreshCourtyards()
+  } finally {
+    saving.value = false
+  }
+}
+
 const cyVisible = ref(false)
 const cyForm = reactive({ id: null, name: '', address: '', water_price: 5, electric_price: 1.5, remark: '' })
 const openCourtyardDialog = (courtyard) => {
@@ -362,6 +440,8 @@ onMounted(async () => {
     await meta.ensure()
     selectCourtyardFromQuery()
     await loadRooms()
+    // 房态看板「去摆布局」带 ?layout=1 过来：直接打开当前院落的布局编辑
+    if (route.query?.layout === '1' && current.value) openLayoutDialog(current.value)
   } catch (error) {
     loadError.value = error
     loading.value = false

@@ -68,6 +68,8 @@ HANDLER_NOT_FOUND = "handler_not_found"
 
 # ---- 院落与房间 ----
 COURTYARD_HAS_ROOMS = "courtyard_has_rooms"
+# 平面布局不合法（格子不连成矩形、房间不属于本院落等），文案见 domain/floor_plan
+COURTYARD_LAYOUT_INVALID = "courtyard_layout_invalid"
 DUPLICATE_ROOM_NO = "duplicate_room_no"
 ROOM_HAS_LEASES = "room_has_leases"
 # 房间有抄表/报修/账单等关联记录（无合同也可能有）：删除护栏拒绝（ADR-0006）

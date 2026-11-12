@@ -1,7 +1,8 @@
 """把房间状态与合同对齐。所有改动合同的流程改完后调它一次，不再各自推导房态。"""
 from collections.abc import Iterable
+from datetime import date
 
-from sqlalchemy import and_
+from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
 
 from ..domain.enums import OCCUPYING_LEASE_STATUSES
@@ -28,6 +29,26 @@ def current_leases(db: Session, by: str, ids: Iterable[int], *options) -> dict[i
     for lease in rows:
         grouped.setdefault(getattr(lease, by), []).append(lease)
     return {key: pick_current(group) for key, group in grouped.items()}
+
+
+def vacant_since(db: Session, rooms: Iterable[Room]) -> dict[int, date]:
+    """{房间: 从哪天起空着}：最近一次退租日；从没租出去过就从建档那天算。"""
+    rooms = list(rooms)
+    ids = [room.id for room in rooms]
+    if not ids:
+        return {}
+    last_out = dict(
+        db.query(Lease.room_id, func.max(Lease.checkout_date))
+        .filter(Lease.room_id.in_(ids), Lease.checkout_date.isnot(None))
+        .group_by(Lease.room_id)
+        .all()
+    )
+    result = {}
+    for room in rooms:
+        since = last_out.get(room.id) or (room.created_at.date() if room.created_at else None)
+        if since is not None:
+            result[room.id] = since
+    return result
 
 
 def sync_rooms(db: Session, room_ids: Iterable[int]) -> None:

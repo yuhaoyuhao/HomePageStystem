@@ -25,8 +25,10 @@ from ...services import locks, meter_chain
 from ...services import occupancy as occupancy_service
 from ...services import room_status_history
 from ...services.utility_billing import unit_price
-from ...services.settings import overdue_limit
+from ...services import overdue as overdue_service
+from ...services.settings import grace_days, overdue_limit
 from ...utils.text import LIKE_ESCAPE, like_contains
+from ...utils.timez import today
 
 router = APIRouter(prefix="/rooms", tags=["房间"])
 
@@ -97,10 +99,24 @@ def _serialize_room(
             "start_date": str(lease.start_date),
             "end_date": str(lease.end_date),
             "rent_price": float(lease.rent_price),
+            "deposit": float(lease.deposit),
             "status": lease.status,
             "expired": lease.status == "expired",
         }
     return data
+
+
+def _open_repairs(db: Session, room_ids: list[int]) -> dict[int, RepairOrder]:
+    """各房间最近一张没办完的报修单（待受理 / 处理中）。"""
+    if not room_ids:
+        return {}
+    rows = (
+        db.query(RepairOrder)
+        .filter(RepairOrder.room_id.in_(room_ids), RepairOrder.status.in_(["pending", "processing"]))
+        .order_by(RepairOrder.id)
+        .all()
+    )
+    return {r.room_id: r for r in rows}  # 按 id 升序覆盖，留下的是最新一张
 
 
 @router.get("")
@@ -141,12 +157,39 @@ def list_rooms(
 
 @router.get("/board")
 def board(db: Session = Depends(get_db), user=Depends(get_current_user)):
-    """房态看板：按院落分组的房间卡片数据 + 全局状态统计。"""
+    """房态看板：按院落分组的房间卡片数据 + 全局状态统计。
+
+    每间房多带一个 `board`：到本月底没收齐的钱（口径归 services/overdue）、空置天数、
+    没办完的报修单。院落带 `layout`（平面布局，格式见 domain/floor_plan）。
+    """
     courtyards = db.query(Courtyard).order_by(Courtyard.id).all()
     rooms = db.query(Room).options(joinedload(Room.courtyard)).all()
-    lease_map = _current_leases(db, [r.id for r in rooms])
-    counts = _lease_counts(db, [r.id for r in rooms])
-    last_reads = _last_electric(db, [r.id for r in rooms])
+    room_ids = [r.id for r in rooms]
+    lease_map = _current_leases(db, room_ids)
+    counts = _lease_counts(db, room_ids)
+    last_reads = _last_electric(db, room_ids)
+    today_ = today()
+    outstanding = overdue_service.outstanding_by_room(db, today_, grace_days(db))
+    empty_since = occupancy_service.vacant_since(db, [r for r in rooms if r.status == "vacant"])
+    repairs = _open_repairs(db, room_ids)
+
+    def board_info(room: Room) -> dict:
+        owed = outstanding.get(room.id)
+        repair = repairs.get(room.id)
+        since = empty_since.get(room.id)
+        return {
+            "arrears": float(owed["amount"]) if owed else 0.0,
+            "arrears_overdue": owed["overdue"] if owed else 0,
+            "arrears_max_days": owed["max_days"] if owed else 0,
+            # 模拟日期（domain/clock）早于建档日时不出负数
+            "vacant_days": max((today_ - since).days, 0) if since else None,
+            "open_repair": {
+                "id": repair.id,
+                "title": repair.title,
+                "handler_name": repair.handler_name,
+                "days": max((today_ - repair.created_at.date()).days, 0) if repair.created_at else None,
+            } if repair else None,
+        }
 
     overall = {"vacant": 0, "booked": 0, "rented": 0, "repairing": 0, "disabled": 0}
     data = []
@@ -161,11 +204,16 @@ def board(db: Session = Depends(get_db), user=Depends(get_current_user)):
                 "id": c.id,
                 "name": c.name,
                 "address": c.address,
+                "remark": c.remark,
+                "layout": c.layout,
                 "rooms": [
-                    _serialize_room(
-                        r, lease_map.get(r.id), lease_count=counts.get(r.id, 0),
-                        last_electric_reading=last_reads.get(r.id),
-                    )
+                    {
+                        **_serialize_room(
+                            r, lease_map.get(r.id), lease_count=counts.get(r.id, 0),
+                            last_electric_reading=last_reads.get(r.id),
+                        ),
+                        "board": board_info(r),
+                    }
                     for r in c_rooms
                 ],
                 "status_count": count,

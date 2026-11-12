@@ -21,12 +21,11 @@
       <IntegrityAlert v-if="stats.integrity" :integrity="stats.integrity" @checked="onIntegrityChecked" />
       <p v-if="periodNotBilled" class="period-not-billed" data-test="period-not-billed">{{ displayPeriod }} 还没有出账，应收、已收与回收率暂时都是 0；在租房间的租金单要先在<RouterLink :to="'/bills?period=' + displayPeriod">账单管理</RouterLink>里生成。</p>
 
-      <!-- KPI 窄带：退居次要，四格平铺，不与待办争主位 -->
-      <div class="kpi-strip reveal">
-        <RouterLink v-for="card in primaryCards" :key="card.label" :to="card.to" class="kpi-item kpi-card">
-          <span class="kpi-label">{{ card.label }}</span>
-          <span class="kpi-value num" :class="{ 'kpi-long': isLongKpiText(card.value) }" data-test="kpi-value">{{ card.value }}</span>
-          <span class="kpi-note">{{ card.sub }}<span v-if="card.delta != null" class="kpi-delta"> · {{ card.delta > 0 ? '+' : '' }}{{ card.delta }}% 较上期</span></span>
+      <!-- 数据条：退居次要，四格平铺，不与待办争主位。数字在上、标签在下 -->
+      <div class="stat-strip reveal">
+        <RouterLink v-for="card in primaryCards" :key="card.label" :to="card.to" class="stat stat-link">
+          <span class="stat-value num" :class="{ 'is-long': isLongKpiText(card.value) }" data-test="kpi-value">{{ card.value }}</span>
+          <span class="stat-label">{{ card.label }}<template v-if="card.sub"> · {{ card.sub }}</template><span v-if="card.delta != null" class="stat-delta"> · {{ card.delta > 0 ? '+' : '' }}{{ card.delta }}% 较上期</span></span>
         </RouterLink>
       </div>
 
@@ -58,7 +57,7 @@
           </div>
           <div v-for="group in taskGroups" :key="group.key" class="todo-group">
             <div class="todo-group-label" :class="'todo-group-' + group.key"><i />{{ group.label }}</div>
-            <RouterLink v-for="task in group.tasks" :key="task.label" :to="task.to" class="task-row kpi-card">
+            <RouterLink v-for="task in group.tasks" :key="task.label" :to="task.to" class="task-row">
               <span class="row-icon" :class="task.tone"><UIcon :name="task.icon" /></span>
               <span class="task-description"><strong>{{ task.label }}</strong><small>{{ task.sub }}</small></span>
               <span class="task-value num">{{ task.value }}</span>
@@ -146,9 +145,9 @@ const primaryCards = computed(() => {
   const k = kpi.value
   const period = displayPeriod.value
   return [
-    { label: period === periodStr() ? '本月应收' : '账期应收', value: money(k.month_due), sub: period + ' 账期账单', delta: monthDelta('due'), to: '/bills?period=' + period },
-    { label: period === periodStr() ? '本月已收' : '账期已收', value: money(k.month_received), sub: '本账期已收金额', delta: monthDelta('received'), to: '/bills?period=' + period },
-    { label: '回收率', value: rateText(k.recovery_rate), sub: k.recovery_rate == null ? '暂无应收' : '已收 / 应收', to: '/bills?period=' + period },
+    { label: period === periodStr() ? '本月应收' : '账期应收', value: money(k.month_due), sub: period + ' 账期', delta: monthDelta('due'), to: '/bills?period=' + period },
+    { label: period === periodStr() ? '本月已收' : '账期已收', value: money(k.month_received), sub: null, delta: monthDelta('received'), to: '/bills?period=' + period },
+    { label: '回收率', value: rateText(k.recovery_rate), sub: k.recovery_rate == null ? '暂无应收' : null, to: '/bills?period=' + period },
     { label: '入住率', value: percentText(k.occupancy_rate), sub: '在租 ' + (stats.room_status?.rented ?? 0) + ' / ' + (k.rentable_rooms ?? '—') + ' 间可租', to: '/board' },
   ]
 })
@@ -289,14 +288,12 @@ onBeforeUnmount(() => { disposed = true; ++loadVersion; disposeCharts(); window.
 .tasks-count { display: inline-flex; align-items: baseline; gap: var(--sp-05); font-size: var(--fs-sm); color: var(--text-muted); white-space: nowrap; }
 .tasks-count b { font-size: var(--fs-kpi); font-weight: 700; line-height: 1; letter-spacing: -.02em; color: var(--primary-ink); }
 
-.kpi-card:hover { text-decoration: none; }
-.kpi-strip .kpi-card { container-type: inline-size; padding: var(--sp-15) var(--sp-25); border: 0; border-radius: 0; background: var(--card); transition: background .15s; min-width: 0; overflow: hidden; }
-.kpi-strip .kpi-card:hover { background: var(--fill); }
-.kpi-strip .kpi-value { display: block; overflow: hidden; text-overflow: ellipsis; }
-/* 数字是这屏的主数据，色相给它：chrome（顶栏、卡片、描边）不抢颜色，
-   颜色只出现在数据上。这样一眼扫过去，绿色的那一行就是钱相关的那一行。 */
-.kpi-strip .kpi-value { color: var(--primary-ink); }
-.kpi-strip .kpi-value.kpi-long { font-size: clamp(var(--fs-md), 7cqi, var(--fs-kpi)); letter-spacing: -.02em; }
+.stat-link:hover { text-decoration: none; }
+/* 数据条的格子在这页是链接：整格可点，悬停换底色。数字沿用全局的标题色——
+   四个同色的品牌绿数字是「颜色当纹理用」，这屏的色相留给「本月还差」的进度。 */
+.stat-strip .stat-link { padding: var(--sp-15) var(--sp-25); transition: background .15s; overflow: hidden; }
+.stat-strip .stat-link:hover { background: var(--fill); }
+.stat-strip .stat-value.is-long { font-size: clamp(var(--fs-md), 7cqi, var(--fs-kpi)); letter-spacing: -.02em; }
 
 /* 主数字是这屏唯一的主视觉：它独占一整行，回收进度落到下一行。
    原来主数字与进度并排（1fr : 1.15fr），但 92px 的数字需要约 660px 宽度才能放下，

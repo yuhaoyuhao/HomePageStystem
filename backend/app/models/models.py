@@ -57,6 +57,8 @@ class Courtyard(Base):
     water_price = Column(DECIMAL(10, 2), nullable=False, default=5, server_default="5.00", comment="默认水价 元/吨")
     electric_price = Column(DECIMAL(10, 2), nullable=False, default=1.5, server_default="1.50", comment="默认电价 元/度")
     remark = Column(String(500))
+    # 平面布局：房间在院子里的位置，格式与校验见 domain/floor_plan；NULL = 还没摆
+    layout = Column(JSON, comment="平面布局")
     created_at = Column(DateTime, server_default=func.now())
 
     rooms = relationship("Room", back_populates="courtyard")

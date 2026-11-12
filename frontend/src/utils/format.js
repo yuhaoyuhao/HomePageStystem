@@ -28,6 +28,13 @@ export const money = (v) => {
   return `${negative ? MINUS : ''}¥${text}`
 }
 
+/** 方块、标签这种窄位置用：整数金额不带「.00」（¥3,200），有角分时照常两位 */
+export const moneyBrief = (v) => {
+  const n = toAmount(v)
+  if (n === null) return '—'
+  return Number.isInteger(n) ? money(n).replace(/\.00$/, '') : money(n)
+}
+
 // ---------- 金额大写 ----------
 /**
  * 人民币金额转中文大写，收据与合同要写「贰仟肆佰捌拾陆元整」。

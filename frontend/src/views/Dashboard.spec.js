@@ -146,7 +146,7 @@ describe('Dashboard KPI 口径', () => {
     wrapper = mountView()
     await flushPromises()
 
-    const card = wrapper.findAll('.kpi-card').find((c) => c.text().includes('入住率'))
+    const card = wrapper.findAll('.stat-link, .task-row').find((c) => c.text().includes('入住率'))
     expect(card.text()).toContain('66.7%')
     // 分母必须是 9（10 间停用 1 间），写 10 会算出 60%，与主数字矛盾
     expect(card.text()).toContain('在租 6 / 9 间可租')
@@ -156,7 +156,7 @@ describe('Dashboard KPI 口径', () => {
   it('已收与回收率跳到该账期的全部账单，不只跳已结清（C-13）', async () => {
     wrapper = mountView()
     await flushPromises()
-    const links = wrapper.findAll('.kpi-card').map((c) => [c.text(), c.attributes('to') || c.attributes('href') || ''])
+    const links = wrapper.findAll('.stat-link, .task-row').map((c) => [c.text(), c.attributes('to') || c.attributes('href') || ''])
     const received = links.find(([text]) => text.includes('已收') && !text.includes('/'))
     const rate = links.find(([text]) => text.includes('回收率'))
     expect(received[1]).toMatch(/^\/bills\?period=\d{4}-\d{2}$/)
@@ -180,7 +180,7 @@ describe('Dashboard KPI 口径', () => {
     wrapper = mountView()
     await flushPromises()
 
-    const card = wrapper.findAll('.kpi-card').find((c) => c.text().includes('待退押金'))
+    const card = wrapper.findAll('.stat-link, .task-row').find((c) => c.text().includes('待退押金'))
     // 后端 ledger 的 pending_refund = 2000（押金），多缴 300 独立一栏
     expect(card.text()).toContain('¥2,000')
     expect(card.text()).toContain('¥300')
@@ -196,7 +196,7 @@ describe('Dashboard KPI 口径', () => {
     wrapper = mountView(payload)
     await flushPromises()
 
-    const card = wrapper.findAll('.kpi-card').find((c) => c.text().includes('待退押金'))
+    const card = wrapper.findAll('.stat-link, .task-row').find((c) => c.text().includes('待退押金'))
     expect(card.text()).toContain('没有待退押金')
   })
 })
@@ -216,9 +216,9 @@ describe('Dashboard 环比', () => {
     wrapper = mountView(withMonths([prevStr, current], [1000, 1000], [1000, 100]))
     await flushPromises()
 
-    const card = wrapper.findAll('.kpi-card').find((c) => c.text().includes('本月已收'))
+    const card = wrapper.findAll('.stat-link, .task-row').find((c) => c.text().includes('本月已收'))
     expect(card.text()).not.toContain('%')
-    expect(wrapper.find('.kpi-delta').exists()).toBe(false)
+    expect(wrapper.find('.stat-delta').exists()).toBe(false)
   })
 
   it('末月是完整月份时环比照常展示', async () => {
@@ -231,7 +231,7 @@ describe('Dashboard 环比', () => {
     wrapper = mountView(withMonths([mk(3), mk(2), mk(1)], [1000, 1000, 1200], [1000, 1000, 1200]))
     await flushPromises()
 
-    expect(wrapper.find('.kpi-delta').exists()).toBe(true)
+    expect(wrapper.find('.stat-delta').exists()).toBe(true)
   })
 
   it('上月为 0 时不展示环比（除零守卫保留）', async () => {
@@ -243,7 +243,7 @@ describe('Dashboard 环比', () => {
     wrapper = mountView(withMonths([mk(3), mk(2), mk(1)], [1000, 0, 1200], [0, 0, 1200]))
     await flushPromises()
 
-    expect(wrapper.find('.kpi-delta').exists()).toBe(false)
+    expect(wrapper.find('.stat-delta').exists()).toBe(false)
   })
 })
 
@@ -327,7 +327,7 @@ describe('Dashboard 局部刷新与结构顺序', () => {
     expect(headings.indexOf('最近收付')).toBeLessThan(headings.indexOf('近12个月收入'))
     const trendElement = wrapper.find('.dashboard-trend').element
     const oldKpi = wrapper.findAll('[data-test="kpi-value"]')[0].text()
-    const oldLink = wrapper.find('.kpi-strip .kpi-card').attributes('to') || wrapper.find('.kpi-strip .kpi-card').attributes('href')
+    const oldLink = wrapper.find('.stat-strip .stat-link').attributes('to') || wrapper.find('.stat-strip .stat-link').attributes('href')
 
     wrapper.vm.selectedPeriod = '2026-09'
     await flushPromises()
@@ -336,14 +336,14 @@ describe('Dashboard 局部刷新与结构顺序', () => {
     expect(wrapper.find('[data-test="dashboard-refreshing"]').text()).toContain('2026-10')
     expect(wrapper.find('.dashboard-trend').element).toBe(trendElement)
     expect(wrapper.findAll('[data-test="kpi-value"]')[0].text()).toBe(oldKpi)
-    expect(wrapper.find('.kpi-strip .kpi-card').attributes('to') || wrapper.find('.kpi-strip .kpi-card').attributes('href')).toBe(oldLink)
+    expect(wrapper.find('.stat-strip .stat-link').attributes('to') || wrapper.find('.stat-strip .stat-link').attributes('href')).toBe(oldLink)
     expect(echartsMocks.init).toHaveBeenCalledTimes(1)
 
     refresh.resolve(statsPayload({ period: '2026-09', kpi: { ...statsPayload().kpi, month_due: 900 } }))
     await flushPromises()
 
     expect(wrapper.find('[data-test="dashboard-refresh-status"]').exists()).toBe(false)
-    expect(wrapper.find('.kpi-strip .kpi-card').attributes('to') || wrapper.find('.kpi-strip .kpi-card').attributes('href')).toBe('/bills?period=2026-09')
+    expect(wrapper.find('.stat-strip .stat-link').attributes('to') || wrapper.find('.stat-strip .stat-link').attributes('href')).toBe('/bills?period=2026-09')
     expect(wrapper.findAll('[data-test="kpi-value"]')[0].text()).toBe('¥900.00')
     expect(wrapper.find('.dashboard-trend').element).toBe(trendElement)
     expect(echartsMocks.init).toHaveBeenCalledTimes(1)
@@ -369,14 +369,14 @@ describe('Dashboard 局部刷新与结构顺序', () => {
     expect(wrapper.find('[data-test="dashboard-refresh-error"]').text()).toContain('账期 2026-09 更新失败')
     expect(wrapper.find('[data-test="dashboard-refresh-error"]').text()).toContain('已保留 2026-10 数据')
     expect(wrapper.findAll('[data-test="kpi-value"]')[0].text()).toBe(oldKpi)
-    expect(wrapper.find('.kpi-strip .kpi-card').attributes('to') || wrapper.find('.kpi-strip .kpi-card').attributes('href')).toBe('/bills?period=2026-10')
+    expect(wrapper.find('.stat-strip .stat-link').attributes('to') || wrapper.find('.stat-strip .stat-link').attributes('href')).toBe('/bills?period=2026-10')
 
     apiMocks.getDashboardStats.mockResolvedValueOnce(statsPayload({ period: '2026-09', kpi: { ...statsPayload().kpi, month_due: 900 } }))
     await wrapper.find('[data-test="dashboard-refresh-status"] button').trigger('click')
     await flushPromises()
     expect(apiMocks.getDashboardStats).toHaveBeenLastCalledWith({ period: '2026-09' })
     expect(wrapper.vm.loadError).toBe(null)
-    expect(wrapper.find('.kpi-strip .kpi-card').attributes('to') || wrapper.find('.kpi-strip .kpi-card').attributes('href')).toBe('/bills?period=2026-09')
+    expect(wrapper.find('.stat-strip .stat-link').attributes('to') || wrapper.find('.stat-strip .stat-link').attributes('href')).toBe('/bills?period=2026-09')
   })
 
   it('较早请求迟到时不会覆盖较新的账期结果', async () => {
@@ -398,7 +398,7 @@ describe('Dashboard 局部刷新与结构顺序', () => {
     await olderRequest
     await flushPromises()
 
-    expect(wrapper.find('.kpi-strip .kpi-card').attributes('to') || wrapper.find('.kpi-strip .kpi-card').attributes('href')).toBe('/bills?period=2026-08')
+    expect(wrapper.find('.stat-strip .stat-link').attributes('to') || wrapper.find('.stat-strip .stat-link').attributes('href')).toBe('/bills?period=2026-08')
     expect(wrapper.findAll('[data-test="kpi-value"]')[0].text()).toBe('¥800.00')
   })
 })
@@ -450,8 +450,8 @@ describe('工作台回收率与长金额（U-29 / U-34）', () => {
     await flushPromises()
     const values = wrapper.findAll('[data-test="kpi-value"]')
     expect(values[0].text()).toBe('¥100,041,059.94')
-    expect(values[0].classes()).toContain('kpi-long')
-    expect(values[1].classes()).not.toContain('kpi-long')
+    expect(values[0].classes()).toContain('is-long')
+    expect(values[1].classes()).not.toContain('is-long')
   })
 })
 

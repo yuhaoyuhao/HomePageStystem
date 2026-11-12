@@ -195,23 +195,27 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 .file-type { display: grid; place-items: center; min-width: var(--sp-3); height: var(--sp-3); border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); font-size: var(--fs-2xs); font-weight: 600; }
 .stack-cards { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-15); } .stack-card { min-width: 0; padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
 .stack-card > .flex-between { min-width: 0; flex-wrap: wrap; row-gap: var(--sp-1); }
-/* KPI 窄带：全局统一形态 —— 一条带、发丝线分隔、靠留白浮起。
-   数字不要用品牌色：四个同色大数字是「颜色当纹理用」，品牌色留给按钮/进度/图标。
-   窄带每格比独立卡窄，所以字号按容器宽度自适应（clamp + 容器查询），
-   不靠 isLongKpiText 的字符数猜阈值——「¥100,000.00」只有 12 字符却放不下。
+/* 数据条（stat-strip）：全局统一形态 —— 一条带、发丝线分隔，数字在上、标签在下，一行读完。
+   数字不要用品牌色：四个同色大数字是「颜色当纹理用」，品牌色留给按钮/进度/图标；
+   需要表态的那一格用 .is-good / .is-warn / .is-alert（语义色），其余一律标题色。
+   每格比独立卡窄，所以字号按容器宽度自适应（clamp + 容器查询），
+   不靠字符数猜阈值——「¥100,000.00」只有 12 字符却放不下。
 
    分隔线用「1px 间隙 + 容器底色」画，不给每格加左边框：
    带子会换行，nth-child(odd) 那种「行首去边框」的补丁在换行后必然错位
    （第二行第一格照样挂着一条竖线）。间隙法在任何列数下都正确。 */
-.kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); gap: 1px; /* token-ok: 1px 发丝线，用来在格子之间画分隔；间距刻度里没有「线宽」这一档 */ margin: var(--sp-0) var(--sp-0) var(--sp-25); background: var(--line); border: 1px solid var(--border); border-radius: var(--radius); overflow: clip; overflow-clip-margin: 4px; }
-.kpi-item { padding: var(--sp-15) var(--sp-2); background: var(--card); min-width: 0; container-type: inline-size; }
-/* 窄带里的格子贴着容器边缘，焦点环画在外侧会被裁掉半截（键盘用户只看到两条短线）。
+.stat-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); gap: 1px; /* token-ok: 1px 发丝线，用来在格子之间画分隔；间距刻度里没有「线宽」这一档 */ margin: var(--sp-0) var(--sp-0) var(--sp-25); background: var(--line); border: 1px solid var(--border); border-radius: var(--radius); overflow: clip; }
+/* 不给 overflow-clip-margin：它让格子的直角在圆角外多画 4px，白底卡片里会把数据条四角的描边盖掉，
+   整条带子看着像缺了角。焦点环已经向内画，不需要这块余量。 */
+.stat { display: flex; flex-direction: column; gap: var(--sp-05); padding: var(--sp-15) var(--sp-2); background: var(--card); min-width: 0; container-type: inline-size; }
+/* 数据条里的格子贴着容器边缘，焦点环画在外侧会被裁掉半截（键盘用户只看到两条短线）。
    改成向内画：负 outline-offset 是 WCAG 认可的做法，环完整落在格子里。 */
-.kpi-strip :focus-visible { outline-offset: -3px; }
-.kpi-label { color: var(--text-muted); display: flex; align-items: center; gap: var(--sp-1); margin-bottom: var(--sp-05); font-size: var(--fs-2xs); letter-spacing: .08em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* KPI 数字用标题色而不是品牌色：四个同色大数字是「颜色当纹理用」，品牌色留给按钮/进度/图标 */
-.kpi-value { display: block; color: var(--text-title); font-size: clamp(var(--fs-md), 10cqi, var(--fs-kpi)); font-weight: 700; line-height: 1.15; letter-spacing: -.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kpi-note { font-size: var(--fs-xs); color: var(--text-muted); margin-top: var(--sp-05); }
+.stat-strip :focus-visible { outline-offset: -3px; }
+.stat-value { display: block; color: var(--text-title); font-size: clamp(var(--fs-md), 10cqi, var(--fs-kpi)); font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.15; letter-spacing: -.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-value small { margin-left: var(--sp-05); color: var(--text-muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0; }
+/* 标签与补充说明写在同一行（「未收 · 12 户」）：三行一格会把数据条撑成四张矮卡 */
+.stat-label { color: var(--text-muted); font-size: var(--fs-2xs); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat.is-good .stat-value { color: var(--success); } .stat.is-warn .stat-value { color: var(--warning); } .stat.is-alert .stat-value { color: var(--danger); }
 .app-button { min-height: var(--control-height); border-radius: var(--radius-control); font-size: var(--fs-sm); font-weight: 550; transition: background-color 150ms, box-shadow 150ms, transform 150ms, scale 150ms ease-out; }
 .app-button > [data-slot="leadingIcon"], .app-button > [data-slot="trailingIcon"] { font-size: var(--fs-icon); }
 /* 主 CTA 是全屏唯一发光的按钮：每屏有几十个控件，发光给多了就等于没给。
@@ -282,9 +286,9 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 .status-error, .status-danger { color: var(--danger); background: var(--danger-soft); border-color: var(--danger-border); } .status-info { color: var(--info); background: var(--info-soft); border-color: var(--info-border); }
 .status-strong { font-weight: 650; } .room-code { color: var(--text-title); font-weight: 650; font-size: var(--fs-md); }
 .amount-value { white-space: nowrap; }
-/* 窄带里的金额组件要跟 .kpi-value 同尺寸，否则账单页的汇总数字只有 14.5px，
+/* 数据条里的金额组件要跟 .stat-value 同尺寸，否则账单页的汇总数字只有 14.5px，
    撑不起「汇总」的视觉重量。只给字号字重，颜色交给 tone-*，不覆盖语义色。 */
-.kpi-item .amount-value { font-size: clamp(var(--fs-md), 12cqi, var(--fs-kpi)); font-weight: 650; line-height: 1.25; } .tone-ok { color: var(--success); } .tone-bad, .tone-danger { color: var(--danger); } .tone-muted { color: var(--text-muted); } .tone-warning { color: var(--warning); }
+.stat .amount-value { display: block; overflow: hidden; text-overflow: ellipsis; font-size: clamp(var(--fs-md), 10cqi, var(--fs-kpi)); font-weight: 650; line-height: 1.15; letter-spacing: -.03em; } .stat .amount-value.tone-default { color: var(--text-title); } .tone-ok { color: var(--success); } .tone-bad, .tone-danger { color: var(--danger); } .tone-muted { color: var(--text-muted); } .tone-warning { color: var(--warning); }
 .charge-breakdown { width: 100%; } .charge-row { display: flex; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-15) var(--sp-0); border-bottom: 1px solid var(--line-soft); }
 .charge-row:last-child { border-bottom: 0; }
 /* 账单类型小标签与行内空态：以前只定义在 BillList 的 scoped 里，收款弹窗、抄表页用了同名类却没有样式（D-15） */
@@ -312,6 +316,12 @@ body > [role="region"] > ol { z-index: var(--z-toast) !important; }
 .overlay-description { color: var(--text-muted); font-size: var(--fs-xs); margin-top: var(--sp-05); }
 .overlay-body { padding: var(--sp-3); overflow-y: auto; overscroll-behavior: contain; flex: 1; min-height: 0; }
 .overlay-footer { padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--line); background: var(--footer-bg); display: flex; gap: var(--sp-15); justify-content: flex-end; flex-shrink: 0; }
+/* 列表页点行出的抽屉（房间 / 合同 / 账单共用）：头部一行放状态与主数字，
+   分组标题是一行小字，分组内容用 .detail-list.compact。抽屉里不再套带边框的小卡。 */
+.drawer-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-05) var(--sp-1); padding-bottom: var(--sp-2); border-bottom: 1px solid var(--line-soft); }
+.drawer-head .amount-value { margin-left: auto; color: var(--text-title); font-size: var(--fs-kpi); font-weight: 650; letter-spacing: -.03em; }
+.drawer-group { margin: var(--sp-25) var(--sp-0) var(--sp-05); color: var(--text-muted); font-size: var(--fs-2xs); font-weight: 500; }
+.drawer-none { margin: var(--sp-1) var(--sp-0) var(--sp-0); font-size: var(--fs-sm); }
 .feedback-input { margin-top: var(--sp-2); }
 .load-state { display: grid; justify-items: center; gap: var(--sp-15); color: var(--text-muted); text-align: center; padding: var(--sp-5) var(--sp-3); }
 .load-state > [class*="iconify"] { font-size: var(--fs-kpi); }
@@ -319,17 +329,17 @@ body > [role="region"] > ol { z-index: var(--z-toast) !important; }
 .mobile-only { display: none !important; }
 @media (max-width: 1100px) {
   .detail-grid { grid-template-columns: minmax(0, 1fr); }
-  /* KPI 窄带在中等视口收成 2 列：再 4 列每格太窄，数字会挤成一小条。
+  /* 数据条在中等视口收成 2 列：再 4 列每格太窄，数字会挤成一小条。
      统一放全局——以前只有工作台在 scoped 里这么写，账单页/报表页同样视口下仍是 4 列，
      同一套组件两种表现（规则有副本，正是 ADR-0008 反对的）。
 
      这里改用 flex 而不是 grid：grid 固定两列时，5 个格子会排成 2+2+1，
      最后一格旁边空出一块米色，像坏掉的卡片。flex-wrap 之后最后一行会自己伸展填满，
      任何格子数都不会留洞。分隔线仍靠 gap 画，换行后照样正确。 */
-  .kpi-strip { display: flex; flex-wrap: wrap; }
-  .kpi-item { flex: 1 1 calc(50% - .5px); }
-  /* 中等视口 KPI 降到 0.85 档，但仍然用 clamp：写死系数会顶掉容器自适应，长金额又会被裁 */
-  .kpi-value, .kpi-item .amount-value { font-size: clamp(var(--fs-sm), 12cqi, calc(var(--fs-kpi) * .85)); }
+  .stat-strip { display: flex; flex-wrap: wrap; }
+  .stat { flex: 1 1 calc(50% - .5px); }
+  /* 中等视口数字降到 0.85 档，但仍然用 clamp：写死系数会顶掉容器自适应，长金额又会被裁 */
+  .stat-value, .stat .amount-value { font-size: clamp(var(--fs-sm), 12cqi, calc(var(--fs-kpi) * .85)); }
 }
 @media (max-width: 767px) {
   .desktop-only { display: none !important; } .mobile-only { display: block !important; } .mobile-only.stack-cards { display: grid !important; }
@@ -338,17 +348,19 @@ body > [role="region"] > ol { z-index: var(--z-toast) !important; }
   .page-card { padding: var(--sp-2); }
   .form-grid { grid-template-columns: minmax(0, 1fr); }
   /* 手机上 9 位数金额（¥100,041,059.94）超过半列宽：长数字降一档字号，仍放不下时在字符间换行，不压分隔线（U-34） */
-  .kpi-value, .kpi-item .amount-value { white-space: normal; overflow-wrap: anywhere; }
-  .kpi-value.kpi-long, .kpi-item .amount-value.kpi-long { font-size: var(--fs-md); }
+  .stat-value, .stat .amount-value { white-space: normal; overflow-wrap: anywhere; }
+  .stat-value.is-long, .stat .amount-value.is-long { font-size: var(--fs-md); }
+  /* 手机上一格只有半屏宽，标签放不下就折行，不截成「押金结余（不计经营…」——括号里那半句才是重点 */
+  .stat-label { white-space: normal; }
   .list-pagination { flex-wrap: wrap; } .list-pagination .actions { flex-wrap: wrap; }
   .app-modal { width: calc(100vw - var(--sp-3)) !important; } .app-drawer { width: 100vw !important; } .overlay-body { padding: var(--sp-2); }
   .filter-bar > * { max-width: 100%; }
   .app-input, .app-select, .native-select { font-size: max(var(--fs-input-mobile), var(--fs-sm)); }
   .business-td .app-button { min-height: var(--control-height); }
 }
-/* 极窄屏（<375px）KPI 收成单列。原先没有这一档，窄机上仍是两列挤在一起；
+/* 极窄屏（<375px）数据条收成单列。原先没有这一档，窄机上仍是两列挤在一起；
    LeaseList 又自己用 640px 单列，结果 375~640px 区间它单列、别的页两列。统一到这里。 */
 @media (max-width: 374px) {
-  .kpi-item { flex: 1 1 100%; }
+  .stat { flex: 1 1 100%; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }

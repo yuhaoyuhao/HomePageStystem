@@ -25,10 +25,10 @@
           <AmountValue class="report-hero-value" :value="incomeHero.value" strong />
           <p class="report-hero-note">按收款发生的月份计入，不是账期口径；窄带里的「账期实收」才是按账单所属账期算的。</p>
         </section>
-        <div class="kpi-strip report-kpis income-kpis" aria-label="收入摘要">
-          <div v-for="card in incomeCards" :key="card.label" class="kpi-item">
-            <span class="kpi-label">{{ card.label }}</span>
-            <AmountValue class="report-kpi-value" :value="card.value" :tone="card.label === '维修成本' ? 'bad' : card.label === '净收入' ? netTone(card.value) : 'default'" strong />
+        <div class="stat-strip report-stats income-stats" aria-label="收入摘要">
+          <div v-for="card in incomeCards" :key="card.label" class="stat">
+            <AmountValue class="report-stat-value" :value="card.value" :tone="card.label === '维修成本' ? 'bad' : card.label === '净收入' ? netTone(card.value) : 'default'" strong />
+            <span class="stat-label">{{ card.label }}</span>
           </div>
         </div>
         <!-- 收入构成：堆叠条的高度就是三项之和，不必再单画合计线（原型 income-tab 的 b-wide 卡） -->
@@ -89,10 +89,10 @@
       </section>
 
       <section v-if="isAdmin" v-show="tab === 'cost'" class="report-section">
-        <div class="kpi-strip report-kpis cost-kpis" aria-label="维修成本摘要">
-          <div class="kpi-item"><span class="kpi-label">房东承担合计</span><AmountValue class="report-kpi-value" :value="cost.total" tone="bad" strong /></div>
-          <div class="kpi-item"><span class="kpi-label">已转租客承担</span><AmountValue class="report-kpi-value" :value="cost.tenant_billed" tone="default" strong /></div>
-          <div class="kpi-item"><span class="kpi-label">已完成工单</span><span class="num report-kpi-value">{{ cost.order_count || 0 }}</span></div>
+        <div class="stat-strip report-stats cost-stats" aria-label="维修成本摘要">
+          <div class="stat"><AmountValue class="report-stat-value" :value="cost.total" tone="bad" strong /><span class="stat-label">房东承担合计</span></div>
+          <div class="stat"><AmountValue class="report-stat-value" :value="cost.tenant_billed" tone="default" strong /><span class="stat-label">已转租客承担</span></div>
+          <div class="stat"><span class="num report-stat-value">{{ cost.order_count || 0 }}</span><span class="stat-label">已完成工单</span></div>
         </div>
         <div class="report-chart-panel"><div class="panel-header"><h2>维修支出</h2><span class="text-muted">近 {{ months }} 个月</span></div><div ref="costChartRef" class="report-chart report-chart-md" role="img" aria-label="维修支出趋势，下方表格列出成本分类汇总" /></div>
         <DataTable :rows="cost.by_category" :columns="costColumns" :loading="loading" empty-label="所选时间范围内没有已完成的维修工单">
@@ -105,12 +105,12 @@
 
       <section v-show="tab === 'deposit'" class="report-section">
         <div class="info-callout">押金是押在手里的负债，不计入经营收入。「在手押金」= 累计收取 − 累计退还押金 − 抵扣欠缴；退租时押金抵扣欠缴的部分已转为收入。</div>
-        <div class="kpi-strip report-kpis deposit-kpis" aria-label="押金摘要">
-          <div class="kpi-item"><span class="kpi-label">累计收取</span><AmountValue class="report-kpi-value" :value="deposit.summary?.collected" tone="ok" strong /></div>
-          <div class="kpi-item"><span class="kpi-label">累计退还押金</span><AmountValue class="report-kpi-value" :value="deposit.summary?.refunded" strong /><span v-if="deposit.summary?.refunded_overpaid" class="text-muted kpi-note">另有多缴退还 {{ money(deposit.summary.refunded_overpaid) }}（未含在上数）</span></div>
-          <div class="kpi-item"><span class="kpi-label">抵扣欠缴</span><AmountValue class="report-kpi-value" :value="deposit.summary?.applied ?? 0" strong /><span class="text-muted kpi-note">退租结算用押金核销的欠缴</span></div>
-          <div class="kpi-item"><span class="kpi-label">在手押金</span><AmountValue class="report-kpi-value" :value="deposit.summary?.holding" tone="default" strong /></div>
-          <div class="kpi-item"><span class="kpi-label">待退给租客</span><AmountValue class="report-kpi-value" :value="deposit.summary?.pending_refund" :tone="deposit.summary?.pending_refund > 0 ? 'bad' : 'muted'" strong /><span v-if="deposit.summary?.pending_overpaid" class="text-muted kpi-note">另有多缴待退 {{ money(deposit.summary.pending_overpaid) }}（未含在上数）</span></div>
+        <div class="stat-strip report-stats deposit-stats" aria-label="押金摘要">
+          <div class="stat"><AmountValue class="report-stat-value" :value="deposit.summary?.collected" tone="ok" strong /><span class="stat-label">累计收取</span></div>
+          <div class="stat"><AmountValue class="report-stat-value" :value="deposit.summary?.refunded" strong /><span class="stat-label">累计退还押金</span><span v-if="deposit.summary?.refunded_overpaid" class="text-muted stat-note">另有多缴退还 {{ money(deposit.summary.refunded_overpaid) }}（未含在上数）</span></div>
+          <div class="stat"><AmountValue class="report-stat-value" :value="deposit.summary?.applied ?? 0" strong /><span class="stat-label">抵扣欠缴</span><span class="text-muted stat-note">退租结算用押金核销的欠缴</span></div>
+          <div class="stat"><AmountValue class="report-stat-value" :value="deposit.summary?.holding" tone="default" strong /><span class="stat-label">在手押金</span></div>
+          <div class="stat"><AmountValue class="report-stat-value" :value="deposit.summary?.pending_refund" :tone="deposit.summary?.pending_refund > 0 ? 'bad' : 'muted'" strong /><span class="stat-label">待退给租客</span><span v-if="deposit.summary?.pending_overpaid" class="text-muted stat-note">另有多缴待退 {{ money(deposit.summary.pending_overpaid) }}（未含在上数）</span></div>
         </div>
         <div v-if="deposit.total_count > deposit.rows.length" class="text-muted report-count-note">共 {{ deposit.total_count }} 条记录，当前显示最近 {{ deposit.rows.length }} 条；上方汇总为全量金额</div>
         <DataTable :rows="depositRows" :columns="depositColumns" :loading="loading" empty-label="还没有押金收付记录">
@@ -582,18 +582,18 @@ onBeforeUnmount(() => {
 .report-tabs { margin-bottom: var(--sp-3); }
 .report-section { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-3); }
 .report-section > * { min-width: 0; }
-.report-kpis { margin-bottom: var(--sp-0); }
+.report-stats { margin-bottom: var(--sp-0); }
 /* 收入摘要有 7 格：固定每行 4 张（2 行），而不是按最小宽度塞满一行——
    一行 7 张每张只剩 ~190px，十几位的金额放不下（金额是固定 17px，不随格子缩）。
    窄带现在是 grid（全局），所以这里的列数是真能生效的。 */
-.income-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.cost-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.deposit-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.income-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.cost-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.deposit-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 /* 固定列数时最后一行往往填不满（7 格排 4 列 = 4 + 3），窄带右侧会空一块米色，
    看着像坏掉的格子。让最后一项跨到末列把整行填满——
    「净收入」是这一行的结论，占两格也是重要性编码，不是补丁。
    （全局窄带用 auto-fit 不需要这条：auto-fit 会自己折叠空轨道。） */
-.income-kpis .kpi-item:last-child { grid-column: 3 / -1; }
+.income-stats .stat:last-child { grid-column: 3 / -1; }
 .income-overpaid-note { margin-bottom: var(--sp-15); }
 /* 到账月实收独占一块。形态归全局 .key-panel（白底、圆角、无投影），
    这里只写这一块自己的排版。 */
@@ -607,30 +607,30 @@ onBeforeUnmount(() => {
 .report-hero-value { display: block; font-size: var(--fs-hero); font-weight: 650; letter-spacing: -.03em; line-height: 1.15; color: var(--text-title); font-variant-numeric: tabular-nums; }
 .report-hero-note { font-size: var(--fs-xs); line-height: 1.6; color: var(--text-muted); }
 /* container-type 让金额字号可以按「卡片自己的宽度」缩放（下面的 cqi），金额再长也不会撑出方框 */
-.report-kpis .kpi-item { min-width: 0; padding: var(--sp-15) var(--sp-25); background: var(--card); border: 0; border-radius: 0; }
+.report-stats .stat { min-width: 0; padding: var(--sp-15) var(--sp-25); background: var(--card); border: 0; border-radius: 0; }
 /* 概览条的金额不走容器查询字号：container-type: inline-size 在 flex 子项上
    会与「按宽度算字号」互相牵制，实测金额会缩到几乎看不见。
-   这里直接给定档位，长金额靠 .kpi-value 的省略兜底。 */
-.report-kpis .kpi-label { display: block; color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.35; margin-bottom: var(--sp-05); white-space: normal; }
+   这里直接给定档位，长金额靠 .stat-value 的省略兜底。 */
+.report-stats .stat-label { display: block; color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.35; white-space: normal; }
 /* 十几位的金额比任何「每行 4 格」的排布都宽：允许它自己撑开格子，
    一行放不下就换行，而不是让相邻两格的数字叠在一起。 */
-.report-kpis .report-kpi-value { display: block; font-size: var(--fs-section); font-weight: 700; letter-spacing: -.02em; line-height: 1.25; color: var(--text-title); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.report-kpi-value { display: block; max-width: 100%; overflow: visible; overflow-wrap: anywhere; font-size: min(var(--fs-title), 8.5cqi); font-variant-numeric: tabular-nums; font-weight: 700; line-height: 1.25; letter-spacing: -.02em; }
+.report-stats .report-stat-value { display: block; font-size: var(--fs-section); font-weight: 700; letter-spacing: -.02em; line-height: 1.25; color: var(--text-title); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.report-stat-value { display: block; max-width: 100%; overflow: visible; overflow-wrap: anywhere; font-size: min(var(--fs-title), 8.5cqi); font-variant-numeric: tabular-nums; font-weight: 700; line-height: 1.25; letter-spacing: -.02em; }
 .income-formula { margin: calc(var(--sp-1) * -1) 0 0; font-size: var(--fs-xs); line-height: 1.6; }
-.kpi-note { display: block; margin-top: var(--sp-05); font-size: var(--fs-2xs); }
+.stat-note { display: block; font-size: var(--fs-2xs); }
 .report-section :deep(.business-td .amount-value) { display: inline-block; min-width: max-content; }
 /* 内容区 = 窗口宽 − 侧边栏，窗口 1280 以下一行 4 张每张只剩 ~190px，字号被压得太小，改一行 2 张 */
 @media (max-width: 1280px) {
-  .income-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .income-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* 两列时「跨到末列」就是跨满整行 */
-  .income-kpis .kpi-item:last-child { grid-column: 1 / -1; }
+  .income-stats .stat:last-child { grid-column: 1 / -1; }
 }
 @media (max-width: 992px) {
-  .cost-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .deposit-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cost-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .deposit-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* 5 格排 2 列，最后一项占满整行，右侧不留空地 */
-  .deposit-kpis .kpi-item:last-child { grid-column: 1 / -1; }
-  .cost-kpis .kpi-item:last-child { grid-column: 1 / -1; }
+  .deposit-stats .stat:last-child { grid-column: 1 / -1; }
+  .cost-stats .stat:last-child { grid-column: 1 / -1; }
 }
 .report-chart-panel { padding: var(--sp-2); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-card); }
 /* 图表卡的标题行比全局 .panel-header 紧凑 */
@@ -648,15 +648,15 @@ onBeforeUnmount(() => {
 @media (max-width: 767px) {
   .report-tabs { margin-bottom: var(--sp-2); }
   /* 固定两列，不用 auto-fit：auto-fit 会折叠空轨道，和「最后一项跨列」的规则相冲 */
-  .report-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .report-kpis .kpi-item:last-child { grid-column: 1 / -1; }
-  .cost-kpis { grid-template-columns: 1fr; }
-  .report-kpis .kpi-item { padding: var(--sp-15); }
-  .report-kpi-value { font-size: min(var(--fs-section), 8.5cqi); }
+  .report-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .report-stats .stat:last-child { grid-column: 1 / -1; }
+  .cost-stats { grid-template-columns: 1fr; }
+  .report-stats .stat { padding: var(--sp-15); }
+  .report-stat-value { font-size: min(var(--fs-section), 8.5cqi); }
   .report-section { gap: var(--sp-2); }
 }
 @media (max-width: 430px) {
-  .deposit-kpis, .income-kpis { grid-template-columns: 1fr; }
-  :global(html.font-max) .report-kpis { grid-template-columns: 1fr; }
+  .deposit-stats, .income-stats { grid-template-columns: 1fr; }
+  :global(html.font-max) .report-stats { grid-template-columns: 1fr; }
 }
 </style>

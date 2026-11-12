@@ -14,17 +14,18 @@
           </template>
         </PageHeader>
 
-        <section class="page-card room-summary-card">
+        <!-- 房间摘要：状态与备注一行，定价四项一条数据条。
+             设施不进数据条——它是一串文字不是一个数，右侧「房间信息」里已经有完整的一行 -->
+        <section class="room-summary">
           <div class="room-summary-head">
             <div class="room-summary-title"><RoomCode :code="detail.room.room_no" /><StatusBadge :map="ROOM_STATUS" :status="detail.room.status" /></div>
             <span class="room-summary-note text-muted" :title="detail.room.remark || '暂无房间备注'">{{ detail.room.remark || '暂无房间备注' }}</span>
           </div>
-          <div class="kpi-strip room-kpis">
-            <div class="kpi-item"><UIcon name="i-lucide-wallet" /><span>月租</span><AmountValue :value="detail.room.rent_price" strong /></div>
-            <div class="kpi-item"><UIcon name="i-lucide-maximize-2" /><span>面积</span><strong class="num">{{ detail.room.area ? `${detail.room.area} m²` : '—' }}</strong></div>
-            <div class="kpi-item"><UIcon name="i-lucide-droplets" /><span>水费</span><strong>按人计</strong><small>每月</small></div>
-            <div class="kpi-item"><UIcon name="i-lucide-zap" /><span>电价</span><AmountValue :value="detail.room.effective_electric_price ?? detail.room.electric_price" /><small>/ 度</small></div>
-            <div class="kpi-item facilities-kpi"><UIcon name="i-lucide-sofa" /><span>设施</span><strong :title="detail.room.facilities?.length ? detail.room.facilities.join(' / ') : '—'">{{ detail.room.facilities?.length ? detail.room.facilities.join(' / ') : '—' }}</strong></div>
+          <div class="stat-strip room-stats">
+            <div class="stat"><AmountValue :value="detail.room.rent_price" strong /><span class="stat-label">月租</span></div>
+            <div class="stat"><strong class="stat-value num">{{ detail.room.area ? `${detail.room.area} m²` : '—' }}</strong><span class="stat-label">面积</span></div>
+            <div class="stat"><strong class="stat-value">按人计</strong><span class="stat-label">水费 · 每月</span></div>
+            <div class="stat"><AmountValue :value="detail.room.effective_electric_price ?? detail.room.electric_price" strong /><span class="stat-label">电价 · 每度</span></div>
           </div>
         </section>
 
@@ -38,7 +39,7 @@
                 <DataTable :rows="detail.leases" :columns="leaseColumns" empty-label="暂无租约记录">
                   <template #lease_no="{ row }"><span class="num fw-600">{{ row.lease_no }}</span></template>
                   <template #tenant_name="{ row }">{{ row.tenant_name || '—' }}</template>
-                  <template #period="{ row }"><span class="num">{{ row.start_date }} 至 {{ row.end_date }}</span></template>
+                  <template #period="{ row }"><span class="num lease-period">{{ row.start_date }} 至 {{ row.end_date }}</span></template>
                   <template #rent_price="{ row }"><AmountValue :value="row.rent_price" /></template>
                   <template #deposit="{ row }"><span class="deposit-cell"><AmountValue :value="row.deposit" /><small v-if="row.electric_deposit !== null && row.electric_deposit !== undefined" class="text-muted num">电费 {{ money(row.electric_deposit) }}</small></span></template>
                   <template #status="{ row }"><StatusBadge :map="LEASE_STATUS" :status="row.status" /></template>
@@ -162,7 +163,8 @@ const tabs = [
 const leaseColumns = [
   { key: 'lease_no', label: '合同编号', width: '156px' },
   { key: 'tenant_name', label: '租客', width: '96px' },
-  { key: 'period', label: '租期' },
+  // 租期要给最小宽度：不给时这一列被两边挤到只剩一个字宽，日期会逐字竖排
+  { key: 'period', label: '租期', width: '200px' },
   { key: 'rent_price', label: '月租', align: 'right', width: '110px' },
   { key: 'deposit', label: '押金（房屋 / 电费）', align: 'right', width: '140px' },
   { key: 'status', label: '状态', width: '112px' },
@@ -254,21 +256,13 @@ onBeforeUnmount(() => { ++loadVersion })
 </script>
 
 <style scoped>
-.room-summary-card { box-shadow: var(--shadow-kpi); }
-.room-summary-card { margin-top: var(--sp-2); }
+.room-summary { margin-top: var(--sp-2); }
 .detail-back { margin-bottom: var(--sp-1); }
-.room-summary-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.room-summary-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-15); }
 .room-summary-title { display: flex; align-items: center; gap: var(--sp-1); }
 .room-summary-note { min-width: 0; max-width: min(45ch, 100%); overflow-wrap: anywhere; text-align: end; }
-.room-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 0; }
-.room-kpis .kpi-item { position: relative; min-width: 0; }
-.room-kpis .kpi-item > svg, .room-kpis .kpi-item > :deep(.iconify) { color: var(--primary-ink); }
-.kpi-item { display: flex; align-items: baseline; gap: var(--sp-05); }
-.kpi-item > span { color: var(--text-muted); font-size: var(--fs-sm); }
-.kpi-item > strong, .kpi-item > :deep(.amount-value) { color: var(--text-title); font-size: var(--fs-md); }
-.kpi-item small { color: var(--text-muted); font-size: var(--fs-xs); }
-.facilities-kpi { flex: 1.5; }
-.facilities-kpi strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 数据条外观跟全局；下面紧接内容网格，自己不再留底边距 */
+.room-stats { margin-bottom: var(--sp-0); }
 .room-content-grid { align-items: start; margin-top: var(--sp-2); }
 .room-records-column, .room-content-grid .records-panel { min-width: 0; }
 .records-panel { min-width: 0; padding-top: var(--sp-0); }
@@ -294,15 +288,14 @@ onBeforeUnmount(() => { ++loadVersion })
 .payment-choice small { color: var(--text-muted); font-size: var(--fs-xs); }
 
 @media (max-width: 900px) {
-  .room-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .room-kpis .kpi-item { border-right: 0; }
-  .room-kpis .facilities-kpi { grid-column: 1 / -1; }
   .room-content-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 600px) {
   .room-summary-head { align-items: flex-start; flex-direction: column; }
   .room-summary-note { max-width: none; text-align: start; }
 }
+/* 日期区间不折行：折开会读成两个日期 */
+.lease-period { white-space: nowrap; }
 .deposit-cell { display: inline-flex; flex-direction: column; align-items: flex-end; gap: var(--sp-05); }
 .deposit-cell small { font-size: var(--fs-xs); }
 .overpaid-note { color: var(--text-muted); font-size: var(--fs-2xs); line-height: 1.4; white-space: normal; text-align: right; }

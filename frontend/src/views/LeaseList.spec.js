@@ -101,6 +101,38 @@ describe('LeaseList 深链筛选与服务端摘要', () => {
     expect(wrapper.find('table').attributes('selectable')).toBeDefined()
   })
 
+  it('点行出抽屉而不是跳页：要点留在当前列表上下文里，进合同页由抽屉里的按钮决定', async () => {
+    apiMocks.listLeases.mockResolvedValue({ items: [lease({ unpaid_amount: 300 })], total: 1, summary: {} })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.find('[data-test="lease-drawer"]').exists()).toBe(false)
+
+    wrapper.vm.openLeaseDrawer(wrapper.vm.items[0])
+    await flushPromises()
+    const drawer = wrapper.find('[role="dialog"]')
+    expect(drawer.attributes('aria-label')).toBe('合同 HT-1')
+    expect(drawer.text()).toContain('张三')
+    expect(drawer.text()).toContain('2027-09-30')
+    expect(drawer.text()).toContain('¥300.00')
+    expect(routerMock.push).not.toHaveBeenCalled()
+
+    await drawer.findAll('button').find((button) => button.text() === '打开合同').trigger('click')
+    expect(routerMock.push).toHaveBeenCalledWith('/leases/1')
+  })
+
+  it('抽屉内容取自当前列表：列表刷新后这份合同不在了，抽屉跟着关掉，不留旧副本', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    wrapper.vm.openLeaseDrawer(wrapper.vm.items[0])
+    await flushPromises()
+    expect(wrapper.find('[data-test="lease-drawer"]').exists()).toBe(true)
+
+    apiMocks.listLeases.mockResolvedValue({ items: [], total: 0, summary: {} })
+    await wrapper.vm.load()
+    await flushPromises()
+    expect(wrapper.find('[data-test="lease-drawer"]').exists()).toBe(false)
+  })
+
   it('待生效合同显示「取消合同」而不是「退租」，确认后调用取消接口并刷新', async () => {
     apiMocks.listLeases.mockResolvedValue({ items: [lease({ id: 3, lease_no: 'HT-3', status: 'pending' })], total: 1, summary: {} })
     apiMocks.cancelLease.mockResolvedValue({})

@@ -5,7 +5,18 @@
     </PageHeader>
     <LoadState v-if="!loaded" :error="loadError" :loading="loading" error-description="数据没取到，请检查网络后点重试" @retry="load" />
     <LoadState v-else-if="!rows.length" empty :empty-description="`${loadedPeriod} 没有在租的房间，这个月不用抄表和收租。`" />
-    <ol v-else class="monthly-steps">
+    <template v-else>
+    <!-- 流程条：三步的进度一行读完。做完的那一步，通往下一步的连接点变绿；当前步骤垫一层淡底 -->
+    <ol class="pipeline" aria-label="本月三步进度" data-test="pipeline">
+      <template v-for="(step, index) in steps" :key="step.key">
+        <li v-if="index" class="pipe-link" :class="{ 'is-done': steps[index - 1].state === 'done' }" aria-hidden="true" />
+        <li class="pipe-step" :class="{ 'is-current': step.key === currentKey, 'is-done': step.state === 'done' }" :data-test="'pipe-' + step.key">
+          <div class="pipe-top"><span class="pipe-name">{{ step.title }}</span><span class="pipe-num num">{{ step.done }}<small>/ {{ step.total }} 户</small></span></div>
+          <p class="pipe-note">{{ pipeNote(step) }}</p>
+        </li>
+      </template>
+    </ol>
+    <ol class="monthly-steps">
       <li v-for="step in steps" :key="step.key" class="page-card step-card" :class="['step-' + step.state, { 'step-current': step.key === currentKey }]" :data-test="'step-' + step.key">
         <div class="step-head">
           <span class="step-number" aria-hidden="true"><UIcon v-if="step.state === 'done'" name="i-lucide-check" /><template v-else>{{ step.no }}</template></span>
@@ -14,7 +25,6 @@
             <p class="step-status" data-test="step-status">{{ step.status }}</p>
           </div>
         </div>
-        <div v-if="step.total" class="step-track" role="progressbar" :aria-valuenow="step.done" aria-valuemin="0" :aria-valuemax="step.total" :aria-label="step.title + '进度'"><span :style="{ width: (step.done / step.total * 100) + '%' }" /></div>
         <p v-for="hint in step.hints" :key="hint" class="step-hint">{{ hint }}</p>
 
         <div class="step-actions">
@@ -48,6 +58,7 @@
         <UButton v-if="step.pending.length > PREVIEW" color="neutral" variant="ghost" class="pending-more" @click="expanded[step.key] = !expanded[step.key]">{{ expanded[step.key] ? '收起' : `显示全部 ${step.pending.length} 户` }}</UButton>
       </li>
     </ol>
+    </template>
     <PaymentDrawer v-model="paymentOpen" :bill-id="paymentBill" @success="load" />
   </div>
 </template>
@@ -79,6 +90,8 @@ const paymentOpen = computed({ get: () => paymentBill.value != null, set: (value
 const steps = computed(() => monthlySteps(rows.value))
 const currentKey = computed(() => currentStep(steps.value)?.key)
 const visiblePending = (step) => (expanded[step.key] ? step.pending : step.pending.slice(0, PREVIEW))
+// 流程条上只写一个词的进度；完整的那句话（含金额）留在下面对应的步骤卡里，不写两遍
+const pipeNote = (step) => step.state === 'done' ? '已完成' : step.state === 'todo' ? `还差 ${step.pending.length} 户` : '还不能做'
 
 let loadVersion = 0
 async function load() {
@@ -120,6 +133,20 @@ watch(period, load, { immediate: true })
 onBeforeUnmount(() => { ++loadVersion })
 </script>
 <style scoped>
+/* 流程条：三步并排，中间用一条发丝线加一个连接点隔开。进度数字在这里，
+   所以下面的步骤卡不再各画一条进度条（同一个进度画两遍）。 */
+.pipeline { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr); margin: var(--sp-0) var(--sp-0) var(--sp-2); padding: var(--sp-0); list-style: none; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); overflow: clip; }
+.pipe-step { min-width: 0; padding: var(--sp-2) var(--sp-25); }
+.pipe-step.is-current { background: var(--primary-light); }
+.pipe-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-1); }
+.pipe-name { color: var(--text-title); font-size: var(--fs-md); font-weight: 600; white-space: nowrap; }
+.pipe-num { color: var(--text-title); font-size: var(--fs-kpi); font-weight: 650; letter-spacing: -.03em; line-height: 1.15; white-space: nowrap; }
+.pipe-num small { margin-left: var(--sp-05); color: var(--text-muted); font-size: var(--fs-xs); font-weight: 400; letter-spacing: 0; }
+.pipe-note { margin-top: var(--sp-05); color: var(--text-secondary); font-size: var(--fs-xs); }
+.pipe-step.is-done .pipe-note { color: var(--success); }
+.pipe-link { position: relative; width: 1px; background: var(--line); }
+.pipe-link::after { content: ''; position: absolute; top: 50%; left: 50%; width: var(--sp-1); height: var(--sp-1); border: 2px solid var(--border); border-radius: 50%; background: var(--card); transform: translate(-50%, -50%); }
+.pipe-link.is-done::after { border-color: var(--success); background: var(--success); }
 .monthly-steps { display: grid; gap: var(--sp-2); margin: 0; padding: 0; list-style: none; }
 .step-card { display: grid; gap: var(--sp-15); }
 /* 当前步骤：靠主色边框与淡底区分，不给投影。
@@ -133,9 +160,6 @@ onBeforeUnmount(() => { ++loadVersion })
 .step-title h2 { color: var(--text-title); font-size: var(--fs-section); }
 .step-status { margin-top: var(--sp-05); color: var(--text-body); font-size: var(--fs-md); }
 .step-done .step-status { color: var(--success); }
-.step-track { height: 10px; border-radius: var(--radius-xs); background: var(--primary-light); overflow: hidden; }
-.step-track span { display: block; height: 100%; background: var(--primary-mid); }
-.step-done .step-track span { background: var(--success); }
 .step-hint { color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.6; }
 .step-actions { display: flex; flex-wrap: wrap; gap: var(--sp-15); }
 .pending-list { display: grid; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line-soft); }
@@ -154,6 +178,9 @@ onBeforeUnmount(() => { ++loadVersion })
 .pending-warn { display: inline-flex; align-items: center; gap: var(--sp-05); padding: 0 var(--sp-1); border-radius: var(--radius-sm); background: var(--warning-soft); color: var(--warning); font-size: var(--fs-sm); }
 .pending-more { justify-self: start; }
 @media (max-width: 767px) {
+  /* 手机上三步竖排：连接线横过来，连接点仍在线的正中 */
+  .pipeline { grid-template-columns: minmax(0, 1fr); }
+  .pipe-link { width: auto; height: 1px; }
   .pending-row { grid-template-columns: minmax(0, 1fr) auto; }
   .pending-tenant { grid-column: 1; }
   .pending-detail { grid-column: 1 / -1; }

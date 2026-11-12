@@ -181,7 +181,8 @@ defineExpose({ issues, showAlert, overviewTitle, isAdmin, checking, checkError, 
 </script>
 
 <style scoped>
-.integrity-alert { padding: var(--sp-2); border-color: var(--danger-border); }
+/* 自己留底边距：它下面紧跟数据条，不留就和下一块粘成一张卡 */
+.integrity-alert { margin-bottom: var(--sp-2); padding: var(--sp-2); border-color: var(--danger-border); }
 .integrity-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); }
 .eyebrow { color: var(--danger); font-size: var(--fs-xs); font-weight: 600; }
 .integrity-heading h2 { margin: var(--sp-05) 0; color: var(--text-title); font-size: var(--fs-md); }

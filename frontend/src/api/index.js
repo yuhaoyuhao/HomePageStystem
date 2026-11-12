@@ -22,6 +22,7 @@ export const logout = (token) =>
 export const listCourtyards = (config) => request.get('/courtyards', config)
 export const createCourtyard = (data) => request.post('/courtyards', data)
 export const updateCourtyard = (id, data) => request.put(`/courtyards/${id}`, data)
+export const updateCourtyardLayout = (id, layout) => request.put(`/courtyards/${id}/layout`, { layout })
 export const deleteCourtyard = (id) => request.delete(`/courtyards/${id}`)
 
 // ---------- 房间 ----------

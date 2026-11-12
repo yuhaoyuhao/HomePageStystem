@@ -352,7 +352,7 @@ async function main() {
         return document.activeElement === el;
       })()`)
       if (await focusOne('topbar-nav-item')) { await sleep(250); await screenshot(join(OUT, 'focus-nav.jpg')) }
-      if (await focusOne('kpi-card')) { await sleep(250); await screenshot(join(OUT, 'focus-kpi.jpg')) }
+      if (await focusOne('stat-link')) { await sleep(250); await screenshot(join(OUT, 'focus-kpi.jpg')) }
       rows.push({ focus, noRing: noRing.length, clipped: clipped.length })
     }
 

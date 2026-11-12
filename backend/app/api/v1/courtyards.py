@@ -3,10 +3,11 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ...core.database import get_db
-from ...core.errors import AppError, COURTYARD_HAS_ROOMS, COURTYARD_NOT_FOUND
+from ...core.errors import AppError, COURTYARD_HAS_ROOMS, COURTYARD_LAYOUT_INVALID, COURTYARD_NOT_FOUND
 from ...core.deps import get_current_user, require_admin
+from ...domain import floor_plan
 from ...models.models import Courtyard, Room
-from ...schemas.schemas import CourtyardIn
+from ...schemas.schemas import CourtyardIn, CourtyardLayoutIn
 from ...core.response import ok
 from ...services.audit import client_ip, log_op
 
@@ -22,6 +23,7 @@ def _serialize(c: Courtyard, room_count: int = 0) -> dict:
         "water_price": float(c.water_price),
         "electric_price": float(c.electric_price),
         "remark": c.remark,
+        "layout": c.layout,
         "room_count": room_count,
         "created_at": str(c.created_at or ""),
     }
@@ -62,6 +64,23 @@ def update_courtyard(courtyard_id: int, body: CourtyardIn, request: Request, db:
     db.commit()
     db.refresh(c)
     return ok(_serialize(c))
+
+
+@router.put("/{courtyard_id}/layout")
+def update_layout(courtyard_id: int, body: CourtyardLayoutIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    """保存平面布局。单独一条路由：院落档案表单不带布局，合在 PUT 里每编辑一次档案就会把布局清掉。"""
+    c = db.get(Courtyard, courtyard_id)
+    if c is None:
+        raise AppError(404, "院落不存在", COURTYARD_NOT_FOUND)
+    room_ids = [rid for (rid,) in db.query(Room.id).filter(Room.courtyard_id == c.id).all()]
+    try:
+        c.layout = floor_plan.validate(body.layout, room_ids)
+    except floor_plan.LayoutError as exc:
+        raise AppError(400, str(exc), COURTYARD_LAYOUT_INVALID)
+    log_op(db, user.id, "院落", "编辑平面布局", {"id": c.id, "name": c.name}, ip=client_ip(request))
+    db.commit()
+    db.refresh(c)
+    return ok(_serialize(c, len(room_ids)))
 
 
 @router.delete("/{courtyard_id}")

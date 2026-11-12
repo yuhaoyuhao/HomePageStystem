@@ -92,6 +92,34 @@ describe('RoomManage 房态数据完整性', () => {
     expect(wrapper.vm.roomsSummary).toContain('共 205 间')
   })
 
+  it('点行出抽屉：档案与定价来自行数据，房间没单独设电价时写明沿用院落默认', async () => {
+    const wrapper = mount(RoomManage, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    expect(wrapper.find('[data-test="room-drawer"]').exists()).toBe(false)
+
+    wrapper.vm.openRoomDrawer(wrapper.vm.rooms[0])
+    await flushPromises()
+    const drawer = wrapper.find('[role="dialog"]')
+    expect(drawer.attributes('aria-label')).toBe('东院 · 001')
+    expect(drawer.text()).toContain('20 m²')
+    expect(drawer.text()).toContain('¥1.50 / 度')
+    expect(drawer.text()).toContain('沿用院落默认')
+    expect(drawer.text()).toContain('这间房当前没有合同')
+  })
+
+  it('从抽屉里点编辑：抽屉先收起再开编辑弹窗，两个浮层不叠在一起', async () => {
+    const wrapper = mount(RoomManage, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    wrapper.vm.openRoomDrawer(wrapper.vm.rooms[0])
+    await flushPromises()
+
+    await wrapper.find('[role="dialog"]').findAll('button').find((button) => button.text() === '编辑档案').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="room-drawer"]').exists()).toBe(false)
+    expect(wrapper.vm.roomVisible).toBe(true)
+    expect(wrapper.vm.roomForm.id).toBe(1)
+  })
+
   it('有任何租约记录（含已退租）的房间不给删除入口', async () => {
     const wrapper = mount(RoomManage, { global: { stubs: nuxtUIStubs() } })
     await flushPromises()

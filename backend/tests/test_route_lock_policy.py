@@ -28,6 +28,7 @@ EXEMPT: dict[tuple[str, str], str] = {
     ("courtyards", "create_courtyard"): "档案",
     ("courtyards", "update_courtyard"): "档案",
     ("courtyards", "delete_courtyard"): "档案，删除护栏（ADR-0006）",
+    ("courtyards", "update_layout"): "档案：只改院落平面布局，不碰合同与账单",
     ("imports", "import_rooms"): "档案导入",
     ("imports", "import_tenants"): "档案导入",
     ("leases", "patch_lease"): "只改入住人数，合同行锁（locks.lock_lease）",

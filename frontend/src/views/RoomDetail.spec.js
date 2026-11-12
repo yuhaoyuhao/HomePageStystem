@@ -88,8 +88,9 @@ describe('RoomDetail 水电价与截断提示', () => {
     await flushPromises()
     // 水价（元/吨）已是历史字段，不再展示；水费按人每月计
     expect(wrapper.text()).not.toContain('吨')
-    expect(wrapper.text()).toMatch(/水费\s*按人计/)
-    expect(wrapper.text()).toMatch(/电价\s*¥0\.00\s*\/\s*度/)
+    // 数据条是「数字在上、标签在下」，所以读出来是值在前
+    expect(wrapper.text()).toMatch(/按人计\s*水费 · 每月/)
+    expect(wrapper.text()).toMatch(/¥0\.00\s*电价 · 每度/)
   })
   it('未覆盖电价（后端返回 null）时显示 —，不出现 NaN', async () => {
     apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A', { water_price: null, electric_price: null }))
@@ -97,7 +98,7 @@ describe('RoomDetail 水电价与截断提示', () => {
     await flushPromises()
 
     expect(wrapper.text()).not.toContain('NaN')
-    expect(wrapper.text()).toMatch(/电价\s*—\s*\/\s*度/)
+    expect(wrapper.text()).toMatch(/—\s*电价 · 每度/)
   })
 
   it('账单/抄表明细标注后端截断上限', async () => {

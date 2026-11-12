@@ -774,6 +774,11 @@ describe('BillList 展示与异步操作护栏', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.findAll('.charge-breakdown').length).toBeGreaterThan(0)
     expect(wrapper.text()).toContain('水费')
+    // 桌面上费用明细进抽屉，不在行里展开（展开会把一行撑成三四行高）
+    const drawer = wrapper.find('[role="dialog"]')
+    expect(drawer.find('[data-test="bill-drawer"]').exists()).toBe(true)
+    expect(drawer.attributes('aria-label')).toBe(`账单 ${rent.bill_no}`)
+    expect(drawer.findAll('.charge-breakdown')).toHaveLength(1)
     wrapper.unmount()
   })
 

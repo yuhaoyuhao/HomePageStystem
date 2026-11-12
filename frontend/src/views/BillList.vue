@@ -7,6 +7,20 @@
       </template>
     </PageHeader>
 
+    <!-- 数据条在最上面：先读「这个账期应收多少、收了多少」，再看月柱和明细 -->
+    <section class="bill-overview" aria-label="账单金额汇总">
+      <div class="stat-strip bill-stats" aria-label="账单汇总">
+        <div v-for="card in billKpis" :key="card.label" class="stat">
+          <AmountValue :value="card.value" :tone="card.tone" strong />
+          <span class="stat-label">{{ card.label }}</span>
+        </div>
+      </div>
+      <div class="bill-income-note">
+        <span v-if="isRefundTab">押金退款单独核算 · 押金收取 {{ money(summary.deposit_received) }} · 已退押金 {{ money(summary.refund_received) }}</span>
+        <span v-else>经营收入不含押金 · 押金收取 {{ money(summary.deposit_received) }} · 押金退还 {{ money(summary.refund_received) }}</span>
+      </div>
+    </section>
+
     <!-- 账期月柱：柱高是应收，绿色是已收。点一根就切账期 -->
     <section v-if="periodSummary.length" class="month-bars" :aria-label="`近 ${periodSummary.length} 个账期应收`">
       <div class="month-bars-head">
@@ -28,19 +42,6 @@
           </span>
           <span class="mb-label">{{ item.period.slice(5) }}</span>
         </button>
-      </div>
-    </section>
-
-    <section class="bill-overview" aria-label="账单金额汇总">
-      <div class="kpi-strip bill-kpis" aria-label="账单汇总">
-        <div v-for="card in billKpis" :key="card.label" class="kpi-item">
-          <span class="kpi-label">{{ card.label }}</span>
-          <AmountValue :value="card.value" :tone="card.tone" strong />
-        </div>
-      </div>
-      <div class="bill-income-note">
-        <span v-if="isRefundTab">押金退款单独核算 · 押金收取 {{ money(summary.deposit_received) }} · 已退押金 {{ money(summary.refund_received) }}</span>
-        <span v-else>经营收入不含押金 · 押金收取 {{ money(summary.deposit_received) }} · 押金退还 {{ money(summary.refund_received) }}</span>
       </div>
     </section>
 
@@ -90,7 +91,7 @@
 
     <template v-else>
       <div class="desktop-only">
-        <DataTable :rows="items" :columns="billColumns" :loading="!loaded || loading" sticky-header empty-label="暂无账单">
+        <DataTable :rows="items" :columns="billColumns" :loading="!loaded || loading" sticky-header empty-label="暂无账单" selectable @select="openBillDrawer">
           <template #room="{ row }">
             <div class="bill-identity">
               <div class="bill-location">
@@ -109,10 +110,8 @@
           </template>
           <template #period="{ row }"><span class="num">{{ row.period }}</span></template>
           <template #charges="{ row }">
-            <div class="bill-charges">
-              <UButton color="neutral" variant="ghost" size="sm" :aria-expanded="chargeExpanded(row.id)" @click="toggleChargeDetails(row.id)">{{ chargeExpanded(row.id) ? '收起明细' : '费用明细' }}</UButton>
-              <ChargeBreakdown v-if="chargeExpanded(row.id)" :lines="chargeLinesOf(row)" />
-            </div>
+            <!-- 桌面上费用明细进抽屉：在行里展开会把这一行撑成三四行高，表格的行就对不齐了 -->
+            <UButton color="neutral" variant="ghost" size="sm" @click="openBillDrawer(row)">费用明细</UButton>
           </template>
           <template #due="{ row }"><AmountValue :value="row.amount_due" strong /></template>
           <template #received="{ row }">
@@ -189,6 +188,38 @@
         <ListPagination v-model:page="query.page" v-model:page-size="query.page_size" :total="total" @change="load" />
       </div>
     </template>
+
+    <!-- 点行出抽屉：归属、费用构成、收款进度。内容全部来自行数据（费用行由后端给），不重算金额 -->
+    <DialogPanel v-model="billDrawerVisible" :title="billDrawer ? `账单 ${billDrawer.bill_no || ''}` : '账单'" description="归属、费用构成与收款进度" drawer width="424px">
+      <template v-if="billDrawer">
+        <div class="drawer-head" data-test="bill-drawer">
+          <StatusBadge :map="BILL_STATUS" :status="billDrawer.effective_status" :label="billDrawer.effective_status_label" :strong="billDrawer.effective_status === 'overdue'" />
+          <span class="bill-type-badge" :class="{ refund: billDrawer.is_refund }">{{ billDrawer.type_label }}</span>
+          <AmountValue :value="billDrawer.amount_due" strong />
+        </div>
+        <h3 class="drawer-group">归属</h3>
+        <dl class="detail-list compact">
+          <div class="detail-row"><dt>房间</dt><dd><RoomCode :code="billDrawer.room_no" /> {{ billDrawer.courtyard_name || '' }}</dd></div>
+          <div class="detail-row"><dt>租客</dt><dd>{{ billDrawer.tenant_name || '—' }}</dd></div>
+          <div class="detail-row"><dt>账期</dt><dd class="num">{{ billDrawer.period || '—' }}</dd></div>
+          <div class="detail-row"><dt>应缴日</dt><dd class="num">{{ billDrawer.due_date || '—' }}</dd></div>
+        </dl>
+        <h3 class="drawer-group">费用构成</h3>
+        <ChargeBreakdown v-if="chargeLinesOf(billDrawer).length" :lines="chargeLinesOf(billDrawer)" />
+        <p v-else class="text-muted drawer-none">这张单没有费用行</p>
+        <h3 class="drawer-group">{{ billDrawer.is_refund ? '退款进度' : '收款进度' }}</h3>
+        <dl class="detail-list compact">
+          <div class="detail-row"><dt>{{ billDrawer.is_refund ? '应退' : '应收' }}</dt><dd><AmountValue :value="billDrawer.amount_due" strong /></dd></div>
+          <div class="detail-row"><dt>{{ billDrawer.is_refund ? '已退' : '已收' }}</dt><dd><AmountValue :value="billDrawer.amount_received" :tone="billDrawer.amount_received > 0 ? 'default' : 'muted'" /><small v-if="billOverpaid(billDrawer) > 0" class="overpaid-note"> {{ overpaidNote(billOverpaid(billDrawer)) }}</small></dd></div>
+          <div class="detail-row"><dt>{{ billDrawer.is_refund ? '待退' : '待收' }}</dt><dd><AmountValue :value="billRemaining(billDrawer)" :tone="remainingTone(billDrawer)" strong /></dd></div>
+        </dl>
+      </template>
+      <template #footer>
+        <UButton v-if="billDrawer && canShare(billDrawer)" color="neutral" variant="ghost" :loading="receiptBusy(billDrawer.id)" :disabled="receiptBusy(billDrawer.id)" @click="shareReceipt(billDrawer)">收据</UButton>
+        <UButton v-if="billDrawer && canEdit(billDrawer)" color="neutral" variant="outline" @click="fromBillDrawer(openEdit)">调整</UButton>
+        <UButton v-if="billDrawer && !billDrawer.is_refund && !['paid', 'voided'].includes(billDrawer.status)" color="primary" @click="fromBillDrawer((row) => openPay(row.id))">收款</UButton>
+      </template>
+    </DialogPanel>
 
     <PaymentDrawer v-model="payVisible" :bill-id="payTarget" :next-bill-id="payNextId" @success="load" @next="openPay" />
     <ReceiptShareDialog v-model="receiptVisible" :code="receiptCode" />
@@ -395,6 +426,21 @@ const billColumns = [
 // 不从 amount_due 或 detail 重新推导账务金额。
 const chargeLinesOf = (row) => (Array.isArray(row?.charge_lines) ? row.charge_lines : [])
 const remainingTone = (row) => billRemaining(row) <= 0 ? 'muted' : row.effective_status === 'overdue' ? 'bad' : 'default'
+// 抽屉只存账单 id，内容从当前列表里取：收款、调整后列表刷新，抽屉里不会留一份旧金额
+const billDrawerId = ref(null)
+const billDrawer = computed(() => items.value.find((row) => row.id === billDrawerId.value) || null)
+const billDrawerVisible = computed({
+  get: () => billDrawer.value !== null,
+  set: (open) => { if (!open) billDrawerId.value = null },
+})
+const openBillDrawer = (row) => { billDrawerId.value = row.id }
+// 从抽屉里收款 / 调整：先收起抽屉再开下一个浮层，两个浮层不叠在一起
+const fromBillDrawer = (action) => {
+  const row = billDrawer.value
+  billDrawerId.value = null
+  if (row) action(row)
+}
+// 手机卡片里费用明细仍在卡片内展开（卡片本来就是纵向的，展开不破坏对齐）
 const expandedBills = reactive(new Set())
 const chargeExpanded = (id) => expandedBills.has(id)
 const toggleChargeDetails = (id) => {
@@ -883,9 +929,10 @@ watch(() => route.query, (params) => {
 </script>
 
 <style scoped>
-.month-bars { margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-25) var(--sp-15); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
-.month-bars-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-15); margin-bottom: var(--sp-1); }
-.month-bars-head h2 { font-size: var(--fs-section); font-weight: 650; letter-spacing: -.015em; }
+.month-bars { margin: var(--sp-0) var(--sp-0) var(--sp-2); padding: var(--sp-2) var(--sp-25) var(--sp-15); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+/* 标题不拆词：窄屏放不下时让右边那句说明掉到下一行，不是把「账期应收」折成两行 */
+.month-bars-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-05) var(--sp-15); margin-bottom: var(--sp-1); }
+.month-bars-head h2 { font-size: var(--fs-section); font-weight: 650; letter-spacing: -.015em; white-space: nowrap; }
 .month-bars-head p { font-size: var(--fs-2xs); color: var(--text-muted); }
 /* 列数由模板按返回的账期数内联设置（repeat(N, …)），这里不再写死 12：
    写死一份等于留一条会退回旧行为的路。 */
@@ -906,10 +953,8 @@ watch(() => route.query, (params) => {
 .bills-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); align-items: center; margin-bottom: 0; }
 .bills-filters > * { min-width: 0; }
 .bill-filter-actions { align-self: end; }
-.bill-kpis { gap: var(--sp-15); grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); margin: 0 0 var(--sp-1); }
-.bill-kpis .kpi-item { container-type: inline-size; padding: var(--sp-15); border: 0; border-radius: 0; background: var(--card); box-shadow: none; }
-.bill-kpis .kpi-label { margin-bottom: var(--sp-05); font-size: var(--fs-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bill-kpis .amount-value { display: block; font-size: clamp(var(--fs-md), 8cqi, var(--fs-title)); line-height: 1.25; white-space: normal; overflow-wrap: anywhere; }
+/* 数据条的外观全部跟全局 .stat-strip：这里只收一下它与下面那行说明的间距 */
+.bill-stats { margin-bottom: var(--sp-1); }
 .bill-income-note { display: flex; align-items: center; gap: var(--sp-1); margin: 0; color: var(--text-muted); font-size: var(--fs-xs); }
 .bill-identity { display: grid; gap: var(--sp-05); min-width: 0; }
 .bill-location { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-05) var(--sp-1); min-width: 0; }
@@ -917,11 +962,10 @@ watch(() => route.query, (params) => {
 .bill-tenant { max-width: 8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bill-number { display: flex; align-items: center; gap: var(--sp-05); min-width: 0; color: var(--text-secondary); font-size: var(--fs-xs); }
 .bill-number .num { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
-.bill-charges { display: grid; justify-items: start; gap: var(--sp-05); }
-.bill-charges :deep(.charge-breakdown), .bill-card-details :deep(.charge-breakdown) { width: min(18rem, 100%); padding: var(--sp-05) var(--sp-1); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--fill); }
-.bill-charges :deep(.panel-title), .bill-card-details :deep(.panel-title) { margin: 0 0 var(--sp-05); font-size: var(--fs-xs); }
-.bill-charges :deep(.charge-row), .bill-card-details :deep(.charge-row) { display: flex; justify-content: space-between; gap: var(--sp-1); padding: var(--sp-05) 0; font-size: var(--fs-xs); }
-.bill-charges :deep(.charge-row + .charge-row), .bill-card-details :deep(.charge-row + .charge-row) { border-top: 1px solid var(--line); }
+.bill-card-details :deep(.charge-breakdown) { width: min(18rem, 100%); padding: var(--sp-05) var(--sp-1); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--fill); }
+.bill-card-details :deep(.panel-title) { margin: 0 0 var(--sp-05); font-size: var(--fs-xs); }
+.bill-card-details :deep(.charge-row) { display: flex; justify-content: space-between; gap: var(--sp-1); padding: var(--sp-05) 0; font-size: var(--fs-xs); }
+.bill-card-details :deep(.charge-row + .charge-row) { border-top: 1px solid var(--line); }
 .table-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-05); }
 .list-footer { margin-top: var(--sp-2); }
 .bill-card-meta { display: flex; align-items: center; gap: var(--sp-1); margin-top: var(--sp-1); }
@@ -960,10 +1004,6 @@ p.overpaid-note { text-align: left; }
   .bill-number :deep(.app-button) { min-height: max(var(--control-height), 44px); min-width: max(var(--control-height), 44px); }
   .bill-location { align-items: flex-start; flex-direction: column; gap: var(--sp-05); }
   .bill-courtyard, .bill-tenant { max-width: min(16rem, 65vw); }
-  .bill-kpis { grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); }
-  .bill-kpis .kpi-item { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-05) var(--sp-1); padding: var(--sp-1) var(--sp-15); }
-  .bill-kpis .kpi-label { margin-bottom: 0; }
-  .bill-kpis .amount-value { margin-inline-start: auto; font-size: var(--fs-md); white-space: nowrap; overflow-wrap: normal; }
   .bills-filters { grid-template-columns: 1fr; }
   .list-footer { align-items: flex-start; flex-direction: column; }
 }
