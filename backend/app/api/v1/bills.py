@@ -3,7 +3,7 @@ from datetime import date
 from decimal import Decimal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from sqlalchemy import case, func, or_
@@ -18,19 +18,20 @@ from ...core.errors import (
     LEASE_NOT_FOUND,
 )
 from ...core.deps import get_clock, get_current_user, require_admin
-from ...domain import bill_kind, enums, occupancy, overdue
+from ...domain import bill_kind, enums, occupancy, periods as period_rules
 from ...domain.charges import Charges, positive_q2, q2
 from ...domain.clock import Clock
 from ...models.models import Bill, Lease, Room, Tenant
-from ...schemas.schemas import BillCreateIn, BillGenerateIn, BillUpdateIn, PayIn, RefundIn
+from ...schemas.schemas import BillCreateIn, BillGenerateIn, BillUpdateIn, OrdinaryRefundIn, PayIn, RefundIn
 from ...services import income as income_rules  # 本文件有局部变量 income
+from ...services import overdue
 from ...services import refund_adjustment, utility_billing
 from ...services.bill_presentation import effective_status, serialize_bill, status_label
 from ...services import bill_service
 from ...services.bill_service import GENERATE_LOG_ACTION, GENERATE_LOG_MODULE, create_bill, generate_bills
 from ...services.settings import overdue_limit
-from ...services.locks import lock_bill
-from ...services.payment_service import register_payment
+from ...services.locks import lock_bill, new_round
+from ...services.payment_service import refundable_receipts, register_payment
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
 from ...services.lease_lifecycle import run_lease_write, sync_lease_status
@@ -39,6 +40,7 @@ from ...utils.timez import today
 from ...utils.text import LIKE_ESCAPE, like_contains
 
 router = APIRouter(prefix="/bills", tags=["账单"])
+generate_router = APIRouter(prefix="/bills", tags=["账单"])
 
 PAY_METHOD_LABELS = enums.PAY_METHOD
 
@@ -113,6 +115,30 @@ def _filtered_query(
             )
         )
     return query
+
+
+@router.get("/period-summary")
+def period_summary(
+    months: int = Query(12, ge=1, le=36),
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+    clock: Clock = Depends(get_clock),
+):
+    """近 N 个账期的应收与实收（账期口径，押金不算收入）。
+
+    账单页的月柱要「每个账期收了多少、还差多少」，列表接口只给当前账期，
+    所以单独开一个聚合：一次拿 12 行，比前端循环请求 12 次轻得多。
+    """
+    periods = period_rules.last_months(months, clock.today().strftime("%Y-%m"))
+    totals = income_rules.period_totals(db, periods)
+    return ok([
+        {
+            "period": period,
+            "due": float(totals.get(period, (0, 0))[0]),
+            "received": float(totals.get(period, (0, 0))[1]),
+        }
+        for period in periods
+    ])
 
 
 @router.get("")
@@ -233,7 +259,7 @@ def list_bills(
     return ok(result)
 
 
-@router.post("/generate")
+@generate_router.post("/generate")
 def generate(
     body: BillGenerateIn,
     request: Request,
@@ -249,8 +275,10 @@ def generate(
     # 并发时曾互相死锁 1213 → 500。签约 / 续约 / 退租等合同写入口同在这把锁里（G2）；
     # 锁外的 1213 / 1205 有限次重试也由 run_lease_write 统一兜（出账幂等，重来一次即可）。
     def work():
-        sync_lease_status(db, clock=clock, force=True)
-        result = generate_bills(db, body.period)
+        sync_lease_status(db, clock=clock, force=True, commit=False)
+        db.flush()
+        new_round(db)
+        result = generate_bills(db, body.period, commit=False)
         log_op(db, user.id, GENERATE_LOG_MODULE, GENERATE_LOG_ACTION, result, ip=client_ip(request))
         db.commit()
         return result
@@ -424,6 +452,7 @@ def bill_detail(bill_id: int, db: Session = Depends(get_db), user=Depends(get_cu
     if bill is None:
         raise AppError(404, "账单不存在", BILL_NOT_FOUND)
     data = _serialize(bill, overdue_limit(db))
+    refundable = refundable_receipts(bill) if user.role == "admin" else {}
     data["payments"] = [
         {
             "id": p.id,
@@ -434,6 +463,10 @@ def bill_detail(bill_id: int, db: Session = Depends(get_db), user=Depends(get_cu
             "paid_at": str(p.paid_at),
             "voucher_no": p.voucher_no,
             "remark": p.remark,
+            "refund_of_payment_id": p.refund_of_payment_id,
+            "refund_effect": p.refund_effect,
+            "flow_kind": p.flow_kind,
+            "refundable_amount": float(refundable[p.id]) if p.id in refundable else None,
         }
         for p in bill.payments
     ]
@@ -445,8 +478,10 @@ def bill_detail(bill_id: int, db: Session = Depends(get_db), user=Depends(get_cu
 def _payment_log(db: Session, user_id: int, action: str, method: str, ip: str | None):
     """收退款的操作日志：交给 register_payment 在流水提交前写，和流水同一个事务（B-07）。"""
     def write(bill, record):
-        log_op(db, user_id, "收款", action,
-               {"bill_no": bill.bill_no, "amount": float(record.amount), "method": method, "voucher_no": record.voucher_no}, ip=ip)
+        detail = {"bill_no": bill.bill_no, "amount": float(record.amount), "method": method, "voucher_no": record.voucher_no}
+        if record.refund_of_payment_id is not None:
+            detail.update(refund_of_payment_id=record.refund_of_payment_id, refund_effect=record.refund_effect, remark=record.remark)
+        log_op(db, user_id, "收款", action, detail, ip=ip)
     return write
 
 
@@ -502,3 +537,21 @@ def refund(bill_id: int, body: RefundIn, request: Request, db: Session = Depends
     if duplicated:
         result["duplicated"] = True
     return ok(result)
+
+
+@router.post("/{bill_id}/payments/{payment_id}/refund")
+def ordinary_refund(bill_id: int, payment_id: int, body: OrdinaryRefundIn, request: Request,
+                    db: Session = Depends(get_db), user=Depends(require_admin)):
+    bill, record, duplicated = run_lease_write(db, lambda: register_payment(
+        db, bill_id=bill_id, amount=body.amount, pay_method=body.pay_method, paid_at=body.paid_at,
+        operator_id=user.id, direction="out", idempotency_key=body.idempotency_key, remark=body.remark,
+        client=True, refund_of_payment_id=payment_id, refund_effect=body.effect,
+        before_commit=_payment_log(db, user.id, "登记普通退款", body.pay_method, client_ip(request)),
+    ))
+    return ok({
+        "bill": _serialize(bill, overdue_limit(db)),
+        "payment": {"id": record.id, "amount": float(record.amount), "direction": record.direction,
+                    "voucher_no": record.voucher_no, "refund_of_payment_id": record.refund_of_payment_id,
+                    "refund_effect": record.refund_effect},
+        "duplicated": duplicated,
+    })

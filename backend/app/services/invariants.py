@@ -31,22 +31,25 @@ ADR-0004 把合同状态改成了读时推进，本模块回答另一个问题�
 发现违规**不自动修**——自动修账目比账目错了更危险，这是留给人工介入的信号。
 """
 import time as _time_module
+from contextlib import contextmanager
 from datetime import datetime, time
 from decimal import Decimal
 
-from sqlalchemy import Numeric, and_, case, cast, exists, func, or_
-from sqlalchemy.orm import aliased
+from sqlalchemy import Numeric, and_, case, cast, create_engine, exists, func, or_, text
+from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.orm import Session, aliased
 
 from ..core.config import settings
-from ..domain import bill_kind, enums, overdue
+from ..domain import bill_kind, enums, overdue as overdue_rules
 from ..domain.charges import AMOUNT_KEYS, q2
 from ..domain.occupancy import MANUAL_STATUSES, derive
-from ..models.models import Bill, Courtyard, Lease, MeterReading, OperationLog, PaymentRecord, Room, WaterCharge
+from ..models.models import Bill, Courtyard, Lease, MeterReading, OperationLog, PaymentRecord, Room, SysState, WaterCharge
 from ..utils.timez import now, today
-from . import bill_service, deposit_settlement
+from . import bill_service, deposit_settlement, overdue
 from .audit import log_op
 
 ALERT_MODULE = "系统自检"
+INTEGRITY_CACHE_VERSION_KEY = "invariants_cache_version"
 # 第 6 项的条目里，对应合同该账期在出账时因金额超上限被跳过时追加的说明（T3u Q3）
 OVER_LIMIT_SKIP_HINT = "该合同本账期因应收超过单张账单上限被出账跳过，请核对租金与读数"
 
@@ -321,7 +324,7 @@ def _check_terminated_with_unpaid(db, limit: int, offset: int = 0) -> tuple[int,
         .filter(
             Lease.status == "terminated",
             Lease.checkout_date.isnot(None),
-            Bill.status.in_(overdue.UNSETTLED),
+            Bill.status.in_(overdue_rules.UNSETTLED),
             Bill.amount_received <= 0,
             Bill.period.isnot(None),
             # 「账期在退租账期之后」与 overdue.not_chased_clause 严格互补，共用同一份定义
@@ -338,14 +341,27 @@ def _check_terminated_with_unpaid(db, limit: int, offset: int = 0) -> tuple[int,
         refund_bill.status != "voided",
         refund_bill.id > Bill.id,
     )
+    reopened_after_settlement = (
+        db.query(func.coalesce(func.sum(PaymentRecord.amount), 0))
+        .filter(
+            PaymentRecord.bill_id == Bill.id,
+            PaymentRecord.direction == "out",
+            PaymentRecord.refund_effect == "restore_due",
+            PaymentRecord.settlement_lease_id == Lease.id,
+        )
+        .correlate(Bill, Lease)
+        .scalar_subquery()
+    )
+    settlement_remaining = Bill.amount_due - Bill.amount_received + reopened_after_settlement
     leftover = (
-        db.query(Lease.lease_no, Lease.checkout_date, Bill.bill_no, Bill.period, Bill.amount_due - Bill.amount_received)
+        db.query(Lease.lease_no, Lease.checkout_date, Bill.bill_no, Bill.period, settlement_remaining)
         .join(Bill, Bill.lease_id == Lease.id)
         .filter(
             Lease.status == "terminated",
             Lease.checkout_date.isnot(None),
             *deposit_settlement.arrears_clause(func.substr(Lease.checkout_date, 1, 7)),
             settled_by_deposit,
+            settlement_remaining > 0,
         )
         .order_by(Bill.id).all()
     )
@@ -382,20 +398,65 @@ def _chain_leftover(db) -> list[tuple]:
     if not refunded:
         return []
     idx = deposit_settlement.index(db)
-    out = []
+    targets: list[tuple[int, str, object, int, str, int, str]] = []
     for lease, refund_id in refunded:
         for prev in idx.predecessors(lease.id):
-            for bill in (
-                db.query(Bill)
-                .filter(
-                    Bill.lease_id == prev.id,
-                    Bill.id < refund_id,
-                    *deposit_settlement.arrears_clause(deposit_settlement.arrears_period(prev)),
+            targets.append((
+                lease.id,
+                lease.lease_no,
+                lease.checkout_date,
+                refund_id,
+                prev.lease_no,
+                prev.id,
+                deposit_settlement.arrears_period(prev),
+            ))
+    if not targets:
+        return []
+
+    # The old loop issued one Bill query per predecessor. Build one OR query for all
+    # predecessor/refund pairs, then group in memory. The predicates remain owned by
+    # deposit_settlement.arrears_clause, so batching does not redefine the business rule.
+    limits_by_predecessor = {target[5]: target[6] for target in targets}
+    conditions = [and_(Bill.lease_id == predecessor_id, *deposit_settlement.arrears_clause(period))
+                  for predecessor_id, period in limits_by_predecessor.items()]
+    bills = db.query(Bill).filter(or_(*conditions)).order_by(Bill.lease_id, Bill.id).all()
+    by_predecessor: dict[int, list[Bill]] = {}
+    for bill in bills:
+        by_predecessor.setdefault(bill.lease_id, []).append(bill)
+
+    bill_ids = [bill.id for bill in bills]
+    settlement_lease_ids = {target[0] for target in targets}
+    reopened = {}
+    if bill_ids:
+        reopened = {
+            (bill_id, lease_id): Decimal(amount or 0)
+            for bill_id, lease_id, amount in (
+                db.query(
+                    PaymentRecord.bill_id,
+                    PaymentRecord.settlement_lease_id,
+                    func.sum(PaymentRecord.amount),
                 )
-                .order_by(Bill.id)
-            ):
-                out.append((lease.lease_no, lease.checkout_date, prev.lease_no, bill.bill_no, bill.period,
-                            Decimal(bill.amount_due) - Decimal(bill.amount_received)))
+                .filter(
+                    PaymentRecord.bill_id.in_(bill_ids),
+                    PaymentRecord.settlement_lease_id.in_(settlement_lease_ids),
+                    PaymentRecord.direction == "out",
+                    PaymentRecord.refund_effect == "restore_due",
+                )
+                .group_by(PaymentRecord.bill_id, PaymentRecord.settlement_lease_id)
+                .all()
+            )
+        }
+
+    out = []
+    for settlement_lease_id, lease_no, checkout, refund_id, prev_no, predecessor_id, _up_to_period in targets:
+        for bill in by_predecessor.get(predecessor_id, []):
+            if bill.id >= refund_id:
+                continue
+            remaining = Decimal(bill.amount_due) - Decimal(bill.amount_received)
+            remaining += reopened.get((bill.id, settlement_lease_id), Decimal("0"))
+            if remaining <= 0:
+                continue
+            out.append((lease_no, checkout, prev_no, bill.bill_no, bill.period, remaining))
     return out
 
 
@@ -422,7 +483,53 @@ CHECK_GUIDANCE = {
 }
 
 
-_summary_cache: dict[str, tuple[float, dict]] = {}
+_summary_cache: dict[tuple[object, int], tuple[str, float, dict]] = {}
+_snapshot_engines: dict[object, Engine] = {}
+
+
+@contextmanager
+def _consistent_snapshot(db):
+    """Run read-only checks in a private REPEATABLE READ transaction.
+
+    Production write sessions stay READ COMMITTED. A separate connection gives all
+    seven checks one database snapshot, so a checkout committing halfway through a
+    multi-query self-check cannot produce a mixed-era false positive.
+    """
+    bind = db.get_bind()
+    # Tests and callers that already provide a bound Connection keep their
+    # existing seam. Production sessions are Engine-bound, and must use a
+    # separate one-connection pool so DB_POOL_SIZE=1 cannot self-deadlock while
+    # the request's primary Session still holds its connection.
+    if isinstance(bind, Connection) or not isinstance(bind, Engine):
+        yield db
+        return
+    if bind.url.get_backend_name() == "sqlite":
+        # SQLite test doubles do not provide the MySQL snapshot semantics this
+        # adapter is intended to verify; keep their injected Session intact.
+        yield db
+        return
+    snapshot_engine = _snapshot_engines.get(bind.url)
+    if snapshot_engine is None:
+        snapshot_engine = create_engine(
+            bind.url,
+            pool_size=1,
+            max_overflow=0,
+            pool_pre_ping=True,
+        )
+        _snapshot_engines[bind.url] = snapshot_engine
+    connection = snapshot_engine.connect().execution_options(isolation_level="REPEATABLE READ")
+    snapshot = Session(bind=connection, autoflush=False, expire_on_commit=False)
+    try:
+        yield snapshot
+    finally:
+        snapshot.rollback()
+        snapshot.close()
+        connection.close()
+
+
+def _cache_version(db) -> str:
+    row = db.query(SysState.value).filter(SysState.key == INTEGRITY_CACHE_VERSION_KEY).scalar()
+    return str(row or "0")
 
 
 def cached_summary(db, sample_limit: int = 3) -> dict:
@@ -432,23 +539,42 @@ def cached_summary(db, sample_limit: int = 3) -> dict:
     管理员在系统设置里「重新检查」走 run_checks 并调 forget_summary，下次打开工作台即是新结果。
     """
     ttl = settings.INTEGRITY_CACHE_SECONDS
-    key = f"{db.get_bind().url.database}:{sample_limit}"
+    if ttl <= 0:
+        return run_checks(db, sample_limit=sample_limit)
+    key = (db.get_bind().url, sample_limit)
+    version = _cache_version(db)
     hit = _summary_cache.get(key)
-    if ttl > 0 and hit is not None and hit[0] > _time_module.monotonic():
-        return hit[1]
+    if hit is not None and hit[0] == version and hit[1] > _time_module.monotonic():
+        return hit[2]
     result = run_checks(db, sample_limit=sample_limit)
-    if ttl > 0:
-        _summary_cache[key] = (_time_module.monotonic() + ttl, result)
+    _summary_cache[key] = (version, _time_module.monotonic() + ttl, result)
     return result
 
 
 def forget_summary(db) -> None:
-    prefix = f"{db.get_bind().url.database}:"
-    for key in [k for k in _summary_cache if k.startswith(prefix)]:
+    database = db.get_bind().url
+    for key in [k for k in _summary_cache if k[0] == database]:
         _summary_cache.pop(key, None)
 
+    # SysState is shared by all workers. Changing this version invalidates each
+    # worker's local cache on its next dashboard request without another service.
+    version = str(_time_module.time_ns())
+    bind = db.get_bind()
+    if getattr(getattr(bind, "dialect", None), "name", None) == "mysql":
+        db.execute(text(
+            "INSERT INTO sys_state (`key`, `value`) VALUES (:key, :value) "
+            "ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)"
+        ), {"key": INTEGRITY_CACHE_VERSION_KEY, "value": version})
+    else:
+        row = db.get(SysState, INTEGRITY_CACHE_VERSION_KEY)
+        if row is None:
+            db.add(SysState(key=INTEGRITY_CACHE_VERSION_KEY, value=version))
+        else:
+            row.value = version
+    db.commit()
 
-def run_checks(db, sample_limit: int = 5, sample_offset: int = 0, check_key: str | None = None) -> dict:
+
+def _run_checks(db, sample_limit: int = 5, sample_offset: int = 0, check_key: str | None = None) -> dict:
     """跑全部或指定检查，提供问题位置、数量及处理建议；样本可按类别分页。
 
     sample_limit=0 时只返回计数。分页不改变异常总数和校验结论。
@@ -467,6 +593,12 @@ def run_checks(db, sample_limit: int = 5, sample_offset: int = 0, check_key: str
             "has_more": sample_offset + len(samples) < count,
         })
     return {"ok": all(c["ok"] for c in checks), "checks": checks, "checked_at": str(now())}
+
+
+def run_checks(db, sample_limit: int = 5, sample_offset: int = 0, check_key: str | None = None) -> dict:
+    """Run all checks against one consistent snapshot without mutating business data."""
+    with _consistent_snapshot(db) as snapshot:
+        return _run_checks(snapshot, sample_limit=sample_limit, sample_offset=sample_offset, check_key=check_key)
 
 
 def alert_once(db, user_id: int, result: dict, ip: str | None = None) -> bool:

@@ -3,8 +3,11 @@
 按所有者模块归组（原先按修复轮次分散在 test_fix_round_* / test_review_fix_* / test_p*_fixes）。
 """
 from datetime import timedelta
+from decimal import Decimal
 
 from conftest import bills_of, STAFF_PASSWORD, TODAY
+from app.core.database import SessionLocal
+from app.models.models import Bill, PaymentRecord
 
 API = "/api/v1"
 
@@ -134,3 +137,44 @@ def test_repair_bill_with_payment_blocks_changes(client, admin, base_data):
     # 不动承担方/费用的编辑照常通过
     r = client.put(f"{API}/repairs/{oid}", headers=h, json={"status": "done", "result": "已修好"})
     assert r.status_code == 200, r.text
+
+
+def test_repair_cannot_void_bill_with_refunded_payment_history(client, admin, base_data):
+    lease = _sign(client, admin, base_data)
+    response = client.post(f"{API}/repairs", headers=admin, json={"room_id": base_data["room1"], "title": "维修"})
+    assert response.status_code == 200, response.text
+    order_id = response.json()["data"]["id"]
+    response = client.put(f"{API}/repairs/{order_id}", headers=admin,
+                          json={"status": "done", "cost": "100", "cost_bearer": "tenant"})
+    assert response.status_code == 200, response.text
+    bill_id = response.json()["data"]["bill_id"]
+    response = client.post(f"{API}/bills/{bill_id}/pay", headers=admin, json={"amount": "100", "pay_method": "cash"})
+    assert response.status_code == 200, response.text
+    with SessionLocal() as db:
+        bill = db.get(Bill, bill_id)
+        payment = db.query(PaymentRecord).filter(PaymentRecord.bill_id == bill_id).one()
+        db.add(PaymentRecord(
+            bill_id=bill.id, amount=-payment.amount, pay_method=payment.pay_method,
+            direction="out", paid_at=payment.paid_at, refund_of_payment_id=payment.id,
+            refund_effect="restore_due",
+        ))
+        bill.amount_received = Decimal("0")
+        bill.status = "unpaid"
+        bill.paid_at = None
+        db.commit()
+
+    response = client.put(f"{API}/repairs/{order_id}", headers=admin,
+                          json={"status": "processing", "cost_bearer": "landlord"})
+    assert response.status_code == 400, response.text
+    order = client.get(f"{API}/repairs/{order_id}", headers=admin).json()["data"]
+    bill = client.get(f"{API}/bills/{bill_id}", headers=admin).json()["data"]
+    assert order["status"] == "done" and order["cost_bearer"] == "tenant"
+    assert bill["status"] == "unpaid" and bill["amount_due"] == 100
+    response = client.post(f"{API}/bills", headers=admin, json={
+        "lease_id": lease["id"], "type": "other", "amount_due": "25", "due_date": TODAY.isoformat(),
+    })
+    assert response.status_code == 200, response.text
+    other_id = response.json()["data"]["id"]
+    response = client.post(f"{API}/bills/{other_id}/void", headers=admin)
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["status"] == "voided"

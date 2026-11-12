@@ -9,8 +9,6 @@
 """
 from datetime import timedelta
 
-from sqlalchemy import and_
-
 # 人工设置的状态：合同不会把它改掉，要先手工改回来
 MANUAL_STATUSES = ("repairing", "disabled")
 
@@ -78,11 +76,6 @@ def never_occupied(lease) -> bool:
 def checked_out(lease) -> bool:
     """真住过并已办退租结算（退租日不早于起租日）。和 `never_occupied` 互斥，都不成立 = 还没退租。"""
     return lease.checkout_date is not None and lease.checkout_date >= lease.start_date
-
-
-def checked_out_clause(lease_model):
-    """SQL 版 `checked_out`：传入 Lease 模型（或它的 aliased），domain 不 import ORM 模型。"""
-    return and_(lease_model.checkout_date.isnot(None), lease_model.checkout_date >= lease_model.start_date)
 
 
 def derive(lease_statuses) -> str:

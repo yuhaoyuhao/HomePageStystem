@@ -1,11 +1,17 @@
 """把房间状态与合同对齐。所有改动合同的流程改完后调它一次，不再各自推导房态。"""
 from collections.abc import Iterable
 
+from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from ..domain.enums import OCCUPYING_LEASE_STATUSES
 from ..domain.occupancy import MANUAL_STATUSES, derive, pick_current
 from ..models.models import Lease, Room
+
+
+def checked_out_clause(lease_model):
+    """数据库侧的 `domain.occupancy.checked_out`。"""
+    return and_(lease_model.checkout_date.isnot(None), lease_model.checkout_date >= lease_model.start_date)
 
 
 def current_leases(db: Session, by: str, ids: Iterable[int], *options) -> dict[int, Lease]:

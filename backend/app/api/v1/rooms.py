@@ -14,7 +14,7 @@ from ...core.errors import (
     ROOM_OCCUPIED,
 )
 from ...core.deps import get_current_user, require_admin
-from ...models.models import Bill, Courtyard, Lease, MeterReading, RepairOrder, Room, Tenant
+from ...models.models import Bill, Courtyard, Lease, MeterReading, RepairOrder, Room, RoomStatusHistory, Tenant
 from ...schemas.schemas import RoomIn, RoomStatusIn
 from ...core.response import ok, paginate
 from ...domain import occupancy
@@ -23,6 +23,7 @@ from ...services.audit import client_ip, log_op
 from ...services.bill_presentation import serialize_bill
 from ...services import locks, meter_chain
 from ...services import occupancy as occupancy_service
+from ...services import room_status_history
 from ...services.utility_billing import unit_price
 from ...services.settings import overdue_limit
 from ...utils.text import LIKE_ESCAPE, like_contains
@@ -238,7 +239,7 @@ def update_room(room_id: int, body: RoomIn, request: Request, db: Session = Depe
 
 @router.delete("/{room_id}")
 def delete_room(room_id: int, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    room = db.get(Room, room_id)
+    room = locks.lock_room(db, room_id)
     if room is None:
         raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
     if db.query(Lease).filter(Lease.room_id == room.id).count() > 0:
@@ -248,6 +249,8 @@ def delete_room(room_id: int, request: Request, db: Session = Depends(get_db), u
         (label, db.query(func.count(model.id)).filter(model.room_id == room.id).scalar() or 0)
         for label, model in (("抄表记录", MeterReading), ("报修工单", RepairOrder), ("账单", Bill))
     ]
+    if db.query(RoomStatusHistory.id).filter(RoomStatusHistory.room_id == room.id).first() is not None:
+        raise AppError(400, "该房间存在状态历史，不能删除，建议改为停用", ROOM_HAS_RECORDS)
     related = [f"{label} {count} 条" for label, count in related if count]
     if related:
         raise AppError(400, f"该房间存在{'、'.join(related)}，不能删除，建议改为停用", ROOM_HAS_RECORDS)
@@ -270,6 +273,7 @@ def update_room_status(room_id: int, body: RoomStatusIn, request: Request, db: S
     if has_live_lease:
         raise AppError(400, "该房间有在租/预订/已到期未退租的合同，请先办理退租结算再改状态", ROOM_OCCUPIED)
     room.status = body.status
+    room_status_history.record(db, room.id, room.status, operator_id=user.id)
     log_op(db, user.id, "房间", "修改状态", {"id": room.id, "room_no": room.room_no, "status": body.status}, ip=client_ip(request))
     db.commit()
     return ok(_serialize_room(

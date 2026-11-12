@@ -32,6 +32,9 @@ EXEMPT: dict[tuple[str, str], str] = {
     ("imports", "import_tenants"): "档案导入",
     ("leases", "patch_lease"): "只改入住人数，合同行锁（locks.lock_lease）",
     ("receipts", "create_receipt"): "只生成收据分享链接",
+    ("receipts", "revoke_receipt"): "账单行锁内撤销收据，不改合同或资金",
+    ("receipts", "reissue_receipt"): "账单行锁内重签收据，不改合同或资金",
+    ("receipts", "reissue_receipt_by_code"): "账单行锁内重签收据，不改合同或资金",
     ("repairs", "create_repair"): "新建工单不开单（维修费单在 PUT 里，已进锁）",
     ("repairs", "delete_repair"): "删除护栏：已开单的工单拒绝删除（ADR-0006）",
     ("rooms", "create_room"): "档案",
@@ -49,8 +52,7 @@ EXEMPT: dict[tuple[str, str], str] = {
     ("tenants", "create_tenant"): "档案",
     ("tenants", "update_tenant"): "档案",
     ("tenants", "delete_tenant"): "档案，删除护栏（ADR-0006）",
-    ("tenants", "set_blacklist"): "档案。注意：签约的黑名单判定在 lease_creation 取锁之前读租客，"
-    "与本接口并发时签约可能读到拉黑前的值（已知窗口，未修）",
+    ("tenants", "set_blacklist"): "租客写入使用行锁，签约在同一行锁内刷新并检查黑名单",
 }
 
 

@@ -35,6 +35,7 @@ from ...models.models import Lease, MeterReading, OperationLog, PaymentRecord, R
 from ...schemas.schemas import ConfigUpdateIn, ResetPasswordIn, SignFileIn, UserCreateIn, UserUpdateIn
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
+from ...services import locks
 from ...services.invariants import CHECK_GUIDANCE, alert_once, forget_summary, run_checks
 from ...services.lease_lifecycle import run_lease_write, sync_lease_status
 from ...services.settings import (
@@ -105,15 +106,14 @@ def create_user(body: UserCreateIn, request: Request, db: Session = Depends(get_
 
 @user_router.put("/{user_id}")
 def update_user(user_id: int, body: UserUpdateIn, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    u = db.get(SysUser, user_id)
+    u, admins = locks.lock_admins_and_user(db, user_id)
     if u is None:
         raise AppError(404, "用户不存在", USER_NOT_FOUND)
     if u.id == user.id and (body.role is not None or body.status is not None):
         raise AppError(400, "不能修改自己的角色或状态", SELF_MANAGE_FORBIDDEN)
     data = body.model_dump(exclude_none=True)
-    if data.get("role") == "staff" and u.role == "admin":
-        others = db.query(SysUser).filter(SysUser.role == "admin", SysUser.status == 1, SysUser.id != u.id).count()
-        if others == 0:
+    if u.role == "admin" and u.status == 1 and (data.get("role") == "staff" or data.get("status") == 0):
+        if not any(other.id != u.id and other.role == "admin" and other.status == 1 for other in admins):
             raise AppError(400, "至少保留一名启用状态的管理员", LAST_ADMIN)
     for k, v in data.items():
         setattr(u, k, v)
@@ -131,7 +131,7 @@ def update_user(user_id: int, body: UserUpdateIn, request: Request, db: Session 
 
 @user_router.put("/{user_id}/reset-password")
 def reset_password(user_id: int, body: ResetPasswordIn, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    u = db.get(SysUser, user_id)
+    u = locks.lock_user(db, user_id)
     if u is None:
         raise AppError(404, "用户不存在", USER_NOT_FOUND)
     u.password_hash = hash_password(body.new_password)
@@ -160,7 +160,7 @@ def unlock_user(user_id: int, request: Request, db: Session = Depends(get_db), u
 
 @user_router.delete("/{user_id}")
 def delete_user(user_id: int, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    u = db.get(SysUser, user_id)
+    u, admins = locks.lock_admins_and_user(db, user_id)
     if u is None:
         raise AppError(404, "用户不存在", USER_NOT_FOUND)
     if u.id == user.id:
@@ -169,7 +169,7 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db), u
     if (
         u.role == "admin"
         and u.status == 1
-        and db.query(SysUser).filter(SysUser.role == "admin", SysUser.status == 1, SysUser.id != u.id).count() == 0
+        and not any(other.id != u.id and other.role == "admin" and other.status == 1 for other in admins)
     ):
         raise AppError(400, "至少保留一名启用状态的管理员", LAST_ADMIN)
     # 操作人只存 ID、没有外键：删掉留过痕的用户，日志与收款流水就查不到是谁做的（ADR-0006 有关联即拒绝）

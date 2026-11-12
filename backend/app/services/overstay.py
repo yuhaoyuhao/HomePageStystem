@@ -20,10 +20,10 @@ from ..domain.charges import Charges, q2
 from ..models.models import Bill, Lease, MeterReading, WaterCharge
 from ..utils.text import append_remark
 from . import deposit_settlement, locks
-from .bill_service import create_bill
+from .bill_service import create_bill, has_payment_history
 
 
-def _reprice_rent_line(bill: Bill, rent: Decimal, *, basis: str, cut: str) -> str:
+def _reprice_rent_line(db: Session, bill: Bill, rent: Decimal, *, basis: str, cut: str) -> str:
     """把租金单的租金行改成 `rent`，按已收推进状态，返回追加到备注里的说明。
 
     续约承接（月租可能调整）与到期月重算共用这一份：
@@ -42,8 +42,9 @@ def _reprice_rent_line(bill: Bill, rent: Decimal, *, basis: str, cut: str) -> st
     total = charges.total()
     if total == 0 and received == 0:
         charges.apply_to(bill)
-        bill.status = "voided"
-        return f"；{basis}该月无租期，作废"
+        history = has_payment_history(db, bill.id)
+        bill.status = "paid" if history else "voided"
+        return f"；{basis}该月无租期，" + ("保留收退款记录" if history else "作废")
     if total < received and bill.status == "paid":
         return f"；按{basis}应收 {total} 低于已收 {received}，金额未改，差额请人工退还"
     if total < received:
@@ -86,7 +87,7 @@ def reprice_expiry_month(db: Session, lease: Lease) -> None:
     if q2(Charges.of(bill).get("rent")) == target:
         return
     bill.remark = append_remark(
-        bill.remark, "到期月租金重算" + _reprice_rent_line(bill, target, basis="实际占用天数", cut="")
+        bill.remark, "到期月租金重算" + _reprice_rent_line(db, bill, target, basis="实际占用天数", cut="")
     )
 
 
@@ -207,7 +208,7 @@ def hand_over_overstay(db: Session, old: Lease, new: Lease, operator_id: int | N
         bill.lease_id = new.id
         note = f"续约承接：原合同 {old.lease_no} 超期占用单转由 {new.lease_no} 承接"
         if bill.type == "rent":
-            note += _reprice_rent_line(bill, periods.rent_for_period(new, bill.period), basis="新合同", cut="续约降租后")
+            note += _reprice_rent_line(db, bill, periods.rent_for_period(new, bill.period), basis="新合同", cut="续约降租后")
         bill.remark = append_remark(bill.remark, note)
     # 到期月：原合同已收口（退租日 = 到期日），回到按天折算到到期日；接续合同从次日起住，
     # 补出它在到期月剩下的天数。原合同超期期间到期月被重算成住到月底（reprice_expiry_month），

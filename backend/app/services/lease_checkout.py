@@ -13,15 +13,15 @@ from decimal import Decimal
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..core.errors import AppError, CHECKOUT_DATE_INVALID, LEASE_NOT_CHECKOUTABLE
-from ..domain import bill_kind, overdue, periods, succession
+from ..core.errors import AMOUNT_INVALID, AppError, CHECKOUT_DATE_INVALID, LEASE_NOT_CHECKOUTABLE
+from ..domain import bill_kind, overdue, periods
 from ..domain import clock as clock_module
 from ..domain.charges import UTILITY_KEYS, Charges, q2
 from ..domain.clock import Clock
 from ..domain.enums import OCCUPYING_LEASE_STATUSES
-from ..models.models import Bill, Lease
+from ..models.models import Bill, Lease, PaymentRecord
 from ..utils.text import append_remark
-from . import deposit_settlement, locks, meter_chain, utility_billing, water_fee
+from . import deposit_settlement, income, locks, meter_chain, payment_service, succession, utility_billing, water_fee
 from .bill_service import create_bill
 from .occupancy import sync_rooms
 
@@ -38,9 +38,10 @@ def _carried_adjustments(original: Charges | None, new_rent: Decimal, received: 
 
     `received`（结算前已收）目前不参与计算：调增全额保留后，结算应收与收款进度无关。
     """
-    out = {"discount": Decimal("0"), "surcharge": Decimal("0")}
+    out = {"discount": Decimal("0"), "surcharge": Decimal("0"), "refund_discount": Decimal("0")}
     if original is None:
         return out
+    out["refund_discount"] = original.get("refund_discount")
     old_rent = original.get("rent")
     if old_rent <= 0 or new_rent <= 0:
         return out
@@ -60,6 +61,12 @@ def _void_bills(db: Session, query, note: str) -> None:
     for bill in query.all():
         bill.status = "voided"
         bill.remark = append_remark(bill.remark, note)
+
+
+def _unpaid_without_payment_history(db: Session, bill: Bill) -> bool:
+    if bill.status != "unpaid" or bill.amount_received != 0:
+        return False
+    return db.query(PaymentRecord.id).filter(PaymentRecord.bill_id == bill.id).first() is None
 
 
 def _settle_to(bill: Bill, charges: Charges, checkout: date) -> Decimal:
@@ -184,6 +191,7 @@ def checkout_settlement(
     prorated = periods.prorate(lease.rent_price, occupied_days, days_in_month)
 
     overpaid = Decimal("0")
+    reserved_sources: dict[int, Decimal] = {}
     # 租金单在本次结算改动之前的费用构成与已收：手工减免 / 调增要按折算比例带到新的应收上
     # （调增全额保留，`_carried_adjustments`）。结算过程中会改写调整行，先拍快照。
     rent_rows = db.query(Bill).filter(Bill.lease_id == lease.id, Bill.type == "rent", Bill.status != "voided").all()
@@ -211,17 +219,20 @@ def checkout_settlement(
             original_rent.get(rent_bill.id), prorated, original_received.get(rent_bill.id, Decimal("0"))
         ).items():
             settle.set(key, amount)
+        if settle.total() < 0:
+            raise AppError(400, "退款减免超过退租结算应收，请先核对账单", AMOUNT_INVALID)
     if rent_bill is None:
         if settle.total() > 0:
             b = create_bill(db, lease, "rent", period, settle, checkout, remark=checkout_remark)
             created_bills.append(b.bill_no)
             created_ids.add(b.id)
-    elif rent_bill.status == "unpaid" and rent_bill.amount_received == 0:
+    elif _unpaid_without_payment_history(db, rent_bill):
         rent_bill.status = "voided"
         rent_bill.remark = append_remark(rent_bill.remark, "退租折算作废")
-        b = create_bill(db, lease, "rent", period, settle, checkout, remark=checkout_remark)
-        created_bills.append(b.bill_no)
-        created_ids.add(b.id)
+        if settle.total() > 0:
+            b = create_bill(db, lease, "rent", period, settle, checkout, remark=checkout_remark)
+            created_bills.append(b.bill_no)
+            created_ids.add(b.id)
     else:
         # 已收/部分收：租金按天折算、水电按终读重算，**行项目本身**改写成结算构成
         # （租金折算 + 水 + 电 + 按比例保留的减免），不再用 discount 行吸收差额
@@ -230,23 +241,35 @@ def checkout_settlement(
         # 保留说明性 meta；overpaid_out 由 _settle_to 按本次最终结果重写
         meta = {k: v for k, v in Charges.of(rent_bill).meta.items() if k != "overpaid_out"}
         rewritten = Charges(settle.items(), meta=meta)
-        overpaid = q2(overpaid + _settle_to(rent_bill, rewritten, checkout))
+        income.record_checkout_adjustment(db, rent_bill, rewritten, checkout)
+        current_overpaid = _settle_to(rent_bill, rewritten, checkout)
+        reserved_sources[rent_bill.id] = current_overpaid
+        overpaid = q2(overpaid + current_overpaid)
         if rent_bill.amount_due != old_total:
             rent_bill.remark = append_remark(rent_bill.remark, f"退租折算调整：应收{old_total}→{rent_bill.amount_due}")
 
     # 3. 作废退租日之后账期的未收**出账账单**（人已离开，不再追缴未来月份）。
     # 手工开的单（赔偿/其他等）不论账期都是真实债务，不作废，下面从押金抵扣（D3）。
-    _void_bills(
-        db,
-        db.query(Bill).filter(
+    future = (
+        db.query(Bill, db.query(PaymentRecord.id).filter(PaymentRecord.bill_id == Bill.id).exists())
+        .filter(
             Bill.lease_id == lease.id,
-            Bill.status == "unpaid",
+            Bill.status.in_(overdue.UNSETTLED),
             Bill.type.in_(bill_kind.BILLING_CYCLE_CODES),
             Bill.period.isnot(None),
             Bill.period > period,
-        ),
-        "退租作废",
+        )
     )
+    for bill, has_history in future:
+        if has_history or bill.amount_received > 0:
+            # 取消尚未收的未来应收，保留原单、预收余额及双向资金记录。
+            income.freeze_legacy_basis(db, bill)
+            Charges.of(bill).adjust_total_to(bill.amount_received).apply_to(bill)
+            bill.status = "paid"
+            bill.remark = append_remark(bill.remark, "退租取消未来应收，保留收退款记录")
+        else:
+            bill.status = "voided"
+            bill.remark = append_remark(bill.remark, "退租作废")
     db.flush()
 
     # 4. 结算：应退 = 实收押金 - 欠缴 - 赔偿扣款 + 多缴（负数表示租客还需补缴）。
@@ -295,8 +318,10 @@ def checkout_settlement(
     settled_ids = {rent_bill.id} if rent_bill is not None else set()
     for src, amount in deposit_settlement.pending_overpaid(db, lease, settled_ids | created_ids):
         overpaid = q2(overpaid + amount)
+        reserved_sources[src.id] = amount
         Charges.of(src).set_meta(overpaid_out=Decimal("0")).apply_to(src)
         src.remark = append_remark(src.remark, f"多缴 {amount} 随 {checkout} 退租结算并入押金退还（或抵欠缴）")
+    payment_service.reserve_checkout_cash(db, lease.id, reserved_sources)
 
     # 结算参数里的赔偿落成一张赔偿单（账期 = 退租账期、应缴日 = 退租日），排在欠缴之后
     # 一起核销：押金够就全额抵扣并计入收入，不够的部分是租客真欠的钱，照常追缴。

@@ -353,6 +353,15 @@ class RefundIn(BaseModel):
     remark: Optional[opt_text(255)] = None
 
 
+class OrdinaryRefundIn(BaseModel):
+    amount: PositiveMoney
+    pay_method: str = Field(pattern=MANUAL_PAY_METHOD_PATTERN)
+    effect: Literal["restore_due", "discount"]
+    idempotency_key: req_text(64)
+    paid_at: Optional[datetime] = None
+    remark: Optional[opt_text(255)] = None
+
+
 # ---------- 报修工单 ----------
 class RepairCreateIn(BaseModel):
     room_id: int

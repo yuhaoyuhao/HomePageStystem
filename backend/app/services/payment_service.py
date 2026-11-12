@@ -27,6 +27,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ..core.errors import (
@@ -40,14 +41,18 @@ from ..core.errors import (
     PAY_AMOUNT_INVALID,
     PAY_OVER_REMAINING,
     PAYMENT_USE_REFUND,
+    PAYMENT_NOT_FOUND,
+    REFUND_SOURCE_UNVERIFIED,
 )
-from ..domain import bill_kind, ledger_keys, occupancy
-from ..domain.charges import q2
-from ..models.models import Bill, PaymentRecord
+from ..domain import bill_kind, ledger_keys, occupancy, overdue
+from ..domain.charges import Charges, q2
+from ..models.models import Bill, Lease, PaymentRecord
 from ..utils import timez
 from ..utils.seq import next_no
 from ..utils.timez import now
 from .locks import lock_bill
+from .ordinary_refund import RefundEffect, allocate_refund_buckets, plan_refund
+from . import ledger
 
 # 方向 → (流水编号前缀, 校验文案前缀)
 DIRECTION_RULES = {
@@ -148,6 +153,11 @@ def register_payment(
     commit: bool = True,
     client: bool = False,
     before_commit: Callable[[Bill, PaymentRecord], None] | None = None,
+    refund_of_payment_id: int | None = None,
+    refund_effect: RefundEffect | None = None,
+    flow_kind: str | None = None,
+    settlement_lease_id: int | None = None,
+    carry_source_bill_id: int | None = None,
 ) -> tuple[Bill, PaymentRecord, bool]:
     """登记一笔资金流水并推进账单状态，返回 (账单, 流水, 是否幂等命中)。
 
@@ -164,6 +174,14 @@ def register_payment(
     提交流水之后另起一次提交：那次提交失败、前端带同一幂等键重试时命中「已入账」，
     这笔收退款就永远没有日志（B-07）。幂等命中时不调用——日志随首次入账一起写过了。
     """
+    if refund_of_payment_id is not None:
+        if direction != "out" or amount is None or refund_effect is None or not commit:
+            raise ValueError("普通退款必须明确金额、处理方式及提交边界")
+        return _register_ordinary_refund(
+            db, bill_id=bill_id, source_id=refund_of_payment_id, amount=q2(amount),
+            effect=refund_effect, pay_method=pay_method, paid_at=paid_at, operator_id=operator_id,
+            key=client_idempotency_key(idempotency_key), remark=remark, before_commit=before_commit,
+        )
     rules = DIRECTION_RULES[direction]
     if client:
         idempotency_key = client_idempotency_key(idempotency_key)
@@ -173,6 +191,7 @@ def register_payment(
     if idempotency_key:
         existing = _idempotent_hit(db, idempotency_key, bill_id)
         if existing:
+            _match_regular(existing, direction)
             return db.get(Bill, existing.bill_id), existing, True
 
     bill = lock_bill(db, bill_id)
@@ -181,12 +200,15 @@ def register_payment(
         # 不会再插入一行，也不会误报账单已结清。
         existing = _idempotent_hit(db, idempotency_key, bill_id, current=True)
         if existing:
+            _match_regular(existing, direction)
             return bill, existing, True
     if direction == "in":
         if bill.status == "voided":
             raise AppError(400, "已作废账单不能收款", BILL_ALREADY_VOIDED)
         if bill_kind.is_refund(bill.type):
             raise AppError(400, "押金退还请使用「登记退款」", PAYMENT_USE_REFUND)
+        if client and not overdue.is_chased(bill):
+            raise AppError(400, "退租后的未来账期不能收款", BILL_SETTLED)
     else:
         if not bill_kind.is_refund(bill.type):
             raise AppError(400, "只有押金退还单可以登记退款", NOT_A_REFUND_BILL)
@@ -200,6 +222,7 @@ def register_payment(
         if idempotency_key:
             fresh = _idempotent_hit(db, idempotency_key, bill_id)
             if fresh is not None:
+                _match_regular(fresh, direction)
                 return db.get(Bill, bill_id), fresh, True
         raise AppError(400, rules["settled"], BILL_SETTLED)
 
@@ -220,7 +243,17 @@ def register_payment(
         voucher_no=next_no(db, rules["voucher_prefix"]),
         idempotency_key=idempotency_key,
         remark=(remark or "").strip() or None,
+        flow_kind=flow_kind,
+        settlement_lease_id=settlement_lease_id,
+        carry_source_bill_id=carry_source_bill_id,
     )
+    if direction == "in" and bill_kind.of(bill.type).counts_as_income:
+        # 延迟导入：到账报表依赖押金结算，押金结算反过来走本模块登记流水。
+        from .income import payment_allocation
+        record.income_allocation = payment_allocation(bill, final_amount, bill.amount_received)
+        if pay_method != "deposit" and bill.lease is not None and bill.lease.checkout_date is not None:
+            record.settlement_reserved = Decimal("0")
+            record.settlement_lease_id = bill.lease_id
     db.add(record)
     bill.amount_received = Decimal(bill.amount_received) + final_amount
     if bill.amount_received >= bill.amount_due:
@@ -249,7 +282,189 @@ def register_payment(
         existing = _idempotent_hit(db, idempotency_key, bill_id) if idempotency_key else None
         if existing is None:
             raise
+        _match_regular(existing, direction)
         return db.get(Bill, bill_id), existing, True
+    db.refresh(bill)
+    return bill, record, False
+
+
+def _match_regular(record: PaymentRecord, direction: str) -> None:
+    if record.refund_of_payment_id is not None or record.direction != direction:
+        raise AppError(409, "幂等键已用于另一项收退款操作", IDEMPOTENCY_KEY_CONFLICT)
+
+
+def _cash_receipt(record: PaymentRecord) -> bool:
+    return record.direction == "in" and record.pay_method != "deposit" and record.amount > 0
+
+
+def _unreleased_reserve(bill: Bill) -> Decimal:
+    reserved = sum((record.settlement_reserved or Decimal("0") for record in bill.payments), Decimal("0"))
+    released = sum((record.amount for record in bill.payments if record.flow_kind == ledger.RELEASE), Decimal("0"))
+    return q2(max(reserved + released, Decimal("0")))
+
+
+def refundable_receipts(bill: Bill) -> dict[int, Decimal]:
+    """只返回能追溯到原收款且未被退租结算占用的余额。"""
+    if not bill_kind.of(bill.type).counts_as_income or bill.status == "voided":
+        return {}
+    paid_back: dict[int, Decimal] = {}
+    for record in bill.payments:
+        if record.refund_of_payment_id is not None:
+            sid = record.refund_of_payment_id
+            paid_back[sid] = paid_back.get(sid, Decimal("0")) - record.amount
+    closed = bill.lease is not None and bill.lease.checkout_date is not None
+    available = max(q2(bill.amount_received - _unreleased_reserve(bill)), Decimal("0"))
+    # 存量续约单有已使用多缴但无逐笔占用证据时，不能猜哪些原收款可退。
+    unverified_excess = Decimal(str(Charges.of(bill).meta.get("overpaid_out") or 0)) > 0
+    return {
+        record.id: min(available, max(
+            q2(record.amount - (record.settlement_reserved or 0) - paid_back.get(record.id, 0)), Decimal("0")
+        ))
+        for record in bill.payments if _cash_receipt(record)
+        and not ((closed or (unverified_excess and record.income_allocation is None))
+                 and record.settlement_reserved is None)
+    }
+
+
+def reserve_checkout_cash(db: Session, lease_id: int | None, used: dict[int, Decimal]) -> None:
+    """在已有账单锁内标明退租或续约使用的原收款。超出部分先归较晚收款。"""
+    scope = Bill.id.in_(used)
+    if lease_id is not None:
+        scope = or_(scope, Bill.lease_id == lease_id)
+    rows = db.query(PaymentRecord).join(Bill, Bill.id == PaymentRecord.bill_id).filter(
+        scope, Bill.type.notin_(bill_kind.NON_INCOME_CODES),
+        PaymentRecord.direction == "in", PaymentRecord.pay_method != "deposit", PaymentRecord.amount > 0,
+    ).order_by(PaymentRecord.paid_at.desc(), PaymentRecord.id.desc()).all()
+    if not rows:
+        return
+    refunds = dict(db.query(PaymentRecord.refund_of_payment_id, -func.sum(PaymentRecord.amount)).filter(
+        PaymentRecord.refund_of_payment_id.in_([record.id for record in rows])
+    ).group_by(PaymentRecord.refund_of_payment_id).all())
+    legacy_carries = {bill_id for (bill_id,) in db.query(PaymentRecord.carry_source_bill_id).filter(
+        PaymentRecord.carry_source_bill_id.in_({record.bill_id for record in rows}),
+        PaymentRecord.flow_kind == ledger.CARRY,
+        PaymentRecord.income_allocation.is_(None),
+    ).distinct()}
+    remaining = dict(used)
+    for record in rows:
+        if record.bill_id in legacy_carries and record.settlement_reserved is None:
+            # 旧转抵能指向账单，不能证明已从哪笔原收款占用。不可把 NULL 升格为已核实。
+            continue
+        reserved = record.settlement_reserved or Decimal("0")
+        take = min(max(record.amount - reserved - refunds.get(record.id, 0), Decimal("0")),
+                   remaining.get(record.bill_id, Decimal("0")))
+        record.settlement_reserved = q2(reserved + take)
+        if lease_id is not None:
+            record.settlement_lease_id = lease_id
+        remaining[record.bill_id] = q2(remaining.get(record.bill_id, 0) - take)
+
+
+def _register_ordinary_refund(
+    db: Session, *, bill_id: int, source_id: int, amount: Decimal, effect: RefundEffect,
+    pay_method: str, paid_at: datetime | None, operator_id: int, key: str | None,
+    remark: str | None, before_commit: Callable[[Bill, PaymentRecord], None] | None,
+) -> tuple[Bill, PaymentRecord, bool]:
+    from .income import BUCKETS, bill_allocations, freeze_legacy_basis, settled_refund_buckets
+
+    if key is None:
+        raise AppError(400, "普通退款必须提供幂等键", PAY_AMOUNT_INVALID)
+    timestamp = normalize_paid_at(paid_at)
+
+    def match(record: PaymentRecord) -> None:
+        if (record.refund_of_payment_id != source_id or record.amount != -amount
+                or record.refund_effect != effect or record.pay_method != pay_method
+                or (paid_at is not None and record.paid_at != timestamp)):
+            raise AppError(409, "幂等键已用于不同的退款请求", IDEMPOTENCY_KEY_CONFLICT)
+
+    bill = lock_bill(db, bill_id)
+    hit = _idempotent_hit(db, key, bill_id, current=True)
+    if hit is not None:
+        match(hit)
+        return bill, hit, True
+    source = db.get(PaymentRecord, source_id)
+    if source is None or source.bill_id != bill_id:
+        raise AppError(404, "原收款不存在", PAYMENT_NOT_FOUND)
+    if bill.status == "voided":
+        raise AppError(400, "已作废账单不能退款", BILL_ALREADY_VOIDED)
+    balances = refundable_receipts(bill)
+    if source_id not in balances:
+        raise AppError(400, "无法核实这笔原收款在结算后的可退余额", REFUND_SOURCE_UNVERIFIED)
+    if amount <= 0 or amount > balances[source_id]:
+        raise AppError(400, f"退款金额不能超过可退余额 {balances[source_id]}", PAY_OVER_REMAINING)
+    if timestamp < source.paid_at or timestamp > normalize_paid_at(None):
+        raise AppError(400, "退款时间必须介于原收款时间与现在之间", PAID_AT_INVALID)
+    if source.settlement_lease_id is not None:
+        settled = db.get(Lease, source.settlement_lease_id)
+        if settled is not None and settled.checkout_date is not None and timestamp.date() < settled.checkout_date:
+            raise AppError(400, "结算后的退款调整不能早于原退租结算日期", PAID_AT_INVALID)
+    if effect == "restore_due" and not overdue.is_chased(bill):
+        raise AppError(400, "该账期退租后不再追缴，请选择同步减免", REFUND_SOURCE_UNVERIFIED)
+    freeze_legacy_basis(db, bill)
+    reserve = _unreleased_reserve(bill)
+    net_received = q2(bill.amount_received - reserve)
+    splits = list(bill_allocations(db, bill))
+    parts = next(parts.copy() for record, parts, _ in splits if record.id == source_id)
+    already = Decimal("0")
+    for record, refund_parts, _ in splits:
+        if record.refund_of_payment_id == source_id:
+            already -= record.amount
+            for bucket in BUCKETS:
+                parts[bucket] += refund_parts[bucket]
+    if source.settlement_lease_id is not None:
+        parts = settled_refund_buckets(db, bill, splits)
+    try:
+        allocated = allocate_refund_buckets(parts, amount)
+        plan = plan_refund(
+            Charges.of(bill), received=net_received, original_amount=source.amount,
+            already_refunded=already + (source.settlement_reserved or 0), amount=amount, effect=effect,
+        )
+    except ValueError as exc:
+        raise AppError(400, str(exc), PAY_OVER_REMAINING) from exc
+    record = PaymentRecord(
+        bill_id=bill_id, amount=-amount, pay_method=pay_method, direction="out", paid_at=timestamp,
+        operator_id=operator_id, voucher_no=next_no(db, "TK"), idempotency_key=key,
+        refund_of_payment_id=source_id, refund_effect=effect, remark=(remark or "").strip() or None,
+        flow_kind="ordinary_refund", income_allocation={bucket: str(-value) for bucket, value in allocated.items()},
+        settlement_lease_id=source.settlement_lease_id or (
+            bill.lease_id if bill.lease is not None and bill.lease.checkout_date is not None else None
+        ),
+    )
+    if reserve:
+        # 原结算已把这笔多缴划给退款单或抵欠；把仍留在原单的数另记非现金调整。
+        # 不改原结算，报表也不再冲一次收入。恢复待收只从实际尚留在原单的收入算。
+        db.add(PaymentRecord(
+            bill_id=bill_id, amount=-reserve, pay_method="deposit", direction="in", paid_at=timestamp,
+            operator_id=operator_id, voucher_no=next_no(db, "SJ"), flow_kind=ledger.RELEASE,
+            settlement_lease_id=source.settlement_lease_id or bill.lease_id,
+            remark="普通退款前结转已被结算占用的收款",
+        ))
+    pending_overpayment = Decimal(str(plan.charges.meta.get("overpaid_out") or 0))
+    adjusted_pending = (source.settlement_lease_id is None and pending_overpayment > 0
+                        and plan.overpayment_reduction > 0)
+    if adjusted_pending:
+        # 未办结的续约多缴可以被现金退款消耗；已结算历史的构成则保留。
+        plan.charges.set_meta(overpaid_out=q2(max(pending_overpayment - plan.overpayment_reduction, 0)))
+    if effect == "discount" or adjusted_pending:
+        plan.charges.apply_to(bill)
+    bill.amount_received = plan.received
+    if bill.amount_received >= bill.amount_due:
+        bill.status = "paid"
+    else:
+        bill.status = "partial" if bill.amount_received > 0 else "unpaid"
+        bill.paid_at = None
+    db.add(record)
+    try:
+        db.flush()
+        if before_commit is not None:
+            before_commit(bill, record)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        hit = _idempotent_hit(db, key, bill_id)
+        if hit is None:
+            raise
+        match(hit)
+        return db.get(Bill, bill_id), hit, True
     db.refresh(bill)
     return bill, record, False
 
@@ -272,6 +487,11 @@ def reverse_offset(
     """
     bill = lock_bill(db, record.bill_id)
     amount = q2(record.amount)
+    from .income import bill_allocations
+    allocation = next(parts for row, parts, _ in bill_allocations(db, bill) if row.id == record.id)
+    if record.income_allocation is None:
+        # 迁移前的正流水以冻结基准固定；否则作废原单时只剩新负数冲回，历史失真。
+        record.income_allocation = {bucket: str(value) for bucket, value in allocation.items()}
     reversal = PaymentRecord(
         bill_id=bill.id,
         amount=-amount,
@@ -282,6 +502,9 @@ def reverse_offset(
         voucher_no=next_no(db, DIRECTION_RULES[record.direction]["voucher_prefix"]),
         idempotency_key=idempotency_key,
         remark=remark,
+        flow_kind=ledger.flow_kind(record),
+        settlement_lease_id=ledger.settlement_lease_id(record),
+        income_allocation={bucket: str(-value) for bucket, value in allocation.items()},
     )
     db.add(reversal)
     bill.amount_received = q2(Decimal(bill.amount_received) - amount)

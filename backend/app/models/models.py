@@ -17,7 +17,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import foreign, relationship
 
 from ..core.database import Base
 from ..domain.limits import ADULTS_MAX, ADULTS_MIN, CHILDREN_MAX, CHILDREN_MIN
@@ -91,6 +91,36 @@ class Room(Base):
 
     courtyard = relationship("Courtyard", back_populates="rooms")
     leases = relationship("Lease", back_populates="room")
+    status_history = relationship(
+        "RoomStatusHistory",
+        back_populates="room",
+        order_by="RoomStatusHistory.effective_from, RoomStatusHistory.id",
+        passive_deletes=True,
+    )
+
+
+class RoomStatusHistory(Base):
+    """房间人工可用状态的生效记录。
+
+    合同派生出的 vacant/booked/rented 不写入这里，只有房主明确设置的
+    状态才形成事件。迁移为既有房间写一条 legacy_baseline，生效日是迁移日；
+    在此之前历史未知，统计按可用处理，不用今天的 status 回写过去。
+    """
+
+    __tablename__ = "room_status_history"
+    __table_args__ = (
+        Index("idx_room_status_history_room_date", "room_id", "effective_from", "id"),
+    )
+
+    id = Column(PK, primary_key=True, autoincrement=True)
+    room_id = Column(BigInteger, ForeignKey("room.id", name="fk_room_status_history_room"), nullable=False, index=True)
+    status = Column(String(20), nullable=False, comment="人工状态或迁移基准")
+    effective_from = Column(Date, nullable=False, index=True, comment="业务时区生效日")
+    source = Column(String(30), nullable=False, server_default="manual", comment="manual/legacy_baseline")
+    operator_id = Column(BigInteger, nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+
+    room = relationship("Room", back_populates="status_history")
 
 
 class Tenant(Base):
@@ -213,6 +243,8 @@ class Bill(Base):
     )
     period = Column(String(7), comment="账期 YYYY-MM")
     detail = Column(JSON, comment="费用明细 {rent,water,electric,fixed}，综合账单使用")
+    income_basis = Column(JSON, comment="迁移时历史收款分摊估算基准")
+    refund_source_bill_id = Column(BigInteger, ForeignKey("bill.id", name="fk_bill_refund_source"), index=True)
     amount_due = Column(DECIMAL(10, 2), nullable=False, comment="应收金额")
     amount_received = Column(DECIMAL(10, 2), nullable=False, default=0, server_default="0.00", comment="已收金额")
     due_date = Column(Date, nullable=False, comment="应缴日期")
@@ -229,7 +261,7 @@ class Bill(Base):
 
     lease = relationship("Lease", back_populates="bills")
     room = relationship("Room")
-    payments = relationship("PaymentRecord", back_populates="bill")
+    payments = relationship("PaymentRecord", back_populates="bill", foreign_keys="PaymentRecord.bill_id")
 
 
 class MeterReading(Base):
@@ -306,7 +338,15 @@ class WaterCharge(Base):
 
 class PaymentRecord(Base):
     __tablename__ = "payment_record"
-    __table_args__ = (Index("idx_payment_paid_at", "paid_at"),)
+    __table_args__ = (
+        Index("idx_payment_paid_at", "paid_at"),
+        CheckConstraint(
+            "(refund_of_payment_id IS NULL AND refund_effect IS NULL) OR "
+            "(refund_of_payment_id IS NOT NULL AND refund_effect IS NOT NULL AND "
+            "refund_effect IN ('restore_due', 'discount') AND direction = 'out' AND amount < 0)",
+            name="ck_payment_refund_shape",
+        ),
+    )
 
     id = Column(PK, primary_key=True, autoincrement=True)
     bill_id = Column(BigInteger, ForeignKey("bill.id"), nullable=False, index=True)
@@ -329,10 +369,29 @@ class PaymentRecord(Base):
     operator_id = Column(BigInteger)
     voucher_no = Column(String(32), comment="收据编号")
     idempotency_key = Column(String(64), unique=True, comment="幂等键")
+    refund_of_payment_id = Column(BigInteger, ForeignKey("payment_record.id", name="fk_payment_refund_source"), index=True)
+    refund_effect = Column(String(20))
+    income_allocation = Column(JSON, comment="不可变的逐笔到账分摊")
+    settlement_reserved = Column(DECIMAL(10, 2), comment="结算已占用的本笔款项；NULL 表示尚未核实")
+    flow_kind = Column(String(24), index=True)
+    # 合同不硬删。这里保留可查询的来源合同编号，不用外键在账单锁之后隐式锁合同。
+    settlement_lease_id = Column(BigInteger, index=True)
+    carry_source_bill_id = Column(BigInteger, ForeignKey("bill.id", name="fk_payment_carry_source"), index=True)
     remark = Column(String(255), comment="收款/退款备注")
     created_at = Column(DateTime, server_default=func.now())
 
-    bill = relationship("Bill", back_populates="payments")
+    bill = relationship("Bill", back_populates="payments", foreign_keys=[bill_id])
+
+
+class IncomeAdjustment(Base):
+    __tablename__ = "income_adjustment"
+
+    id = Column(PK, primary_key=True, autoincrement=True)
+    bill_id = Column(BigInteger, ForeignKey("bill.id"), nullable=False, index=True)
+    recognized_on = Column(Date, nullable=False, index=True)
+    rent = Column(DECIMAL(14, 2), nullable=False)
+    utility = Column(DECIMAL(14, 2), nullable=False)
+    other = Column(DECIMAL(14, 2), nullable=False)
 
 
 class RepairOrder(Base):
@@ -445,10 +504,22 @@ class Receipt(Base):
     __table_args__ = (
         Index("idx_receipt_bill_payment", "bill_id", "payment_id"),
         Index("idx_receipt_payment", "payment_id"),
+        UniqueConstraint("bill_id", "receipt_target_key", name="uk_receipt_current_target"),
     )
 
     id = Column(PK, primary_key=True, autoincrement=True)
     code = Column(String(24), unique=True, index=True, nullable=False, comment="防伪短码(随机,不可枚举)")
     bill_id = Column(BigInteger, ForeignKey("bill.id"), nullable=False)
     payment_id = Column(BigInteger, comment="为空表示整张账单的收据")
+    snapshot = Column(JSON, nullable=True)
+    revoked_at = Column(DateTime, comment="撤销时间；为空表示当前有效")
+    revoked_by = Column(BigInteger, comment="撤销操作人")
+    revoke_reason = Column(String(255), comment="撤销原因")
+    replacement_id = Column(BigInteger, ForeignKey("receipt.id", name="fk_receipt_replacement"), comment="重签后替代收据")
+    # 当前收据按 (账单, 目标流水) 唯一；撤销后变为 NULL，MySQL 唯一索引允许历史行共存。
+    receipt_target_key = Column(
+        BigInteger,
+        Computed("CASE WHEN revoked_at IS NULL THEN COALESCE(payment_id, 0) ELSE NULL END", persisted=True),
+        nullable=True,
+    )
     created_at = Column(DateTime, server_default=func.now())

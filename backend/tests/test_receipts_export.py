@@ -32,6 +32,54 @@ def _sign_and_bill(client, admin, base_data, **over):
 
 # ---------------- 电子收据 ----------------
 class TestReceipt:
+    def test_issued_receipt_is_an_immutable_snapshot(self, client, admin, base_data):
+        from app.core.database import SessionLocal
+        from app.domain.charges import Charges
+        from app.models.models import Bill, Tenant
+
+        _, bill = _sign_and_bill(client, admin, base_data)
+        first_payment = client.post(
+            f"/api/v1/bills/{bill['id']}/pay", headers=admin, json={"amount": "300", "pay_method": "cash"}
+        ).json()["data"]["payment"]
+        codes = [
+            client.post(f"/api/v1/bills/{bill['id']}/receipt", headers=admin, json=body).json()["data"]["code"]
+            for body in ({}, {"payment_id": first_payment["id"]})
+        ]
+        before = [client.get(f"/api/v1/public/receipts/{code}").json()["data"] for code in codes]
+        assert all(item["snapshot_status"] == "issued" for item in before)
+
+        client.put("/api/v1/config", headers=admin, json={"items": {"company_name": "后来改名的公司"}})
+        response = client.post(
+            f"/api/v1/bills/{bill['id']}/pay", headers=admin, json={"amount": "400", "pay_method": "wechat"}
+        )
+        assert response.status_code == 200, response.text
+        with SessionLocal() as db:
+            updated_bill = db.get(Bill, bill["id"])
+            Charges.of(updated_bill).adjust_total_to("1300").apply_to(updated_bill)
+            db.get(Tenant, base_data["tenant_id"]).name = "改名后的租客"
+            db.commit()
+        with travel_to(TODAY + timedelta(days=1)):
+            after = [client.get(f"/api/v1/public/receipts/{code}").json()["data"] for code in codes]
+        assert after == before
+
+    def test_legacy_receipt_discloses_live_content(self, client, admin, base_data):
+        from app.core.database import SessionLocal
+        from app.models.models import Receipt
+
+        _, bill = _sign_and_bill(client, admin, base_data)
+        with SessionLocal() as db:
+            db.add(Receipt(code="legacytestcode01", bill_id=bill["id"]))
+            db.commit()
+        data = client.get("/api/v1/public/receipts/legacytestcode01").json()["data"]
+        assert data["snapshot_status"] == "legacy_live"
+        assert data["generated_at"] is None
+        assert data["today"] is None
+        client.put("/api/v1/config", headers=admin, json={"items": {"company_name": "后来改名的公司"}})
+        changed = client.get("/api/v1/public/receipts/legacytestcode01").json()["data"]
+        assert changed["company_name"] == "后来改名的公司"
+        assert changed["snapshot_status"] == "legacy_live"
+        assert changed["generated_at"] is None
+
     def test_public_page_needs_no_login(self, client, admin, base_data):
         _, bill = _sign_and_bill(client, admin, base_data)
         client.post(f"/api/v1/bills/{bill['id']}/pay", headers=admin, json={"amount": "1200", "pay_method": "wechat"})
@@ -77,6 +125,79 @@ class TestReceipt:
 
         data = client.get(f"/api/v1/public/receipts/{per_payment}").json()["data"]
         assert data["is_payment_receipt"] is True and len(data["payments"]) == 1
+
+    def test_concurrent_whole_bill_receipts_reuse_one_active_code(self, client, admin, base_data):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        _, bill = _sign_and_bill(client, admin, base_data)
+        start = Barrier(2)
+
+        def issue():
+            start.wait(timeout=5)
+            response = client.post(f"/api/v1/bills/{bill['id']}/receipt", headers=admin, json={})
+            assert response.status_code == 200, response.text
+            return response.json()["data"]["code"]
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = [pool.submit(issue) for _ in range(2)]
+            assert first.result(timeout=10) == second.result(timeout=10)
+
+    def test_admin_can_revoke_and_reissue_receipt(self, client, admin, base_data):
+        """撤销只让旧码失效，重签生成新码并保留替代关系。"""
+        from app.core.database import SessionLocal
+        from app.models.models import Receipt
+
+        _, bill = _sign_and_bill(client, admin, base_data)
+        code = client.post(
+            f"/api/v1/bills/{bill['id']}/receipt", headers=admin, json={}
+        ).json()["data"]["code"]
+        revoke = client.post(
+            f"/api/v1/receipts/{code}/revoke", headers=admin,
+            json={"reason": "链接误发"},
+        )
+        assert revoke.status_code == 200, revoke.text
+        assert client.get(f"/api/v1/public/receipts/{code}").status_code == 404
+
+        reissue = client.post(
+            f"/api/v1/receipts/{code}/reissue", headers=admin,
+            json={"reason": "重新签发"},
+        )
+        assert reissue.status_code == 200, reissue.text
+        new_code = reissue.json()["data"]["code"]
+        assert new_code != code
+        assert client.get(f"/api/v1/public/receipts/{new_code}").status_code == 200
+        with SessionLocal() as db:
+            old = db.query(Receipt).filter(Receipt.code == code).one()
+            fresh = db.query(Receipt).filter(Receipt.code == new_code).one()
+            assert old.revoked_at is not None
+            assert old.replacement_id == fresh.id
+            assert fresh.revoked_at is None
+        repeated = client.post(
+            f"/api/v1/receipts/{code}/reissue", headers=admin,
+            json={"reason": "网络重试"},
+        )
+        assert repeated.status_code == 200, repeated.text
+        assert repeated.json()["data"]["code"] == new_code
+
+    def test_receipt_revoke_requires_admin_and_is_idempotent(self, client, admin, base_data):
+        _, bill = _sign_and_bill(client, admin, base_data)
+        code = client.post(
+            f"/api/v1/bills/{bill['id']}/receipt", headers=admin, json={}
+        ).json()["data"]["code"]
+        staff = client.post(
+            "/api/v1/users", headers=admin,
+            json={"username": "receipt_staff", "real_name": "房管员", "password": "Staff#Test2026", "role": "staff"},
+        ).json()["data"]
+        token = client.post(
+            "/api/v1/auth/login", json={"username": "receipt_staff", "password": "Staff#Test2026"}
+        ).json()["data"]["access_token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        assert client.post(f"/api/v1/receipts/{code}/revoke", headers=headers, json={}).status_code == 403
+        first = client.post(f"/api/v1/receipts/{code}/revoke", headers=admin, json={})
+        second = client.post(f"/api/v1/receipts/{code}/revoke", headers=admin, json={})
+        assert first.status_code == second.status_code == 200
+        assert client.get(f"/api/v1/public/receipts/{code}").status_code == 404
 
     def test_payment_receipt_only_shows_that_payment(self, client, admin, base_data):
         _, bill = _sign_and_bill(client, admin, base_data)

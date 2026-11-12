@@ -7,9 +7,12 @@
 4. 未收赔偿账单 + compensation 参数不再双扣
 """
 from datetime import timedelta
+from decimal import Decimal
 
 from conftest import TODAY, bills_of, deposit_bill_of, month_str
+from app.core.database import SessionLocal
 from app.domain.periods import occupied_days_in, prorate
+from app.models.models import Bill, PaymentRecord
 from datetime import date
 
 
@@ -243,3 +246,66 @@ def test_checkout_does_not_charge_future_period_shortfall_to_deposit(client, adm
     assert stats["kpi"]["overdue_amount"] == 0.0, (
         f"未来账期未收不该算逾期：{stats['kpi']}"
     )
+
+
+def test_checkout_preserves_future_bill_with_refunded_payment_history(client, admin, base_data):
+    lease = _lease(client, admin, base_data, start=TODAY.replace(day=1))
+    for offset in (1, 2):
+        response = client.post("/api/v1/bills/generate", headers=admin, json={"period": month_str(offset)})
+        assert response.status_code == 200, response.text
+    historical = _bill_by_period(client, admin, lease["id"], month_str(1))
+    unused = _bill_by_period(client, admin, lease["id"], month_str(2))
+    response = client.post(
+        f"/api/v1/bills/{historical['id']}/pay", headers=admin,
+        json={"amount": str(historical["amount_due"]), "pay_method": "cash"},
+    )
+    assert response.status_code == 200, response.text
+    with SessionLocal() as db:
+        bill = db.get(Bill, historical["id"])
+        payment = db.query(PaymentRecord).filter(PaymentRecord.bill_id == bill.id).one()
+        db.add(PaymentRecord(
+            bill_id=bill.id, amount=-payment.amount, pay_method=payment.pay_method,
+            direction="out", paid_at=payment.paid_at, refund_of_payment_id=payment.id,
+            refund_effect="restore_due",
+        ))
+        bill.amount_received = Decimal("0")
+        bill.status = "unpaid"
+        bill.paid_at = None
+        db.commit()
+
+    response = client.post(f"/api/v1/bills/{historical['id']}/void", headers=admin)
+    assert response.status_code == 400, response.text
+    response = client.post(f"/api/v1/leases/{lease['id']}/checkout", headers=admin, json={"compensation": "0"})
+    assert response.status_code == 200, response.text
+    with SessionLocal() as db:
+        preserved = db.get(Bill, historical["id"])
+        assert preserved.status != "voided"
+        assert preserved.amount_due == Decimal("0")
+        assert db.get(Bill, unused["id"]).status == "voided"
+        payments = db.query(PaymentRecord).filter(PaymentRecord.bill_id == historical["id"]).all()
+        assert len(payments) == 2
+        assert {record.direction for record in payments} == {"in", "out"}
+        assert sum(record.amount for record in payments) == Decimal("0")
+    response = client.post(
+        f"/api/v1/bills/{historical['id']}/pay", headers=admin,
+        json={"amount": "1", "pay_method": "cash"},
+    )
+    assert response.status_code == 400, response.text
+
+
+def test_partial_future_prepayment_can_be_returned_without_reopening_due(client, admin, base_data):
+    lease = _lease(client, admin, base_data, start=TODAY.replace(day=1))
+    result = client.post("/api/v1/bills/generate", headers=admin, json={"period": month_str(1)})
+    assert result.status_code == 200, result.text
+    future = _bill_by_period(client, admin, lease["id"], month_str(1))
+    paid = client.post(f"/api/v1/bills/{future['id']}/pay", headers=admin, json={"amount": "100", "pay_method": "cash"})
+    assert paid.status_code == 200, paid.text
+    source = paid.json()["data"]["payment"]["id"]
+    checkout = client.post(f"/api/v1/leases/{lease['id']}/checkout", headers=admin, json={"compensation": "0"})
+    assert checkout.status_code == 200, checkout.text
+    returned = client.post(f"/api/v1/bills/{future['id']}/payments/{source}/refund", headers=admin, json={
+        "amount": "100", "pay_method": "cash", "effect": "discount", "idempotency_key": "return-future-prepayment",
+    })
+    assert returned.status_code == 200, returned.text
+    bill = returned.json()["data"]["bill"]
+    assert (bill["amount_due"], bill["amount_received"], bill["status"]) == (0, 0, "paid")

@@ -30,6 +30,7 @@ api_router.include_router(system.log_router)
 api_router.include_router(system.config_router)
 api_router.include_router(system.check_router)
 api_router.include_router(system.upload_router)
+api_router.include_router(bills.generate_router)
 
 # 业务路由统一挂上状态机推进：以前只有 3 个接口调用它，直接打开房态看板会看到过期状态。
 # sync_state 内部按天收敛，不会让每次翻页都写库。

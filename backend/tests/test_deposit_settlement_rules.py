@@ -655,7 +655,9 @@ def test_checkout_offset_records_deposit_pay_method(client, admin, base_data):
     s = _checkout_a1(client, admin, lease["id"])
     db = SessionLocal()
     try:
-        recs = db.query(PaymentRecord).join(Bill).filter(Bill.lease_id == lease["id"], PaymentRecord.pay_method == "deposit").all()
+        recs = db.query(PaymentRecord).join(Bill, Bill.id == PaymentRecord.bill_id).filter(
+            Bill.lease_id == lease["id"], PaymentRecord.pay_method == "deposit",
+        ).all()
         assert len(recs) == 1 and float(recs[0].amount) == s["unpaid_total"]
         assert recs[0].direction == "in" and recs[0].idempotency_key.startswith("dep-offset:")
     finally:

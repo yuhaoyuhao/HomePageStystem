@@ -10,6 +10,8 @@ from tests.lease_helpers import needs_frozen_today
 
 from app.api.v1.dashboard import recovery_rate
 from app.core.database import SessionLocal
+from app.domain.charges import Charges
+from app.models.models import Bill
 from app.services import income
 from app.services.income import income_payments, split_payment
 
@@ -234,6 +236,57 @@ def test_split_payment_surcharge_follows_bill_type():
 
 
 @needs_frozen_today
+def test_later_bill_adjustment_does_not_reallocate_existing_income(client, admin, base_data):
+    lease_id = sign(client, admin, base_data["room1"], base_data["tenant_id"], rent="100")
+    generate(client, admin, "2026-09")
+    bill = rent_bill(client, admin, lease_id, "2026-09")
+    with SessionLocal() as db:
+        stored = db.get(Bill, bill["id"])
+        Charges({"rent": 100, "water": 100}).apply_to(stored)
+        db.commit()
+
+    result = pay(client, admin, bill["id"], "100", paid_at="2026-09-02T10:00:00")
+    assert result.status_code == 200, result.text
+    before = income_row(client, admin, "2026-09")
+    assert (before["rent_received"], before["utility_received"]) == (50.0, 50.0)
+
+    result = client.put(f"{API}/bills/{bill['id']}", headers=admin, json={"amount_due": "300"})
+    assert result.status_code == 200, result.text
+    after = income_row(client, admin, "2026-09")
+    assert (after["rent_received"], after["utility_received"]) == (50.0, 50.0)
+    assert after["received"] == before["received"]
+
+
+@needs_frozen_today
+def test_cutover_legacy_allocation_ignores_new_backdated_receipts(client, admin, base_data):
+    from sqlalchemy import null
+    from app.models.models import PaymentRecord
+
+    lease_id = sign(client, admin, base_data["room1"], base_data["tenant_id"], rent="100")
+    generate(client, admin, "2026-09")
+    bill = rent_bill(client, admin, lease_id, "2026-09")
+    with SessionLocal() as db:
+        Charges({"rent": 100, "water": 100}).apply_to(db.get(Bill, bill["id"]))
+        db.commit()
+    receipt = pay(client, admin, bill["id"], "100", paid_at="2026-09-02T10:00:00")
+    assert receipt.status_code == 200, receipt.text
+    legacy_id = receipt.json()["data"]["payment"]["id"]
+    with SessionLocal() as db:
+        row = db.get(Bill, bill["id"])
+        row.income_basis = {"due": "200", "detail": row.detail, "last_payment_id": legacy_id}
+        db.query(PaymentRecord).filter(PaymentRecord.id == legacy_id).update({"income_allocation": null()})
+        db.commit()
+    adjusted = client.put(f"{API}/bills/{bill['id']}", headers=admin, json={"amount_due": "300"})
+    assert adjusted.status_code == 200, adjusted.text
+    backdated = pay(client, admin, bill["id"], "200", paid_at="2026-09-01T10:00:00")
+    assert backdated.status_code == 200, backdated.text
+    with SessionLocal() as db:
+        assert income_payments(db, date(2026, 9, 2), date(2026, 9, 2)) == [
+            (datetime(2026, 9, 2, 10, 0), 50.0, 50.0, 0.0),
+        ]
+
+
+@needs_frozen_today
 def test_bill_summary_has_no_float_noise(client, admin, base_data):
     h = admin
     lease = sign(client, h, base_data["room1"], base_data["tenant_id"])
@@ -432,10 +485,17 @@ def test_d04_income_report_and_dashboard_buckets_follow_real_lines(client, admin
 
 @needs_frozen_today
 def test_d04_received_before_counts_flows_outside_the_window(client, admin, base_data):
-    """窗口从 9/10 开始时 9/2 那笔不在结果里，但 9/29 那笔的「之前已收」仍是 400（按账单全部流水累计）：
+    """旧流水只有迁移基准。窗口从 9/10 开始，9/29 那笔的「之前已收」仍是 400：
     应收内 368.67 → 租金 319.75 / 水电 48.92，超出 231.33 进租金 → (551.08, 48.92, 0)。"""
-    _overpaid_source_bill(client, admin, base_data)
+    from sqlalchemy import null
+    from app.models.models import PaymentRecord
+
+    bill_id = _overpaid_source_bill(client, admin, base_data)
     with SessionLocal() as db:
+        bill = db.get(Bill, bill_id)
+        bill.income_basis = {"due": str(bill.amount_due), "detail": bill.detail}
+        db.query(PaymentRecord).filter(PaymentRecord.bill_id == bill_id).update({"income_allocation": null()})
+        db.commit()
         rows = income_payments(db, date(2026, 9, 10))
     # 9/10 之后的收入流水只有 9/29 收的 600（押金单不是收入）
     assert len(rows) == 1 and rows[0][0] >= datetime(2026, 9, 10)

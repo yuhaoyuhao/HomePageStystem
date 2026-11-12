@@ -92,7 +92,7 @@ def list_tenants(
     if tenant_ids:
         moved_out = {
             tid for (tid,) in db.query(Lease.tenant_id)
-            .filter(Lease.tenant_id.in_(tenant_ids), Lease.status == "terminated", occupancy.checked_out_clause(Lease))
+            .filter(Lease.tenant_id.in_(tenant_ids), Lease.status == "terminated", occupancy_service.checked_out_clause(Lease))
             .distinct()
         }
         lease_map = occupancy_service.current_leases(

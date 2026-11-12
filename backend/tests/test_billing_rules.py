@@ -20,7 +20,7 @@ from app.domain.charges import Charges, q2
 from app.domain.clock import FrozenClock
 from app.models.models import Bill, Lease
 from app.domain import periods as rules
-from app.services import income, utility_billing
+from app.services import income, overdue as overdue_sql, utility_billing
 from app.services.bill_presentation import charge_lines, serialize_bill
 
 
@@ -309,7 +309,7 @@ class TestOverdue:
         断言编译出来的 SQL 文本而不是条件个数。以前断言 `len(...) == 3`，那是把实现
         细节钉死：往 sql_clause 里再加一个条件就会让它红，而那不是 bug。
         """
-        sql = _compile(overdue.sql_clause(date(2026, 3, 10)))
+        sql = _compile(overdue_sql.sql_clause(date(2026, 3, 10)))
         assert "bill.status IN" in sql
         assert "bill.type NOT IN" in sql
         assert "bill.due_date <" in sql
@@ -321,14 +321,14 @@ class TestOverdue:
         NULL，`not_chased_clause` 的 or_ 恒真，于是「已退租不再追缴」那段形同虚设。
         join 现在归 overdue_filter，所以编译结果里必须有它。
         """
-        sql = _compile(overdue.overdue_filter(Query(Bill), date(2026, 3, 10)).statement)
+        sql = _compile(overdue_sql.overdue_filter(Query(Bill), date(2026, 3, 10)).statement)
         assert "JOIN lease" in sql
         assert "checkout_date" in sql
 
     def test_not_chased_and_after_checkout_are_complementary(self):
         """自检第 7 项（退租后残留未收）与「可追缴」必须严格互补，共用同一份定义。"""
-        within = " ".join(str(c) for c in overdue.not_chased_clause())
-        after = " ".join(str(c) for c in overdue.after_checkout_clause())
+        within = " ".join(str(c) for c in overdue_sql.not_chased_clause())
+        after = " ".join(str(c) for c in overdue_sql.after_checkout_clause())
         # after 是 within 的取反：同一对 substr 比较，一边 <= 一边 >
         assert "<=" in within and ">" in after
         assert within.count("substr") == after.count("substr")

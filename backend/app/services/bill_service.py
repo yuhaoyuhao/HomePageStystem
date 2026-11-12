@@ -35,15 +35,16 @@ from ..core.errors import (
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
-from ..domain import bill_kind, limits, occupancy, overdue
+from ..domain import bill_kind, limits
 from ..domain import periods
 from ..domain.charges import UTILITY_KEYS, Charges, q2
-from ..models.models import Bill, Lease, OperationLog
+from ..models.models import Bill, Lease, OperationLog, PaymentRecord
 from ..utils.seq import next_no
 from ..utils.text import append_remark
 from ..domain.enums import LIVE_LEASE_STATUSES
-from . import locks, water_fee
+from . import locks, overdue, water_fee
 from .audit import log_op
+from .occupancy import checked_out_clause
 
 
 # ---------------- 建单 ----------------
@@ -74,6 +75,10 @@ def create_bill(
     return bill
 
 
+def has_payment_history(db: Session, bill_id: int) -> bool:
+    return db.query(PaymentRecord.id).filter(PaymentRecord.bill_id == bill_id).first() is not None
+
+
 def void_bill(db: Session, bill_id: int, *, operator_id: int, ip: str | None, reason: str | None = None) -> Bill:
     """人为作废一张账单：唯一实现，护栏只写在这里。
 
@@ -88,7 +93,7 @@ def void_bill(db: Session, bill_id: int, *, operator_id: int, ip: str | None, re
     if bill_kind.is_refund(bill.type):
         # 决定 B：作废会让押金滞留在「在手」、不转收入、没有单据（BUG-NEW-02），一律走改额
         raise AppError(400, "押金退还单不能作废，如需扣下押金请改额（改到 0 即全部扣下）", REFUND_BILL_VOID_FORBIDDEN)
-    if bill.amount_received > 0:
+    if bill.amount_received > 0 or has_payment_history(db, bill.id):
         raise AppError(400, "该账单已有收款记录，不能作废", BILL_VOID_HAS_PAYMENTS)
     bill.status = "voided"
     detail = {"bill_no": bill.bill_no, "amount": float(bill.amount_due)}
@@ -215,7 +220,7 @@ def over_limit_skips(db: Session, months: Iterable[str]) -> set[tuple[int, str]]
     return found
 
 
-def generate_bills(db: Session, period: str) -> dict:
+def generate_bills(db: Session, period: str, *, commit: bool = True) -> dict:
     """为某账期生成账单（幂等：同合同同账期同类型已存在则跳过）。
 
     - 租金每月一张（平房只有月付），首末月按实际天数折算；当月水电并入同一张综合账单。
@@ -243,7 +248,7 @@ def generate_bills(db: Session, period: str) -> dict:
                 # 已退租：只补退租日及之前的账期；checkout_date < start_date 是取消的合同
                 and_(
                     Lease.status == "terminated",
-                    occupancy.checked_out_clause(Lease),
+                    checked_out_clause(Lease),
                     Lease.checkout_date >= start,
                 ),
             ),
@@ -253,7 +258,8 @@ def generate_bills(db: Session, period: str) -> dict:
     locks.lock_rooms(db, room_ids)
     leases = locks.for_update(db, candidates.order_by(Lease.id), locks.LEASE).populate_existing().all()
     if not leases:
-        db.commit()
+        if commit:
+            db.commit()
         return {"period": period, "created_count": 0, "created": [], "skipped_count": 0, "skipped": []}
 
     lease_ids = [lease.id for lease in leases]
@@ -316,7 +322,10 @@ def generate_bills(db: Session, period: str) -> dict:
                 b = create_bill(db, lease, "rent", period, charges, due, remark=head)
                 created.append({"bill_no": b.bill_no, "room_id": lease.room_id, "type": "rent", "amount": float(b.amount_due)})
 
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return {
         "period": period, "created_count": len(created), "created": created,
         "skipped_count": len(skipped), "skipped": skipped,

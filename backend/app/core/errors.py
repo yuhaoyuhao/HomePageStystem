@@ -63,6 +63,7 @@ REPAIR_NOT_FOUND = "repair_not_found"
 METER_READING_NOT_FOUND = "meter_reading_not_found"
 RECEIPT_NOT_FOUND = "receipt_not_found"
 PAYMENT_NOT_FOUND = "payment_not_found"
+REFUND_SOURCE_UNVERIFIED = "refund_source_unverified"
 HANDLER_NOT_FOUND = "handler_not_found"
 
 # ---- 院落与房间 ----
@@ -165,6 +166,7 @@ REPAIR_BILL_HAS_PAYMENTS = "repair_bill_has_payments"
 # ---- 收据 ----
 RECEIPT_VOIDED_BILL = "receipt_voided_bill"
 RECEIPT_CODE_FAILED = "receipt_code_failed"
+RECEIPT_REISSUE_REQUIRED = "receipt_reissue_required"
 
 # ---- 文件 ----
 FILE_NOT_FOUND = "file_not_found"

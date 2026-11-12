@@ -24,6 +24,57 @@ def _invariants_g3(client, h) -> dict:
     return client.get(f"{API}/system/invariants", headers=h).json()["data"]
 
 
+def test_check_does_not_mix_committed_room_versions(client, base_data, monkeypatch):
+    from app.models.models import Room
+    from app.services import invariants
+
+    room_id = base_data["room1"]
+    seen = []
+
+    def first(snapshot, limit, offset):
+        seen.append(snapshot.query(Room.status).filter(Room.id == room_id).scalar())
+        with SessionLocal() as writer:
+            writer.get(Room, room_id).status = "disabled"
+            writer.commit()
+        return 0, []
+
+    def second(snapshot, limit, offset):
+        seen.append(snapshot.query(Room.status).filter(Room.id == room_id).scalar())
+        return 0, []
+
+    monkeypatch.setattr(invariants, "CHECK_FUNCTIONS", (
+        ("room_status", "first", first), ("room_status", "second", second),
+    ))
+    with SessionLocal() as db:
+        invariants.run_checks(db)
+        assert db.get(Room, room_id).status == "disabled"
+    assert seen == ["vacant", "vacant"]
+
+
+def test_other_workers_refresh_a_cached_summary(client, monkeypatch):
+    from app.services import invariants
+
+    first_worker, other_worker = {}, {}
+    monkeypatch.setattr(invariants.settings, "INTEGRITY_CACHE_SECONDS", 60)
+    monkeypatch.setattr(invariants, "_summary_cache", first_worker)
+    calls = []
+
+    def check(db, **kwargs):
+        calls.append(1)
+        return {"result": len(calls)}
+
+    monkeypatch.setattr(invariants, "run_checks", check)
+    with SessionLocal() as db:
+        assert invariants.cached_summary(db) == {"result": 1}
+        assert invariants.cached_summary(db) == {"result": 1}
+        monkeypatch.setattr(invariants, "_summary_cache", other_worker)
+        with SessionLocal() as writer:
+            invariants.forget_summary(writer)
+        monkeypatch.setattr(invariants, "_summary_cache", first_worker)
+        assert invariants.cached_summary(db) == {"result": 2}
+    assert len(first_worker) == 1
+
+
 def _generate_g3(client, h, period) -> dict:
     r = client.post(f"{API}/bills/generate", headers=h, json={"period": period})
     assert r.status_code == 200, r.text

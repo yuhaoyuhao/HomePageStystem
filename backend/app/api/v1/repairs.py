@@ -152,10 +152,10 @@ def create_repair(body: RepairCreateIn, request: Request, db: Session = Depends(
         created_by=user.id,
     )
     db.add(order)
-    db.commit()
-    db.refresh(order)
+    db.flush()
     log_op(db, user.id, "报修", "登记", {"order_no": order.order_no, "room_no": room.room_no, "title": order.title}, ip=client_ip(request))
     db.commit()
+    db.refresh(order)
     return ok(_serialize(order, room))
 
 
@@ -241,7 +241,7 @@ def _update_repair(order_id: int, body: RepairUpdateIn, request: Request, db: Se
 
 @router.delete("/{order_id}")
 def delete_repair(order_id: int, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    order = db.get(RepairOrder, order_id)
+    order = db.query(RepairOrder).filter(RepairOrder.id == order_id).with_for_update().populate_existing().first()
     if order is None:
         raise AppError(404, "工单不存在", REPAIR_NOT_FOUND)
     if order.bill_id:

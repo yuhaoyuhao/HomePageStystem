@@ -30,6 +30,7 @@ from ...models.models import SysUser
 from ...schemas.schemas import ChangePasswordIn, LoginIn, RefreshIn
 from ...core.response import ok
 from ...services.audit import client_ip, log_op
+from ...services import locks
 from ...utils.timez import now
 
 router = APIRouter(prefix="/auth", tags=["认证"])
@@ -81,11 +82,13 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     user.locked_until = None
     user.last_login_at = current
     log_op(db, user.id, "认证", "登录", ip=ip)
+    access_token = create_access_token(user)
+    refresh_token = create_refresh_token(user)
     db.commit()
     return ok(
         {
-            "access_token": create_access_token(user),
-            "refresh_token": create_refresh_token(user),
+            "access_token": access_token,
+            "refresh_token": refresh_token,
             "user": _user_info(user),
         }
     )
@@ -106,7 +109,7 @@ def refresh(body: RefreshIn, db: Session = Depends(get_db)):
         raise AppError(401, "刷新令牌无效，请重新登录", TOKEN_INVALID)
     if payload.get("type") != "refresh":
         raise AppError(401, "刷新令牌无效，请重新登录", TOKEN_INVALID)
-    user = db.get(SysUser, int(payload["sub"]))
+    user = locks.lock_user(db, int(payload["sub"]))
     if user is None or user.status != 1:
         raise AppError(401, "账号不可用", ACCOUNT_UNAVAILABLE)
     if payload.get("ver") != user.token_version:
@@ -133,6 +136,12 @@ def change_password(
     user: SysUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    authenticated_version = user.token_version
+    user = locks.lock_user(db, user.id)
+    if user is None or user.status != 1:
+        raise AppError(401, "账号不可用", ACCOUNT_UNAVAILABLE)
+    if user.token_version != authenticated_version:
+        raise AppError(401, "登录已过期，请重新登录", TOKEN_EXPIRED)
     if not verify_password(body.old_password, user.password_hash):
         raise AppError(400, "原密码不正确", OLD_PASSWORD_WRONG)
     if body.new_password == body.old_password:
@@ -143,11 +152,13 @@ def change_password(
     # 改密后不必重新登录，别的会话则全部踢掉
     user.token_version += 1
     log_op(db, user.id, "系统", "修改密码", ip=client_ip(request))
+    access_token = create_access_token(user)
+    refresh_token = create_refresh_token(user)
     db.commit()
     return ok(
         {
-            "access_token": create_access_token(user),
-            "refresh_token": create_refresh_token(user),
+            "access_token": access_token,
+            "refresh_token": refresh_token,
         }
     )
 
@@ -160,6 +171,12 @@ def logout(request: Request, user: SysUser = Depends(get_current_user), db: Sess
     换来的确定性是：登出之后，任何拿到旧令牌的人（包括自己这台设备上的）都进不来。
     前端拿不到响应也无妨——本地照常清空登录态。
     """
+    authenticated_version = user.token_version
+    user = locks.lock_user(db, user.id)
+    if user is None or user.status != 1:
+        raise AppError(401, "账号不可用", ACCOUNT_UNAVAILABLE)
+    if user.token_version != authenticated_version:
+        raise AppError(401, "登录已过期，请重新登录", TOKEN_EXPIRED)
     user.token_version += 1
     log_op(db, user.id, "认证", "登出", ip=client_ip(request))
     db.commit()

@@ -83,7 +83,7 @@ def download_template(user=Depends(require_admin)):
 
 
 def _commit_with_row_level_fallback(db, rows, validate_fn, insert_fn):
-    """首跑提交；撞唯一约束（并发导入同一文件等）时回滚重新校验。
+    """首跑刷入；撞唯一约束（并发导入同一文件等）时回滚重新校验。
 
     第二遍校验能看到对方已提交的数据，冲突行自然转为行级错误——
     兑现「重复导入不会产生脏数据，冲突按行报出」的承诺，而不是 500。
@@ -100,13 +100,13 @@ def _commit_with_row_level_fallback(db, rows, validate_fn, insert_fn):
     valid, failed = validate_fn(db, rows)
     try:
         raced = insert_fn(valid)
-        db.commit()
+        db.flush()
         return valid, failed, raced
     except IntegrityError:
         db.rollback()
         valid, failed = validate_fn(db, rows)
         raced = insert_fn(valid)
-        db.commit()
+        db.flush()
         return valid, failed, raced
 
 

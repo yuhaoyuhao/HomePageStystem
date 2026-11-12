@@ -26,7 +26,7 @@ from sqlalchemy import event, inspect
 from sqlalchemy.orm import Session
 
 from ..core.errors import AppError, BILL_NOT_FOUND
-from ..models.models import Bill, Lease, Room, Tenant
+from ..models.models import Bill, Lease, Room, SysUser, Tenant
 
 ROOM, TENANT, LEASE, BILL = 10, 20, 30, 40
 _LEVEL_NAMES = {ROOM: "房间", TENANT: "租客", LEASE: "合同", BILL: "账单"}
@@ -117,6 +117,22 @@ def _reset_level(session: Session, transaction) -> None:
         session.info.pop(_HELD_KEY, None)
 
 
+def lock_user(db: Session, user_id: int) -> SysUser | None:
+    return db.query(SysUser).filter(SysUser.id == user_id).with_for_update().populate_existing().first()
+
+
+def lock_admins_and_user(db: Session, user_id: int) -> tuple[SysUser | None, list[SysUser]]:
+    users = (
+        db.query(SysUser)
+        .filter((SysUser.id == user_id) | ((SysUser.role == "admin") & (SysUser.status == 1)))
+        .order_by(SysUser.id)
+        .with_for_update()
+        .populate_existing()
+        .all()
+    )
+    return next((user for user in users if user.id == user_id), None), users
+
+
 # ---------------------------------------------------------------- 房间
 def lock_rooms(db: Session, room_ids: Iterable[int]) -> list[Room]:
     """按房间 id 排序一次性加行锁并刷新对象。
@@ -146,14 +162,15 @@ def lock_room(db: Session, room_id: int) -> Room | None:
 
 
 # ---------------------------------------------------------------- 租客
-def lock_for_signing(db: Session, room_id: int, tenant_id: int) -> None:
+def lock_for_signing(db: Session, room_id: int, tenant_id: int) -> tuple[Room | None, Tenant | None]:
     """行锁串行化同房 / 同客的并发签约：把 check-then-insert 变成临界区，杜绝并发双订。
 
     先房后客；页面签约、续约与批量导入都调这里。
     """
-    lock_room(db, room_id)
+    room = lock_room(db, room_id)
     note(db, TENANT, [tenant_id])
-    db.query(Tenant).filter(Tenant.id == tenant_id).with_for_update().first()
+    tenant = db.query(Tenant).filter(Tenant.id == tenant_id).with_for_update().populate_existing().first()
+    return room, tenant
 
 
 # ---------------------------------------------------------------- 合同

@@ -272,6 +272,19 @@ def test_successor_checkout_refunds_unused_carry_remainder(client, admin, base_d
     assert r.status_code == 200, r.text
     assert r.json()["data"]["overpaid"] >= 567.74
 
+    old_bill = client.get(f"{API}/bills/{a_aug['id']}", headers=admin).json()["data"]
+    source = next(payment["id"] for payment in old_bill["payments"] if payment["direction"] == "in")
+    refund = client.post(f"{API}/bills/{a_aug['id']}/payments/{source}/refund", headers=admin, json={
+        "amount": "100", "pay_method": "cash", "effect": "restore_due", "idempotency_key": "refund-carry-remainder",
+    })
+    assert refund.status_code == 200, refund.text
+    adjusted = client.get(f"{API}/bills/{a_aug['id']}", headers=admin).json()["data"]
+    assert adjusted["detail"]["overpaid_out"] == 467.74
+    preview = client.post(f"{API}/leases/{b['id']}/checkout", headers=admin, params={"dry_run": "true"},
+                          json={"checkout_date": "2026-08-31", "compensation": "0"})
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["data"]["overpaid"] == r.json()["data"]["overpaid"] - 100
+
 
 @pytest.mark.usefixtures("frozen_day_0929")
 def test_overstay_months_billed_full_and_checkout_month_prorated(client, admin, base_data):

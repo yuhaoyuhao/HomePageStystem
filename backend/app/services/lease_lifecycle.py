@@ -1,23 +1,26 @@
 """合同状态机：待生效 → 履行中 → 即将到期 → 已到期，以及随之联动的房态。
 
 读接口都会调用 sync_lease_status（见 api/router.py 的路由级依赖），因此这里做了每日一次
-的收敛：抢到当天标记的那个请求才真正执行 UPDATE，其余直接返回，避免每次翻页都在读路径
+的收敛：完成标记与状态更新同事务提交，其余请求直接返回，避免每次翻页都在读路径
 上写库。推进日期由 clock 给出，测试可以换成 FrozenClock 而不必去数据库改数据。
 """
 import logging
+import threading
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date, timedelta
 from typing import Callable, TypeVar
 
-from sqlalchemy import and_, or_, text
+from sqlalchemy import and_, create_engine, or_, text
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.pool import NullPool
 from sqlalchemy.orm import Session
 
 from ..core.errors import AppError, BILL_GENERATE_BUSY, LEASE_WRITE_BUSY
 
 from ..domain import clock as clock_module
-from ..domain import succession
+from . import succession
 from ..domain.clock import Clock
 from ..models.models import Lease, SysState
 from ..utils.text import append_remark
@@ -61,6 +64,81 @@ WRITE_ATTEMPTS = 3
 _lock_held: ContextVar[bool] = ContextVar("lease_write_lock_held", default=False)
 
 
+class _ProcessLockGate:
+    """每个进程/数据库只允许一个线程持有或等待命名锁连接。
+
+    MySQL ``GET_LOCK`` 是连接级锁。没有这层门时，同一 worker 的并发写请求会
+    各自先从连接池借一条连接，再在 MySQL 里排队，连接池很快被一群等待者占满。
+    门只保护「额外的命名锁连接」，不会改变跨 worker 的 MySQL 锁语义。
+    """
+
+    def __init__(self) -> None:
+        self._condition = threading.Condition()
+        self._held = False
+
+    def acquire(self, timeout: float) -> bool:
+        deadline = time.monotonic() + max(timeout, 0.0)
+        with self._condition:
+            while self._held:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._condition.wait(remaining)
+            self._held = True
+            return True
+
+    def release(self) -> None:
+        with self._condition:
+            if not self._held:
+                return
+            self._held = False
+            self._condition.notify()
+
+
+_process_lock_gates: dict[str, _ProcessLockGate] = {}
+_process_lock_gates_guard = threading.Lock()
+_lock_engines = {}
+
+
+def _process_lock_gate(bind) -> _ProcessLockGate:
+    """按数据库连接目标复用进程内门；不同测试库之间互不排队。"""
+    url = bind.url
+    key = "|".join(
+        (
+            str(getattr(url, "drivername", "")),
+            str(getattr(url, "host", "")),
+            str(getattr(url, "port", "")),
+            str(getattr(url, "database", "")),
+        )
+    )
+    with _process_lock_gates_guard:
+        return _process_lock_gates.setdefault(key, _ProcessLockGate())
+
+
+def _lock_engine(bind):
+    """返回命名锁专用 Engine，避免等待者占满应用 Engine 的连接池。
+
+    NullPool 每次只开一条短生命周期连接；进程门保证同一数据库同一时刻至多
+    有一条命名锁连接。URL 原样复用，包含 Unix socket 等连接参数。
+    """
+    url = bind.url
+    key = "|".join(
+        (
+            str(getattr(url, "drivername", "")),
+            str(getattr(url, "host", "")),
+            str(getattr(url, "port", "")),
+            str(getattr(url, "database", "")),
+            str(getattr(url, "query", "")),
+        )
+    )
+    with _process_lock_gates_guard:
+        engine = _lock_engines.get(key)
+        if engine is None:
+            engine = create_engine(url, poolclass=NullPool, pool_pre_ping=True)
+            _lock_engines[key] = engine
+        return engine
+
+
 def write_lock_held() -> bool:
     """当前请求是否已在合同写锁里（`locks.new_round` 用它确认批量路径整批串行）。"""
     return _lock_held.get()
@@ -83,10 +161,18 @@ def lease_write_lock(
     bind = db.get_bind()
     # 锁名是整个 MySQL 实例共享的：带上库名，多个库（各代理的测试库）互不干扰
     name = f"rental:{bind.url.database}:lease_write"[:64]
-    conn = bind.connect()
+    wait = LOCK_TIMEOUT_SECONDS if timeout is None else max(timeout, 0)
+    gate = _process_lock_gate(bind)
+    started = time.monotonic()
+    if not gate.acquire(wait):
+        raise AppError(409, busy_message, busy_code)
+    gate_held = True
+    conn = None
     try:
-        wait = LOCK_TIMEOUT_SECONDS if timeout is None else timeout
-        got = conn.execute(text("SELECT GET_LOCK(:n, :t)"), {"n": name, "t": wait}).scalar()
+        # 只有拿到进程门才借连接；把门上排队消耗的时间从 GET_LOCK 等待预算中扣掉。
+        conn = _lock_engine(bind).connect()
+        remaining = max(0.0, wait - (time.monotonic() - started))
+        got = conn.execute(text("SELECT GET_LOCK(:n, :t)"), {"n": name, "t": remaining}).scalar()
         if got != 1:
             raise AppError(409, busy_message, busy_code)
         token = _lock_held.set(True)
@@ -96,7 +182,12 @@ def lease_write_lock(
             _lock_held.reset(token)
             conn.execute(text("SELECT RELEASE_LOCK(:n)"), {"n": name})
     finally:
-        conn.close()
+        try:
+            if conn is not None:
+                conn.close()
+        finally:
+            if gate_held:
+                gate.release()
 
 
 def is_lock_conflict(exc: OperationalError) -> bool:
@@ -204,37 +295,37 @@ def advance_lease_status(db: Session, today_: date, expiring_days: int | None = 
         db.commit()
 
 
-def sync_lease_status(db: Session, clock: Clock | None = None, force: bool = False) -> None:
+def sync_lease_status(db: Session, clock: Clock | None = None, force: bool = False, *, commit: bool = True) -> None:
     """按 clock 给出的日期推进；每天只真正执行一次。写操作用 force=True 强制先推进。"""
     clock = clock or clock_module.current()
     today_ = clock.today()
     stamp = today_.isoformat()
+    if not commit and not write_lock_held():
+        raise ValueError("延迟提交状态推进时必须持有合同写锁")
 
     if not force:
         row = db.get(SysState, SYNC_KEY)
-        if row is None:
-            db.add(SysState(key=SYNC_KEY, value=stamp))
-            db.commit()
-        elif row.value == stamp:
+        if row is not None and row.value == stamp:
             return
-        else:
-            claimed = (
-                db.query(SysState)
-                .filter(SysState.key == SYNC_KEY, or_(SysState.value.is_(None), SysState.value != stamp))
-                .update({SysState.value: stamp}, synchronize_session=False)
-            )
-            db.commit()
-            if not claimed:
-                return
 
     try:
         # 读路径只短等一会儿锁，拿不到就让路（见下）；写操作照常等满 LOCK_TIMEOUT_SECONDS
-        advance_lease_status(db, today_, lock_timeout=None if force else READ_PATH_LOCK_TIMEOUT_SECONDS)
+        with lease_write_lock(db, timeout=None if force else READ_PATH_LOCK_TIMEOUT_SECONDS):
+            row = db.get(SysState, SYNC_KEY, populate_existing=True)
+            if not force and row is not None and row.value == stamp:
+                return
+            _advance(db, today_, reminder_days(db))
+            if row is None:
+                db.add(SysState(key=SYNC_KEY, value=stamp))
+            else:
+                row.value = stamp
+            if commit:
+                db.commit()
     except Exception as exc:
         db.rollback()
-        # 标记回退，避免这一天因一次失败就再也不推进
-        db.query(SysState).filter(SysState.key == SYNC_KEY).update({SysState.value: ""}, synchronize_session=False)
-        db.commit()
+        if force:
+            db.query(SysState).filter(SysState.key == SYNC_KEY).update({SysState.value: ""}, synchronize_session=False)
+            db.commit()
         if not force and isinstance(exc, AppError) and exc.error == BILL_GENERATE_BUSY:
             # 读路径顺带推进：写入锁被长任务（导入、整批出账）占着时跳过这次，下一个请求再推进。
             # 以前直接把 409「出账进行中」抛给打开房态看板的人（A-16）。写操作走 force=True，仍然报 409

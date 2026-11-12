@@ -52,12 +52,11 @@ from ..domain.ledger_keys import (
     OVERPAID_DEDUCT_PREFIX,
     OVERPAID_OFFSET_PREFIX,
     offset_key,
-    offset_key_lease,
 )
 from ..domain.limits import MONEY_MAX
 from ..models.models import Bill, Lease, PaymentRecord
 from ..utils.text import append_remark
-from . import locks, payment_service
+from . import ledger as flows, locks, payment_service
 
 
 # ---------------------------------------------------------------- 多缴
@@ -157,14 +156,14 @@ def _consumed_by_lease(db: Session, lease_ids: set[int] | None = None) -> tuple[
     # 限定范围时按被抵账单所属合同筛：动用押金的合同与被抵账单的合同在同一条接续链上（同房同客），
     # 范围按整条链圈定，所以不会漏掉
     applied_rows = _scoped(
-        db.query(PaymentRecord.idempotency_key, PaymentRecord.amount, Bill.lease_id)
+        db.query(PaymentRecord, Bill.lease_id)
         .join(Bill, Bill.id == PaymentRecord.bill_id)
-        .filter(PaymentRecord.idempotency_key.like(f"{DEPOSIT_OFFSET_PREFIX}:%")),
+        .filter(flows.flow_clause(flows.DEPOSIT)),
         lease_ids,
     ).all()
-    for key, amount, bill_lease in applied_rows:
-        lease_id = offset_key_lease(key) or bill_lease
-        consumed[lease_id] = q2(consumed.get(lease_id, Decimal("0")) + q2(amount or 0))
+    for record, bill_lease in applied_rows:
+        lease_id = flows.settlement_lease_id(record, bill_lease)
+        consumed[lease_id] = q2(consumed.get(lease_id, Decimal("0")) + q2(record.amount or 0))
     refunded_leases: set[int] = set()
     for lease_id, amount_due, detail in _scoped(
         db.query(Bill.lease_id, Bill.amount_due, Bill.detail)
@@ -523,13 +522,12 @@ def pending_overpaid(db: Session, lease: Lease, exclude_ids: set[int]) -> list[t
     ids = [lease.id, *(prev.id for prev in idx.predecessors(lease.id))]
     settled = idx.refunded_leases | {lid for lid, amount in idx.consumed_by_lease.items() if amount > 0}
     # 押金为 0、多缴全抵欠缴时不生成退还单，也没有 dep-offset 流水。
-    for (key,) in (
-        db.query(PaymentRecord.idempotency_key)
+    for record in (
+        db.query(PaymentRecord)
         .join(Bill, Bill.id == PaymentRecord.bill_id)
-        .filter(Bill.lease_id.in_(ids), PaymentRecord.idempotency_key.like(f"{OVERPAID_OFFSET_PREFIX}:%"))
+        .filter(Bill.lease_id.in_(ids), flows.flow_clause(flows.OVERPAID))
     ):
-        if len(key.split(":")) == 3:
-            settled.add(offset_key_lease(key))
+        settled.add(flows.settlement_lease_id(record))
     rows = locks.for_update(
         db,
         db.query(Bill).filter(Bill.lease_id.in_(ids), Bill.status != "voided").order_by(Bill.id),
@@ -641,6 +639,8 @@ def apply_offsets(db: Session, lease: Lease, plan: OffsetPlan, operator_id: int,
             operator_id=operator_id,
             direction="in",
             idempotency_key=offset_key(item.prefix, lease.id, item.bill.id),
+            flow_kind=flows.kind_for_prefix(item.prefix),
+            settlement_lease_id=lease.id,
             remark=f"退租结算：{label}抵扣欠缴",
             commit=False,
         )
@@ -659,6 +659,7 @@ def carry_overpaid(
     """
     from ..utils.timez import now
 
+    payment_service.reserve_checkout_cash(db, None, {src.id: amount})
     payment_service.register_payment(
         db,
         bill_id=dst.id,
@@ -668,6 +669,9 @@ def carry_overpaid(
         operator_id=operator_id,
         direction="in",
         idempotency_key=f"{offset_key(OVERPAID_OFFSET_PREFIX, dst_lease.id, dst.id)}:carry-{src.id}",
+        flow_kind=flows.CARRY,
+        settlement_lease_id=dst_lease.id,
+        carry_source_bill_id=src.id,
         remark=remark,
         commit=False,
     )
@@ -698,9 +702,10 @@ def offset_rows(plan: OffsetPlan) -> list[dict]:
 
 
 def _offset_sum(db: Session, prefix: str) -> Decimal:
+    kinds = (flows.OVERPAID, flows.CARRY) if prefix == OVERPAID_OFFSET_PREFIX else (flows.kind_for_prefix(prefix),)
     total = (
         db.query(func.coalesce(func.sum(PaymentRecord.amount), 0))
-        .filter(PaymentRecord.idempotency_key.like(f"{prefix}:%"))
+        .filter(flows.flow_clause(*kinds))
         .scalar()
     )
     return q2(total or 0)
@@ -743,15 +748,13 @@ def ledger(db: Session) -> dict:
         received = q2(amount_received or 0)
         over = overpaid(detail)
         unpaid = q2(max(due - received, Decimal("0")))
-        # 部分退款时，多缴按它在单据里的占比摊到已退 / 待退部分。**逐单先舍入到分再求和**
-        # （T2u 待确认 7）：以前对全部退款单的未舍入比例先求和再舍入，与「逐单拆、逐单加」
-        # 的口径（单据明细、人工对账）差 1 分。押金部分 = 金额 − 多缴部分，逐单精确到分。
+        over_received = Decimal("0")
         if received > 0:
             over_received = q2(min(over * received / due, over, received)) if due > 0 else Decimal("0")
             refunded_deposit += received - over_received
             refunded_overpaid += over_received
         if unpaid > 0:
-            over_pending = q2(min(over * unpaid / due, unpaid)) if due > 0 else Decimal("0")
+            over_pending = q2(min(max(over - over_received, Decimal("0")), unpaid)) if due > 0 else Decimal("0")
             pending_overpaid += over_pending
             pending_deposit += unpaid - over_pending
     collected = q2(collected or 0)

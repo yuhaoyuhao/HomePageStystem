@@ -23,13 +23,13 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, or_
+from sqlalchemy import BigInteger, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..domain import bill_kind
 from ..domain.charges import Charges, q2
-from ..domain.ledger_keys import OVERPAID_OFFSET_PREFIX
-from ..models.models import Bill, PaymentRecord
+from ..models.models import Bill, IncomeAdjustment, PaymentRecord
+from . import ledger
 from .deposit_settlement import settled_overpaid
 
 BUCKETS = ("rent", "utility", "other")
@@ -79,10 +79,7 @@ def income_flow_clause():
     那笔钱最初收进来时已经计过一次收入（多缴的来源单），抵欠时再计就是同一笔钱算两遍。
     押金抵扣（dep-offset）照常计入：押金转成了租金/水电收入。
     """
-    return or_(
-        PaymentRecord.idempotency_key.is_(None),
-        ~PaymentRecord.idempotency_key.like(f"{OVERPAID_OFFSET_PREFIX}:%"),
-    )
+    return ~func.coalesce(ledger.flow_clause(ledger.OVERPAID, ledger.CARRY, ledger.RELEASE), False)
 
 
 def split_payment(bill_type: str, detail, due, amount, received_before=0) -> tuple[float, float, float]:
@@ -105,16 +102,31 @@ def split_payment(bill_type: str, detail, due, amount, received_before=0) -> tup
     水电桶被高估。负数流水（撤销抵扣）同一公式：先冲掉超出部分，再冲应收以内的部分。
     三桶之和恒等于这笔收款。
     """
-    amount = Decimal(amount)
-    before = Decimal(received_before or 0)
-    cap = max(Decimal(due or 0), Decimal("0"))
+    amount = q2(amount)
+    before = q2(received_before or 0)
+    due = q2(due or 0)
+    cap = max(due, Decimal("0"))
 
     def clamp(x: Decimal) -> Decimal:
         return min(max(x, Decimal("0")), cap)
 
-    within = clamp(before + amount) - clamp(before)
+    low, high = clamp(before), clamp(before + amount)
+    within = high - low
     excess = amount - within
-    rent, utility, other = _split_within_due(bill_type, detail, due, within)
+    full = _split_within_due(bill_type, detail, due, cap)
+    if cap > 0 and min(full) >= 0:
+        # 先分租金，再分余款里的水电。两次各自按累计金额取整，每加一分各桶都不会减少。
+        # 逐笔取两个累计结果之差，反向冲回同样沿原分位走，不产生反号余数。
+        def cumulative(total: Decimal) -> tuple[Decimal, Decimal, Decimal]:
+            rent = q2(total * full[0] / cap)
+            left = total - rent
+            combined = full[1] + full[2]
+            utility = q2(left * full[1] / combined) if combined else Decimal("0")
+            return rent, utility, left - utility
+
+        rent, utility, other = (new - old for new, old in zip(cumulative(high), cumulative(low)))
+    else:
+        rent, utility, other = _split_within_due(bill_type, detail, due, within)
     return (float(q2(rent + excess)), float(utility), float(other))
 
 
@@ -128,7 +140,7 @@ def _split_within_due(bill_type: str, detail, due, amount: Decimal) -> tuple[Dec
             ratio = amount / due
             raw_discount = items.get("discount", Decimal("0"))
             surcharge = items.get("surcharge", Decimal("0")) + max(raw_discount, Decimal("0"))
-            discount = min(raw_discount, Decimal("0"))
+            discount = min(raw_discount, Decimal("0")) + items.get("refund_discount", Decimal("0"))
             rent_base = items.get("rent", Decimal("0"))
             utility_base = charges.utility_total()
             if bill_type == "rent":
@@ -137,10 +149,19 @@ def _split_within_due(bill_type: str, detail, due, amount: Decimal) -> tuple[Dec
                 utility_base += surcharge
             gross = q2(sum((v for k, v in items.items() if v > 0 and k != "discount"), Decimal("0")) + max(raw_discount, Decimal("0")))
             share = (discount / gross) if (gross > 0 and discount < 0) else Decimal("0")
-            rent = q2(rent_base * (1 + share) * ratio)
-            utility = q2(utility_base * (1 + share) * ratio)
+            rent_exact = rent_base * (1 + share) * ratio
+            utility_exact = utility_base * (1 + share) * ratio
+            rent = q2(rent_exact)
+            utility = q2(utility_exact)
             # 兜底用差额而不是 max(..., 0)：差额被吞掉就是账实不符，报表要看得见
             other = q2(amount - rent - utility)
+            sign = Decimal("1") if amount >= 0 else Decimal("-1")
+            if other * sign < 0 and rent_base >= 0 and utility_base >= 0 and rent_base + utility_base <= gross:
+                if (utility - utility_exact) * sign >= (rent - rent_exact) * sign:
+                    utility = q2(utility + other)
+                else:
+                    rent = q2(rent + other)
+                other = Decimal("0.00")
             return (rent, utility, other)
     zero = Decimal("0")
     if bill_type == "rent":
@@ -148,6 +169,98 @@ def _split_within_due(bill_type: str, detail, due, amount: Decimal) -> tuple[Dec
     if bill_type in bill_kind.UTILITY_CHARGE_CODES:
         return (zero, amount, zero)
     return (zero, zero, amount)
+
+
+def freeze_legacy_basis(db: Session, bill: Bill) -> None:
+    if bill.income_basis is None:
+        last_payment = db.query(func.max(PaymentRecord.id)).filter(PaymentRecord.bill_id == bill.id).scalar()
+        bill.income_basis = {"due": str(bill.amount_due), "detail": bill.detail, "last_payment_id": last_payment or 0}
+
+
+def payment_allocation(bill: Bill, amount, before=0) -> dict[str, str]:
+    return {bucket: str(q2(value)) for bucket, value in zip(
+        BUCKETS, split_payment(bill.type, bill.detail, bill.amount_due, amount, before)
+    )}
+
+
+def _split(btype, detail, due, basis, snapshot, amount, before):
+    if snapshot is not None:
+        return tuple(float(q2(snapshot[k])) for k in BUCKETS)
+    if basis is not None:
+        detail, due = basis["detail"], basis["due"]
+    return split_payment(btype, detail, due, amount, before)
+
+
+def bill_allocations(db: Session, bill: Bill):
+    """逐笔原分摊（含退款）；仅旧流水按迁移时基准回算。"""
+    records = db.query(PaymentRecord).filter(PaymentRecord.bill_id == bill.id).order_by(
+        PaymentRecord.paid_at, PaymentRecord.id
+    )
+    before = Decimal("0")
+    legacy_before = Decimal("0")
+    last_legacy_id = (bill.income_basis or {}).get("last_payment_id")
+    for record in records:
+        previous = before if last_legacy_id is None else legacy_before
+        parts = _split(bill.type, bill.detail, bill.amount_due, bill.income_basis,
+                       record.income_allocation, record.amount, previous)
+        yield record, dict(zip(BUCKETS, map(q2, parts))), before
+        before += record.amount
+        if last_legacy_id is not None and record.id <= last_legacy_id:
+            legacy_before += record.amount
+
+
+def _recognized(record: PaymentRecord) -> bool:
+    return (record.direction == "in" or record.refund_of_payment_id is not None) and ledger.flow_kind(record) not in (
+        ledger.OVERPAID, ledger.CARRY, ledger.RELEASE,
+    )
+
+
+def _recognized_buckets(db: Session, bill: Bill, splits) -> dict[str, Decimal]:
+    totals = dict.fromkeys(BUCKETS, Decimal("0"))
+    for record, parts, _ in splits:
+        if _recognized(record):
+            for bucket in BUCKETS:
+                totals[bucket] += parts[bucket]
+    for adjustment in db.query(IncomeAdjustment).filter(IncomeAdjustment.bill_id == bill.id):
+        for bucket in BUCKETS:
+            totals[bucket] += getattr(adjustment, bucket)
+    return totals
+
+
+def settled_refund_buckets(db: Session, bill: Bill, splits) -> dict[str, Decimal]:
+    """结算后的退款冲减已重分类的收入；多缴占用不能再拿来分配退款。"""
+    totals = _recognized_buckets(db, bill, splits)
+    reserved = sum((record.settlement_reserved or Decimal("0") for record, _, _ in splits), Decimal("0"))
+    for bucket in BUCKETS:
+        consumed = min(max(totals[bucket], Decimal("0")), reserved)
+        totals[bucket] -= consumed
+        reserved -= consumed
+    return totals
+
+
+def record_checkout_adjustment(db: Session, bill: Bill, charges: Charges, on: date) -> None:
+    """退租折算只重分类尚未退款的净收入，差额记在结算账期。"""
+    freeze_legacy_basis(db, bill)
+    splits = list(bill_allocations(db, bill))
+    actual = _recognized_buckets(db, bill, splits)
+    returned: dict[int, Decimal] = {}
+    for record, _, _ in splits:
+        if record.refund_of_payment_id is not None:
+            source_id = record.refund_of_payment_id
+            returned[source_id] = returned.get(source_id, Decimal("0")) - record.amount
+    before = Decimal("0")
+    target = dict.fromkeys(BUCKETS, Decimal("0"))
+    for record, _, _ in splits:
+        if record.refund_of_payment_id is not None:
+            continue
+        net = record.amount - returned.get(record.id, 0)
+        if _recognized(record):
+            for bucket, value in zip(BUCKETS, split_payment(bill.type, charges.to_detail(), charges.total(), net, before)):
+                target[bucket] += q2(value)
+        before += net
+    deltas = {bucket: target[bucket] - actual[bucket] for bucket in BUCKETS}
+    if any(deltas.values()):
+        db.add(IncomeAdjustment(bill_id=bill.id, recognized_on=on, **deltas))
 
 
 def income_payments(db: Session, start: date, end: date | None = None):
@@ -169,26 +282,38 @@ def income_payments(db: Session, start: date, end: date | None = None):
         )
         - PaymentRecord.amount
     )
-    cumulative = db.query(PaymentRecord.id.label("id"), received_before.label("received_before")).subquery()
+    window = [PaymentRecord.paid_at >= start]
+    if end is not None:
+        window.append(PaymentRecord.paid_at < end + timedelta(days=1))
+    cash = or_(PaymentRecord.direction == "in", PaymentRecord.refund_of_payment_id.isnot(None))
+    # 只有窗口内仍有旧流水的账单才需要历史窗口；对这些账单仍保留窗口前累计。
+    legacy_bills = select(PaymentRecord.bill_id).where(
+        *window, cash, income_flow_clause(), PaymentRecord.income_allocation.is_(None),
+    ).distinct()
+    last_legacy_id = func.json_extract(Bill.income_basis, "$.last_payment_id")
+    cumulative = db.query(PaymentRecord.id.label("id"), received_before.label("received_before")).join(
+        Bill, PaymentRecord.bill_id == Bill.id,
+    ).filter(
+        PaymentRecord.bill_id.in_(legacy_bills),
+        or_(last_legacy_id.is_(None), PaymentRecord.id <= cast(last_legacy_id, BigInteger)),
+    ).subquery()
     query = (
         db.query(PaymentRecord.paid_at, PaymentRecord.amount, Bill.type, Bill.detail, Bill.amount_due,
+                 Bill.income_basis, PaymentRecord.income_allocation,
                  cumulative.c.received_before)
         .join(Bill, PaymentRecord.bill_id == Bill.id)
-        .join(cumulative, cumulative.c.id == PaymentRecord.id)
+        .outerjoin(cumulative, cumulative.c.id == PaymentRecord.id)
         .filter(
-            PaymentRecord.paid_at >= start,
-            PaymentRecord.direction == "in",
-            # 作废单不参与收入统计（当前作废路径都要求未收款，这里是防御）
-            Bill.status != "voided",
+            *window, cash,
+            # 已记过的到账及撤销必须保留；作废不能抹掉历史月份。
+            or_(Bill.status != "voided", PaymentRecord.income_allocation.isnot(None)),
             Bill.type.notin_(bill_kind.NON_INCOME_CODES),
             income_flow_clause(),
         )
     )
-    if end is not None:
-        query = query.filter(PaymentRecord.paid_at < end + timedelta(days=1))
     return [
-        (paid_at, *split_payment(btype, bdetail, bdue, amount, before))
-        for paid_at, amount, btype, bdetail, bdue, before in query.all()
+        (paid_at, *_split(btype, bdetail, bdue, basis, snapshot, amount, before))
+        for paid_at, amount, btype, bdetail, bdue, basis, snapshot, before in query
     ]
 
 
@@ -231,6 +356,14 @@ def cash_income_by_month(
         row["rent"] += q2(rent)
         row["utility"] += q2(utility)
         row["other"] += q2(other)
+    adjustments = db.query(IncomeAdjustment).filter(IncomeAdjustment.recognized_on >= start)
+    if end is not None:
+        adjustments = adjustments.filter(IncomeAdjustment.recognized_on <= end)
+    for adjustment in adjustments:
+        row = result.get(adjustment.recognized_on.strftime("%Y-%m"))
+        if row is not None:
+            for bucket in BUCKETS:
+                row[bucket] += getattr(adjustment, bucket)
     for month, amount in overpaid_returned_by_period(db, months).items():
         row = result.get(month)
         if row is None:

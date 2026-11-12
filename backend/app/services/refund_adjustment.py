@@ -31,6 +31,7 @@ D4（押金退还单改低 → 退租后追加扣款）与押金改额仅管理�
 from datetime import datetime
 from decimal import Decimal
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ..core.errors import (
@@ -47,7 +48,7 @@ from ..domain.charges import Charges, positive_q2, q2
 from ..domain.enums import DEPOSIT_OFFSET_PAY_METHOD
 from ..models.models import Bill, PaymentRecord
 from ..utils.text import append_remark
-from . import deposit_settlement, payment_service
+from . import deposit_settlement, ledger as flows, payment_service
 from .bill_service import create_bill
 
 DEDUCTION_REMARK = "退租后追加扣款"
@@ -94,11 +95,12 @@ def deductions_of(db: Session, refund_bill: Bill) -> list[Bill]:
             Bill.lease_id == refund_bill.lease_id,
             Bill.type == bill_kind.COMPENSATION_CODE,
             Bill.status != "voided",
+            or_(Bill.refund_source_bill_id == refund_bill.id, Bill.refund_source_bill_id.is_(None)),
         )
         .order_by(Bill.id.desc())
         .all()
     )
-    return [b for b in rows if _refund_bill_id(b.detail) == refund_bill.id]
+    return [b for b in rows if (b.refund_source_bill_id or _refund_bill_id(b.detail)) == refund_bill.id]
 
 
 def _refund_bill_id(detail) -> int:
@@ -118,15 +120,16 @@ def settled_refunds_with_deductions(db: Session, bills: list[Bill]) -> set[int]:
     if not refunds:
         return set()
     rows = (
-        db.query(Bill.detail)
+        db.query(Bill.refund_source_bill_id, Bill.detail)
         .filter(
             Bill.lease_id.in_(set(refunds.values())),
             Bill.type == bill_kind.COMPENSATION_CODE,
             Bill.status != "voided",
+            or_(Bill.refund_source_bill_id.in_(refunds), Bill.refund_source_bill_id.is_(None)),
         )
         .all()
     )
-    return {_refund_bill_id(detail) for (detail,) in rows} & set(refunds)
+    return {source_id or _refund_bill_id(detail) for source_id, detail in rows} & set(refunds)
 
 
 def reopens_settled_refund(db: Session, bill: Bill, new_amount: Decimal) -> bool:
@@ -170,6 +173,7 @@ def _deduct(db: Session, refund_bill: Bill, amount: Decimal, operator_id: int) -
         db, lease, bill_kind.COMPENSATION_CODE, at.strftime("%Y-%m"), charges, at.date(),
         remark=f"{DEDUCTION_REMARK}：押金退还单 {refund_bill.bill_no} 应退 {current}→{refund_bill.amount_due}",
     )
+    deduction.refund_source_bill_id = refund_bill.id
     db.flush()
     for prefix, part in (
         (ledger_keys.DEPOSIT_OFFSET_PREFIX, from_deposit),
@@ -188,6 +192,8 @@ def _deduct(db: Session, refund_bill: Bill, amount: Decimal, operator_id: int) -
             operator_id=operator_id,
             direction="in",
             idempotency_key=ledger_keys.offset_key(prefix, lease.id, deduction.id),
+            flow_kind=flows.kind_for_prefix(prefix),
+            settlement_lease_id=lease.id,
             remark=f"{DEDUCTION_REMARK}：{label}抵扣",
             commit=False,
         )
@@ -200,16 +206,13 @@ def _deduct(db: Session, refund_bill: Bill, amount: Decimal, operator_id: int) -
 def _undo(db: Session, refund_bill: Bill, deduction: Bill, operator_id: int) -> Decimal:
     """撤销一张追加扣款：冲回它的押金/多缴抵扣流水、作废它、把钱还给退还单。返回撤回额。"""
     lease_id = refund_bill.lease_id
-    keys = {
-        ledger_keys.offset_key(p, lease_id, deduction.id): p
-        for p in ledger_keys.RESERVED_KEY_PREFIXES
-    }
     restored_overpaid = Decimal("0")
     legacy_overpaid = Decimal("0")
     records = db.query(PaymentRecord).filter(PaymentRecord.bill_id == deduction.id).all()
     for rec in records:
-        prefix = keys.get(rec.idempotency_key or "")
-        if prefix is None or q2(rec.amount) <= 0:
+        kind = flows.flow_kind(rec)
+        if (kind not in (flows.DEPOSIT, flows.OVERPAID, flows.DEDUCTION)
+                or flows.settlement_lease_id(rec) != lease_id or q2(rec.amount) <= 0):
             continue
         payment_service.reverse_offset(
             db,
@@ -218,9 +221,9 @@ def _undo(db: Session, refund_bill: Bill, deduction: Bill, operator_id: int) -> 
             idempotency_key=f"{rec.idempotency_key}:{UNDO_SUFFIX}",
             remark=f"撤销{DEDUCTION_REMARK}：冲回抵扣",
         )
-        if prefix in (ledger_keys.OVERPAID_DEDUCT_PREFIX, ledger_keys.OVERPAID_OFFSET_PREFIX):
+        if kind in (flows.DEDUCTION, flows.OVERPAID):
             restored_overpaid += q2(rec.amount)
-        if prefix == ledger_keys.OVERPAID_OFFSET_PREFIX:
+        if kind == flows.OVERPAID:
             # 功能上线前的旧扣款：当时靠「退租账期少冲回」计的收入，撤销时冲回也要回到那里
             legacy_overpaid += q2(rec.amount)
     amount = q2(deduction.amount_due)

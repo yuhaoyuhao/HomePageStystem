@@ -50,12 +50,15 @@ from ..core.errors import (
     RENEW_DATE_INVALID,
     RENEW_DUPLICATE,
     ROOM_NOT_RENTABLE,
+    ROOM_NOT_FOUND,
     TENANT_BLACKLISTED,
+    TENANT_NOT_FOUND,
     TENANT_LEASE_OVERLAP,
 )
-from ..domain import bill_kind, limits, occupancy, periods, succession
+from ..domain import bill_kind, limits, occupancy, periods
 from ..domain.charges import Charges, positive_q2, q2
 from ..domain.enums import LIVE_LEASE_STATUSES, OCCUPYING_LEASE_STATUSES
+from ..domain.succession import successor_start
 from ..models.models import Bill, Lease, Room, Tenant
 from ..utils.seq import next_no
 from ..utils.timez import now as _now
@@ -63,11 +66,12 @@ from ..utils.timez import today as _today
 from . import deposit_settlement
 from . import meter_chain
 from . import locks
+from . import succession
 from .locks import lock_for_signing, lock_lease, lock_leases
-from .bill_service import create_bill, create_deposit_bill
+from .bill_service import create_bill, create_deposit_bill, has_payment_history
 from .overstay import hand_over_overstay
 from .utility_billing import unit_price
-from .occupancy import sync_rooms
+from .occupancy import checked_out_clause, sync_rooms
 from .settings import electric_deposit_default
 
 
@@ -135,7 +139,7 @@ def find_overlaps(
         query = db.query(Lease).filter(
             Lease.room_id == room_id,
             Lease.status == "terminated",
-            occupancy.checked_out_clause(Lease),
+            checked_out_clause(Lease),
             Lease.start_date <= end,
             Lease.checkout_date > start,
         )
@@ -198,13 +202,17 @@ def create_lease(
     )
     if start_date >= end_date:
         raise AppError(400, "合同结束日期必须晚于开始日期", LEASE_DATE_INVALID)
+    if lock:
+        room, tenant = lock_for_signing(db, room.id, tenant.id)
+        if room is None:
+            raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
+        if tenant is None:
+            raise AppError(404, "租客不存在", TENANT_NOT_FOUND)
+
     if not occupancy.is_rentable(room.status):
         raise AppError(400, "房间当前状态不可出租（在租/维修中/停用）", ROOM_NOT_RENTABLE)
     if tenant.is_blacklist and not force:
         raise AppError(400, "该租客在黑名单中，如确认出租请勾选“强制签约”", TENANT_BLACKLISTED)
-
-    if lock:
-        lock_for_signing(db, room.id, tenant.id)
 
     room_overlap, tenant_overlap = find_overlaps(db, room.id, tenant.id, start_date, end_date)
     if room_overlap is not None:
@@ -363,7 +371,7 @@ def create_renewal(
     if lease.end_date >= limits.DATE_MAX:
         # 原合同结束日在范围上限（存量脏数据），+1 天会越界（U-24：9999-12-31 曾 500）
         raise AppError(422, f"原合同结束日期 {lease.end_date} 超出合理范围，不能续约", DATE_OUT_OF_RANGE)
-    start_date = lease.end_date + timedelta(days=1)
+    start_date = successor_start(lease.end_date)
     # 结束日必须晚于新合同起租日（= 原结束日次日），否则撞 ck_lease_end_after_start
     if end_date <= start_date:
         raise AppError(400, "续约结束日期必须晚于原合同结束日期的次日", RENEW_DATE_INVALID)
@@ -548,8 +556,13 @@ def cancel_pending(db: Session, lease: Lease) -> dict:
             continue
         received = q2(bill.amount_received)
         if received <= 0:
-            bill.status = "voided"
-            bill.remark = append_remark(bill.remark, "合同取消作废")
+            if has_payment_history(db, bill.id):
+                Charges.of(bill).adjust_total_to(0).apply_to(bill)
+                bill.status = "paid"
+                bill.remark = append_remark(bill.remark, "合同取消，保留收退款记录")
+            else:
+                bill.status = "voided"
+                bill.remark = append_remark(bill.remark, "合同取消作废")
             continue
         old_total = q2(bill.amount_due)
         if bill.type == bill_kind.DEPOSIT_CODE:

@@ -2,26 +2,63 @@ from datetime import date, timedelta
 from decimal import ROUND_DOWN, Decimal
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import and_, func
+from sqlalchemy import and_, case, func
 from sqlalchemy.orm import Session, joinedload
 
 from ...core.database import get_db
 from ...core.deps import get_current_user
-from ...domain import limits, overdue, periods
+from ...domain import limits, overdue as overdue_rules, periods
 from ...domain.charges import q2
-from ...domain.succession import has_successor_clause
+from ...services.succession import has_successor_clause
 from ...models.models import Bill, Courtyard, Lease, PaymentRecord, RepairOrder, Room
 from ...services import income as income_rules
+from ...services import overdue
 from ...services import utility_billing
 from ...services.deposit_settlement import ledger as deposit_ledger
 from ...core.response import ok
 from ...services.invariants import cached_summary
-from ...services.settings import grace_days, overdue_limit, reminder_days
+from ...services.settings import grace_days, reminder_days
 from ...utils.timez import today
 
 router = APIRouter(prefix="/dashboard", tags=["工作台"])
 
 OPEN_REPAIR_STATUSES = ["pending", "processing"]
+
+
+def _aging_sql(db: Session, limit_date: date, today_: date, grace: int) -> list[dict]:
+    """Aggregate aging buckets in SQL instead of loading every overdue bill.
+
+    The bucket boundaries match ``domain.overdue.aging``. This keeps the dashboard
+    payload bounded while the detailed overdue list remains capped at ten rows.
+    """
+    days = func.datediff(today_, Bill.due_date) - max(grace, 0)
+    cases = []
+    for bucket_label, minimum, maximum in overdue.AGING_BUCKETS:
+        condition = days >= minimum
+        if maximum < 10**9:
+            condition = and_(condition, days <= maximum)
+        cases.append((condition, bucket_label))
+    label = case(*cases, else_=None)
+    rows = (
+        overdue.overdue_filter(
+            db.query(label.label("label"), func.count(Bill.id), func.coalesce(func.sum(Bill.amount_due - Bill.amount_received), 0)),
+            limit_date,
+        )
+        .filter(days > 0)
+        .group_by(label)
+        .all()
+    )
+    by_label = {row[0]: (int(row[1]), q2(row[2] or 0)) for row in rows if row[0] is not None}
+    return [
+        {
+            "label": bucket_label,
+            "min": lo,
+            "max": hi,
+            "count": by_label.get(bucket_label, (0, Decimal("0")))[0],
+            "amount": float(by_label.get(bucket_label, (0, Decimal("0")))[1]),
+        }
+        for bucket_label, lo, hi in overdue.AGING_BUCKETS
+    ]
 
 
 def _integrity(db: Session) -> dict:
@@ -68,7 +105,8 @@ def stats(
 ):
     today_ = today()
     period = period or today_.strftime("%Y-%m")
-    limit_date = overdue_limit(db, today_)
+    grace = grace_days(db)
+    limit_date = overdue_rules.cutoff(today_, grace)
     remind_days = reminder_days(db)
 
     # ---------- KPI（应收/实收/回收率采用同一账单口径：本账期账单；押金是负债不算收入） ----------
@@ -188,9 +226,7 @@ def stats(
         .limit(8)
         .all()
     )
-    # 账龄分桶：全部逾期单（上面的列表只取 10 条）
-    grace = grace_days(db)
-    overdue_bills_all = overdue.overdue_filter(db.query(Bill), overdue.cutoff(today_, grace)).all()
+    # 账龄分桶在 SQL 中聚合，避免把全部逾期账单加载到首屏进程。
     open_repairs = (
         db.query(RepairOrder)
         .options(joinedload(RepairOrder.room).joinedload(Room.courtyard))
@@ -276,11 +312,11 @@ def stats(
                     "due_date": str(b.due_date),
                     # 必须走 overdue.days_overdue 减宽限，否则同一个响应里的
                     # aging 分桶与这里的行会给出两个不同的逾期天数（同一张单两个数）
-                    "days_overdue": overdue.days_overdue(b, today_, grace_days(db)),
+                    "days_overdue": overdue_rules.days_overdue(b, today_, grace),
                 }
                 for b in overdue_bills
             ],
-            "aging": overdue.aging(overdue_bills_all, today_, grace),
+            "aging": _aging_sql(db, limit_date, today_, grace),
             "recent_payments": [
                 {
                     "id": p.id,

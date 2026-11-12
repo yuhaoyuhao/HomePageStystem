@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .api.router import api_router
+from .api.v1.receipts import public_receipt
 from .core.config import check_secrets, settings
 from .core.init_db import init_db
 from .utils.timez import tz
@@ -117,6 +118,8 @@ async def request_context(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     response.headers.setdefault("Referrer-Policy", "same-origin")
+    if request.scope.get("endpoint") is public_receipt:
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 

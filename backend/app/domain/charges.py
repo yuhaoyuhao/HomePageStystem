@@ -26,6 +26,7 @@ AMOUNT_KEYS: tuple[str, ...] = (
     "electric_deposit",
     "deposit_refund",
     "discount",
+    "refund_discount",
     # 调增（U-05）：手工把应收调高时记的正数行。与 discount（减免，负数）相对，二者互斥，
     # 由 adjust_total_to 按差额的正负选一个写。收入分桶跟着账单所属类型走（租金单的调增
     # 归租金、水电单的调增归水电，见 income.split_payment），不进「其他」。
@@ -57,6 +58,7 @@ LABELS: dict[str, str] = {
     "electric_deposit": "电费押金",
     "deposit_refund": "押金退还",
     "discount": "减免",
+    "refund_discount": "退款减免",
     "surcharge": "调增",
 }
 
