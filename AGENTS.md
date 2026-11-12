@@ -3,6 +3,13 @@
 平房租房管理系统（HomePageStystem）的 agent 导航。这里只负责指路和守住不变量，
 细节读下面列出的文档，不要凭直觉重建第二份规则。
 
+## 当前会话与 Autoloop 分工
+
+- 功能、修复和重构默认由当前会话直接完成。按业务规则和依赖分批修改；每批运行能覆盖该风险的现有检查，失败在本会话定位和复跑。涉及账务、合同、并发或迁移时，提前核对隔离 MySQL 测试环境和固定测试日期；基础单测不能代替这些回归。环境不可用时继续能独立完成的工作，明确记录待验证项，不反复派发同一检查。
+- Autoloop 负责 GitHub 和定期代码巡检、明确交办的后台只读分析，以及按需基础验收。后台只给证据、影响、修改建议和验收范围，不修改项目；当前会话采纳前核对证据是否仍有效。`AGENT_AUTOLOOP_RUN` 非空表示已在后台，禁止递归转交。
+- 用户明确交给后台分析时，将原始需求和已确定的范围、约束、验收条件完整通过标准输入交给 `node --disable-warning=ExperimentalWarning /Users/yuhao/Documents/Codex/2026-11-05/https-github-com-kkkkhazix-agent-autoloop/work/homepage-autoloop/chat-submit.mjs`。不要把需求拼成 shell 命令。`queued` 是本机排队；用同一编号 `--retry <任务编号>` 查回执，`accepted` 后才报告中台已接收，不重复提交。
+- 代码停稳后，需要再做独立基础测试时用 `/Users/yuhao/Documents/Codex/2026-11-05/https-github-com-kkkkhazix-agent-autoloop/outputs/homepage-autoloop emit homepage.verify --subject backend`（范围可选 `backend`、`frontend` 或 `all`）。用 `status`、`why <轮次>` 查结果。失败只报告证据，不自动派修；本地改动导致版本不一致时重发一次即可。验收不覆盖 MySQL、构建或部署；完整用法见 [自动化使用说明](/Users/yuhao/Documents/Codex/2026-11-05/https-github-com-kkkkhazix-agent-autoloop/outputs/HomePageStystem-自动化使用说明.md)。
+
 ## 改代码前必读
 
 1. `README.md` —— 功能总览、部署、测试命令、核心业务规则
@@ -102,6 +109,29 @@ npm run build                                      # 构建（内含 lint + 约 
 # 换测试库实例（库名仍须含 test）
 TEST_DATABASE_URL="mysql+pymysql://user:pass@host:3307/other_test" ../.venv/bin/python -m pytest tests/
 ```
+
+## 工作流路由（mcode-stack）
+
+装了 [MiniMax Code 团队的 mcode-stack](https://github.com/MiniMax-AI/mcode-stack) 插件后，
+下面这些场景**主动加载对应 skill**：不要问用户要 skill 名，也不要把 skill 里的规则手抄进代码
+（skill 自己就是规则的唯一所有者，同 ADR-0008 的精神）。
+
+| 场景 | Skill |
+|---|---|
+| 决定要不要拆 subagent、设计多 agent | `ronny:subagent-split-check` |
+| 动账务 / 合同 / 出账 / 押金等核心逻辑之前 | `ronny:engineering-small-prs` |
+| 一轮改动完成、准备合并之前 | `ronny:independent-review` |
+| 写 commit message / PR 描述 | `ronny:engineering-change-descriptions` |
+| 跑全量测试（约 4 分钟）这类长命令 | `ronny:long-command-check` |
+| 会话变长、上下文发胀、准备换会话 | `ronny:long-session-check` + `ronny:handoff-doc` |
+| 审别人的 PR、处理别人给的 review 意见 | `ronny:engineering-code-review` + `ronny:engineering-review-comments` + `ronny:engineering-review-feedback` |
+| 判断 hotfix 是否真紧急 | `ronny:engineering-emergency-changes` |
+| 改 agent / harness 配置并想验证效果 | `ronny:harness-experiment` + `ronny:trajectory-review` |
+| 审计工具占用与 context 开销 | `ronny:tool-budget-audit` + `ronny:context-tax-audit` |
+
+- 独立审查要跑在**干净 context** 的子 agent 里：起 `verifier` 子 agent，只喂三样东西 ——
+  diff、需求说明、测试结果（含失败与跳过）。不要把本次对话的过程带过去。
+- 这个项目的钱和状态都靠"规则只有一个所有者"撑着，审查时重点看有没有在别处重推规则。
 
 ## 约定
 
