@@ -189,7 +189,6 @@ class DepositIndex:
 
     __slots__ = (
         "deposit_by_lease", "lines_by_lease", "consumed_by_lease", "refunded_leases", "predecessor_of", "lease_by_id",
-        "house_due_by_lease",
     )
 
     def __init__(
@@ -199,11 +198,8 @@ class DepositIndex:
         refunded_leases: set[int],
         predecessor_of: dict[int, int],
         lease_by_id: dict[int, Lease],
-        house_due_by_lease: dict[int, Decimal] | None = None,
     ):
         self.lines_by_lease = lines_by_lease
-        # 合同 → 房屋押金单的原始本金，含作废单；改额或退租按实收结清不能凭空产生历史押金。
-        self.house_due_by_lease = house_due_by_lease or {}
         # 有押金单的合同 → 全部押金类账单实收合计（结转判断只问「有没有押金单」）
         self.deposit_by_lease = {
             lease_id: q2(sum(lines.values(), Decimal("0"))) for lease_id, lines in lines_by_lease.items()
@@ -249,22 +245,12 @@ class DepositIndex:
                 predecessor_of[l.id] = max(cands)
 
         consumed, refunded = _consumed_by_lease(db, scope)
-        house_due: dict[int, Decimal] = {}
-        for lease_id, detail, due in _scoped(
-            db.query(Bill.lease_id, Bill.detail, Bill.amount_due)
-            .filter(Bill.type == bill_kind.DEPOSIT_CODE),
-            scope,
-        ).all():
-            if bill_kind.deposit_line(detail) == HOUSE_LINE:
-                principal = Charges(detail if isinstance(detail, dict) else {}).get(HOUSE_LINE)
-                house_due[lease_id] = q2(house_due.get(lease_id, Decimal("0")) + (principal or q2(due or 0)))
         return cls(
             lines_by_lease=_deposit_lines_by_lease(db, scope),
             consumed_by_lease=consumed,
             refunded_leases=refunded,
             predecessor_of=predecessor_of,
             lease_by_id=lease_by_id,
-            house_due_by_lease=house_due,
         )
 
     def breakdown(self, lease: Lease) -> dict[str, Decimal]:
@@ -275,50 +261,15 @@ class DepositIndex:
         继承，退租只按 1000 结算。现在：前驱的继承额 = 前驱持有（同样递归）− 前驱已退，
         不小于 0；已退还给租客的、退租时已抵扣欠缴的都不继承（U-07）。
 
-        整条链都没有**房屋**押金单的历史合同，最早一份合同的 `deposit` 作为历史基数，
-        在沿链继承之前与账单押金合并、扣除已消耗部分。电费押金没有这个回退：它从一开始就以账单存在
-        （老合同靠补开），链上没有电费押金单就是 0。按种类各自判断：老合同补开了电费押金单，
-        不能因此让房屋押金失去回退、凭空少退一笔押金。
+        押金只认账单：签约与续约上调都由 `lease_creation` 开押金单，合同的 `deposit` 字段
+        不参与持有额计算。链上没有某种押金单，那种押金就是 0。
         """
-        ancestors = self.predecessors(lease.id)
-        origin = ancestors[-1] if ancestors else lease
-        legacy = (origin.id, self._legacy_house_base(lease))
-        lines, _src = self._chain(lease.id, {lease.id}, legacy=legacy)
+        lines, _src = self._chain(lease.id, {lease.id})
         lines = lines or {}
         return {
             HOUSE_LINE: lines.get(HOUSE_LINE, Decimal("0")),
             ELECTRIC_LINE: lines.get(ELECTRIC_LINE, Decimal("0")),
         }
-
-    def _legacy_house_base(self, lease: Lease) -> Decimal:
-        """接续链上没有账单承载的那部分房屋押金：老合同（押金账单出现之前签的）押着的钱。
-
-        老合同续约上调押金：接续合同名下只开一张差额单（1000→1500 开 500），前驱没有任何押金单，
-        按单继承什么也拿不到，押着 1500、退租只退 500（A-06）。正常押金单也会结转到接续合同，
-        所以不能只看前驱有没有单：用最初约定及后续上调额，扣掉链上押金单原始本金，识别未由账单
-        承载的基数。下调约定不退钱；账单改额、作废、按实收收尾也不增加历史基数。
-        基数只在链的最老一份进入资金池，然后与有账单的押金一起扣除每个前驱的已消耗部分。
-        不能在继承结束后回退当前合同字段，否则前驱已退的历史押金会重新出现，电费押金也会被误扣。
-        """
-        chain, seen, cur = [lease], {lease.id}, lease.id
-        while True:
-            prev_id = self.predecessor_of.get(cur)
-            if prev_id is None or prev_id in seen or prev_id not in self.lease_by_id:
-                break
-            seen.add(prev_id)
-            chain.append(self.lease_by_id[prev_id])
-            cur = prev_id
-        if HOUSE_LINE in (self.lines_by_lease.get(chain[-1].id) or {}):
-            return Decimal("0")
-        if not any(HOUSE_LINE in (self.lines_by_lease.get(l.id) or {}) for l in chain):
-            return q2(chain[-1].deposit or 0)
-        on_bills = sum((self.house_due_by_lease.get(l.id, Decimal("0")) for l in chain), Decimal("0"))
-        original = q2(chain[-1].deposit or 0)
-        agreed = original + sum(
-            (max(q2(child.deposit or 0) - q2(parent.deposit or 0), Decimal("0"))
-             for child, parent in zip(chain, chain[1:])), Decimal("0"),
-        )
-        return min(original, max(q2(agreed - on_bills), Decimal("0")))
 
     def has_line(self, lease: Lease, line: str) -> bool:
         """本合同或其接续链前驱有没有这种押金的账单（不论收没收、作废没作废）。"""
@@ -334,25 +285,22 @@ class DepositIndex:
         _lines, src = self._chain(lease.id, {lease.id})
         return q2(sum(self.breakdown(lease).values(), Decimal("0"))), src
 
-    def _chain(
-        self, lease_id: int, seen: set[int], *, legacy: tuple[int, Decimal] | None = None,
-    ) -> tuple[dict[str, Decimal] | None, Lease | None]:
-        """递归求按种类的持有；legacy 只在原合同加入，随后与账单资金一起扣除消费。"""
+    def _chain(self, lease_id: int, seen: set[int]) -> tuple[dict[str, Decimal] | None, Lease | None]:
+        """递归求按种类的持有：本合同押金单实收 + 前驱继承（前驱持有 − 前驱已消耗）。"""
         own = self.lines_by_lease.get(lease_id)
         inherited: dict[str, Decimal] | None = None
         src: Lease | None = None
         prev_id = self.predecessor_of.get(lease_id)
         if prev_id is not None and prev_id not in seen:
             seen.add(prev_id)
-            prev_lines, prev_src = self._chain(prev_id, seen, legacy=legacy)
+            prev_lines, prev_src = self._chain(prev_id, seen)
             if prev_lines is not None:
                 consumed = self.consumed_by_lease.get(prev_id, Decimal("0"))
                 inherited = _net_after_refund(prev_lines, consumed)
                 src = prev_src
-        legacy_amount = legacy[1] if legacy is not None and legacy[0] == lease_id else Decimal("0")
-        if own is None and inherited is None and legacy_amount <= 0:
+        if own is None and inherited is None:
             return None, None
-        lines: dict[str, Decimal] = {HOUSE_LINE: legacy_amount} if legacy_amount > 0 else {}
+        lines: dict[str, Decimal] = {}
         for part in (own or {}, inherited or {}):
             for line, amount in part.items():
                 lines[line] = q2(lines.get(line, Decimal("0")) + amount)

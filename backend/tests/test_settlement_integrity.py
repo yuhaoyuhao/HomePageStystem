@@ -125,47 +125,14 @@ def test_successor_never_reuses_settled_overpayment(client, admin, base_data, se
     assert result["refund"] == (868.81 if settlement == "offset_only" else 935.48), result
 
 
-@pytest.mark.parametrize("increase", [False, True])
-def test_legacy_deposit_is_consumed_before_successor_inherits(client, admin, base_data, increase):
-    old = sign(client, admin, base_data, "2026-09-01", "2026-09-30")
-    with SessionLocal() as db:
-        db.query(Bill).filter(Bill.lease_id == old["id"], Bill.type == "deposit").delete()
-        db.commit()
-    generate(client, admin, "2026-09")
-    pay_off(client, admin, rent_bill(client, admin, old["id"], "2026-09")["id"], "966.67")
-    new = renew(client, admin, old, "1500" if increase else "1000")
-    if increase:
-        pay_off(client, admin, deposit_bill_of(client, admin, new["id"])["id"], "500")
-    r = client.post(f"{API}/leases/{old['id']}/checkout", headers=admin, json={"checkout_date": "2026-09-29"})
-    assert r.status_code == 200 and r.json()["data"]["refund"] == 1000.0, r.text
-    detail = client.get(f"{API}/leases/{new['id']}", headers=admin).json()["data"]
-    assert detail["deposit_paid"] == (500.0 if increase else 0.0), detail
-    with travel_to(date(2026, 10, 2)):
-        generate(client, admin, "2026-10")
-        pay_off(client, admin, rent_bill(client, admin, new["id"], "2026-10")["id"], "1000")
-        r = client.post(f"{API}/leases/{new['id']}/checkout", headers=admin, json={"checkout_date": "2026-10-02"})
-    assert r.status_code == 200, r.text
-    assert r.json()["data"]["refund"] == (1435.48 if increase else 935.48), r.json()
-
-
-def test_legacy_house_and_electric_share_one_consumption_pool():
-    a, b = Lease(id=1, deposit=Decimal("1000")), Lease(id=2, deposit=Decimal("1000"))
-    idx = deposit_settlement.DepositIndex(
-        {1: {"electric_deposit": Decimal("300")}}, {1: Decimal("500")}, {1}, {2: 1}, {1: a, 2: b},
-    )
-    assert idx.breakdown(b) == {"deposit": Decimal("500"), "electric_deposit": Decimal("300")}
-
-
-def test_legacy_deposit_survives_reduction_then_new_difference_bill():
+def test_deposit_held_only_counts_bills_not_lease_field():
     a = Lease(id=1, deposit=Decimal("1000"))
-    b = Lease(id=2, deposit=Decimal("0"))
-    c = Lease(id=3, deposit=Decimal("500"))
+    b = Lease(id=2, deposit=Decimal("1500"))
     idx = deposit_settlement.DepositIndex(
-        {3: {"deposit": Decimal("500")}}, {}, set(), {2: 1, 3: 2}, {1: a, 2: b, 3: c},
-        house_due_by_lease={3: Decimal("500")},
+        {2: {"deposit": Decimal("500")}}, {}, set(), {2: 1}, {1: a, 2: b},
     )
-    # 下调约定不自动退押金；老押金 1000 加后来实际补收 500，不能只看到最后的合同字段。
-    assert idx.held(c) == Decimal("1500")
+    # 押金只认账单：合同字段 1500、链上只有 500 的押金单，持有就是 500。
+    assert idx.held(b) == Decimal("500")
 
 
 def test_carried_partially_paid_deposit_does_not_become_legacy_money(client, admin, base_data):

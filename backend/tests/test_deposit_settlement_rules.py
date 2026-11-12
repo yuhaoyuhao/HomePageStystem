@@ -531,29 +531,6 @@ def test_successor_checkout_overpaid_offset_not_swallowed_by_renewal_carry(clien
 
 
 @needs_frozen_today
-def test_legacy_lease_without_deposit_bill_keeps_base_after_renewal_raise(client, admin, base_data):
-    """押金账单出现之前签的老合同（押金 1000、名下没有押金单）续约上调到 1500，只开 500 差额单。
-    以前前驱没有押金单就什么也不继承，押着 1500、退租只退 500。"""
-    room = _room(client, admin, base_data, "Q101")
-    a = _sign(client, admin, room, _tenant(client, admin, "老合同押金"), "2026-03-01", "2026-09-30", deposit="1000")
-    db = SessionLocal()
-    try:
-        db.query(Bill).filter(Bill.lease_id == a["id"], Bill.type == "deposit").delete()
-        db.commit()
-    finally:
-        db.close()
-    assert _lease_p2(client, admin, a["id"])["deposit_paid"] == 1000.0  # 整条链没有押金单：回退合同字段
-
-    r = client.post(f"{API}/leases/{a['id']}/renew", headers=admin, json={"end_date": "2027-09-30", "deposit": "1500"})
-    assert r.status_code == 200, r.text
-    b = r.json()["data"]
-    diff = deposit_bill_of(client, admin, b["id"])
-    assert diff["amount_due"] == 500.0
-    pay_off(client, admin, diff["id"], 500)
-    assert _lease_p2(client, admin, b["id"])["deposit_paid"] == 1500.0
-
-
-@needs_frozen_today
 def test_checkout_merges_renewal_overpaid_into_refund(client, admin, base_data):
     """续约降租留下的多缴（7 月已收 950、新应收 900 → overpaid_out 50）：以前只写「需人工退还」，
     退租时也不并入退还，按系统数据结算这 50 就丢了。现在退租并入多缴（先抵欠缴、余下随押金退）。"""

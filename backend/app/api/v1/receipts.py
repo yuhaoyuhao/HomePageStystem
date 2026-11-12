@@ -8,7 +8,7 @@ import secrets
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from ...core.database import get_db
 from ...core.errors import (
@@ -22,7 +22,7 @@ from ...core.errors import (
 from ...core.deps import get_current_user, require_admin
 from ...domain import bill_kind, enums
 from ...domain.charges import q2
-from ...models.models import Bill, Lease, Receipt, Room, SysConfig
+from ...models.models import Bill, Receipt, SysConfig
 from ...core.response import ok
 from ...services.audit import client_ip, log_op
 from ...services.bill_presentation import charge_lines, status_label
@@ -314,7 +314,7 @@ def list_receipts(
             "active": receipt.revoked_at is None,
             "revoked_at": str(receipt.revoked_at) if receipt.revoked_at else None,
             "replacement_id": receipt.replacement_id,
-            "snapshot_status": (receipt.snapshot or {}).get("snapshot_status") if receipt.snapshot else "legacy_live",
+            "snapshot_status": receipt.snapshot.get("snapshot_status"),
         }
         for receipt in rows
     ])
@@ -330,23 +330,10 @@ def public_receipt(code: str, response: Response, db: Session = Depends(get_db))
     if hasattr(db, "connection"):
         db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
     receipt = _get_receipt(db, code)
-    bill = (
-        db.query(Bill)
-        .options(
-            joinedload(Bill.room).joinedload(Room.courtyard),
-            joinedload(Bill.lease).joinedload(Lease.tenant),
-        )
-        .filter(Bill.id == receipt.bill_id)
-        .first()
-    )
+    bill = db.query(Bill.status).filter(Bill.id == receipt.bill_id).first()
     if bill is None or bill.status == "voided":
         raise AppError(404, "收据不存在或已失效", RECEIPT_NOT_FOUND)
-
-    if receipt.snapshot is not None:
-        return ok(receipt.snapshot)
-    data = _receipt_data(db, bill, receipt.payment_id)
-    data.update({"snapshot_status": "legacy_live", "generated_at": None, "today": None})
-    return ok(data)
+    return ok(receipt.snapshot)
 
 
 def _receipt_data(db: Session, bill: Bill, payment_id: int | None) -> dict:

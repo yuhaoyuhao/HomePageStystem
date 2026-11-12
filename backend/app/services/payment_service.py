@@ -314,15 +314,13 @@ def refundable_receipts(bill: Bill) -> dict[int, Decimal]:
             paid_back[sid] = paid_back.get(sid, Decimal("0")) - record.amount
     closed = bill.lease is not None and bill.lease.checkout_date is not None
     available = max(q2(bill.amount_received - _unreleased_reserve(bill)), Decimal("0"))
-    # 存量续约单有已使用多缴但无逐笔占用证据时，不能猜哪些原收款可退。
-    unverified_excess = Decimal(str(Charges.of(bill).meta.get("overpaid_out") or 0)) > 0
+    # 已退租的单，原收款要有结算占用记录（settlement_reserved 非空）才能核实可退余额。
     return {
         record.id: min(available, max(
             q2(record.amount - (record.settlement_reserved or 0) - paid_back.get(record.id, 0)), Decimal("0")
         ))
         for record in bill.payments if _cash_receipt(record)
-        and not ((closed or (unverified_excess and record.income_allocation is None))
-                 and record.settlement_reserved is None)
+        and not (closed and record.settlement_reserved is None)
     }
 
 
@@ -340,16 +338,8 @@ def reserve_checkout_cash(db: Session, lease_id: int | None, used: dict[int, Dec
     refunds = dict(db.query(PaymentRecord.refund_of_payment_id, -func.sum(PaymentRecord.amount)).filter(
         PaymentRecord.refund_of_payment_id.in_([record.id for record in rows])
     ).group_by(PaymentRecord.refund_of_payment_id).all())
-    legacy_carries = {bill_id for (bill_id,) in db.query(PaymentRecord.carry_source_bill_id).filter(
-        PaymentRecord.carry_source_bill_id.in_({record.bill_id for record in rows}),
-        PaymentRecord.flow_kind == ledger.CARRY,
-        PaymentRecord.income_allocation.is_(None),
-    ).distinct()}
     remaining = dict(used)
     for record in rows:
-        if record.bill_id in legacy_carries and record.settlement_reserved is None:
-            # 旧转抵能指向账单，不能证明已从哪笔原收款占用。不可把 NULL 升格为已核实。
-            continue
         reserved = record.settlement_reserved or Decimal("0")
         take = min(max(record.amount - reserved - refunds.get(record.id, 0), Decimal("0")),
                    remaining.get(record.bill_id, Decimal("0")))
@@ -364,7 +354,7 @@ def _register_ordinary_refund(
     pay_method: str, paid_at: datetime | None, operator_id: int, key: str | None,
     remark: str | None, before_commit: Callable[[Bill, PaymentRecord], None] | None,
 ) -> tuple[Bill, PaymentRecord, bool]:
-    from .income import BUCKETS, bill_allocations, freeze_legacy_basis, settled_refund_buckets
+    from .income import BUCKETS, bill_allocations, settled_refund_buckets
 
     if key is None:
         raise AppError(400, "普通退款必须提供幂等键", PAY_AMOUNT_INVALID)
@@ -399,7 +389,6 @@ def _register_ordinary_refund(
             raise AppError(400, "结算后的退款调整不能早于原退租结算日期", PAID_AT_INVALID)
     if effect == "restore_due" and not overdue.is_chased(bill):
         raise AppError(400, "该账期退租后不再追缴，请选择同步减免", REFUND_SOURCE_UNVERIFIED)
-    freeze_legacy_basis(db, bill)
     reserve = _unreleased_reserve(bill)
     net_received = q2(bill.amount_received - reserve)
     splits = list(bill_allocations(db, bill))
@@ -489,9 +478,6 @@ def reverse_offset(
     amount = q2(record.amount)
     from .income import bill_allocations
     allocation = next(parts for row, parts, _ in bill_allocations(db, bill) if row.id == record.id)
-    if record.income_allocation is None:
-        # 迁移前的正流水以冻结基准固定；否则作废原单时只剩新负数冲回，历史失真。
-        record.income_allocation = {bucket: str(value) for bucket, value in allocation.items()}
     reversal = PaymentRecord(
         bill_id=bill.id,
         amount=-amount,

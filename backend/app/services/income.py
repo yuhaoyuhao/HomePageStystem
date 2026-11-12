@@ -23,7 +23,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, cast, func, or_, select
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ..domain import bill_kind
@@ -171,42 +171,35 @@ def _split_within_due(bill_type: str, detail, due, amount: Decimal) -> tuple[Dec
     return (zero, zero, amount)
 
 
-def freeze_legacy_basis(db: Session, bill: Bill) -> None:
-    if bill.income_basis is None:
-        last_payment = db.query(func.max(PaymentRecord.id)).filter(PaymentRecord.bill_id == bill.id).scalar()
-        bill.income_basis = {"due": str(bill.amount_due), "detail": bill.detail, "last_payment_id": last_payment or 0}
-
-
 def payment_allocation(bill: Bill, amount, before=0) -> dict[str, str]:
+    """一笔到账在入账那一刻的分桶，写进 `PaymentRecord.income_allocation` 后不再改。"""
     return {bucket: str(q2(value)) for bucket, value in zip(
         BUCKETS, split_payment(bill.type, bill.detail, bill.amount_due, amount, before)
     )}
 
 
-def _split(btype, detail, due, basis, snapshot, amount, before):
+def _split(btype, detail, due, snapshot, amount, before):
+    """流水的分桶：取入账时写下的 `income_allocation`。
+
+    计收入的收款、抵扣、撤销、普通退款在写入时都带分桶（`register_payment`、`reverse_offset`、
+    普通退款）。没有分桶的只有不计收入的流水（结算占用释放等），这里按当前构成算一个值，
+    只用来推进同一账单的累计已收，不进收入统计。
+    """
     if snapshot is not None:
         return tuple(float(q2(snapshot[k])) for k in BUCKETS)
-    if basis is not None:
-        detail, due = basis["detail"], basis["due"]
     return split_payment(btype, detail, due, amount, before)
 
 
 def bill_allocations(db: Session, bill: Bill):
-    """逐笔原分摊（含退款）；仅旧流水按迁移时基准回算。"""
+    """逐笔分桶（含退款），按 (paid_at, id) 排序：[(流水, {桶: 金额}, 此前累计已收), ...]。"""
     records = db.query(PaymentRecord).filter(PaymentRecord.bill_id == bill.id).order_by(
         PaymentRecord.paid_at, PaymentRecord.id
     )
     before = Decimal("0")
-    legacy_before = Decimal("0")
-    last_legacy_id = (bill.income_basis or {}).get("last_payment_id")
     for record in records:
-        previous = before if last_legacy_id is None else legacy_before
-        parts = _split(bill.type, bill.detail, bill.amount_due, bill.income_basis,
-                       record.income_allocation, record.amount, previous)
+        parts = _split(bill.type, bill.detail, bill.amount_due, record.income_allocation, record.amount, before)
         yield record, dict(zip(BUCKETS, map(q2, parts))), before
         before += record.amount
-        if last_legacy_id is not None and record.id <= last_legacy_id:
-            legacy_before += record.amount
 
 
 def _recognized(record: PaymentRecord) -> bool:
@@ -240,7 +233,6 @@ def settled_refund_buckets(db: Session, bill: Bill, splits) -> dict[str, Decimal
 
 def record_checkout_adjustment(db: Session, bill: Bill, charges: Charges, on: date) -> None:
     """退租折算只重分类尚未退款的净收入，差额记在结算账期。"""
-    freeze_legacy_basis(db, bill)
     splits = list(bill_allocations(db, bill))
     actual = _recognized_buckets(db, bill, splits)
     returned: dict[int, Decimal] = {}
@@ -264,45 +256,23 @@ def record_checkout_adjustment(db: Session, bill: Bill, charges: Charges, on: da
 
 
 def income_payments(db: Session, start: date, end: date | None = None):
-    """到账月收入口径的收款流水：[(paid_at, 租金, 水电, 其他), ...]，已按 split_payment 分好桶。
+    """到账月收入口径的收款流水：[(paid_at, 租金, 水电, 其他), ...]，取每笔入账时写下的分桶。
 
-    - 只取收款方向、未作废、计收入类型的账单（押金收退不是收入，ADR-0005）；
+    - 只取收款方向、计收入类型的账单（押金收退不是收入，ADR-0005）；
     - 「多缴挪去抵欠」的转账流水不是新收入（`income_flow_clause`）；
-    - 每笔流水带上同一账单在它之前的累计已收（按 paid_at, id），分桶据此判断哪部分超出应收（D-04）。
-      累计按账单的**全部**流水算（含窗口之外的、ovp-offset 与负数撤销流水）——它就是
-      `amount_received` 的逐笔展开，所以窗口函数放在子查询里，先算累计再按窗口过滤。
+    - 分桶是入账那一刻定下的（`income_allocation`）：后来改单、退租折算不重分过去的流水，
+      分类变化另记 `IncomeAdjustment`。
 
     这是逐笔明细，**还没冲回**退回的多缴。按月汇总请用 `cash_income_by_month`。
     """
-    received_before = (
-        func.sum(PaymentRecord.amount).over(
-            partition_by=PaymentRecord.bill_id,
-            order_by=(PaymentRecord.paid_at, PaymentRecord.id),
-            rows=(None, 0),
-        )
-        - PaymentRecord.amount
-    )
     window = [PaymentRecord.paid_at >= start]
     if end is not None:
         window.append(PaymentRecord.paid_at < end + timedelta(days=1))
     cash = or_(PaymentRecord.direction == "in", PaymentRecord.refund_of_payment_id.isnot(None))
-    # 只有窗口内仍有旧流水的账单才需要历史窗口；对这些账单仍保留窗口前累计。
-    legacy_bills = select(PaymentRecord.bill_id).where(
-        *window, cash, income_flow_clause(), PaymentRecord.income_allocation.is_(None),
-    ).distinct()
-    last_legacy_id = func.json_extract(Bill.income_basis, "$.last_payment_id")
-    cumulative = db.query(PaymentRecord.id.label("id"), received_before.label("received_before")).join(
-        Bill, PaymentRecord.bill_id == Bill.id,
-    ).filter(
-        PaymentRecord.bill_id.in_(legacy_bills),
-        or_(last_legacy_id.is_(None), PaymentRecord.id <= cast(last_legacy_id, BigInteger)),
-    ).subquery()
     query = (
         db.query(PaymentRecord.paid_at, PaymentRecord.amount, Bill.type, Bill.detail, Bill.amount_due,
-                 Bill.income_basis, PaymentRecord.income_allocation,
-                 cumulative.c.received_before)
+                 PaymentRecord.income_allocation)
         .join(Bill, PaymentRecord.bill_id == Bill.id)
-        .outerjoin(cumulative, cumulative.c.id == PaymentRecord.id)
         .filter(
             *window, cash,
             # 已记过的到账及撤销必须保留；作废不能抹掉历史月份。
@@ -312,8 +282,8 @@ def income_payments(db: Session, start: date, end: date | None = None):
         )
     )
     return [
-        (paid_at, *_split(btype, bdetail, bdue, basis, snapshot, amount, before))
-        for paid_at, amount, btype, bdetail, bdue, basis, snapshot, before in query
+        (paid_at, *_split(btype, bdetail, bdue, snapshot, amount, 0))
+        for paid_at, amount, btype, bdetail, bdue, snapshot in query
     ]
 
 

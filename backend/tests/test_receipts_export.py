@@ -62,24 +62,6 @@ class TestReceipt:
             after = [client.get(f"/api/v1/public/receipts/{code}").json()["data"] for code in codes]
         assert after == before
 
-    def test_legacy_receipt_discloses_live_content(self, client, admin, base_data):
-        from app.core.database import SessionLocal
-        from app.models.models import Receipt
-
-        _, bill = _sign_and_bill(client, admin, base_data)
-        with SessionLocal() as db:
-            db.add(Receipt(code="legacytestcode01", bill_id=bill["id"]))
-            db.commit()
-        data = client.get("/api/v1/public/receipts/legacytestcode01").json()["data"]
-        assert data["snapshot_status"] == "legacy_live"
-        assert data["generated_at"] is None
-        assert data["today"] is None
-        client.put("/api/v1/config", headers=admin, json={"items": {"company_name": "后来改名的公司"}})
-        changed = client.get("/api/v1/public/receipts/legacytestcode01").json()["data"]
-        assert changed["company_name"] == "后来改名的公司"
-        assert changed["snapshot_status"] == "legacy_live"
-        assert changed["generated_at"] is None
-
     def test_public_page_needs_no_login(self, client, admin, base_data):
         _, bill = _sign_and_bill(client, admin, base_data)
         client.post(f"/api/v1/bills/{bill['id']}/pay", headers=admin, json={"amount": "1200", "pay_method": "wechat"})

@@ -10,7 +10,7 @@ D4（押金退还单改低 → 退租后追加扣款）与押金改额仅管理�
 「在手押金」里：不转收入、没有单据、台账有一笔不知去向的钱。现在：
 
 1. 开一张「退租后追加扣款」单（赔偿类，金额 R − R'，账期 = 当月，应缴日 = 今天），
-   meta `refund_bill_id` 指回退还单；
+   `refund_source_bill_id` 指回退还单（meta `refund_bill_id` 同值，给接口响应用）；
 2. 立即用押金抵扣结清（`pay_method=deposit` 流水，走 `register_payment`，幂等键用
    deposit_settlement 的保留前缀）——押金抵扣计入当天收入、从在手押金扣掉；
 3. 退还单里先扣押金部分、押金部分不够才动多缴（与退租结算 `plan_offsets` 同一顺序）：
@@ -31,7 +31,6 @@ D4（押金退还单改低 → 退租后追加扣款）与押金改额仅管理�
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ..core.errors import (
@@ -89,28 +88,16 @@ def settlement_ceiling(bill: Bill) -> Decimal:
 
 def deductions_of(db: Session, refund_bill: Bill) -> list[Bill]:
     """这张退还单名下未作废的追加扣款单，新的在前（撤销按后进先出）。"""
-    rows = (
+    return (
         db.query(Bill)
         .filter(
-            Bill.lease_id == refund_bill.lease_id,
+            Bill.refund_source_bill_id == refund_bill.id,
             Bill.type == bill_kind.COMPENSATION_CODE,
             Bill.status != "voided",
-            or_(Bill.refund_source_bill_id == refund_bill.id, Bill.refund_source_bill_id.is_(None)),
         )
         .order_by(Bill.id.desc())
         .all()
     )
-    return [b for b in rows if (b.refund_source_bill_id or _refund_bill_id(b.detail)) == refund_bill.id]
-
-
-def _refund_bill_id(detail) -> int:
-    """追加扣款单 meta 里指回的退还单 id；没有或无法解析为 0。"""
-    if not isinstance(detail, dict):
-        return 0
-    try:
-        return int(detail.get("refund_bill_id") or 0)
-    except (TypeError, ValueError):
-        return 0
 
 
 def settled_refunds_with_deductions(db: Session, bills: list[Bill]) -> set[int]:
@@ -120,16 +107,16 @@ def settled_refunds_with_deductions(db: Session, bills: list[Bill]) -> set[int]:
     if not refunds:
         return set()
     rows = (
-        db.query(Bill.refund_source_bill_id, Bill.detail)
+        db.query(Bill.refund_source_bill_id)
         .filter(
-            Bill.lease_id.in_(set(refunds.values())),
+            Bill.refund_source_bill_id.in_(refunds),
             Bill.type == bill_kind.COMPENSATION_CODE,
             Bill.status != "voided",
-            or_(Bill.refund_source_bill_id.in_(refunds), Bill.refund_source_bill_id.is_(None)),
         )
+        .distinct()
         .all()
     )
-    return {source_id or _refund_bill_id(detail) for source_id, detail in rows} & set(refunds)
+    return {source_id for (source_id,) in rows}
 
 
 def reopens_settled_refund(db: Session, bill: Bill, new_amount: Decimal) -> bool:
@@ -207,11 +194,10 @@ def _undo(db: Session, refund_bill: Bill, deduction: Bill, operator_id: int) -> 
     """撤销一张追加扣款：冲回它的押金/多缴抵扣流水、作废它、把钱还给退还单。返回撤回额。"""
     lease_id = refund_bill.lease_id
     restored_overpaid = Decimal("0")
-    legacy_overpaid = Decimal("0")
     records = db.query(PaymentRecord).filter(PaymentRecord.bill_id == deduction.id).all()
     for rec in records:
         kind = flows.flow_kind(rec)
-        if (kind not in (flows.DEPOSIT, flows.OVERPAID, flows.DEDUCTION)
+        if (kind not in (flows.DEPOSIT, flows.DEDUCTION)
                 or flows.settlement_lease_id(rec) != lease_id or q2(rec.amount) <= 0):
             continue
         payment_service.reverse_offset(
@@ -221,20 +207,13 @@ def _undo(db: Session, refund_bill: Bill, deduction: Bill, operator_id: int) -> 
             idempotency_key=f"{rec.idempotency_key}:{UNDO_SUFFIX}",
             remark=f"撤销{DEDUCTION_REMARK}：冲回抵扣",
         )
-        if kind in (flows.DEDUCTION, flows.OVERPAID):
+        if kind == flows.DEDUCTION:
             restored_overpaid += q2(rec.amount)
-        if kind == flows.OVERPAID:
-            # 功能上线前的旧扣款：当时靠「退租账期少冲回」计的收入，撤销时冲回也要回到那里
-            legacy_overpaid += q2(rec.amount)
     amount = q2(deduction.amount_due)
     deduction.status = "voided"
     deduction.remark = append_remark(deduction.remark, f"押金退还单 {refund_bill.bill_no} 改高，撤销本次扣款")
     over = deposit_settlement.overpaid(refund_bill.detail)
     _set_refund_amount(refund_bill, q2(refund_bill.amount_due + amount), q2(over + restored_overpaid))
-    if legacy_overpaid > 0 and isinstance(refund_bill.detail, dict) and "overpaid_settled" in refund_bill.detail:
-        charges = Charges.of(refund_bill)
-        charges.set_meta(overpaid_settled=float(q2(deposit_settlement.settled_overpaid(refund_bill.detail) + legacy_overpaid)))
-        charges.apply_to(refund_bill)
     return amount
 
 

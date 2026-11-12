@@ -263,7 +263,6 @@ def checkout_settlement(
     for bill, has_history in future:
         if has_history or bill.amount_received > 0:
             # 取消尚未收的未来应收，保留原单、预收余额及双向资金记录。
-            income.freeze_legacy_basis(db, bill)
             Charges.of(bill).adjust_total_to(bill.amount_received).apply_to(bill)
             bill.status = "paid"
             bill.remark = append_remark(bill.remark, "退租取消未来应收，保留收退款记录")

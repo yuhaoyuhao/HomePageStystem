@@ -89,7 +89,6 @@
       </footer>
       <footer class="receipt-foot">
         <p>本凭证不含联系电话与证件号，承租人姓名按凭证惯例保留。</p>
-        <p v-if="data.snapshot_status === 'legacy_live'">历史链接显示当前数据，无法验证原始签发内容。</p>
         <p>由 {{ companyName }} 生成<span v-if="data.generated_at"> · 签发时间：{{ data.generated_at }}</span> · 可凭{{ data.is_payment_receipt ? '流水号' : '凭证编号' }}向房东核实</p>
       </footer>
     </article>

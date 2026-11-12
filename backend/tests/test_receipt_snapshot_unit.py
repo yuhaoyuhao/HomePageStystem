@@ -37,7 +37,7 @@ def test_issue_stores_the_public_snapshot_and_issue_time(monkeypatch):
 def test_voided_bill_invalidates_even_an_issued_snapshot(monkeypatch):
     receipt = SimpleNamespace(bill_id=1, snapshot={"bill": {"bill_no": "ZD1"}})
     db = MagicMock()
-    db.query.return_value.options.return_value.filter.return_value.first.return_value = SimpleNamespace(status="voided")
+    db.query.return_value.filter.return_value.first.return_value = SimpleNamespace(status="voided")
     monkeypatch.setattr(receipts, "_get_receipt", lambda _db, _code: receipt)
 
     with pytest.raises(AppError) as error:
@@ -48,7 +48,7 @@ def test_voided_bill_invalidates_even_an_issued_snapshot(monkeypatch):
 def test_public_receipt_disables_caching(monkeypatch):
     receipt = SimpleNamespace(bill_id=1, snapshot={"bill": {"bill_no": "ZD1"}})
     db = MagicMock()
-    db.query.return_value.options.return_value.filter.return_value.first.return_value = SimpleNamespace(status="paid")
+    db.query.return_value.filter.return_value.first.return_value = SimpleNamespace(status="paid")
     monkeypatch.setattr(receipts, "_get_receipt", lambda _db, _code: receipt)
     response = Response()
 
@@ -69,7 +69,7 @@ def test_missing_public_receipt_disables_caching(monkeypatch):
 
 def test_issued_public_receipt_disables_caching_over_http(monkeypatch):
     db = MagicMock()
-    db.query.return_value.options.return_value.filter.return_value.first.return_value = SimpleNamespace(status="paid")
+    db.query.return_value.filter.return_value.first.return_value = SimpleNamespace(status="paid")
     snapshot = {"bill": {"bill_no": "ZD1"}, "snapshot_status": "issued"}
     monkeypatch.setattr(receipts, "_get_receipt", lambda _db, _code: SimpleNamespace(bill_id=1, snapshot=snapshot))
     monkeypatch.setitem(app.dependency_overrides, get_db, lambda: db)
@@ -81,7 +81,7 @@ def test_issued_public_receipt_disables_caching_over_http(monkeypatch):
 
 def test_voided_public_receipt_disables_caching(monkeypatch):
     db = MagicMock()
-    db.query.return_value.options.return_value.filter.return_value.first.return_value = SimpleNamespace(status="voided")
+    db.query.return_value.filter.return_value.first.return_value = SimpleNamespace(status="voided")
     monkeypatch.setattr(receipts, "_get_receipt", lambda _db, _code: SimpleNamespace(bill_id=1))
     monkeypatch.setitem(app.dependency_overrides, get_db, lambda: db)
     response = TestClient(app).get("/api/v1/public/receipts/voided")

@@ -55,14 +55,6 @@ describe('Receipt 退款凭证', () => {
     expect(wrapper.text()).toContain('SJ1')
   })
 
-  it('历史实时凭证明确提示不能验证原始签发内容', async () => {
-    apiMocks.getPublicReceipt.mockResolvedValue({ ...refundReceipt('paid', 800, 0), snapshot_status: 'legacy_live', generated_at: null })
-    const wrapper = mount(Receipt, { global: { stubs: nuxtUIStubs() } })
-    await flushPromises()
-    expect(wrapper.text()).toContain('历史链接显示当前数据，无法验证原始签发内容')
-    expect(wrapper.text()).not.toContain('签发时间：')
-  })
-
   it('已退退款凭证显示已退金额和退款记录，不显示收款记录', async () => {
     apiMocks.getPublicReceipt.mockResolvedValue(refundReceipt(
       'paid',
