@@ -47,7 +47,12 @@
           <template #waterAmount="{ row }"><span :title="`单价（大人 / 小孩）${waterPriceText(row.water)}`"><AmountValue :value="waterPreview(row.water)" tone="ok" /></span></template>
           <template #electricPrevious="{ row }"><span class="num">{{ row.electric.previous_reading ?? '—' }}</span></template>
           <template #electricEdit="{ row }"><MeterInput :cell="row.electric" unit="度" :row="row" @change="updateCell(row.electric, $event)" /></template>
-          <template #electricUsage="{ row }"><span class="num">{{ calcUsage(row.electric) ?? '—' }}</span></template>
+          <template #electricUsage="{ row }">
+            <span class="usage-cell">
+              <i class="usage-bar" :style="{ width: usageWidth(row.electric) }" aria-hidden="true" />
+              <span class="num">{{ calcUsage(row.electric) ?? '—' }}</span>
+            </span>
+          </template>
           <template #electricAmount="{ row }"><AmountValue :value="calcAmount(row.electric)" tone="ok" /></template>
           <template #status="{ row }"><MeterStatus :row="row" /></template>
         </DataTable>
@@ -158,13 +163,20 @@ const meterColumnGroups = [
   { key: 'electric', label: '电费 · 按电表读数', columns: ['electricPrevious', 'electricEdit', 'electricUsage', 'electricAmount'], class: 'meter-electric-group' },
 ]
 // 分组只组织表头；叶子列顺序保持不变，Enter 继续按当前行的水费、电表顺序跳格。
+// 用量条的基准是当前页最大用量：跨页比较没有意义（每页数据不同）
+const maxUsage = computed(() => Math.max(0, ...visibleRows.value.map((row) => calcUsage(row.electric) || 0)))
+function usageWidth(cell) {
+  const used = calcUsage(cell)
+  if (!used || !maxUsage.value) return '0%'
+  return Math.round((used / maxUsage.value) * 100) + '%'
+}
 const meterColumns = [
   { key: 'room', label: '房间 / 租客', width: '8.5rem' },
   { key: 'waterEdit', label: '人数 / 金额录入', width: '25rem', class: 'meter-water-column meter-water-start' },
   { key: 'waterAmount', label: '水费（元）', align: 'right', width: '4.5rem', class: 'meter-water-column' },
   { key: 'electricPrevious', label: '上次读数', align: 'right', width: '4rem', class: 'meter-electric-column meter-electric-start' },
   { key: 'electricEdit', label: '本次读数（度）', width: '8rem', class: 'meter-electric-column meter-electric-edit' },
-  { key: 'electricUsage', label: '用电量', align: 'right', width: '3rem', class: 'meter-electric-column meter-electric-usage' },
+  { key: 'electricUsage', label: '用电量', align: 'right', width: '5.5rem', class: 'meter-electric-column meter-electric-usage' },
   { key: 'electricAmount', label: '电费（元）', align: 'right', width: '4.5rem', class: 'meter-electric-column' },
   { key: 'status', label: '状态', width: '8rem' },
 ]
@@ -724,6 +736,9 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.usage-cell { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--sp-1); width: 100%; }
+.usage-bar { display: block; height: 4px; min-width: 2px; border-radius: 999px; background: var(--success); }
+
 /* 改动过的读数格：琥珀描边 + 左上角角标。
    原来只有顶部「N 项未保存」的总数 —— 在十几行的抄表表里，房东改完根本看不出
    是哪几格改了，只能自己逐行对照。角标是形状，不只靠颜色，灰度截图也读得出。

@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>登录 · 院落经营台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+<div class="login-shell">
+  <div class="login-card">
+
+    <section class="login-brand">
+      <a class="brand" href="index.html" aria-label="院落经营台">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M16 3.2c6.4 0 11.6 4.3 11.6 9.6 0 4.6-3.9 8.2-8.9 8.2h-2.9c-2.6 0-4.7 1.7-4.7 3.8 0 1.6 1.3 2.9 3.1 2.9" fill="none" stroke="#3FAE4E" stroke-width="3.4" stroke-linecap="round"/>
+          <path d="M16 28.8c-6.4 0-11.6-4.3-11.6-9.6 0-4.6 3.9-8.2 8.9-8.2h2.9c2.6 0 4.7-1.7 4.7-3.8 0-1.6-1.3-2.9-3.1-2.9" fill="none" stroke="#8ED894" stroke-width="3.4" stroke-linecap="round"/>
+        </svg>
+        <span class="brand-name">院落经营台</span>
+      </a>
+
+      <h2 class="login-headline">院子里的账，<br />一眼看清。</h2>
+      <p class="login-sub">房、客、合同、账单四条线在一个界面里对齐。哪间空着、谁还欠钱、本月抄了几户，打开就知道。</p>
+
+      <div class="login-stats">
+        <div class="login-stat"><b>43</b><span>间房 · 3 个院落</span></div>
+        <div class="login-stat"><b>37</b><span>户在租 · 88.1%</span></div>
+        <div class="login-stat"><b>¥12.86万</b><span>本月应收</span></div>
+      </div>
+
+      <p style="margin-top:28px;font-size:10.5px;color:var(--muted)">数据只存在你自己的服务器上 · 不接第三方云</p>
+    </section>
+
+    <section class="login-form">
+      <h1>登录</h1>
+      <p class="login-hint">管理员与房管员使用同一入口，权限在账号里区分</p>
+
+      <div class="login-field">
+        <label for="account">账号</label>
+        <input id="account" name="account" type="text" autocomplete="username" placeholder="手机号或用户名" value="haoyu" />
+      </div>
+
+      <div class="login-field">
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" placeholder="至少 8 位" value="········" />
+      </div>
+
+      <div class="login-row">
+        <label><input type="checkbox" checked /> 记住这台设备</label>
+        <a href="#">忘记密码？</a>
+      </div>
+
+      <button class="login-submit" type="button">进入经营台</button>
+
+      <p class="login-foot">首次部署的初始密码在服务器 .env 的 ADMIN_PASSWORD 里，登录后请立即修改。连续输错 5 次会锁定账号，需管理员解除。</p>
+    </section>
+
+  </div>
+</div>
+</body>
+</html>

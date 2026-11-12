@@ -108,49 +108,44 @@ afterEach(() => {
   document.documentElement.classList.remove('dark')
 })
 
-const navLinks = (wrapper) => wrapper.findAll('a.topbar-nav-item')
-// 「更多」里的入口不在 <a> 上，是下拉项。权限断言要连它们一起看，
-// 否则「某个页面从顶栏挪进更多」会被误判成「入口丢了」。
-// 直接读计算属性：它是这份导航数据的所有者，DOM 结构（下拉项渲染在 portal 里）不该被测试依赖
-const overflowLabels = (wrapper) => wrapper.vm.overflowNav.map((page) => page.title)
+// 侧栏把全部入口平铺出来（不再有「更多」），所以权限断言直接读 DOM 链接即可
+const navLinks = (wrapper) => wrapper.findAll('a.sidebar-item')
 
-describe('MainLayout 顶栏导航与权限', () => {
-  it('顶栏承载全部可见入口，并高亮当前页', async () => {
+describe('MainLayout 侧栏导航与权限', () => {
+  it('侧栏承载全部可见入口，并高亮当前页', async () => {
     const { wrapper } = await mountLayout({ path: '/bills' })
-    const active = wrapper.findAll('a.topbar-nav-item.active')
+    const active = wrapper.findAll('a.sidebar-item.active')
     expect(active).toHaveLength(1)
     expect(active[0].text()).toBe('账单管理')
     expect(active[0].attributes('aria-current')).toBe('page')
     // 其余入口不带 aria-current，读屏才不会把整排导航都念成「当前页」
-    expect(wrapper.findAll('a.topbar-nav-item[aria-current="page"]')).toHaveLength(1)
+    expect(wrapper.findAll('a.sidebar-item[aria-current="page"]')).toHaveLength(1)
     wrapper.unmount()
   })
 
-  it('房管员看到的入口 = 常驻项 + 更多，且不含管理员专属页', async () => {
+  it('房管员看到全部非管理员页面，且不含管理员专属页', async () => {
     const staff = await mountLayout()
     const staffPaths = navLinks(staff.wrapper).map((link) => link.attributes('href'))
-    const staffOverflow = overflowLabels(staff.wrapper)
-    const staffAll = [...navLinks(staff.wrapper).map((link) => link.text()), ...staffOverflow]
+    const staffAll = navLinks(staff.wrapper).map((link) => link.text())
     const expected = PAGES.filter((page) => !page.adminOnly).map((page) => page.title)
-    // 每个非管理员页面都必须可达：要么在顶栏，要么在「更多」里
+    // 侧栏平铺全部入口，每个非管理员页面都必须出现
     expect(staffAll).toEqual(expect.arrayContaining(expected))
     expect(staffPaths).not.toContain('/system')
-    expect(staffOverflow).not.toContain('系统设置')
     staff.wrapper.unmount()
 
     const admin = await mountLayout({ isAdmin: true })
-    expect(overflowLabels(admin.wrapper)).toContain('系统设置')
+    expect(navLinks(admin.wrapper).map((link) => link.attributes('href'))).toContain('/system')
     admin.wrapper.unmount()
   })
 
-  it('顶栏链接走真实 MemoryRouter 完成导航', async () => {
+  it('侧栏链接走真实 MemoryRouter 完成导航', async () => {
     const { wrapper, router } = await mountLayout()
     const roomsLink = navLinks(wrapper).find((link) => link.attributes('href') === '/rooms')
     await roomsLink.trigger('click')
     await router.isReady()
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/rooms')
-    expect(wrapper.find('a.topbar-nav-item.active').text()).toBe('院落与房间')
+    expect(wrapper.find('a.sidebar-item.active').text()).toBe('院落与房间')
     wrapper.unmount()
   })
 
@@ -158,13 +153,13 @@ describe('MainLayout 顶栏导航与权限', () => {
     apiMocks.listRepairs.mockResolvedValue({ total: 3 })
     const { wrapper } = await mountLayout()
     await flushPromises()
-    expect(wrapper.find('.nav-count').text()).toBe('3')
-    expect(wrapper.find('.command-trigger').text()).toContain('Ctrl K')
-    expect(wrapper.find('.command-trigger').text()).toContain('搜索页面与命令')
-    expect(wrapper.find('.command-trigger').attributes('aria-label')).toBe('搜索页面与命令')
+    expect(wrapper.find('.sidebar-count').text()).toBe('3')
+    expect(wrapper.find('.sidebar-search').text()).toContain('Ctrl K')
+    expect(wrapper.find('.sidebar-search').text()).toContain('搜索页面与命令')
+    expect(wrapper.find('.sidebar-search').attributes('aria-label')).toBe('搜索页面与命令')
     // 命令面板只能搜页面与命令，入口文案不能承诺搜房间/租客/账单
-    expect(wrapper.find('.command-trigger').text()).not.toMatch(/租客|账单|单据/)
-    await wrapper.find('.command-trigger').trigger('click')
+    expect(wrapper.find('.sidebar-search').text()).not.toMatch(/租客|账单|单据/)
+    await wrapper.find('.sidebar-search').trigger('click')
     await flushPromises()
     expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
     wrapper.unmount()
@@ -189,4 +184,44 @@ describe('MainLayout 顶栏导航与权限', () => {
   })
 
   // 真实弹层焦点、Esc 与滚动锁在 docs/ui-rebuild-validation 的浏览器验收中覆盖。
+
+  it('窄屏抽屉里必须有账号入口：侧栏收起后否则没有任何登出路径', async () => {
+    const { wrapper } = await mountLayout()
+    // 抽屉默认关闭，打开它
+    const trigger = wrapper.find('.topbar-menu-trigger')
+    expect(trigger.exists()).toBe(true)
+    await trigger.trigger('click')
+    await flushPromises()
+
+    const dialog = wrapper.find('[role="dialog"]')
+    expect(dialog.exists()).toBe(true)
+    expect(dialog.attributes('aria-label')).toBe('导航')
+    // 抽屉底部有账号区，用户名在里面
+    expect(dialog.find('.mobile-nav-account').exists()).toBe(true)
+    expect(dialog.find('.mobile-nav-account').text()).toContain('于海')
+    wrapper.unmount()
+  })
+
+  it('桌面侧栏常驻不折叠，不留一个只会拉出重复导航的折叠按钮', async () => {
+    const { wrapper } = await mountLayout()
+    // 侧栏常驻，桌面没有任何东西可折叠。折叠按钮整个不存在——
+    // 留着它（哪怕 CSS 藏起来）仍会在读屏里多出一个重复入口。
+    expect(wrapper.find('.sidebar-collapse').exists()).toBe(false)
+    expect(wrapper.findAll('button[aria-label="打开导航菜单"]')).toHaveLength(1)
+    // 那个唯一的是顶栏按钮
+    expect(wrapper.find('button[aria-label="打开导航菜单"]').classes()).toContain('topbar-menu-trigger')
+    wrapper.unmount()
+  })
+
+  it('窄屏仍有搜索入口：侧栏收起后命令面板只剩键盘快捷键，手机上没有 ⌘K 可按', async () => {
+    const { wrapper } = await mountLayout()
+    const trigger = wrapper.find('.topbar-search-trigger')
+    expect(trigger.exists()).toBe(true)
+    expect(trigger.attributes('aria-label')).toBe('搜索页面与命令')
+    // 点它要能打开命令面板
+    await trigger.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
 })

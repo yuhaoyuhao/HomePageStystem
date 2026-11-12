@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nuxtUIStubs, deferred } from '../test/nuxtUIStubs'
+
+const root = resolve(import.meta.dirname, '../..')
 
 const apiMocks = vi.hoisted(() => ({ getRoomBoard: vi.fn() }))
 const routerMock = vi.hoisted(() => ({ push: vi.fn() }))
@@ -188,5 +192,29 @@ describe('RoomBoard 状态文案', () => {
     // 方块点开进房间详情，报修单从详情页或报修页进
     await wrapper.findAll('.plan-room')[1].trigger('click')
     expect(routerMock.push).toHaveBeenCalledWith('/rooms/4')
+  })
+})
+
+describe('RoomBoard 房态色条', () => {
+  // 左边那条 3px 的色条就是房态本身。原来它写死 --success，所有房态都是同一条绿条，
+  // 空置/预订/维修读起来跟���租一样。这条锁住「每档房态各有自己的色条」。
+  it('每档房态的方块都有一条自己的状态色条', async () => {
+    const source = readFileSync(resolve(root, 'src/views/RoomBoard.vue'), 'utf8')
+    for (const [status, token] of [
+      ['rented', '--success'],
+      ['vacant', '--text-muted'],
+      ['booked', '--info'],
+      ['repairing', '--danger'],
+    ]) {
+      expect(source, `${status} 缺自己的色条`).toMatch(
+        new RegExp(`\\.plan-room\\.is-${status}::before\\s*\\{[^}]*background:\\s*var\\(${token}\\)`),
+      )
+    }
+  })
+
+  it('色条不再写死绿色：默认色条与在租色条不同', async () => {
+    const source = readFileSync(resolve(root, 'src/views/RoomBoard.vue'), 'utf8')
+    const base = source.match(/\.plan-room::before\s*\{[^}]*\}/)[0]
+    expect(base).not.toMatch(/background:\s*var\(--success\)/)
   })
 })

@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>房态看板 · 院落经营台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="./styles.css" />
+<link rel="stylesheet" href="./ui2.css" />
+<link rel="stylesheet" href="./plan.css" />
+</head>
+<body data-page="board">
+<div class="shell">
+  <aside class="sidebar" id="appSidebar"></aside>
+
+  <main class="main">
+    <header class="topbar" id="appTopbar"></header>
+
+    <div class="page">
+      <div class="title-row">
+        <div class="title-block">
+          <h1>房态看板</h1>
+          <p class="title-desc">43 间房 · 42 间可租 · 在租 37 · 空置 4 · 维修中 1 · 停用 1</p>
+        </div>
+        <div class="title-tools">
+          <button class="date-pill" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.4" width="14" height="12.6" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 8.4h14M7 2.8v3M13 2.8v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <span>今天</span>
+            <i class="sep" aria-hidden="true"></i>
+            <span>2026年10月22日</span>
+          </button>
+          <button class="btn-primary" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.6v10.8M4.6 10h10.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            立即出租
+          </button>
+        </div>
+      </div>
+
+      <div class="stat-strip">
+        <div class="stat"><b>42</b><span>间可租</span></div>
+        <div class="stat"><b>37</b><span>在租</span></div>
+        <div class="stat"><b>4</b><span>空置</span></div>
+        <div class="stat"><b>1</b><span>维修中</span></div>
+        <div class="stat stat--wide"><b>88.1%</b><span>入住率 · 37 / 42</span></div>
+        <div class="stat stat--alert"><b>¥32,200</b><span>本月未收 · 12 户</span></div>
+      </div>
+
+      <div class="view-bar">
+        <div class="view-tabs" role="tablist" aria-label="院落">
+          <button role="tab" aria-selected="true" class="is-active" data-court="A" type="button">一院</button>
+          <button role="tab" aria-selected="false" data-court="B" type="button">二院</button>
+          <button role="tab" aria-selected="false" data-court="C" type="button">三院</button>
+        </div>
+
+        <div class="view-tools">
+          <button class="heat-toggle" id="heatToggle" type="button" aria-pressed="false">
+            欠费热力
+            <span class="switch" aria-hidden="true"></span>
+          </button>
+          <div class="segmented" role="tablist" aria-label="视图">
+            <button role="tab" aria-selected="true" class="is-active" data-view="plan" type="button">平面</button>
+            <button role="tab" aria-selected="false" data-view="grid" type="button">网格</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="plan-wrap">
+        <div>
+          <div class="plan-view" id="planView"></div>
+          <div class="grid-view" id="gridView"></div>
+        </div>
+
+        <aside class="inspector" id="inspector" aria-live="polite"></aside>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="./shell.js"></script>
+<script>
+/* ── 院落数据：layout 决定房间在平面上的真实位置 ────────────────────────── */
+
+const COURTYARDS = [
+  {
+    key: 'A',
+    name: '一院',
+    code: 'A 栋',
+    note: '临街 · 独立卫浴',
+    layout: [
+      ['A-101', 'A-102', 'A-103', 'A-104'],
+      ['A-112', 'yard', 'yard', 'A-105'],
+      ['A-111', 'yard', 'yard', 'A-106'],
+      ['A-110', 'A-109', 'A-108', 'A-107'],
+    ],
+    rooms: {
+      'A-101': { status: 'rented', tenant: '王建国', rent: 3200, end: '2027-03-31', arrears: 3200, phone: '138****2841' },
+      'A-102': { status: 'rented', tenant: '李秀兰', rent: 2850, end: '2026-12-31', arrears: 0, phone: '139****5620' },
+      'A-103': { status: 'vacant', rent: 2800, days: 46 },
+      'A-104': { status: 'rented', tenant: '张德福', rent: 3100, end: '2027-06-30', arrears: 2100, phone: '137****9032' },
+      'A-105': { status: 'rented', tenant: '陈美玲', rent: 3000, end: '2027-01-31', arrears: 0, phone: '136****4471' },
+      'A-106': { status: 'rented', tenant: '刘志强', rent: 2900, end: '2026-11-15', arrears: 3450, phone: '135****7788' },
+      'A-107': { status: 'rented', tenant: '赵春梅', rent: 3150, end: '2026-11-20', arrears: 0, phone: '138****2210' },
+      'A-108': { status: 'rented', tenant: '孙立军', rent: 2950, end: '2027-02-28', arrears: 2980, phone: '139****6654' },
+      'A-109': { status: 'rented', tenant: '周桂芳', rent: 3050, end: '2026-11-08', arrears: 0, phone: '137****3344' },
+      'A-110': { status: 'rented', tenant: '吴海涛', rent: 3200, end: '2027-08-31', arrears: 0, phone: '136****8899' },
+      'A-111': { status: 'repair', rent: 3000, note: '预计 10-28 完工' },
+      'A-112': { status: 'rented', tenant: '郑秀英', rent: 2880, end: '2027-04-30', arrears: 3300, phone: '135****1122' },
+    },
+  },
+  {
+    key: 'B',
+    name: '二院',
+    code: 'B 栋',
+    note: '带小院 · 可做饭',
+    layout: [
+      ['B-201', 'B-202', 'B-203', 'B-204', 'B-205'],
+      ['B-216', 'yard', 'yard', 'yard', 'B-206'],
+      ['B-215', 'yard', 'yard', 'yard', 'B-207'],
+      ['B-214', 'yard', 'yard', 'yard', 'B-208'],
+      ['B-213', 'B-212', 'B-211', 'B-210', 'B-209'],
+    ],
+    rooms: {
+      'B-201': { status: 'rented', tenant: '马文斌', rent: 2600, end: '2027-02-28', arrears: 0, phone: '137****6601' },
+      'B-202': { status: 'rented', tenant: '黄丽华', rent: 2700, end: '2027-07-31', arrears: 0, phone: '138****6602' },
+      'B-203': { status: 'rented', tenant: '徐国庆', rent: 2550, end: '2026-12-31', arrears: 2550, phone: '139****6603' },
+      'B-204': { status: 'rented', tenant: '何秀珍', rent: 2650, end: '2027-03-31', arrears: 0, phone: '136****6604' },
+      'B-205': { status: 'rented', tenant: '高志远', rent: 2800, end: '2027-09-30', arrears: 0, phone: '135****6605' },
+      'B-206': { status: 'rented', tenant: '林淑芬', rent: 2600, end: '2027-01-31', arrears: 0, phone: '137****6606' },
+      'B-207': { status: 'vacant', rent: 2700, days: 12 },
+      'B-208': { status: 'rented', tenant: '罗建军', rent: 2750, end: '2026-11-30', arrears: 2750, phone: '138****6608' },
+      'B-209': { status: 'rented', tenant: '梁玉兰', rent: 2600, end: '2027-05-31', arrears: 0, phone: '139****6609' },
+      'B-210': { status: 'rented', tenant: '宋德明', rent: 2900, end: '2027-04-30', arrears: 0, phone: '136****6610' },
+      'B-211': { status: 'rented', tenant: '唐小燕', rent: 2650, end: '2027-06-30', arrears: 0, phone: '135****6611' },
+      'B-212': { status: 'rented', tenant: '许长海', rent: 2700, end: '2026-12-31', arrears: 2700, phone: '137****6612' },
+      'B-213': { status: 'rented', tenant: '冯桂英', rent: 2550, end: '2027-08-31', arrears: 0, phone: '138****6613' },
+      'B-214': { status: 'rented', tenant: '邓志刚', rent: 2800, end: '2027-02-28', arrears: 0, phone: '139****6614' },
+      'B-215': { status: 'vacant', rent: 2750, days: 8 },
+      'B-216': { status: 'rented', tenant: '曹美华', rent: 2650, end: '2027-07-31', arrears: 2650, phone: '136****6616' },
+    },
+  },
+  {
+    key: 'C',
+    name: '三院',
+    code: 'C 栋',
+    note: '后排安静 · 朝南',
+    layout: [
+      ['C-101', 'C-102', 'C-103', 'C-104', 'C-105'],
+      ['C-115', 'yard', 'yard', 'yard', 'C-106'],
+      ['C-114', 'yard', 'yard', 'yard', 'C-107'],
+      ['C-113', 'C-112', 'C-111', 'C-110', 'C-109'],
+      ['C-108', 'C-108', 'C-108', 'C-108', 'C-108'],
+    ],
+    rooms: {
+      'C-101': { status: 'rented', tenant: '彭卫国', rent: 2400, end: '2027-03-31', arrears: 0, phone: '137****7701' },
+      'C-102': { status: 'rented', tenant: '苏红梅', rent: 2450, end: '2026-12-31', arrears: 0, phone: '138****7702' },
+      'C-103': { status: 'rented', tenant: '蒋大伟', rent: 2500, end: '2027-01-31', arrears: 0, phone: '139****7703' },
+      'C-104': { status: 'rented', tenant: '韩秀云', rent: 2400, end: '2027-06-30', arrears: 0, phone: '136****7704' },
+      'C-105': { status: 'rented', tenant: '沈国平', rent: 2550, end: '2027-05-31', arrears: 2550, phone: '135****7705' },
+      'C-106': { status: 'rented', tenant: '姚丽娟', rent: 2450, end: '2026-11-30', arrears: 0, phone: '137****7706' },
+      'C-107': { status: 'rented', tenant: '卢建华', rent: 2500, end: '2027-09-30', arrears: 0, phone: '138****7707' },
+      'C-108': { status: 'rented', tenant: '崔玉梅', rent: 2400, end: '2027-04-30', arrears: 0, phone: '139****7708', door: true },
+      'C-109': { status: 'rented', tenant: '钟志强', rent: 2600, end: '2027-08-31', arrears: 0, phone: '136****7709' },
+      'C-110': { status: 'rented', tenant: '汪春兰', rent: 2450, end: '2027-02-28', arrears: 2450, phone: '135****7710' },
+      'C-111': { status: 'rented', tenant: '范德胜', rent: 2500, end: '2027-07-31', arrears: 0, phone: '137****7711' },
+      'C-112': { status: 'rented', tenant: '石桂香', rent: 2400, end: '2026-12-15', arrears: 0, phone: '138****7712' },
+      'C-113': { status: 'rented', tenant: '龚建平', rent: 2550, end: '2027-03-31', arrears: 1520, phone: '139****7713' },
+      'C-114': { status: 'vacant', rent: 2400, days: 3 },
+      'C-115': { status: 'disabled', rent: 2400, note: '暂不对外' },
+    },
+  },
+];
+
+const MAX_ARREARS = 3450;
+const STATUS_LABEL = { rented: '在租', vacant: '空置', repair: '维修中', disabled: '停用' };
+
+/* ── 渲染平面 ─────────────────────────────────────────────────────────── */
+
+const areaName = (no) => 'r' + no.replace('-', '');
+
+function roomHTML(no, room, index) {
+  const label = STATUS_LABEL[room.status];
+  const heat = room.arrears ? Math.round((room.arrears / MAX_ARREARS) * 55) : 0;
+
+  if (room.status === 'rented') {
+    return `<button class="room room--rented" type="button" data-room="${no}"${room.arrears ? ' data-arrears="1"' : ''}
+      style="grid-area:${areaName(no)};--i:${index};--heat:${heat}%"
+      aria-label="${no} 在租 ${room.tenant}，月租 ${room.rent} 元${room.arrears ? '，欠费 ' + room.arrears + ' 元' : ''}">
+      <span class="room__no">${no}</span>
+      <span class="room__who">${room.tenant}</span>
+      <span class="room__end">${room.end} 到期</span>
+      <span class="room__rent">¥${room.rent.toLocaleString('zh-CN')}<small>/月</small></span>
+      ${room.arrears ? `<span class="room__arrears">欠 ${room.arrears.toLocaleString('zh-CN')}</span>` : ''}
+    </button>`;
+  }
+
+  if (room.status === 'vacant') {
+    return `<button class="room room--vacant" type="button" data-room="${no}"
+      style="grid-area:${areaName(no)};--i:${index}"
+      aria-label="${no} 空置，月租 ${room.rent} 元，可出租">
+      <span class="room__no">${no}</span>
+      <span class="room__tag">空置 ${room.days} 天</span>
+      <span class="room__rent">¥${room.rent.toLocaleString('zh-CN')}<small>/月</small></span>
+      <span class="room__cta">立即出租 →</span>
+    </button>`;
+  }
+
+  if (room.status === 'repair') {
+    return `<button class="room room--repair" type="button" data-room="${no}"
+      style="grid-area:${areaName(no)};--i:${index}"
+      aria-label="${no} 维修中">
+      <span class="room__no">${no}</span>
+      <span class="room__tag">维修中</span>
+      <span class="room__rent">¥${room.rent.toLocaleString('zh-CN')}<small>/月</small></span>
+      <span class="room__cta" style="color:var(--amber-ink)">${room.note || ''}</span>
+    </button>`;
+  }
+
+  return `<button class="room room--disabled" type="button" data-room="${no}"
+    style="grid-area:${areaName(no)};--i:${index}" aria-label="${no} 停用">
+    <span class="room__no">${no}</span>
+    <span class="room__tag">停用</span>
+    <span class="room__rent">¥${room.rent.toLocaleString('zh-CN')}<small>/月</small></span>
+  </button>`;
+}
+
+function planHTML(court) {
+  const cols = court.layout[0].length;
+  const rows = court.layout.length;
+  const areas = court.layout
+    .map((row) => `'${row.map((cell) => (cell === 'yard' ? 'yard' : areaName(cell))).join(' ')}'`)
+    .join(' ');
+
+  const rooms = court.layout.flat().filter((cell) => cell !== 'yard');
+  let i = 0;
+
+  const roomEls = [...new Set(rooms)]
+    .map((no) => roomHTML(no, court.rooms[no], i++))
+    .join('');
+
+  const rented = Object.values(court.rooms).filter((r) => r.status === 'rented').length;
+  const total = Object.keys(court.rooms).length;
+
+  return `
+    <div class="plan-card">
+      <div class="plan-card-head">
+        <div class="head-left">
+          <h2>${court.name} · ${court.code}</h2>
+          <span class="sync">${court.note} · ${total} 间 · 在租 ${rented}</span>
+        </div>
+        <div class="head-right">
+          <button class="select" type="button">房间档案
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="plan-stage">
+        <div class="plan" id="plan-${court.key}"
+          style="grid-template-columns:repeat(${cols},minmax(0,1fr));grid-template-rows:repeat(${rows},118px);grid-template-areas:${areas}">
+          ${roomEls}
+          <div class="yard" style="grid-area:yard">
+            <span class="yard__name">${court.name}</span>
+            <span class="yard__stat">天井 · ${total} 间房 · 可晾晒</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="plan-legend">
+        <span><i class="legend-swatch legend-swatch--rented"></i>在租</span>
+        <span><i class="legend-swatch legend-swatch--vacant"></i>空置（可出租）</span>
+        <span><i class="legend-swatch legend-swatch--repair"></i>维修中</span>
+        <span><i class="legend-swatch legend-swatch--disabled"></i>停用</span>
+        <span class="heat-note" style="color:var(--red-ink)"><i class="legend-swatch" style="background:color-mix(in srgb,#b4472e 55%,#fff);border-color:#d9a89a"></i>颜色越深欠费越多</span>
+        <span style="margin-left:auto">点击房间看详情</span>
+      </div>
+    </div>`;
+}
+
+/* ── 检视器 ───────────────────────────────────────────────────────────── */
+
+const inspector = document.getElementById('inspector');
+
+function overviewHTML() {
+  return `
+    <div class="inspector-head">
+      <p class="eyebrow">本月概览</p>
+      <h2>37 间在租</h2>
+      <p class="sub">3 个院落 · 42 间可租 · 空置 4 间</p>
+    </div>
+    <div class="inspector-body">
+      <div class="inspector-kpis">
+        <div class="inspector-kpi"><b>88.1%</b><span>入住率</span></div>
+        <div class="inspector-kpi"><b>4</b><span>空置</span></div>
+        <div class="inspector-kpi"><b>12</b><span>欠费户</span></div>
+      </div>
+
+      <div class="todo">
+        <i class="is-red"></i>
+        <div><strong>¥32,200 还没收齐</strong><small>12 户 · 3 笔已逾期，最长 18 天</small></div>
+      </div>
+      <div class="todo">
+        <i></i>
+        <div><strong>A-103 空置 46 天</strong><small>一院 · 月租 ¥2,800，是本季最久的空房</small></div>
+      </div>
+      <div class="todo">
+        <i></i>
+        <div><strong>A-111 维修 12 天未完工</strong><small>下水堵塞 · 李师傅 · 预计 10-28</small></div>
+      </div>
+
+      <div class="inspector-actions">
+        <button class="is-primary" type="button">一键催缴</button>
+        <button type="button">看空置房</button>
+      </div>
+    </div>`;
+}
+
+function roomDetailHTML(no) {
+  const court = COURTYARDS.find((c) => c.rooms[no]);
+  const room = court.rooms[no];
+  const label = STATUS_LABEL[room.status];
+  const end = room.end ? new Date(room.end) : null;
+  const days = end ? Math.round((end - new Date('2026-10-22')) / 86400000) : null;
+
+  const rows = [
+    ['状态', label],
+    room.tenant ? ['租客', room.tenant] : null,
+    room.phone ? ['手机', room.phone] : null,
+    ['月租', `¥${room.rent.toLocaleString('zh-CN')}`],
+    room.status === 'rented' ? ['押金', `¥${(room.rent * 2).toLocaleString('zh-CN')}`] : null,
+    room.end ? ['合同到期', `${room.end}${days != null ? ` · ${days} 天` : ''}`] : null,
+    room.status === 'rented' ? ['本月账单', room.arrears ? `欠 ¥${room.arrears.toLocaleString('zh-CN')}` : '已结清'] : null,
+    room.status === 'vacant' ? ['空置天数', `${room.days} 天`] : null,
+    room.note ? ['备注', room.note] : null,
+  ].filter(Boolean);
+
+  const actions = room.status === 'rented'
+    ? `<button class="is-primary" type="button">收租</button><button type="button">抄表</button>
+       <button type="button">报修</button><button type="button">退租结算</button>`
+    : room.status === 'vacant'
+      ? `<button class="is-primary" type="button">立即出租</button><button type="button">编辑定价</button>`
+      : `<button class="is-primary" type="button">完成维修</button><button type="button">查看工单</button>`;
+
+  return `
+    <div class="inspector-head">
+      <p class="eyebrow">${court.name} · ${court.code}</p>
+      <h2>${no}</h2>
+      <p class="sub">${label}${room.tenant ? ' · ' + room.tenant : ''}</p>
+    </div>
+    <div class="inspector-body">
+      <div class="inspector-rows">
+        ${rows.map(([k, v]) => `<div class="inspector-row"><span>${k}</span><b>${v}</b></div>`).join('')}
+      </div>
+      <div class="inspector-actions">${actions}</div>
+    </div>`;
+}
+
+function selectRoom(no) {
+  document.querySelectorAll('.plan .room').forEach((el) => {
+    el.classList.toggle('is-selected', el.dataset.room === no);
+  });
+  inspector.innerHTML = no ? roomDetailHTML(no) : overviewHTML();
+}
+
+/* ── 网格视图 ─────────────────────────────────────────────────────────── */
+
+function gridHTML() {
+  return COURTYARDS.map((court) => `
+    <section class="card" style="margin-bottom:16px">
+      <header class="card-head">
+        <div class="head-left">
+          <h2>${court.name} · ${court.code}</h2>
+          <span class="sync">${Object.keys(court.rooms).length} 间</span>
+        </div>
+      </header>
+      <div class="room-grid">
+        ${Object.entries(court.rooms).map(([no, room]) => {
+          const label = STATUS_LABEL[room.status];
+          return `<div class="room-tile ${room.status === 'vacant' ? 'room-tile--vacant' : room.status === 'repair' ? 'room-tile--repair' : room.status === 'disabled' ? 'room-tile--disabled' : ''}">
+            <div class="room-tile__top">
+              <span class="room-tile__no">${no}</span>
+              <i class="room-tile__dot dot-${room.status === 'rented' ? 'green' : room.status === 'repair' ? 'amber' : 'quiet'}"></i>
+            </div>
+            <p class="room-tile__who">${room.tenant || label}</p>
+            <p class="room-tile__rent">¥${room.rent.toLocaleString('zh-CN')}<small>/月</small></p>
+            <p class="room-tile__meta">${room.status === 'rented' ? '到期 ' + room.end : room.status === 'vacant' ? '可出租' : (room.note || label)}</p>
+          </div>`;
+        }).join('')}
+      </div>
+    </section>`).join('');
+}
+
+/* ── 交互 ─────────────────────────────────────────────────────────────── */
+
+const planView = document.getElementById('planView');
+const gridView = document.getElementById('gridView');
+let activeCourt = 'A';
+let heatOn = false;
+
+function renderCourt(key) {
+  activeCourt = key;
+  const court = COURTYARDS.find((c) => c.key === key);
+  planView.innerHTML = planHTML(court);
+
+  const plan = planView.querySelector('.plan');
+  if (heatOn) plan.classList.add('is-heat');
+
+  planView.querySelectorAll('.room').forEach((el) => {
+    el.addEventListener('click', () => selectRoom(el.dataset.room));
+  });
+
+  document.querySelectorAll('.view-tabs button').forEach((btn) => {
+    const on = btn.dataset.court === key;
+    btn.classList.toggle('is-active', on);
+    btn.setAttribute('aria-selected', String(on));
+  });
+}
+
+document.querySelectorAll('.view-tabs button').forEach((btn) => {
+  btn.addEventListener('click', () => renderCourt(btn.dataset.court));
+});
+
+document.querySelectorAll('[data-view]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const view = btn.dataset.view;
+    document.querySelectorAll('[data-view]').forEach((b) => {
+      const on = b.dataset.view === view;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+    planView.classList.toggle('is-off', view !== 'plan');
+    gridView.classList.toggle('is-on', view === 'grid');
+  });
+});
+
+const heatToggle = document.getElementById('heatToggle');
+heatToggle.addEventListener('click', () => {
+  heatOn = !heatOn;
+  heatToggle.setAttribute('aria-pressed', String(heatOn));
+  heatToggle.querySelector('.switch').classList.toggle('is-on', heatOn);
+  const plan = planView.querySelector('.plan');
+  if (plan) plan.classList.toggle('is-heat', heatOn);
+  document.querySelector('.plan-wrap').classList.toggle('is-heat', heatOn);
+});
+
+/* 点空白取消选中 */
+document.addEventListener('click', (e) => {
+  if (e.target.closest('.room') || e.target.closest('.inspector')) return;
+  selectRoom(null);
+});
+
+/* ── 启动 ─────────────────────────────────────────────────────────────── */
+
+gridView.innerHTML = gridHTML();
+renderCourt('A');
+selectRoom(null);
+
+const params = new URLSearchParams(location.search);
+if (params.get('heat') === '1') heatToggle.click();
+if (params.get('room')) {
+  const court = COURTYARDS.find((c) => c.rooms[params.get('room')]);
+  if (court) renderCourt(court.key);
+  selectRoom(params.get('room'));
+}
+
+/* 数据自洽：看板与工作台、账单页同一口径 */
+const allRooms = COURTYARDS.flatMap((c) => Object.entries(c.rooms).map(([no, r]) => ({ no, ...r })));
+const arrears = allRooms.filter((r) => r.arrears).reduce((s, r) => s + r.arrears, 0);
+console.assert(allRooms.length === 43, '房间总数应为 43');
+console.assert(allRooms.filter((r) => r.status === 'rented').length === 37, '在租应为 37');
+console.assert(allRooms.filter((r) => r.status === 'vacant').length === 4, '空置应为 4');
+console.assert(allRooms.filter((r) => r.status === 'repair').length === 1, '维修中应为 1');
+console.assert(allRooms.filter((r) => r.status === 'disabled').length === 1, '停用应为 1');
+console.assert(arrears === 32200, '欠费合计应为 ¥32,200，实际 ' + arrears);
+console.assert(allRooms.filter((r) => r.arrears).length === 12, '欠费户应为 12');
+</script>
+</body>
+</html>

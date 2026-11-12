@@ -120,7 +120,9 @@ describe('LeaseList 深链筛选与服务端摘要', () => {
     await flushPromises()
     expect(feedback.confirmAction).toHaveBeenLastCalledWith(expect.stringContaining('释放房间'), expect.objectContaining({ title: '取消合同' }))
     expect(apiMocks.cancelLease).toHaveBeenCalledWith(3)
-    expect(apiMocks.listLeases).toHaveBeenCalledTimes(2)
+    // 时间轴会额外请求一次（带 expiring_within），这里只数分页刷新
+    const pageCalls = apiMocks.listLeases.mock.calls.filter(([params]) => !params?.expiring_within)
+    expect(pageCalls).toHaveLength(2)
   })
 
   it('全部 Tab 读 status_counts[\'\']，键缺失时不显示计数', async () => {

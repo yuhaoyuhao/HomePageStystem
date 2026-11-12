@@ -29,22 +29,22 @@ echarts.use([
 export function chartTokens() {
   const s = getComputedStyle(document.documentElement)
   const v = (name, fallback) => s.getPropertyValue(name).trim() || fallback
-  const primary = v('--primary', '#2f5d50')
+  const primary = v('--primary', '#2f7d4f')
   const info = v('--info', '#47698c')
-  const muted = v('--text-muted', '#6e6a60')
+  const muted = v('--text-muted', '#6b6b66')
   return {
     primary,
-    primarySoft: v('--primary-soft', '#c3d6cf'),
-    success: v('--success', '#2f5d50'),
+    primarySoft: v('--primary-soft', '#cfe3d4'),
+    success: v('--success', '#266b2c'),
     warning: v('--warning', '#8a5f14'),
     danger: v('--danger', '#a8432c'),
     info,
-    secondary: v('--text-secondary', '#5d5a51'),
+    secondary: v('--text-secondary', '#4f4f4a'),
     muted,
     // 图表系列色板：主数据色（品牌墨绿）、第二色相（蓝灰）、第三色（中性灰）。
     // 三个系列必须能互相认出来 —— 图例上两块一样的色块，等于没图例。
-    // 不能拿 success 当第二色：--success 与 --primary 同值（都是 #2f5d50），
-    // 堆叠图里租金和水电会叠成同一层颜色。
+    // 不能拿 success 当第二色：--success 与 --primary 不同值，但都偏绿，
+    // 堆叠图里租金和水电会叠成难分的两层绿。
     series: [primary, info, muted],
     title: v('--text-title', '#24231f'),
     font: parseFloat(v('--fs-chart', '12.5px')) || 12.5,

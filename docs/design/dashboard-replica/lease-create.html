@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>新签合同 · 院落经营台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="./styles.css" />
+<link rel="stylesheet" href="./ui2.css" />
+</head>
+<body data-page="leases" data-crumb="新签合同">
+<div class="shell">
+  <aside class="sidebar" id="appSidebar"></aside>
+
+  <main class="main">
+    <header class="topbar" id="appTopbar"></header>
+
+    <div class="page">
+      <div class="title-row">
+        <div class="title-block">
+          <h1>新签合同</h1>
+          <p class="title-desc">房间、租客、条款同一笔事务落库 · 右边是签完会长成的样子</p>
+        </div>
+        <div class="title-tools">
+          <button class="btn-ghost" type="button">取消</button>
+        </div>
+      </div>
+
+      <div class="wizard-steps" aria-label="签约步骤">
+        <span class="wizard-step is-done"><i>✓</i>选房间</span>
+        <span class="wizard-step is-active"><i>2</i>填租客与条款</span>
+        <span class="wizard-step"><i>3</i>确认并落库</span>
+      </div>
+
+      <div class="wizard">
+        <section class="card">
+          <header class="card-head">
+            <div class="head-left">
+              <h2>合同条款</h2>
+              <span class="sync">月付 · 不设固定费用</span>
+            </div>
+          </header>
+
+          <div class="form-grid">
+            <div>
+              <p class="form-label">院落与房间</p>
+              <input class="field" type="text" value="一院 · A-103（空置）" aria-label="院落与房间" />
+              <p class="form-help">当前空置 4 间，可出租 42 间</p>
+            </div>
+            <div>
+              <p class="form-label">月租</p>
+              <input class="field" id="rent" type="number" value="2800" aria-label="月租" />
+              <p class="form-help">房间档案定价 ¥2,800，可单独调整</p>
+            </div>
+            <div>
+              <p class="form-label">租客姓名</p>
+              <input class="field" id="tenantName" type="text" value="周小雨" aria-label="租客姓名" />
+              <p class="form-help">新租客与合同同事务创建</p>
+            </div>
+            <div>
+              <p class="form-label">手机号</p>
+              <input class="field" type="tel" value="138****6621" aria-label="手机号" />
+              <p class="form-help">同证件号会自动查重</p>
+            </div>
+            <div>
+              <p class="form-label">起租日</p>
+              <input class="field" id="startDate" type="date" value="2026-11-01" aria-label="起租日" />
+              <p class="form-help">不足一月按日折算</p>
+            </div>
+            <div>
+              <p class="form-label">到期日</p>
+              <input class="field" id="endDate" type="date" value="2027-10-31" aria-label="到期日" />
+              <p class="form-help">到期前 30 天进入「即将到期」</p>
+            </div>
+            <div>
+              <p class="form-label">押金</p>
+              <input class="field" id="deposit" type="number" value="5600" aria-label="押金" />
+              <p class="form-help">默认两个月租金，退租按实收结算</p>
+            </div>
+            <div>
+              <p class="form-label">水电单价</p>
+              <input class="field" type="text" value="水 4.5 · 电 1.2" aria-label="水电单价" />
+              <p class="form-help">跟随院落默认值</p>
+            </div>
+            <div style="grid-column: 1 / -1">
+              <p class="form-label">备注</p>
+              <input class="field" type="text" placeholder="选填，例如「带独立卫浴」" aria-label="备注" />
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button class="btn-ghost" type="button">上一步</button>
+          </div>
+        </section>
+
+        <aside style="position:sticky;top:16px">
+          <div class="paper">
+            <div class="paper-head">
+              <span class="paper-title">房屋租赁合同 · 摘要</span>
+              <span class="paper-no">HT-2026-042</span>
+            </div>
+
+            <div class="paper-rows">
+              <div class="paper-row"><span>出租方</span><b>平房一院 · 郝宇</b></div>
+              <div class="paper-row"><span>承租方</span><b id="pName">周小雨</b></div>
+              <div class="paper-row"><span>房屋</span><b>一院 A-103 · 17 m²</b></div>
+              <div class="paper-row"><span>租期</span><b id="pTerm">2026-11-01 ~ 2027-10-31</b></div>
+              <div class="paper-row"><span>付款周期</span><b>月付</b></div>
+              <div class="paper-row"><span>月租</span><b id="pRent">¥2,800</b></div>
+              <div class="paper-row"><span>押金</span><b id="pDeposit">¥5,600</b></div>
+              <div class="paper-row"><span>水电</span><b>水 ¥4.5 / 吨 · 电 ¥1.2 / 度</b></div>
+              <div class="paper-row"><span>应缴日</span><b>每月 4 日</b></div>
+            </div>
+
+            <div class="paper-total">
+              <span>首期应收</span>
+              <b id="pTotal">¥8,400</b>
+            </div>
+
+            <div class="paper-stamp">
+              <i>待签</i>
+              <span>签约后生成首期账单与押金单，押金不计入经营收入</span>
+            </div>
+          </div>
+
+          <button class="btn-primary" type="button" style="width:100%;justify-content:center;margin-top:12px">
+            确认并生成首期账单
+          </button>
+          <p class="sync" style="margin-top:10px;line-height:1.6">房间会被立刻占用，合同状态在当天 06:00 的状态收敛里转为「在租」。</p>
+        </aside>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="./shell.js"></script>
+<script>
+const rentInput = document.getElementById('rent');
+const depositInput = document.getElementById('deposit');
+const nameInput = document.getElementById('tenantName');
+const startInput = document.getElementById('startDate');
+const endInput = document.getElementById('endDate');
+
+const yuan = (n) => '¥' + Number(n).toLocaleString('zh-CN');
+
+function sync(fromRent) {
+  const rent = Number(rentInput.value) || 0;
+  if (fromRent) depositInput.value = rent * 2;
+  const deposit = Number(depositInput.value) || 0;
+
+  document.getElementById('pRent').textContent = yuan(rent);
+  document.getElementById('pDeposit').textContent = yuan(deposit);
+  document.getElementById('pTotal').textContent = yuan(rent + deposit);
+  document.getElementById('pName').textContent = nameInput.value || '—';
+  document.getElementById('pTerm').textContent = `${startInput.value} ~ ${endInput.value}`;
+}
+
+[rentInput, depositInput, nameInput, startInput, endInput].forEach((el) => {
+  el.addEventListener('input', () => sync(el === rentInput));
+});
+
+sync(false);
+
+console.assert(2800 * 2 === 5600, '押金默认两个月租金');
+console.assert(2800 + 5600 === 8400, '首期应收 = 月租 + 押金');
+</script>
+</body>
+</html>

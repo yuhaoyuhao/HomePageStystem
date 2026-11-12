@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>抄表录入 · 院落经营台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="./styles.css" />
+<link rel="stylesheet" href="./ui2.css" />
+</head>
+<body data-page="meters">
+<div class="shell">
+  <aside class="sidebar" id="appSidebar"></aside>
+
+  <main class="main">
+    <header class="topbar" id="appTopbar"></header>
+
+    <div class="page">
+      <div class="title-row">
+        <div class="title-block">
+          <h1>抄表录入</h1>
+          <p class="title-desc">2026-10 账期 · 一院应抄 10 间 · 输入本期读数，金额自动算</p>
+        </div>
+        <div class="title-tools">
+          <button class="date-pill" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.4" width="14" height="12.6" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 8.4h14M7 2.8v3M13 2.8v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <span>账期</span>
+            <i class="sep" aria-hidden="true"></i>
+            <span>2026-10</span>
+          </button>
+          <button class="btn-primary" type="button">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.4 8.4 3 3 6.2-6.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            保存本页
+          </button>
+        </div>
+      </div>
+
+      <div class="stat-strip">
+        <div class="stat"><b>10</b><span>间应抄</span></div>
+        <div class="stat stat--good"><b>8</b><span>已录</span></div>
+        <div class="stat stat--alert"><b>2</b><span>待录</span></div>
+        <div class="stat"><b>916</b><span>度 · 本期用电</span></div>
+        <div class="stat stat--wide"><b>¥1,099.20</b><span>电费合计</span></div>
+      </div>
+
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <div class="segmented" role="tablist" aria-label="院落">
+            <button role="tab" aria-selected="true" class="is-active" type="button">一院</button>
+            <button role="tab" aria-selected="false" type="button">二院</button>
+            <button role="tab" aria-selected="false" type="button">三院</button>
+          </div>
+          <div class="segmented" role="tablist" aria-label="表类型">
+            <button role="tab" aria-selected="true" class="is-active" type="button">电表</button>
+            <button role="tab" aria-selected="false" type="button">水表</button>
+          </div>
+        </div>
+        <div class="toolbar-right">
+          <span class="sync">单价 ¥1.2 / 度 · 可在系统设置修改</span>
+        </div>
+      </div>
+
+      <section class="card" style="margin-top:16px">
+        <header class="card-head">
+          <div class="head-left">
+            <h2>一院 · 电表读数</h2>
+            <span class="sync">本期读数必须大于上期，已出账的读数会锁定</span>
+          </div>
+          <span class="chip">已录 8 / 10</span>
+        </header>
+        <table class="table table--roomy" id="meterTable"></table>
+        <div class="sticky-total">
+          <span>应抄 <b>10</b> 间 · 已录 <b id="filledCount">8</b> 间 · 待录 <b id="leftCount">2</b> 间</span>
+          <span>用电合计 <b id="usedTotal">916</b> 度 · 电费合计 <b id="costTotal">¥1,099.20</b></span>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script src="./shell.js"></script>
+<script>
+const PRICE = 1.2;
+const METERS = [
+  { room: 'A-101', tenant: '王建国', prev: 1240, read: 1368 },
+  { room: 'A-102', tenant: '李秀兰', prev: 980, read: 1092 },
+  { room: 'A-103', tenant: null, skip: '空置' },
+  { room: 'A-104', tenant: '张德福', prev: 1520, read: 1638 },
+  { room: 'A-105', tenant: '陈美玲', prev: 860, read: 968 },
+  { room: 'A-106', tenant: '刘志强', prev: 1120, read: 1236 },
+  { room: 'A-107', tenant: '赵春梅', prev: 1340, read: 1452 },
+  { room: 'A-108', tenant: '孙立军', prev: 760, read: 872 },
+  { room: 'A-109', tenant: '周桂芳', prev: 1050, read: null },
+  { room: 'A-110', tenant: '吴海涛', prev: 1420, read: null },
+  { room: 'A-111', tenant: null, skip: '维修中' },
+  { room: 'A-112', tenant: '郑秀英', prev: 890, read: 1000 },
+];
+
+const MAX_USED = 128;
+
+function row(m, i) {
+  if (m.skip) {
+    return `<tr>
+      <td><span class="cell-strong">${m.room}</span></td>
+      <td><span class="dash">${m.skip}</span></td>
+      <td class="ta-r"><span class="dash">—</span></td>
+      <td class="ta-r"><span class="dash">无需抄表</span></td>
+      <td class="ta-r"><span class="dash">—</span></td>
+      <td class="ta-r"><span class="dash">—</span></td>
+    </tr>`;
+  }
+  const used = m.read == null ? null : m.read - m.prev;
+  const amount = used == null ? null : used * PRICE;
+  return `<tr data-i="${i}">
+    <td><span class="cell-strong">${m.room}</span></td>
+    <td>${m.tenant}</td>
+    <td class="ta-r cell-muted">${m.prev}</td>
+    <td class="ta-r"><input class="input-cell" type="number" value="${m.read ?? ''}" placeholder="未录" aria-label="${m.room} 本期读数" data-i="${i}" /></td>
+    <td class="ta-r">
+      <span class="usage-wrap">
+        <i class="usage-bar" style="width:${used == null ? 0 : Math.round((used / MAX_USED) * 56)}px"></i>
+        <small>${used == null ? '—' : used + ' 度'}</small>
+      </span>
+    </td>
+    <td class="ta-r cell-muted">¥${PRICE.toFixed(1)}</td>
+    <td class="ta-r cell-amount">${amount == null ? '<span class="dash">—</span>' : '¥' + amount.toFixed(2)}</td>
+  </tr>`;
+}
+
+const table = document.getElementById('meterTable');
+table.style.tableLayout = 'fixed';
+table.innerHTML = `
+  <colgroup>
+    <col style="width:10%"><col style="width:14%"><col style="width:12%"><col style="width:15%">
+    <col style="width:20%"><col style="width:11%"><col style="width:13%">
+  </colgroup>
+  <thead><tr>
+    <th>房间</th><th>租客</th><th class="ta-r">上期读数</th><th class="ta-r">本期读数</th>
+    <th class="ta-r">用量</th><th class="ta-r">单价</th><th class="ta-r">金额</th>
+  </tr></thead>
+  <tbody>${METERS.map(row).join('')}</tbody>`;
+
+/* 输入即时重算这一行与底部合计 */
+function recalc() {
+  let filled = 0;
+  let used = 0;
+
+  METERS.forEach((m, i) => {
+    if (m.skip) return;
+    const input = document.querySelector(`.input-cell[data-i="${i}"]`);
+    const v = input && input.value !== '' ? Number(input.value) : null;
+    m.read = v;
+    const tr = document.querySelector(`tr[data-i="${i}"]`);
+    if (!tr) return;
+
+    const bar = tr.querySelector('.usage-bar');
+    const small = tr.querySelector('.usage-wrap small');
+    const amountCell = tr.querySelectorAll('td')[5];
+
+    if (v == null) {
+      bar.style.width = '0px';
+      small.textContent = '—';
+      amountCell.innerHTML = '<span class="dash">—</span>';
+      return;
+    }
+
+    const u = Math.max(0, v - m.prev);
+    filled += 1;
+    used += u;
+    bar.style.width = Math.min(56, Math.round((u / MAX_USED) * 56)) + 'px';
+    small.textContent = u + ' 度';
+    amountCell.textContent = '¥' + (u * PRICE).toFixed(2);
+  });
+
+  document.getElementById('filledCount').textContent = filled;
+  document.getElementById('leftCount').textContent = 10 - filled;
+  document.getElementById('usedTotal').textContent = used;
+  document.getElementById('costTotal').textContent = '¥' + (used * PRICE).toFixed(2);
+}
+
+document.querySelectorAll('.input-cell').forEach((input) => {
+  input.addEventListener('input', recalc);
+});
+
+recalc();
+
+console.assert(METERS.filter((m) => m.read != null).length === 8, '已录应为 8 间');
+</script>
+</body>
+</html>

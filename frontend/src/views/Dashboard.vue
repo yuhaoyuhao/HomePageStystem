@@ -31,6 +31,24 @@
       </div>
 
       <!-- 主体：待办占主列，右栏是收款进度与最近收付。细节一律去各自的页面看。 -->
+      <!-- 一屏只留一个主数字：本月还差多少。右侧是各院的回收进度 -->
+      <section class="key-panel reveal">
+        <div class="kc-main">
+          <div class="kc-head"><span>{{ displayPeriod === periodStr() ? '本月还差' : '账期还差' }}</span><span class="app-chip num">{{ displayPeriod }}</span></div>
+          <div class="kc-big num">{{ money(unpaidAmount) }}</div>
+          <div class="kc-bar"><i :style="{ width: recoveryWidth }" /></div>
+          <div class="kc-foot">
+            <span>已收 <b class="num">{{ money(kpi.month_received) }}</b> · 应收 <b class="num">{{ money(kpi.month_due) }}</b></span>
+            <span>回收率 <b class="num">{{ recoveryText }}</b></span>
+          </div>
+        </div>
+        <div v-if="courtyards.length" class="kc-courts">
+          <div v-for="courtyard in courtyards" :key="courtyard.id" class="kc-court">
+            <span>{{ courtyard.name }}</span><i><em :style="{ width: rateWidth(courtyard.recovery_rate) }" /></i><b class="num">{{ courtyard.recovery_rate == null ? '—' : rateText(courtyard.recovery_rate) }}</b>
+          </div>
+        </div>
+      </section>
+
       <div class="dashboard-main-grid">
         <section class="page-card dashboard-tasks reveal">
           <div class="panel-header">
@@ -50,22 +68,6 @@
         </section>
 
         <div class="dashboard-side">
-          <!-- 深色 centerpiece：每屏唯一一块非浅色面板。先看到回收率，再读别的 -->
-          <section class="key-panel reveal">
-            <div class="kc-head"><span>本账期收款进度</span><span class="app-chip num">{{ displayPeriod }}</span></div>
-            <div class="kc-big num">{{ recoveryText }}</div>
-            <div class="kc-bar"><i :style="{ width: recoveryWidth }" /></div>
-            <div class="kc-foot">
-              <span>已收 <b class="num">{{ money(kpi.month_received) }}</b></span>
-              <span>应收 <b class="num">{{ money(kpi.month_due) }}</b></span>
-            </div>
-            <div v-if="courtyards.length" class="kc-courts">
-              <div v-for="courtyard in courtyards" :key="courtyard.id" class="kc-court">
-                <span>{{ courtyard.name }}</span><i><em :style="{ width: rateWidth(courtyard.recovery_rate) }" /></i><b class="num">{{ courtyard.recovery_rate == null ? '—' : rateText(courtyard.recovery_rate) }}</b>
-              </div>
-            </div>
-          </section>
-
           <section class="page-card dashboard-payments reveal">
             <div class="panel-header"><h2>最近收付</h2></div>
             <div class="payment-list">
@@ -127,9 +129,11 @@ function monthDelta(key) {
   const previous = Number(data[key]?.at(-2) || 0)
   return previous ? Math.round((Number(data[key]?.at(-1) || 0) - previous) / previous * 1000) / 10 : null
 }
-/** 回收率同时是深色卡的巨号数字与进度条宽度。应收为 0 时没有比例可言，写「暂无应收」。 */
+/** 回收率同时是主数字旁的大字与进度条宽度。应收为 0 时没有比例可言，写「暂无应收」。 */
 const recoveryText = computed(() => kpi.value.recovery_rate == null ? '暂无应收' : rateText(kpi.value.recovery_rate))
 const recoveryWidth = computed(() => kpi.value.recovery_rate == null ? '0%' : Math.min(100, Math.max(0, kpi.value.recovery_rate)) + '%')
+// 本月还差多少：应收减已收，负数按 0 显示（多缴不是「还差」）
+const unpaidAmount = computed(() => Math.max(0, Number(kpi.value.month_due || 0) - Number(kpi.value.month_received || 0)))
 const rateWidth = rate => (rate == null ? '0%' : Math.min(100, Math.max(0, rate)) + '%')
 /* 房态用纯 CSS 横向行而不是图表：五个状态 + 数字本身就是一张表，画成图反而多一层要读。
    与其用色轮表达，不如让状态名和数字并排直接读。 */
@@ -281,7 +285,7 @@ onBeforeUnmount(() => { disposed = true; ++loadVersion; disposeCharts(); window.
 .task-action { flex-shrink: 0; }
 .dashboard-tasks .panel-header h2 { font-size: var(--fs-section); }
 /* 待办是这一屏的主体，主体自己的数量就该有头条数字的字号，
-   而不是藏在副标题里的小字——那样屏上最大的数反而是右栏那块深色卡的。 */
+   而不是藏在副标题里的小字——那样屏上最大的数反而是旁边的回收率。 */
 .tasks-count { display: inline-flex; align-items: baseline; gap: var(--sp-05); font-size: var(--fs-sm); color: var(--text-muted); white-space: nowrap; }
 .tasks-count b { font-size: var(--fs-kpi); font-weight: 700; line-height: 1; letter-spacing: -.02em; color: var(--primary-ink); }
 
@@ -294,19 +298,32 @@ onBeforeUnmount(() => { disposed = true; ++loadVersion; disposeCharts(); window.
 .kpi-strip .kpi-value { color: var(--primary-ink); }
 .kpi-strip .kpi-value.kpi-long { font-size: clamp(var(--fs-md), 7cqi, var(--fs-kpi)); letter-spacing: -.02em; }
 
-/* 深色 centerpiece 的形态归全局 .key-panel（纯色、无投影），这里只做消费 */
-.kc-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-1); font-size: var(--fs-xs); font-weight: 600; color: var(--key-ink-dim); }
-.kc-big { font-size: var(--fs-hero); font-weight: 800; letter-spacing: -.035em; line-height: 1.1; margin: var(--sp-1) 0 var(--sp-15); color: var(--key-ink); white-space: nowrap; }
-.kc-bar { height: var(--sp-1); border-radius: 999px; background: var(--key-track); overflow: hidden; }
+/* 主数字是这屏唯一的主视觉：它独占一整行，回收进度落到下一行。
+   原来主数字与进度并排（1fr : 1.15fr），但 92px 的数字需要约 660px 宽度才能放下，
+   1fr 列只有约 390px —— 数字会直接画到右列上把它盖住。上下两行后数字有整行宽度，
+   「一屏只回答一个问题」也更成立。 */
+.key-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); margin-bottom: var(--sp-3); }
+/* 容器查询：主数字的字号跟着自己这一格的实际宽度走。
+   固定 92px 在宽屏够用，但字号放到最大档（108px）或窄屏就会溢出；
+   用 cqi 让它自己缩，比事后裁字或折行都干净。 */
+.kc-main { min-width: 0; container-type: inline-size; }
+.kc-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-1); font-size: var(--fs-xs); font-weight: 600; color: var(--text-muted); }
+/* 金额不折行：断在数字中间（¥100,0 / 41,059. / 94）比溢出更难读。
+   cqi 保证它缩得下，白纸黑字一个数整行读完。 */
+.kc-big { font-size: clamp(var(--fs-kpi), 12cqi, var(--fs-display)); font-weight: 650; letter-spacing: -.045em; line-height: 1; margin: var(--sp-1) 0 var(--sp-15); color: var(--text-title); white-space: nowrap; }
+.kc-bar { height: var(--sp-1); border-radius: 999px; background: var(--fill); overflow: hidden; }
 .kc-bar i { display: block; height: 100%; border-radius: 999px; background: var(--primary); transform-origin: left; animation: app-draw 1s .25s cubic-bezier(.2, .7, .3, 1) both; }
-.kc-foot { display: flex; justify-content: space-between; gap: var(--sp-1); font-size: var(--fs-xs); color: var(--key-ink-dim); margin-top: var(--sp-1); }
-.kc-foot b { color: var(--key-ink); }
-.kc-courts { margin-top: var(--sp-2); padding-top: var(--sp-15); border-top: 1px solid var(--key-track); display: grid; gap: var(--sp-1); }
-.kc-court { display: grid; grid-template-columns: minmax(0, 1fr) var(--sp-5) var(--sp-4); gap: var(--sp-1); align-items: center; font-size: var(--fs-xs); }
-.kc-court > span { color: var(--key-ink-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kc-court i { display: block; height: 5px; border-radius: 999px; background: var(--key-track); overflow: hidden; }
+.kc-foot { display: flex; justify-content: space-between; gap: var(--sp-1); font-size: var(--fs-xs); color: var(--text-muted); margin-top: var(--sp-1); }
+.kc-foot b { color: var(--text-title); }
+/* 各院回收进度：主数字下方一行，横向排开。院落少时各占一格，多时自动换行。
+   auto-fit 会把剩余空间全给唯一那项——只有一个院时进度条会横贯整块面板，
+   读起来像一条装饰线而不是数据。所以每格限宽（minmax 上限），多余的空间留白。 */
+.kc-courts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 320px)); gap: var(--sp-15) var(--sp-4); justify-content: start; }
+.kc-court { display: grid; grid-template-columns: 64px minmax(0, 1fr) 56px; gap: var(--sp-1); align-items: center; font-size: var(--fs-xs); }
+.kc-court > span { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kc-court i { display: block; height: 5px; border-radius: 999px; background: var(--fill); overflow: hidden; }
 .kc-court em { display: block; height: 100%; border-radius: 999px; background: var(--primary-mid); transform-origin: left; animation: app-draw .8s cubic-bezier(.2, .7, .3, 1) both; }
-.kc-court b { text-align: right; color: var(--key-ink); }
+.kc-court b { text-align: right; color: var(--text-title); }
 @media (prefers-reduced-motion: reduce) { .kc-bar i, .kc-court em { animation: none; transform: none; } }
 
 .payment-activity { display: flex; align-items: center; gap: var(--sp-15); padding: var(--sp-15) var(--sp-0); border-top: 1px solid var(--line-soft); }

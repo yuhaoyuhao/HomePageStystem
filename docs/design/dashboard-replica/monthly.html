@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>本月要做的事 · 院落经营台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="./styles.css" />
+<link rel="stylesheet" href="./ui2.css" />
+</head>
+<body data-page="monthly">
+<div class="shell">
+  <aside class="sidebar" id="appSidebar"></aside>
+
+  <main class="main">
+    <header class="topbar" id="appTopbar"></header>
+
+    <div class="page">
+      <div class="title-row">
+        <div class="title-block">
+          <h1>本月要做的事</h1>
+          <p class="title-desc">2026-10 账期 · 抄表 → 出账 → 收租，三步走完一院</p>
+        </div>
+        <div class="title-tools">
+          <button class="date-pill" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.4" width="14" height="12.6" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 8.4h14M7 2.8v3M13 2.8v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <span>账期</span>
+            <i class="sep" aria-hidden="true"></i>
+            <span>2026-10</span>
+          </button>
+          <button class="btn-primary" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.6v10.8M4.6 10h10.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            一键收齐
+          </button>
+        </div>
+      </div>
+
+      <div class="stat-strip">
+        <div class="stat"><b>10</b><span>间应抄</span></div>
+        <div class="stat"><b>10</b><span>已出账</span></div>
+        <div class="stat stat--good"><b>5</b><span>已收户</span></div>
+        <div class="stat stat--alert"><b>¥17,030</b><span>未收金额</span></div>
+        <div class="stat stat--wide"><b>3</b><span>笔已逾期 · 最长 18 天</span></div>
+      </div>
+
+      <section class="pipeline" aria-label="本月三步">
+        <div class="pipe-step">
+          <div class="pipe-top">
+            <span class="pipe-name">抄表</span>
+            <span class="pipe-num">10<small>/10</small></span>
+          </div>
+          <p class="pipe-note">电表已全部录完，水表待录 2 间</p>
+        </div>
+        <div class="pipe-link is-done" aria-hidden="true"></div>
+        <div class="pipe-step">
+          <div class="pipe-top">
+            <span class="pipe-name">出账</span>
+            <span class="pipe-num">10<small>/10</small></span>
+          </div>
+          <p class="pipe-note">共 10 张账单 · 合计 ¥31,950</p>
+        </div>
+        <div class="pipe-link is-done" aria-hidden="true"></div>
+        <div class="pipe-step">
+          <div class="pipe-top">
+            <span class="pipe-name">收租</span>
+            <span class="pipe-num">5<small>/10</small></span>
+          </div>
+          <p class="pipe-note">已收 ¥14,920 · 还差 ¥17,030</p>
+        </div>
+      </section>
+
+      <section class="card" style="margin-top:16px">
+        <header class="card-head">
+          <div class="head-left">
+            <h2>一院 · 每户进度</h2>
+            <span class="sync">点一行看这一户的完整链路</span>
+          </div>
+          <span class="chip">12 间房 · 10 户在租</span>
+        </header>
+        <div id="flowList"></div>
+        <div class="table-foot">
+          <span>已收 5 户 · 待收 5 户 · 应收合计 ¥31,950</span>
+          <div class="pager-btns">
+            <button type="button" disabled>上一页</button>
+            <button type="button" class="is-active">1</button>
+            <button type="button">下一页</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script src="./shell.js"></script>
+<script>
+/* 每户状态与账单页逐条对应：已收 5 户（A-102/105/107/109/110），未收 5 户 */
+const PROGRESS = [
+  { room: 'A-101', tenant: '王建国', meter: true, bill: true, paid: false, due: 3200, state: 'pending', billNo: 'BILL-1024' },
+  { room: 'A-102', tenant: '李秀兰', meter: true, bill: true, paid: true, due: 2850, state: 'paid', billNo: 'BILL-1025' },
+  { room: 'A-103', tenant: null, skip: '空置' },
+  { room: 'A-104', tenant: '张德福', meter: true, bill: true, paid: false, due: 4100, state: 'overdue', days: 18, billNo: 'BILL-1026' },
+  { room: 'A-105', tenant: '陈美玲', meter: true, bill: true, paid: true, due: 2600, state: 'paid', billNo: 'BILL-1027' },
+  { room: 'A-106', tenant: '刘志强', meter: true, bill: true, paid: false, due: 3450, state: 'pending', billNo: 'BILL-1028' },
+  { room: 'A-107', tenant: '赵春梅', meter: true, bill: true, paid: true, due: 3120, state: 'paid', billNo: 'BILL-1029' },
+  { room: 'A-108', tenant: '孙立军', meter: true, bill: true, paid: false, due: 2980, state: 'overdue', days: 11, billNo: 'BILL-1030' },
+  { room: 'A-109', tenant: '周桂芳', meter: true, bill: true, paid: true, due: 3600, state: 'paid', billNo: 'BILL-1031' },
+  { room: 'A-110', tenant: '吴海涛', meter: true, bill: true, paid: true, due: 2750, state: 'paid', billNo: 'BILL-1032' },
+  { room: 'A-111', tenant: null, skip: '维修中' },
+  { room: 'A-112', tenant: '郑秀英', meter: true, bill: true, paid: false, due: 3300, state: 'overdue', days: 6, billNo: 'BILL-1033' },
+];
+
+const CHECK = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2.4 6.2 2.4 2.4 4.8-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const yuan = (n) => '¥' + n.toLocaleString('zh-CN');
+
+function flowRow(p) {
+  if (p.skip) {
+    return `<div class="flow-row" style="cursor:default;opacity:.62">
+      <div class="flow-who"><strong>${p.room}</strong><small>${p.skip}</small></div>
+      <div class="flow-nodes"><span class="flow-node">–</span><span class="flow-line"></span><span class="flow-node">–</span><span class="flow-line"></span><span class="flow-node">–</span></div>
+      <div class="flow-amount" style="color:var(--muted)">无需处理</div>
+      <div></div>
+    </div>`;
+  }
+
+  const node = (done, label) => done
+    ? `<span class="flow-node is-done" title="${label}已完成">${CHECK}</span>`
+    : `<span class="flow-node" title="${label}待办">·</span>`;
+
+  const stateText = p.paid ? '已收清' : p.state === 'overdue' ? `逾期 ${p.days} 天` : '待收';
+  const stateColor = p.paid ? 'var(--green-ink)' : p.state === 'overdue' ? 'var(--red-ink)' : 'var(--amber-ink)';
+
+  return `<button class="flow-row" type="button" data-room="${p.room}">
+    <div class="flow-who">
+      <div><strong>${p.room}</strong><small>${p.tenant}</small></div>
+    </div>
+    <div class="flow-nodes">
+      ${node(p.meter, '抄表')}<span class="flow-line ${p.meter ? 'is-done' : ''}"></span>
+      ${node(p.bill, '出账')}<span class="flow-line ${p.bill ? 'is-done' : ''}"></span>
+      ${node(p.paid, '收租')}
+    </div>
+    <div class="flow-amount">${yuan(p.due)}</div>
+    <div class="flow-amount" style="color:${stateColor};font-weight:500;font-size:11.5px">${stateText}</div>
+  </button>`;
+}
+
+document.getElementById('flowList').innerHTML = PROGRESS.map(flowRow).join('');
+
+/* 点一行出抽屉 */
+document.querySelectorAll('.flow-row[data-room]').forEach((row) => {
+  row.addEventListener('click', () => {
+    const p = PROGRESS.find((x) => x.room === row.dataset.room);
+    const stateText = p.paid ? '已收清' : p.state === 'overdue' ? `逾期 ${p.days} 天` : '待收';
+    openDrawer({
+      eyebrow: `一院 · ${p.room}`,
+      title: p.tenant,
+      sub: `${stateText} · 本月应收 ${yuan(p.due)}`,
+      body: `
+        <p class="dsection">本月链路</p>
+        <ul class="dtimeline">
+          <li class="is-done">抄表已录<small>10-08 · 电表 1,368 度，水表 6 吨</small></li>
+          <li class="is-done">账单已出<small>10-10 · ${p.billNo}，租金 + 水电 ¥${p.due.toLocaleString('zh-CN')}</small></li>
+          <li class="${p.paid ? 'is-done' : ''}">${p.paid ? '已收款' : '等待收款'}<small>${p.paid ? '10-18 · 微信，已开收据' : p.state === 'overdue' ? `已逾期 ${p.days} 天，建议今天催缴` : '应缴日 10-25，还没到'}</small></li>
+        </ul>
+        <p class="dsection">账单构成</p>
+        <div class="drows">
+          <div class="drow"><span>租金</span><b>¥${(p.due - 180).toLocaleString('zh-CN')}</b></div>
+          <div class="drow"><span>电费</span><b>¥153.60</b></div>
+          <div class="drow"><span>水费</span><b>¥27.00</b></div>
+          <div class="drow"><span>合计</span><b>¥${p.due.toLocaleString('zh-CN')}</b></div>
+        </div>`,
+      actions: p.paid
+        ? [{ label: '看账单' }, { label: '开发票', primary: true }]
+        : [{ label: '看账单' }, { label: '去收款', primary: true }],
+    });
+  });
+});
+
+/* 断言：与账单页、工作台同一口径 */
+const active = PROGRESS.filter((p) => !p.skip);
+console.assert(active.length === 10, '应处理 10 间');
+console.assert(active.filter((p) => p.paid).length === 5, '已收应为 5 户');
+console.assert(active.filter((p) => !p.paid).reduce((s, p) => s + p.due, 0) === 17030, '未收合计应为 ¥17,030');
+console.assert(active.reduce((s, p) => s + p.due, 0) === 31950, '应收合计应与账单页一致');
+</script>
+</body>
+</html>

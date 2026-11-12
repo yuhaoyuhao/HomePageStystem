@@ -11,12 +11,35 @@
             <UInput v-model="query.keyword" icon="i-lucide-search" placeholder="姓名或手机号" class="tenant-search" @keydown.enter="onPlainEnter($event, reload)" />
           </UFormField>
           <FilterTabs v-model="tenantFilter" :items="filterItems" @update:model-value="applyFilter" />
+          <div class="view-switch" role="tablist" aria-label="视图">
+            <button type="button" role="tab" :aria-selected="viewMode === 'list'" :class="{ active: viewMode === 'list' }" @click="viewMode = 'list'">列表</button>
+            <button type="button" role="tab" :aria-selected="viewMode === 'card'" :class="{ active: viewMode === 'card' }" @click="viewMode = 'card'">卡片</button>
+          </div>
         </div>
 
         <LoadState :error="error" :loading="loading" :empty="!items.length" error-description="租客加载失败，请重试" :empty-description="query.keyword || tenantFilter ? '没有符合条件的租客' : '暂无租客'" @retry="load" />
         <template v-if="!loading && !error && items.length">
+          <!-- 卡片视图不受 .desktop-only 约束：窄屏表格读不了，卡片才是窄屏该看的样子。
+               原来卡片被包在 .desktop-only 里，窄屏切到「卡片」会一屏空白。 -->
+          <div v-if="viewMode === 'card'" class="people">
+            <button v-for="row in items" :key="row.id" type="button" class="person" @click="openTenantDrawer(row)">
+              <span class="person-top">
+                <span class="person-avatar" aria-hidden="true">{{ (row.name || '？').slice(0, 1) }}</span>
+                <span class="person-id">
+                  <span class="person-name">{{ row.name }}</span>
+                  <span class="person-room">{{ row.room?.room_no || row.room_no || '无在租房间' }}</span>
+                </span>
+                <StatusBadge v-if="row.is_blacklist" :map="BLACKLIST_STATUS" status="blacklist" strong />
+              </span>
+              <span class="person-facts">
+                <span class="person-fact"><b class="num">{{ row.phone || '—' }}</b><span>手机号</span></span>
+                <span class="person-fact"><b class="num">{{ row.id_card_masked || '—' }}</b><span>证件号</span></span>
+              </span>
+            </button>
+          </div>
+
           <div class="desktop-only">
-          <DataTable :rows="items" :columns="tenantColumns" :loading="loading" :empty-label="query.keyword || tenantFilter ? '没有符合条件的租客' : '暂无租客'" selectable @select="openTenantDrawer">
+          <DataTable v-if="viewMode === 'list'" :rows="items" :columns="tenantColumns" :loading="loading" :empty-label="query.keyword || tenantFilter ? '没有符合条件的租客' : '暂无租客'" selectable @select="openTenantDrawer">
             <template #name="{ row }">
               <div class="name-cell"><strong>{{ row.name }}</strong><StatusBadge v-if="row.is_blacklist" :map="BLACKLIST_STATUS" status="blacklist" strong /></div>
             </template>
@@ -158,6 +181,8 @@ const tenantBadge = (t) => {
   if (t.moved_out) return { map: LEASE_STATUS, status: 'terminated' }
   return { map: NO_LEASE_STATUS, status: 'none' }
 }
+const viewMode = ref('list')
+
 const tenantColumns = [
   { key: 'name', label: '姓名', width: '124px' },
   { key: 'gender', label: '性别', width: '72px' },
@@ -258,6 +283,25 @@ const remove = async (row) => {
 }
 </script>
 
+<style scoped>
+.view-switch { display: inline-flex; gap: var(--sp-0); padding: var(--sp-05); border-radius: var(--radius-control); background: var(--fill); }
+.view-switch button { height: 30px; padding: var(--sp-0) var(--sp-15); border: 0; border-radius: var(--radius-sm); background: transparent; font-size: var(--fs-sm); color: var(--text-secondary); }
+.view-switch button.active { background: var(--card); color: var(--text-title); font-weight: 650; box-shadow: var(--shadow-hover); }
+
+.people { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-15); padding: var(--sp-2); }
+.person { display: flex; flex-direction: column; gap: var(--sp-15); padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--card); text-align: start; cursor: pointer; transition: border-color .14s ease, box-shadow .14s ease, transform .14s ease; }
+.person:hover { border-color: var(--border); box-shadow: var(--shadow-hover); transform: translateY(-1px); }
+.person-top { display: flex; align-items: center; gap: var(--sp-1); }
+.person-avatar { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border-radius: 50%; background: var(--success-soft); color: var(--primary-ink); font-size: var(--fs-md); font-weight: 650; }
+.person-id { flex: 1; min-width: 0; }
+.person-name { display: block; font-size: var(--fs-md); font-weight: 650; color: var(--text-title); }
+.person-room { display: block; font-size: var(--fs-2xs); color: var(--text-muted); }
+.person-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-1); }
+.person-fact b { display: block; font-size: var(--fs-xs); font-weight: 600; color: var(--text-title); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+.person-fact span { display: block; font-size: var(--fs-2xs); color: var(--text-muted); margin-top: var(--sp-0); }
+@media (max-width: 1180px) { .people { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 767px) { .people { grid-template-columns: minmax(0, 1fr); } }
+</style>
 <style scoped>
 .tenant-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
 .tenant-list-panel { min-width: 0; }

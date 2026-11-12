@@ -119,3 +119,40 @@ describe('TenantList 租客档案', () => {
     expect(apiMocks.setBlacklist).toHaveBeenLastCalledWith(1, { is_blacklist: false })
   })
 })
+
+describe('TenantList 卡片视图', () => {
+  it('切到卡片后每个人一张卡，点卡直接打开抽屉', async () => {
+    const wrapper = mount(TenantList, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+
+    const switches = wrapper.findAll('.view-switch button')
+    expect(switches).toHaveLength(2)
+    await switches[1].trigger('click')
+    await flushPromises()
+
+    const cards = wrapper.findAll('.person')
+    expect(cards).toHaveLength(1)
+    expect(cards[0].text()).toContain(tenant().name)
+    // 卡片和表格走同一个抽屉入口，不另开一套详情
+    await cards[0].trigger('click')
+    await flushPromises()
+    expect(apiMocks.getTenant).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('卡片不在 .desktop-only 里：窄屏表格读不了，卡片才是窄屏该看的样子', async () => {
+    const wrapper = mount(TenantList, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    const switches = wrapper.findAll('.view-switch button')
+    await switches[1].trigger('click')
+    await flushPromises()
+
+    // .desktop-only 在 767px 以下是 display:none，卡片被包进去就等于窄屏一屏空白
+    const cards = wrapper.findAll('.person')
+    expect(cards).toHaveLength(1)
+    expect(cards[0].element.closest('.desktop-only')).toBeNull()
+    // 表格仍然受 desktop-only 约束（窄屏表格读不了）
+    expect(wrapper.find('.desktop-only').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})

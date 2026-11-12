@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>报修工单 · 院落经营台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="./styles.css" />
+<link rel="stylesheet" href="./ui2.css" />
+</head>
+<body data-page="repairs">
+<div class="shell">
+  <aside class="sidebar" id="appSidebar"></aside>
+
+  <main class="main">
+    <header class="topbar" id="appTopbar"></header>
+
+    <div class="page">
+      <div class="title-row">
+        <div class="title-block">
+          <h1>报修工单</h1>
+          <p class="title-desc">3 单待处理 · 2 单处理中 · 本月完成 4 单 · 点卡片看工单</p>
+        </div>
+        <div class="title-tools">
+          <button class="date-pill" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.4" width="14" height="12.6" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 8.4h14M7 2.8v3M13 2.8v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <span>本月</span>
+            <i class="sep" aria-hidden="true"></i>
+            <span>2026年10月</span>
+          </button>
+          <button class="btn-primary" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.6v10.8M4.6 10h10.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            登记报修
+          </button>
+        </div>
+      </div>
+
+      <div class="stat-strip">
+        <div class="stat stat--alert"><b>3</b><span>待处理</span></div>
+        <div class="stat"><b>2</b><span>处理中</span></div>
+        <div class="stat stat--good"><b>4</b><span>本月完成</span></div>
+        <div class="stat"><b>¥1,240</b><span>本月维修费</span></div>
+        <div class="stat stat--wide"><b>1.8 天</b><span>平均完工</span></div>
+      </div>
+
+      <div class="kanban" id="kanban"></div>
+    </div>
+  </main>
+</div>
+
+<script src="./shell.js"></script>
+<script>
+const REPAIRS = [
+  { no: 'RP-1028', room: 'A-111', issue: '卫生间下水堵塞', by: '租客报修', who: '李师傅', cost: 180, state: 'processing', at: '10-22 09:12', note: '已上门，等配件' },
+  { no: 'RP-1027', room: 'B-207', issue: '窗户合页松动', by: '房管巡检', who: '李师傅', cost: 60, state: 'processing', at: '10-21 16:40', note: '已加固，待复查' },
+  { no: 'RP-1026', room: 'C-105', issue: '电表箱跳闸', by: '租客报修', who: null, cost: null, state: 'open', at: '10-21 08:05', note: '需电工上门' },
+  { no: 'RP-1025', room: 'A-103', issue: '墙面返潮起皮', by: '房管巡检', who: null, cost: null, state: 'open', at: '10-20 14:20', note: '空置房，可安排' },
+  { no: 'RP-1024', room: 'B-212', issue: '水龙头漏水', by: '租客报修', who: null, cost: null, state: 'open', at: '10-20 09:36', note: '已通知租客' },
+  { no: 'RP-1023', room: 'A-105', issue: '空调不制冷', by: '租客报修', who: '王师傅', cost: 420, state: 'done', at: '10-18 10:05', note: '加氟完成' },
+  { no: 'RP-1022', room: 'C-110', issue: '门锁更换', by: '租客报修', who: '李师傅', cost: 240, state: 'done', at: '10-16 15:30', note: '已换新锁' },
+  { no: 'RP-1021', room: 'B-203', issue: '热水器打不着火', by: '租客报修', who: '王师傅', cost: 300, state: 'done', at: '10-14 11:18', note: '更换点火器' },
+  { no: 'RP-1020', room: 'C-108', issue: '纱窗破损更换', by: '房管巡检', who: '李师傅', cost: 280, state: 'done', at: '10-12 09:44', note: '已更换' },
+];
+
+const COLUMNS = [
+  { key: 'open', label: '待处理', dot: 'kdot--amber' },
+  { key: 'processing', label: '处理中', dot: 'kdot--blue' },
+  { key: 'done', label: '已完成', dot: 'kdot--green' },
+];
+
+const yuan = (n) => '¥' + Number(n).toLocaleString('zh-CN');
+
+document.getElementById('kanban').innerHTML = COLUMNS.map((col) => {
+  const items = REPAIRS.filter((r) => r.state === col.key);
+  return `<section class="kanban-col">
+    <header class="kanban-head">
+      <i class="kdot ${col.dot}"></i>
+      <h3>${col.label}</h3>
+      <span class="kcount">${items.length}</span>
+    </header>
+    ${items.map((r) => `
+      <button class="kcard" type="button" data-no="${r.no}">
+        <div class="kcard-top">
+          <span class="kcard-no">${r.no} · ${r.room}</span>
+          ${r.cost ? `<span class="kcard-cost">${yuan(r.cost)}</span>` : '<span class="kcard-no">待估价</span>'}
+        </div>
+        <p class="kcard-title">${r.issue}</p>
+        <p class="kcard-meta">${r.by} · ${r.at}${r.who ? ' · ' + r.who : ''}</p>
+        <div class="kcard-foot">
+          <span class="kcard-meta">${r.note}</span>
+          <span class="chip">${r.state === 'open' ? '待指派' : r.state === 'processing' ? '处理中' : '已完工'}</span>
+        </div>
+      </button>`).join('')}
+  </section>`;
+}).join('');
+
+document.querySelectorAll('.kcard').forEach((card) => {
+  card.addEventListener('click', () => {
+    const r = REPAIRS.find((x) => x.no === card.dataset.no);
+    openDrawer({
+      eyebrow: `${r.no} · ${r.room}`,
+      title: r.issue,
+      sub: `${r.by} · ${r.at}`,
+      body: `
+        <p class="dsection">处理进度</p>
+        <ul class="dtimeline">
+          <li class="is-done">报修登记<small>${r.at} · ${r.by}</small></li>
+          <li class="${r.state !== 'open' ? 'is-done' : ''}">${r.state === 'open' ? '等待指派' : '已指派 ' + r.who}<small>${r.state === 'open' ? '还没安排师傅' : r.note}</small></li>
+          <li class="${r.state === 'done' ? 'is-done' : ''}">${r.state === 'done' ? '已完工' : '完工'}<small>${r.state === 'done' ? r.note : '预计 1-2 天'}</small></li>
+        </ul>
+        <p class="dsection">费用与责任</p>
+        <div class="drows">
+          <div class="drow"><span>维修费用</span><b>${r.cost ? yuan(r.cost) : '待估价'}</b></div>
+          <div class="drow"><span>承担方</span><b>${r.cost ? '房东承担' : '—'}</b></div>
+          <div class="drow"><span>是否转租客账单</span><b>否</b></div>
+          <div class="drow"><span>处理人</span><b>${r.who || '未指派'}</b></div>
+        </div>`,
+      actions: r.state === 'done'
+        ? [{ label: '看账单' }, { label: '关闭工单', primary: true }]
+        : r.state === 'open'
+          ? [{ label: '改派' }, { label: '指派李师傅', primary: true }]
+          : [{ label: '加备注' }, { label: '标记完工', primary: true }],
+    });
+  });
+});
+
+console.assert(REPAIRS.filter((r) => r.state === 'open').length === 3, '待处理应为 3 单');
+console.assert(REPAIRS.filter((r) => r.state === 'processing').length === 2, '处理中应为 2 单');
+console.assert(REPAIRS.filter((r) => r.state === 'done').reduce((s, r) => s + r.cost, 0) === 1240, '已完工单合计应为 ¥1,240');
+</script>
+</body>
+</html>

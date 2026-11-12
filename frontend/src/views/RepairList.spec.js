@@ -248,3 +248,39 @@ describe('RepairList 跳转筛选', () => {
     expect(apiMocks.listRepairs).toHaveBeenLastCalledWith(expect.objectContaining({ room_id: 5 }))
   })
 })
+
+describe('RepairList 看板视图', () => {
+  it('切到看板时三列各请求一次，计数取接口 total 而不是当前页条数', async () => {
+    apiMocks.listRepairs.mockResolvedValue({ items: [], total: 7, summary: { status_counts: {} } })
+    const wrapper = await mountList()
+    apiMocks.listRepairs.mockClear()
+
+    const switches = wrapper.findAll('.view-switch button')
+    expect(switches).toHaveLength(2)
+    await switches[1].trigger('click')
+    await flushPromises()
+
+    // 三列分开取数：后端只给合并后的 open_count，看板要的是每列自己的计数
+    expect(apiMocks.listRepairs).toHaveBeenCalledTimes(3)
+    expect(apiMocks.listRepairs.mock.calls.map((call) => call[0].status).sort()).toEqual(['done', 'pending', 'processing'])
+    expect(wrapper.vm.viewMode).toBe('board')
+    expect(wrapper.findAll('.kanban-col')).toHaveLength(3)
+    expect(wrapper.findAll('.kcount')[0].text()).toBe('7')
+    wrapper.unmount()
+  })
+
+  it('看板不在 .desktop-only 里：窄屏点「看板」不能一屏空白', async () => {
+    apiMocks.listRepairs.mockResolvedValue({ items: [], total: 0, summary: { status_counts: {} } })
+    const wrapper = await mountList()
+    const switches = wrapper.findAll('.view-switch button')
+    await switches[1].trigger('click')
+    await flushPromises()
+
+    // .desktop-only 在 767px 以下是 display:none，看板被包进去等于窄屏点「看板」什么都没有。
+    // 看板自己有 1023px 单列规则（.kanban），本来就该在窄屏折成一列。
+    const board = wrapper.find('.kanban')
+    expect(board.exists()).toBe(true)
+    expect(board.element.closest('.desktop-only')).toBeNull()
+    wrapper.unmount()
+  })
+})

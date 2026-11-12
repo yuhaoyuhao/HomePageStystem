@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>系统设置 · 院落经营台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="./styles.css" />
+<link rel="stylesheet" href="./ui2.css" />
+</head>
+<body data-page="system">
+<div class="shell">
+  <aside class="sidebar" id="appSidebar"></aside>
+
+  <main class="main">
+    <header class="topbar" id="appTopbar"></header>
+
+    <div class="page">
+      <div class="title-row">
+        <div class="title-block">
+          <h1>系统设置</h1>
+          <p class="title-desc">改一个数，右边立刻看到它会改掉哪几笔账单、哪几份合同</p>
+        </div>
+        <div class="title-tools">
+          <button class="btn-ghost" type="button">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.6v3h-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            恢复默认
+          </button>
+        </div>
+      </div>
+
+      <div class="settings-layout" style="grid-template-columns:196px minmax(0,1fr) 320px">
+        <nav class="subnav" aria-label="设置分区">
+          <a href="#params" class="is-active" aria-current="page">业务参数</a>
+          <a href="#users">用户与角色</a>
+          <a href="#logs">操作日志</a>
+        </nav>
+
+        <section class="card">
+          <header class="card-head">
+            <div class="head-left">
+              <h2>业务参数</h2>
+              <span class="sync">改动即时生效</span>
+            </div>
+          </header>
+
+          <div class="form-panel">
+            <div class="form-row">
+              <div>
+                <p class="form-label">到期提醒天数</p>
+                <p class="form-help">合同到期前多少天进入「即将到期」。</p>
+              </div>
+              <div>
+                <input class="field" id="remindDays" type="number" value="30" aria-label="到期提醒天数" />
+                <p class="field-note">影响合同页与工作台</p>
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div>
+                <p class="form-label">逾期宽限天数</p>
+                <p class="form-help">应缴日之后多少天仍未收齐，账单才标记为逾期。</p>
+              </div>
+              <div>
+                <input class="field" id="graceDays" type="number" value="3" aria-label="逾期宽限天数" />
+                <p class="field-note">影响逾期标记与催缴</p>
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div>
+                <p class="form-label">默认水价</p>
+                <p class="form-help">新建院落时带出的单价，单间可覆盖。</p>
+              </div>
+              <div>
+                <input class="field" id="waterPrice" type="text" value="4.5" aria-label="默认水价" />
+                <p class="field-note">元 / 吨</p>
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div>
+                <p class="form-label">默认电价</p>
+                <p class="form-help">抄表页按这个单价自动算金额。</p>
+              </div>
+              <div>
+                <input class="field" id="powerPrice" type="text" value="1.2" aria-label="默认电价" />
+                <p class="field-note">元 / 度</p>
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div>
+                <p class="form-label">登录失败锁定</p>
+                <p class="form-help">连续输错达到次数后锁定，需管理员解除。</p>
+              </div>
+              <div>
+                <input class="field" type="number" value="5" aria-label="登录失败锁定次数" />
+                <p class="field-note">次</p>
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div>
+                <p class="form-label">逾期自动提醒</p>
+                <p class="form-help">账单逾期当天给租客发一次短信。</p>
+              </div>
+              <div>
+                <button class="switch is-on" type="button" role="switch" aria-checked="true" aria-label="逾期自动提醒"></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button class="btn-ghost" type="button">取消</button>
+            <button class="btn-primary btn-primary--sm" type="button">保存参数</button>
+          </div>
+        </section>
+
+        <aside class="card" style="position:sticky;top:16px">
+          <header class="card-head">
+            <div class="head-left">
+              <h2>改完会怎样</h2>
+            </div>
+          </header>
+          <div style="padding:6px 18px 18px">
+            <div class="setting-preview" id="preview"></div>
+            <p class="sync" style="margin-top:12px;line-height:1.6">预览按当前数据实时算，不会写库；保存后才生效。</p>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="./shell.js"></script>
+<script>
+/* 真实数据：3 笔逾期（6 / 11 / 18 天），3 份合同 30 天内到期（17 / 24 / 29 天） */
+const OVERDUE_DAYS = [6, 11, 18];
+const EXPIRING_DAYS = [17, 24, 29];
+
+const remind = document.getElementById('remindDays');
+const grace = document.getElementById('graceDays');
+const water = document.getElementById('waterPrice');
+const power = document.getElementById('powerPrice');
+const preview = document.getElementById('preview');
+
+function render() {
+  const remindN = Number(remind.value) || 0;
+  const graceN = Number(grace.value) || 0;
+
+  /* 宽限天数越大，被判逾期的账单越少 */
+  const overdueLeft = OVERDUE_DAYS.filter((d) => d > graceN).length;
+  const expiringLeft = EXPIRING_DAYS.filter((d) => d <= remindN).length;
+
+  preview.innerHTML = `
+    <div class="pv-row"><span>进入「即将到期」的合同</span><b>${expiringLeft} 份</b></div>
+    <div class="pv-row"><span>会被标记逾期的账单</span><b>${overdueLeft} 笔</b></div>
+    <div class="pv-row"><span>抄表默认单价</span><b>水 ¥${Number(water.value || 0).toFixed(1)} / 电 ¥${Number(power.value || 0).toFixed(1)}</b></div>
+    <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line)">
+      ${overdueLeft === 0
+        ? '<b style="color:var(--green-ink)">宽限这么长，本月不会有账单被判逾期。</b>'
+        : `<b style="color:var(--red-ink)">${overdueLeft} 笔会被催缴</b>，其中最长 ${Math.max(...OVERDUE_DAYS)} 天。`}
+    </div>`;
+}
+
+[remind, grace, water, power].forEach((el) => el.addEventListener('input', render));
+render();
+
+/* 开关 */
+document.querySelectorAll('.switch').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const on = btn.classList.toggle('is-on');
+    btn.setAttribute('aria-checked', String(on));
+  });
+});
+
+console.assert(OVERDUE_DAYS.length === 3, '逾期账单应为 3 笔');
+console.assert(EXPIRING_DAYS.filter((d) => d <= 30).length === 3, '30 天内到期合同应为 3 份');
+</script>
+</body>
+</html>

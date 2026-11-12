@@ -12,6 +12,8 @@ dist/
 
 # 走查产物（截图与报告）：本地产物，不进版本库
 .taste-skill/
+# 院落经营台 v1 方案稿已被现行稿取代，只留本机参考
+docs/design/dashboard-replica/_v1/
 
 # 运行数据与敏感配置
 .env

@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>租客管理 · 院落经营台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="./styles.css" />
+<link rel="stylesheet" href="./ui2.css" />
+</head>
+<body data-page="tenants">
+<div class="shell">
+  <aside class="sidebar" id="appSidebar"></aside>
+
+  <main class="main">
+    <header class="topbar" id="appTopbar"></header>
+
+    <div class="page">
+      <div class="title-row">
+        <div class="title-block">
+          <h1>租客管理</h1>
+          <p class="title-desc">37 位在租 · 证件号默认脱敏 · 点一张卡看档案</p>
+        </div>
+        <div class="title-tools">
+          <button class="btn-ghost" type="button">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.6v7.2M5.4 7.2 8 9.8l2.6-2.6M2.8 11.4v2h10.4v-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            导出名册
+          </button>
+          <button class="btn-primary" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.6v10.8M4.6 10h10.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            新增租客
+          </button>
+        </div>
+      </div>
+
+      <div class="stat-strip">
+        <div class="stat stat--good"><b>37</b><span>在租</span></div>
+        <div class="stat"><b>3</b><span>30 天内到期</span></div>
+        <div class="stat"><b>2</b><span>已退租</span></div>
+        <div class="stat stat--alert"><b>1</b><span>黑名单</span></div>
+        <div class="stat stat--wide"><b>¥9,880</b><span>在租户欠费合计</span></div>
+      </div>
+
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <div class="segmented" role="tablist" aria-label="租客状态">
+            <button role="tab" aria-selected="true" class="is-active" type="button">全部</button>
+            <button role="tab" aria-selected="false" type="button">在租</button>
+            <button role="tab" aria-selected="false" type="button">即将到期</button>
+            <button role="tab" aria-selected="false" type="button">已退租</button>
+            <button role="tab" aria-selected="false" type="button">黑名单</button>
+          </div>
+          <label class="mini-search">
+            <input type="search" placeholder="搜索姓名、手机、房间…" aria-label="搜索租客" />
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.4 10.4 2.8 2.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          </label>
+        </div>
+        <div class="toolbar-right">
+          <span class="sync">共 40 人 · 显示 1-12</span>
+        </div>
+      </div>
+
+      <div class="people" id="people"></div>
+
+      <div class="table-foot" style="border-top:0;margin-top:6px">
+        <span>1-12 / 共 40 人</span>
+        <div class="pager-btns">
+          <button type="button" disabled>上一页</button>
+          <button type="button" class="is-active">1</button>
+          <button type="button">2</button>
+          <button type="button">3</button>
+          <button type="button">4</button>
+          <button type="button">下一页</button>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="./shell.js"></script>
+<script>
+const TENANTS = [
+  { name: '王建国', room: 'A-101', court: '一院', phone: '138****2841', id: '3301**********1234', state: 'active', since: '2024-04-01', rent: 3200, arrears: 3200, end: '2027-03-31' },
+  { name: '李秀兰', room: 'A-102', court: '一院', phone: '139****5620', id: '3301**********5678', state: 'active', since: '2025-01-01', rent: 2850, arrears: 0, end: '2026-12-31' },
+  { name: '张德福', room: 'A-104', court: '一院', phone: '137****9032', id: '3301**********9012', state: 'active', since: '2024-07-01', rent: 3100, arrears: 2100, end: '2027-06-30' },
+  { name: '陈美玲', room: 'A-105', court: '一院', phone: '136****4471', id: '3301**********3456', state: 'active', since: '2025-01-01', rent: 3000, arrears: 0, end: '2027-01-31' },
+  { name: '刘志强', room: 'A-106', court: '一院', phone: '135****7788', id: '3301**********7890', state: 'expiring', since: '2025-12-01', rent: 2900, arrears: 3450, end: '2026-11-15', days: 24 },
+  { name: '赵春梅', room: 'A-107', court: '一院', phone: '138****2210', id: '3301**********2345', state: 'expiring', since: '2024-06-01', rent: 3150, arrears: 0, end: '2026-11-20', days: 29 },
+  { name: '孙立军', room: 'A-108', court: '一院', phone: '139****6654', id: '3301**********6789', state: 'active', since: '2025-03-01', rent: 2950, arrears: 2980, end: '2027-02-28' },
+  { name: '周桂芳', room: 'A-109', court: '一院', phone: '137****3344', id: '3301**********4567', state: 'expiring', since: '2024-12-15', rent: 3050, arrears: 0, end: '2026-11-08', days: 17 },
+  { name: '吴海涛', room: 'A-110', court: '一院', phone: '136****8899', id: '3301**********8901', state: 'active', since: '2025-09-01', rent: 3200, arrears: 0, end: '2027-08-31' },
+  { name: '郑秀英', room: 'A-112', court: '一院', phone: '135****1122', id: '3301**********2345', state: 'active', since: '2025-05-01', rent: 2880, arrears: 3300, end: '2027-04-30' },
+  { name: '马文斌', room: 'B-201', court: '二院', phone: '137****6601', id: '3301**********6601', state: 'ended', since: '2023-04-01', rent: 2600, arrears: 0, end: '2026-03-31' },
+  { name: '钱某', room: '—', court: '—', phone: '130****0000', id: '3301**********0000', state: 'blacklist', since: '—', rent: 0, arrears: 0, end: '—' },
+];
+
+const yuan = (n) => '¥' + Number(n).toLocaleString('zh-CN');
+
+function personCard(t) {
+  const stateLabel = { active: '在租', expiring: '即将到期', ended: '已退租', blacklist: '黑名单' }[t.state];
+  return `<button class="person" type="button" data-name="${t.name}">
+    <div class="person-top">
+      <span class="person-avatar">${t.name[0]}</span>
+      <div style="min-width:0">
+        <div class="person-name">${t.name}</div>
+        <div class="person-room">${t.room === '—' ? '无在租房间' : t.room + ' · ' + t.court}</div>
+      </div>
+      <span style="margin-left:auto">${pill(t.state)}</span>
+    </div>
+    <div class="person-facts">
+      <div class="person-fact"><b>${t.rent ? yuan(t.rent) : '—'}</b><span>月租</span></div>
+      <div class="person-fact"><b>${t.since}</b><span>入住</span></div>
+      <div class="person-fact"><b style="color:${t.arrears ? 'var(--red-ink)' : 'var(--ink)'}">${t.arrears ? '欠 ' + t.arrears.toLocaleString('zh-CN') : t.state === 'blacklist' ? '—' : '已结清'}</b><span>本月</span></div>
+    </div>
+  </button>`;
+}
+
+document.getElementById('people').innerHTML = TENANTS.map(personCard).join('');
+
+document.querySelectorAll('.person').forEach((card) => {
+  card.addEventListener('click', () => {
+    const t = TENANTS.find((x) => x.name === card.dataset.name);
+    openDrawer({
+      eyebrow: `${t.court} · ${t.room}`,
+      title: t.name,
+      sub: `${t.phone} · ${t.id}`,
+      body: `
+        <p class="dsection">档案</p>
+        <div class="drows">
+          <div class="drow"><span>状态</span><b>${pill(t.state)}</b></div>
+          <div class="drow"><span>手机</span><b>${t.phone}</b></div>
+          <div class="drow"><span>证件号</span><b>${t.id}</b></div>
+          <div class="drow"><span>入住日期</span><b>${t.since}</b></div>
+          <div class="drow"><span>紧急联系人</span><b>未填</b></div>
+        </div>
+        ${t.rent ? `
+          <p class="dsection">合同与账单</p>
+          <div class="drows">
+            <div class="drow"><span>月租</span><b>${yuan(t.rent)}</b></div>
+            <div class="drow"><span>押金</span><b>${yuan(t.rent * 2)}</b></div>
+            <div class="drow"><span>合同到期</span><b>${t.end}${t.days ? ' · ' + t.days + ' 天' : ''}</b></div>
+            <div class="drow"><span>本月账单</span><b style="color:${t.arrears ? 'var(--red-ink)' : 'var(--green-ink)'}">${t.arrears ? '欠 ' + yuan(t.arrears) : '已结清'}</b></div>
+          </div>
+          <p class="dsection">最近</p>
+          <ul class="dtimeline">
+            <li class="is-done">本月账单已出<small>10-10 · 租金 + 水电</small></li>
+            <li class="${t.arrears ? '' : 'is-done'}">${t.arrears ? '等待收款' : '已收款'}<small>${t.arrears ? '还没到账' : '微信 · 已开收据'}</small></li>
+          </ul>` : ''}`,
+      actions: t.state === 'blacklist'
+        ? [{ label: '解除黑名单', primary: true }]
+        : t.state === 'ended'
+          ? [{ label: '看历史合同' }, { label: '重新签约', primary: true }]
+          : [{ label: '看合同' }, { label: '去收款', primary: true }],
+    });
+  });
+});
+
+console.assert(TENANTS.filter((t) => t.state === 'expiring').length === 3, '30 天内到期应为 3 位');
+console.assert(TENANTS.filter((t) => t.state === 'blacklist').length === 1, '黑名单应为 1 位');
+</script>
+</body>
+</html>

@@ -15,8 +15,7 @@
 
     <template v-else>
       <section v-show="tab === 'income'" class="report-section">
-        <!-- 深色 centerpiece：到账月实收是这一屏的结论，单独占一块深色面，其余七项留在白底窄带。
-             全屏只此一块深色（深色 centerpiece 规则）。
+        <!-- 这屏的结论单独一块面板（白底大字），其余七项留在窄带里。
              口径写在面板里：到账月 ≠ 账期，房东对账要的是「这个月实际收到多少」。 -->
         <section class="key-panel report-hero">
           <div class="report-hero-head">
@@ -279,7 +278,7 @@ const incomeCards = computed(() => {
     { label: '净收入', value: t.net || 0, color: SEMANTIC.title },
   ]
 })
-// 到账月实收：整页的结论，单独一块深色面板（模板里的 .report-hero）
+// 到账月实收：整页的结论，单独一块面板（模板里的 .report-hero）
 const incomeHero = computed(() => ({ value: income.value.total?.received || 0 }))
 const netTone = (value) => Number(value) < 0 ? 'bad' : 'ok'
 // 入住率 / 空置率：总房日为 0 时后端给 null，显示「—」而不是 0%（U-31）
@@ -596,17 +595,17 @@ onBeforeUnmount(() => {
    （全局窄带用 auto-fit 不需要这条：auto-fit 会自己折叠空轨道。） */
 .income-kpis .kpi-item:last-child { grid-column: 3 / -1; }
 .income-overpaid-note { margin-bottom: var(--sp-15); }
-/* 深色 centerpiece：到账月实收独占一块。形态归全局 .key-panel（纯色、圆角、无投影），
+/* 到账月实收独占一块。形态归全局 .key-panel（白底、圆角、无投影），
    这里只写这一块自己的排版。 */
 .report-hero { display: grid; gap: var(--sp-05); }
 /* grid 子项默认 min-width:auto：内容最小宽度比格子宽时，它不缩而是把格子撑破。
-   深色块在 320px 下只有 238px，「实收（到账月）」+「近 12 个月」最小宽度就有 241px */
+   这块面板在 320px 下只有 238px，「实收（到账月）」+「近 12 个月」最小宽度就有 241px */
 .report-hero > * { min-width: 0; }
 .report-hero-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap; }
 .report-hero-label { font-size: var(--fs-sm); font-weight: 600; }
-.report-hero-range { font-size: var(--fs-xs); color: var(--key-ink-dim); }
-.report-hero-value { display: block; font-size: var(--fs-hero); font-weight: 700; letter-spacing: -.02em; line-height: 1.15; color: var(--key-ink); font-variant-numeric: tabular-nums; }
-.report-hero-note { font-size: var(--fs-xs); line-height: 1.6; color: var(--key-ink-dim); }
+.report-hero-range { font-size: var(--fs-xs); color: var(--text-muted); }
+.report-hero-value { display: block; font-size: var(--fs-hero); font-weight: 650; letter-spacing: -.03em; line-height: 1.15; color: var(--text-title); font-variant-numeric: tabular-nums; }
+.report-hero-note { font-size: var(--fs-xs); line-height: 1.6; color: var(--text-muted); }
 /* container-type 让金额字号可以按「卡片自己的宽度」缩放（下面的 cqi），金额再长也不会撑出方框 */
 .report-kpis .kpi-item { min-width: 0; padding: var(--sp-15) var(--sp-25); background: var(--card); border: 0; border-radius: 0; }
 /* 概览条的金额不走容器查询字号：container-type: inline-size 在 flex 子项上

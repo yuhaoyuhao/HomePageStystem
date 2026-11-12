@@ -175,11 +175,11 @@ const printReceipt = () => window.print()
 /* 收据是凭证，不是网页。它有自己的纸面色板（--rc-*），但品牌色跟系统一致：
    租客拿走的那张纸和系统里是同一个机构，不该印着一个已经换掉的琥珀色。
    --rc-sub 从 3.5:1 提到 ~7:1：次要文字也要读得清，印出来才发现看不清就晚了。 */
-.receipt-page { --rc-canvas: #f2efe7; --rc-bg: #f8f6f0; --rc-card: #fffdf9; --rc-ink: #24231f; --rc-sub: #5d5749; --rc-line: rgba(36, 35, 31, .1); --rc-brand: #2f5d50; --rc-seal: #2f5d50; --rc-success: var(--success-on-light); --primary: var(--rc-brand); --text-title: var(--rc-ink); --text-body: var(--rc-ink); --text-muted: var(--rc-sub); --card: var(--rc-card); --line: var(--rc-line); --ui-primary: var(--rc-brand);
+.receipt-page { --rc-canvas: #f2efe7; --rc-bg: #f8f6f0; --rc-card: #fffdf9; --rc-ink: #24231f; --rc-sub: #5d5749; --rc-line: rgba(36, 35, 31, .1); --rc-brand: #2f7d4f; --rc-seal: #2f7d4f; --rc-success: var(--success-on-light); --primary: var(--rc-brand); --text-title: var(--rc-ink); --text-body: var(--rc-ink); --text-muted: var(--rc-sub); --card: var(--rc-card); --line: var(--rc-line); --ui-primary: var(--rc-brand);
   /* 纸面始终浅色：Nuxt UI 的 --ui-* 在 :root 已按暗色代入（自定义属性在声明处解析），改 --card 管不到它们，
      暗色下「打印收据」按钮仍是暗底浅字；品牌标识用的 --primary-light / --primary-soft 同理（D-19） */
-  --rc-brand-light: rgba(47, 93, 80, .12); --rc-brand-soft: #c3d6cf; --rc-fill: #f8f6f0; --rc-border: rgba(36, 35, 31, .15);
-  --rc-brand-deep: #24483e; --rc-on-brand: #ffffff;
+  --rc-brand-light: rgba(47, 125, 79, .12); --rc-brand-soft: #cfe3d4; --rc-fill: #f8f6f0; --rc-border: rgba(36, 35, 31, .15);
+  --rc-brand-deep: #266b2c; --rc-on-brand: #ffffff;
   --primary-light: var(--rc-brand-light); --primary-soft: var(--rc-brand-soft); --fill: var(--rc-fill); --border: var(--rc-border);
   --ui-bg: var(--rc-card); --ui-bg-muted: var(--rc-fill); --ui-bg-elevated: var(--rc-card); --ui-bg-accented: var(--rc-fill);
   --ui-text: var(--rc-ink); --ui-text-highlighted: var(--rc-ink); --ui-text-muted: var(--rc-sub); --ui-text-dimmed: var(--rc-sub);

@@ -297,9 +297,12 @@ onBeforeUnmount(() => { ++loadVersion })
 .plan-lot { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1); }
 .plan-lot.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
-.plan-room { display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: var(--sp-05); container-type: inline-size;
-  min-height: 82px; padding: var(--sp-15); border: 1px solid transparent; border-radius: var(--radius-control);
-  text-align: left; cursor: pointer; transition: border-color 140ms ease; }
+.plan-room { position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: var(--sp-05); container-type: inline-size;
+  min-height: 92px; padding: var(--sp-15) var(--sp-15) var(--sp-15) var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius-control);
+  background: var(--card); text-align: left; cursor: pointer;
+  transition: border-color .14s ease, box-shadow .14s ease, transform .14s ease; }
+/* 状态色条贴在左墙：比整块上色安静，一屏十几个方块时才读得出「谁在租」 */
+.plan-room::before { content: ''; position: absolute; inset-block: 0; inset-inline-start: 0; width: 3px; /* token-ok: 状态色条宽度，图形不是间距 */ border-radius: var(--radius-control) 0 0 var(--radius-control); background: var(--text-muted); }
 .plan-room-no { font-size: clamp(var(--fs-sm), 9cqi, var(--fs-lg)); font-weight: 700; letter-spacing: -.02em; line-height: 1; white-space: nowrap; }
 .plan-room-tenant { width: 100%; font-size: var(--fs-2xs); line-height: 1.2; color: inherit; white-space: nowrap; overflow: hidden; }
 /* 空置方的租金：这是「空房值多少钱」的答案，给主色才在一屏墨绿里被看见。
@@ -308,22 +311,31 @@ onBeforeUnmount(() => { ++loadVersion })
    nowrap 文本的完整宽度会把格子撑破，overflow 就成了摆设。 */
 .plan-room-rent { min-width: 0; max-width: 100%; font-size: clamp(var(--fs-2xs), 9cqi, var(--fs-sm)); font-weight: 650; line-height: 1.15; color: var(--primary-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .plan-room-sub { font-size: var(--fs-2xs); line-height: 1; font-variant-numeric: tabular-nums; }
-.plan-room:hover { border-color: var(--text-title); }
-.plan-room.is-rented { background: var(--primary); border-color: var(--primary); }
-.plan-room.is-rented .plan-room-no { color: var(--on-primary); }
-.plan-room.is-rented .plan-room-tenant { color: var(--on-primary); opacity: .9; }
-.plan-room.is-rented .plan-room-sub { color: var(--on-primary); opacity: .7; }
-/* 空置是「洞」：半透明白底 + 虚线框，在满屏墨绿里一眼就是可出租的房 */
-.plan-room.is-vacant { background: var(--card); border: 1.5px dashed var(--text-muted); }
+.plan-room:hover { border-color: var(--border); box-shadow: var(--shadow-hover); transform: translateY(-1px); }
+.plan-room.is-rented { background: var(--card); border-color: var(--line); }
+.plan-room.is-rented .plan-room-sub { color: var(--text-muted); }
+/* 左边色条就是房态本身：绿=在租、灰=空置、蓝=预订、赤=维修。
+   颜色只表示状态，所以每档房态的条各走各的语义色，
+   底色被「白底 + 虚线」统一之后，状态全靠这条 3px 的线读出来。 */
+.plan-room.is-rented::before { background: var(--success); }
+/* 空置是「洞」：灰底 + 虚线框，虚线用 --text-muted（白底 5.36:1）。
+   原来虚线用 --border，在 --fill 底上只有 1.10:1——等于看不见，「哪间空着」就答不出来了。 */
+.plan-room.is-vacant { background: var(--fill); border: 1.5px dashed var(--text-muted); }
+.plan-room.is-vacant::before { background: var(--text-muted); }
 .plan-room.is-vacant .plan-room-no { color: var(--text-secondary); font-weight: 600; }
 .plan-room.is-vacant .plan-room-sub { color: var(--text-muted); }
 .plan-room.is-booked { background: var(--info-soft); border-color: var(--info); }
+.plan-room.is-booked::before { background: var(--info); }
 .plan-room.is-booked .plan-room-no { color: var(--info); }
 .plan-room.is-booked .plan-room-sub { color: var(--info); }
 .plan-room.is-repairing { background: var(--danger-soft); border-color: var(--danger); }
+.plan-room.is-repairing::before { background: var(--danger); }
 .plan-room.is-repairing .plan-room-no { color: var(--danger); }
 .plan-room.is-repairing .plan-room-sub { color: var(--danger); }
-.plan-room.is-disabled { background: var(--fill); border-color: var(--border); }
+/* 停用是「这间房不参与经营」：比空置更弱一档——实线浅边、无色条、文字压到最轻。
+   和空置的区别是「有没有虚线洞」和「有没有色条」，两档不能长得一样。 */
+.plan-room.is-disabled { background: var(--card); border-color: var(--line); }
+.plan-room.is-disabled::before { background: var(--line); }
 .plan-room.is-disabled .plan-room-no { color: var(--text-muted); }
 .plan-room.is-disabled .plan-room-sub { color: var(--text-muted); }
 .plan-room.is-soon { box-shadow: inset 0 0 0 2px var(--warning); }

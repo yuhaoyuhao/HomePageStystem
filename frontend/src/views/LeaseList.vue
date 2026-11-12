@@ -8,6 +8,35 @@
 
     <FilterTabs v-model="query.status" :items="statusTabs" @update:model-value="reload" />
 
+    <!-- 到期时间轴：横轴是未来 12 个月，条越长剩得越久。只取到期窗口内的合同，不受分页影响 -->
+    <section v-if="timeline.length" class="gantt" aria-label="合同到期时间轴">
+      <div class="gantt-head">
+        <div class="gantt-cap">合同 / 租客</div>
+        <div class="gantt-months">
+          <span v-for="m in timelineMonths" :key="m.key" class="gantt-month">{{ m.label }}</span>
+        </div>
+      </div>
+      <div
+        v-for="row in timeline"
+        :key="row.id"
+        class="gantt-row"
+        role="button"
+        tabindex="0"
+        @click="router.push(`/leases/${row.id}`)"
+        @keydown.enter="router.push(`/leases/${row.id}`)"
+        @keydown.space.prevent="router.push(`/leases/${row.id}`)"
+      >
+        <div class="gantt-label">
+          <strong>{{ row.lease_no }} · {{ row.tenant_name || '—' }}</strong>
+          <small>{{ row.room_no || '—' }} · {{ row.end_date }} · {{ row.daysLeft }} 天</small>
+        </div>
+        <div class="gantt-track">
+          <i class="gantt-grid" aria-hidden="true"><i v-for="n in 12" :key="n" /></i>
+          <i class="gantt-bar" :class="row.tone" :style="{ width: row.width }" />
+        </div>
+      </div>
+    </section>
+
     <!-- 筛选条与摘要条连成一张卡：包一层，避开 page-stack 的 flex gap（D-06） -->
     <div class="filter-summary">
     <div class="filter-bar panel-card">
@@ -184,7 +213,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listLeases } from '../api'
-import { LEASE_STATUS, PAY_CYCLE } from '../utils/format'
+import { LEASE_STATUS, PAY_CYCLE, daysBetween, todayStr } from '../utils/format'
 import { onPlainEnter } from '../utils/keyboard'
 import { useListPage } from '../composables/useListPage'
 import { useMetaStore } from '../stores/meta'
@@ -224,6 +253,44 @@ const expiryItems = [
   { label: '60天内到期', value: 60 },
   { label: '90天内到期', value: 90 },
 ]
+
+// 时间轴单独取一遍：分页只给当前 20 份，而「谁先到期」要看全部
+const timeline = ref([])
+const timelineMonths = computed(() => {
+  const base = new Date()
+  return Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(base.getFullYear(), base.getMonth() + i, 1)
+    return { key: `${d.getFullYear()}-${d.getMonth() + 1}`, label: String(d.getMonth() + 1).padStart(2, '0') + '月' }
+  })
+})
+
+async function loadTimeline() {
+  try {
+    const res = await listLeases({ expiring_within: 365, page: 1, page_size: 200 })
+    // 用 todayStr() 取业务时区的今天（与 LeaseDetail 等处一致），别直接 new Date()：
+    // new Date('YYYY-MM-DD') 按 UTC 零点解析，和本地时间差一个时区偏移，
+    // 「今天到期」的合同在非 UTC+8 浏览器上会显示成 -1 天。
+    const today = todayStr()
+    timeline.value = (res?.items || [])
+      .map((row) => {
+        const daysLeft = daysBetween(today, row.end_date)
+        return {
+          id: row.id,
+          lease_no: row.lease_no,
+          tenant_name: row.tenant_name,
+          room_no: row.room_no,
+          end_date: row.end_date,
+          daysLeft,
+          tone: daysLeft <= 30 ? 'is-urgent' : daysLeft <= 90 ? 'is-soon' : '',
+          width: Math.max(4, Math.min(100, Math.round((daysLeft / 365) * 100))) + '%',
+        }
+      })
+      .sort((a, b) => a.daysLeft - b.daysLeft)
+      .slice(0, 12)
+  } catch {
+    timeline.value = []
+  }
+}
 
 const {
   items,
@@ -308,11 +375,34 @@ watch(
   },
 )
 
+onMounted(loadTimeline)
 onMounted(() => meta.ensure())
 
 defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRenew, canRenew, canCheckout })
 </script>
 
+<style scoped>
+.gantt { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); overflow: hidden; }
+.gantt-head { display: grid; grid-template-columns: 236px minmax(0, 1fr); border-bottom: 1px solid var(--line); }
+.gantt-cap { padding: var(--sp-1) var(--sp-2); font-size: var(--fs-2xs); color: var(--text-muted); }
+.gantt-months { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.gantt-month { padding: var(--sp-1) var(--sp-0); border-left: 1px solid var(--line-soft); font-size: var(--fs-2xs); color: var(--text-muted); text-align: center; font-variant-numeric: tabular-nums; }
+.gantt-row { display: grid; grid-template-columns: 236px minmax(0, 1fr); border-top: 1px solid var(--line-soft); cursor: pointer; }
+.gantt-row:first-of-type { border-top: 0; }
+.gantt-row:hover { background: var(--fill); }
+.gantt-label { display: flex; flex-direction: column; gap: var(--sp-0); min-width: 0; padding: var(--sp-1) var(--sp-2); }
+.gantt-label strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); font-weight: 500; color: var(--text-title); }
+.gantt-label small { font-size: var(--fs-2xs); color: var(--text-muted); }
+.gantt-track { position: relative; min-height: 44px; }
+.gantt-grid { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); pointer-events: none; }
+.gantt-grid i { display: block; border-left: 1px solid var(--line-soft); }
+.gantt-bar { position: absolute; top: var(--sp-15); display: block; height: 18px; border-radius: var(--radius-xs); background: var(--success); opacity: .9; }
+.gantt-bar.is-soon { background: var(--warning); }
+.gantt-bar.is-urgent { background: var(--danger); }
+@media (max-width: 1023px) {
+  .gantt-head, .gantt-row { grid-template-columns: 160px minmax(0, 1fr); }
+}
+</style>
 <style scoped>
 .filter-bar { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(240px, 1.6fr) minmax(150px, 1fr) auto; align-items: end; gap: var(--sp-15); padding: var(--sp-2) var(--sp-25); }
 .filter-keyword { min-width: 0; }

@@ -95,7 +95,7 @@
               <UFormField label="到期提前提醒（天）" help="合同剩余天数进入该窗口后标记为“即将到期”，并出现在工作台待办。">
                 <UInputNumber v-model="configForm.reminder_days" :min="1" :max="365" :step="1" />
               </UFormField>
-              <UFormField label="逾期宽限（天）" help="应缴日过后多少天才算逾期；填 0 表示当天未缴即逾期。">
+              <UFormField label="逾期宽限（天）" help="应缴日过后多少天才算逾期；填 0 表示应缴日次日仍未收齐即算逾期。">
                 <UInputNumber v-model="configForm.overdue_grace_days" :min="0" :max="90" :step="1" />
               </UFormField>
               <UFormField label="大人每月水费（元）" help="抄表页按人数计水费：金额 = 大人数 × 大人单价 + 小孩数 × 小孩单价。调价只影响之后新录的水费，已录记录保留当时单价。">
@@ -107,6 +107,13 @@
               <UFormField label="新签电费押金默认（元）" help="签约页电费押金默认带出该金额，可在签约时修改；填 0 表示默认不收。">
                 <UInputNumber v-model="configForm.electric_deposit_default" aria-label="新签电费押金默认（元）" :min="MONEY_CONFIG.electric_deposit_default?.min" :max="MONEY_CONFIG.electric_deposit_default?.max" :step="50" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
               </UFormField>
+            </div>
+            <!-- 规则预览：改一个数，立刻看到它会把哪些账单/合同判成什么状态 -->
+            <div class="setting-preview" role="status" aria-live="polite">
+              <p class="setting-preview-title">改完会怎样</p>
+              <p>合同剩余 <b class="num">{{ configForm.reminder_days }}</b> 天时标记为「即将到期」，并进入工作台待办。</p>
+              <p>应缴日后第 <b class="num">{{ Number(configForm.overdue_grace_days) + 1 }}</b> 天仍未收齐，账单转为「逾期」（宽限 <b class="num">{{ configForm.overdue_grace_days }}</b> 天，宽限期内的账单不算逾期）。</p>
+              <p>按现在的单价，3 位大人 + 1 位小孩每月水费 <b class="num">{{ money(Number(configForm.water_fee_per_adult) * 3 + Number(configForm.water_fee_per_child)) }}</b>。</p>
             </div>
             <div class="form-footer"><UButton color="primary" :loading="configSaving" @click="saveConfig">保存参数</UButton></div>
           </template>
@@ -535,6 +542,10 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.setting-preview { margin-top: var(--sp-2); padding: var(--sp-15) var(--sp-2); border-radius: var(--radius-control); background: var(--fill); font-size: var(--fs-xs); line-height: 1.75; color: var(--text-secondary); }
+.setting-preview-title { margin-bottom: var(--sp-05); font-weight: 650; color: var(--text-title); }
+.setting-preview b { color: var(--text-title); font-weight: 650; }
+
 .system-tabs { margin-bottom: var(--sp-2); }
 .system-head-note { display: inline-flex; align-items: center; gap: var(--sp-05); border: 1px solid var(--border); border-radius: var(--radius-control); padding: var(--sp-1) var(--sp-15); color: var(--text-muted); font-size: var(--fs-xs); }
 .section-card { min-width: 0; }

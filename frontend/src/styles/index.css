@@ -10,58 +10,54 @@
 }
 :root {
   --period-control-width: 20rem;
+  --sidebar-width: 300px;
   --content-max-width: 2300px;
   /* 主色是墨绿。它同时承担「在租 / 已收 / 通过」这一档语义——界面里的绿只有一种含义，
      不该出现「品牌绿」和「成功绿」两种近似色互相打架。
-     --primary 只做填充与描边，凡是要当文字用的地方走 --primary-ink（卡片上 7.48:1）。 */
-  --primary: #2f5d50; --primary-hover: #3d7263; --primary-light: rgba(47, 93, 80, .10); --primary-soft: #c3d6cf; --primary-mid: #3d7263;
-  --primary-ink: #2f5d50;
-  /* 画布是暖米纸，卡片是纯白：层级靠「白纸压在米底上」加 1px 细线，不靠投影。
-     暖底配冷调墨绿是这套设计的张力来源，所以中性色不能偏蓝，否则整页发灰。 */
-  --bg: #f2efe7; --card: #ffffff; --fill: #faf8f3; --fill-hover: #f0ebe0;
-  --text-title: #24231f; --text-body: #45433c; --text-secondary: #5d5a51; --text-muted: #6e6a60;
-  --line: #e6e0d2; --line-soft: #efeade; --border: #d9d2c2; --table-header: #fbf9f4;
+     --primary 只做填充与描边，凡是要当文字用的地方走 --primary-ink（卡片上 6.52:1）。 */
+  --primary: #2f7d4f; --primary-hover: #36945c; --primary-light: rgba(47, 125, 79, .10); --primary-soft: #cfe3d4; --primary-mid: #36945c;
+  --primary-ink: #266b2c;
+  /* 画布是冷灰纸，卡片是纯白：层级靠「白纸压在灰底上」加 1px 细线，不靠投影。
+     中性色不偏蓝，冷灰上冷调墨绿才不会发灰。 */
+  --bg: #f7f7f5; --card: #ffffff; --fill: #f2f2ef; --fill-hover: #ecece9;
+  --text-title: #111110; --text-body: #3d3d3a; --text-secondary: #4f4f4a; --text-muted: #6b6b66;
+  --line: #efefec; --line-soft: #f3f3f0; --border: #e7e7e3; --table-header: #fbfbf9;
   /* 四档语义色各自拉开色相：维修/逾期走赤陶，预订走灰蓝，临期走琥珀。
      每档配 soft 底与 line 边，徽标才能「同色系配对」而不是拿色块糊脸。 */
-  --success-on-light: #2f5d50; --success: var(--success-on-light); --warning: #8a5f14; --danger: #a8432c; --info: #47698c; --neutral: #6e6a60;
-  --success-soft: #e7efec; --warning-soft: #faf1de; --danger-soft: #f8e9e3; --info-soft: #e8edf3;
+  --success-on-light: #266b2c; --success: var(--success-on-light); --warning: #8a5f14; --danger: #a8432c; --info: #47698c; --neutral: #6e6a60;
+  --success-soft: #eaf7ec; --warning-soft: #fef6e0; --danger-soft: #fdecea; --info-soft: #eaf0f8;
   --on-primary: #ffffff; --danger-border: #e0bdb2; --warning-border: #e6d3a8; --info-border: #c2d0dd;
   --footer-bg: #ffffff; --header-bg: #ffffff; --menu-text: #45433c; --menu-icon: #5d5a51; --group-label: var(--text-muted);
   --chart-axis: #d9d2c2; --chart-split: #efeade;
-  /* 圆角只有两档有实际差异：卡片 14、控件 8。再往上会把「数据界面」读成「消费级 App」，
+  /* 圆角只有两档有实际差异：卡片 16、控件 10。再往上会把「数据界面」读成「消费级 App」，
      再往下（0-2px）又会跟等宽数字的硬边打架。 */
-  --radius: 14px; --radius-control: 8px; --radius-sm: 6px; --radius-xs: 4px;
-  --radius-panel: 14px;
+  --radius: 16px; --radius-control: 10px; --radius-sm: 8px; --radius-xs: 6px;
   /* 纸不是卡片：收据纸面用极小圆角，否则像 UI 控件而不像一张纸 */
   --radius-paper: 4px;
   --input-bg: #ffffff;
   /* 这套设计不用投影分层：层级由 1px 描边与留白承担。
      只保留浮层需要的一档——一张页面上十几个投影会互相打架，谁也读不出谁在上面。 */
   --shadow-card: none;
-  --shadow-hover: 0 1px 2px rgba(36, 35, 31, .06);
+  --shadow-hover: 0 1px 2px rgba(17, 17, 16, .06);
   --shadow-kpi: none;
   --shadow-input: inset 0 0 0 1px transparent;
-  --shadow-control: 0 1px 2px rgba(36, 35, 31, .05);
+  --shadow-control: 0 1px 2px rgba(17, 17, 16, .05);
   --shadow-chrome: none;
-  --shadow-overlay: 0 16px 40px -16px rgba(36, 35, 31, .22), 0 2px 8px rgba(36, 35, 31, .06);
+  --shadow-overlay: 0 16px 40px -16px rgba(17, 17, 16, .22), 0 2px 8px rgba(17, 17, 16, .06);
   --shadow-panel: none;
   /* 主按钮不发光：这套设计里唯一的强调是墨绿本身 */
   --glow: transparent;
-  --rail-bg: #ffffff;
-  /* 深色 centerpiece：每屏只允许一块，用纯色而不是渐变。
-     表面靠色阶与留白分层，渐变会读成「发光的卡片」，与这套纸墨语言不符。 */
-  --key-bg-1: #2f5d50;
-  --key-ink: #f2efe7; --key-ink-dim: #c2d8d1;
-  --key-shadow: none;
-  --key-track: rgba(255, 255, 255, .18);
+  /* 表面靠色阶与留白分层，渐变会读成「发光的卡片」，与这套纸墨语言不符 */
   --control-height: 32px; --input-stepper-width: min(var(--control-height), 32px);
   /* 字号阶梯按「一行能读几个字」定的：表格 13.5、正文 14.5、卡标题 17、页标题 32。
      跨度大是刻意的——层级靠字号对比，不靠颜色和边框。
      下限 12px：中文在这个尺寸下仍可读，10~11px 的表头与徽标在桌面上已经看不清。
      表格档 --fs-md 保持 13.5px 不动——它一动，宽表格就跟着变宽，横向溢出会先炸。 */
   --fs-2xs: 12px; --fs-xs: 12.5px; --fs-sm: 13px; --fs-md: 13.5px; --fs-lg: 14.5px;
-  --fs-section: 17px; --fs-title: 32px; --fs-kpi: 22px; --fs-hero: 26px; --fs-icon: 16px; --fs-input-mobile: 16px;
+  --fs-section: 17px; --fs-title: 32px; --fs-kpi: 22px; --fs-hero: 32px; --fs-icon: 16px; --fs-input-mobile: 16px;
   --fs-chart: var(--fs-xs);
+  /* 工作台主数字：全站唯一一个 90px 以上的字号，只给「本月还差」 */
+  --fs-display: 92px;
   --sp-0: 0; --sp-05: 4px; --sp-1: 8px; --sp-15: 12px; --sp-2: 16px; --sp-25: 20px;
   --sp-3: 24px; --sp-4: 32px; --sp-5: 40px; --sp-6: 48px;
   /* Nuxt UI 的语义色全部接到设计令牌：没接的会用 Tailwind 默认色（warning 是 yellow-500，白底上读不清） */
@@ -70,12 +66,14 @@
   --ui-bg-accented: var(--fill-hover); --ui-text: var(--text-body); --ui-text-highlighted: var(--text-title);
   --ui-text-muted: var(--text-muted); --ui-text-dimmed: var(--text-muted); --ui-border: var(--border);
   --ui-border-muted: var(--line); --ui-border-accented: var(--border); --ui-radius: var(--radius-control);
+  /* 合同纸：签约预览用米色纸面，刻意不跟随普通卡片的灰白 */
+  --paper-bg: #fdfcf8; --paper-line: #e6e0d2; --paper-ink: #24231f; --paper-muted: #6b6558;
 }
-html.font-sm { --fs-2xs: 11.5px; --fs-xs: 12px; --fs-sm: 12.5px; --fs-md: 13px; --fs-lg: 14px; --fs-section: 16px; --fs-title: 29px; --fs-kpi: 20px; --fs-hero: 24px; --control-height: 30px; --sp-15: 10px; --sp-2: 14px; --sp-25: 18px; --sp-3: 20px; }
-html.font-xl { --fs-2xs: 12.5px; --fs-xs: 13px; --fs-sm: 13.5px; --fs-md: 14.5px; --fs-lg: 15.5px; --fs-section: 19px; --fs-title: 36px; --fs-kpi: 25px; --fs-hero: 29px; --control-height: 36px; --sp-1: 9px; --sp-15: 14px; --sp-2: 18px; --sp-25: 22px; --sp-3: 28px; }
-html.font-max { --fs-2xs: 14.5px; --fs-xs: 15px; --fs-sm: 15.5px; --fs-md: 16.5px; --fs-lg: 18px; --fs-section: 21px; --fs-title: 40px; --fs-kpi: 28px; --fs-hero: 33px; --control-height: 40px; --sp-1: 10px; --sp-15: 16px; --sp-2: 20px; --sp-25: 26px; --sp-3: 32px; --sp-4: 40px; }
+html.font-sm { --fs-2xs: 11.5px; --fs-xs: 12px; --fs-sm: 12.5px; --fs-md: 13px; --fs-lg: 14px; --fs-section: 16px; --fs-title: 29px; --fs-kpi: 20px; --fs-hero: 29px; --fs-display: 78px; --fs-icon: 15px; --fs-input-mobile: 16px; --fs-chart: 12px; --control-height: 30px; --sp-15: 10px; --sp-2: 14px; --sp-25: 18px; --sp-3: 20px; }
+html.font-xl { --fs-2xs: 12.5px; --fs-xs: 13px; --fs-sm: 13.5px; --fs-md: 14.5px; --fs-lg: 15.5px; --fs-section: 19px; --fs-title: 36px; --fs-kpi: 25px; --fs-hero: 35px; --fs-display: 100px; --fs-icon: 17px; --fs-input-mobile: 17px; --fs-chart: 13px; --control-height: 36px; --sp-1: 9px; --sp-15: 14px; --sp-2: 18px; --sp-25: 22px; --sp-3: 28px; }
+html.font-max { --fs-2xs: 14.5px; --fs-xs: 15px; --fs-sm: 15.5px; --fs-md: 16.5px; --fs-lg: 18px; --fs-section: 21px; --fs-title: 40px; --fs-kpi: 28px; --fs-hero: 38px; --fs-display: 108px; --fs-icon: 19px; --fs-input-mobile: 18px; --fs-chart: 15px; --control-height: 40px; --sp-1: 10px; --sp-15: 16px; --sp-2: 20px; --sp-25: 26px; --sp-3: 32px; --sp-4: 40px; }
 /* 暗色是独立配色，不是把浅色反过来：面板靠「更亮」浮起（#100e0c → #1b1815 → #232019），
-   阴影几乎不起作用。实测 --ink-3 在卡片上 6.14:1、--primary-ink 10.3:1，均过 4.5:1。 */
+   阴影几乎不起作用。实测 --primary-ink #7cc9b0 在卡片 #1b1a16 上 8.99:1，过 4.5:1。 */
 html.dark {
   --primary: #4f9c84; --primary-hover: #63b39a; --primary-light: rgba(79, 156, 132, .16); --primary-soft: #2c4f45; --primary-mid: #63b39a;
   --primary-ink: #7cc9b0;
@@ -97,9 +95,8 @@ html.dark {
   --shadow-overlay: 0 16px 40px -16px rgba(0, 0, 0, .6), 0 2px 8px rgba(0, 0, 0, .4);
   --shadow-panel: none;
   --glow: transparent;
-  --rail-bg: #171613;
-  --key-bg-1: #2f5d50;
-  --key-track: rgba(255, 255, 255, .18);
+
+  --paper-bg: #1b1a16; --paper-line: rgba(242, 239, 231, .16); --paper-ink: #f2efe7; --paper-muted: #b3ad9e;
 }
 * { box-sizing: border-box; }
 html { font-size: var(--fs-lg); color-scheme: light; }
@@ -112,8 +109,7 @@ a { text-decoration: none; }
 a:not(.app-button) { color: var(--primary-ink); }
 a:not(.app-button):hover { text-decoration: underline; text-underline-offset: 3px; }
 /* 焦点环用 --primary-ink 而不是 --primary：outline 有 offset，间隙露出的可能是任意表面背景，
-   在 --fill-hover 这类更深的一档上 --primary 只有 2.9:1（低于 WCAG 要求的 3:1），
-   --primary-ink 在所有浅色表面上 > 4:1，暗色下换成亮色依然清晰。 */
+   --primary-ink 在所有浅色表面上 > 4.5:1，暗色下换成亮色依然清晰。 */
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--primary-ink); outline-offset: 3px; }
 button:disabled { cursor: not-allowed; }
 h1, h2, h3, p { margin: var(--sp-0); }
@@ -134,13 +130,13 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 .page-header > div { min-width: 0; }
 .page-header p { color: var(--text-muted); margin-top: var(--sp-05); font-size: var(--fs-md); line-height: 1.6; text-wrap: pretty; }
 .page-header .actions { flex-shrink: 0; }
-/* 深色 centerpiece：全屏唯一的一块深色面，形态归全局（工作台与报表页共用一份）。
+/* 一屏一块主面板：工作台与报表页共用这一份形态（各自只写内部排版）。
    纯色而不是渐变：渐变会读成「发光的卡片」，与这套纸墨语言不符。
-   底色、字色都走 --key-* 令牌，暗色模式下仍是同一块墨色，不随主题反相。 */
-.key-panel { background: var(--key-bg-1); color: var(--key-ink); border: 0; border-radius: var(--radius); padding: var(--sp-25); box-shadow: var(--key-shadow); }
-.key-panel .app-chip { background: var(--key-track); color: var(--key-ink); }
-.key-label { color: var(--key-ink-dim); }
-.key-value { color: var(--key-ink); }
+   2026-10 改版撤掉了深色 centerpiece，这一块现在是白底，靠字号表达权重。 */
+.key-panel { background: var(--card); color: var(--text-title); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-25); box-shadow: none; }
+.key-panel .app-chip { background: var(--fill); color: var(--text-secondary); }
+.key-label { color: var(--text-muted); }
+.key-value { color: var(--text-title); }
 /* 入场动效：首屏六拍递进。只动 transform / opacity，不触发重排。
    全部写死在终态（both），reduced-motion 下直接落终态而不是空白。 */
 @keyframes app-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
@@ -249,10 +245,10 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 .native-select { background: var(--input-bg); border: 1px solid var(--border); color: var(--text-body); border-radius: var(--radius-control); min-height: var(--control-height); padding: var(--sp-1) var(--sp-15); box-shadow: var(--shadow-input); }
 .data-table-scroll { overflow-x: auto; }
 .business-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); }
-.business-th { background: var(--table-header); color: var(--text-muted); font-size: var(--fs-2xs); line-height: 1.4; font-weight: 600; letter-spacing: .06em; padding: var(--sp-1) var(--sp-15); border-bottom: 1px solid var(--line); text-align: left; overflow-wrap: break-word; }
+.business-th { background: var(--table-header); color: var(--text-muted); font-size: var(--fs-2xs); line-height: 1.4; font-weight: 500; letter-spacing: 0; padding: var(--sp-15); border-bottom: 1px solid var(--line); text-align: left; overflow-wrap: break-word; }
 /* 数字列右对齐并锁等宽数字：金额上下对不齐时，表格就只剩「一堆文字」 */
 .business-th.is-numeric, .business-td.is-numeric { text-align: right; font-variant-numeric: tabular-nums; }
-.business-td { padding: var(--sp-15); border-bottom: 1px solid var(--line-soft); color: var(--text-body); font-size: var(--fs-md); line-height: 1.5; vertical-align: middle; text-align: left; overflow-wrap: anywhere; }
+.business-td { padding: var(--sp-15) var(--sp-15); border-bottom: 1px solid var(--line-soft); color: var(--text-body); font-size: var(--fs-md); line-height: 1.5; vertical-align: middle; text-align: left; overflow-wrap: anywhere; }
 /* 自由文本（租客名、备注、房号）不能把整张表撑宽：DataTable 给每个 td 带了 Tailwind 的
    whitespace-nowrap（特异性 0,1,0），长文本因此不换行，表格能被撑到几千 px，
    右边的「操作」列要拖很久才点得到。文本列放开换行（这里 0,2,0，压得住）。

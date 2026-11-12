@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>账单管理 · 院落经营台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="./styles.css" />
+<link rel="stylesheet" href="./ui2.css" />
+</head>
+<body data-page="bills">
+<div class="shell">
+  <aside class="sidebar" id="appSidebar"></aside>
+
+  <main class="main">
+    <header class="topbar" id="appTopbar"></header>
+
+    <div class="page">
+      <div class="title-row">
+        <div class="title-block">
+          <h1>账单管理</h1>
+          <p class="title-desc">2026-10 账期 · 86 张账单 · 押金不计入经营收入</p>
+        </div>
+        <div class="title-tools">
+          <button class="date-pill" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.4" width="14" height="12.6" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 8.4h14M7 2.8v3M13 2.8v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <span>账期</span>
+            <i class="sep" aria-hidden="true"></i>
+            <span>2026-10</span>
+          </button>
+          <button class="btn-ghost" type="button">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.6v7.2M5.4 7.2 8 9.8l2.6-2.6M2.8 11.4v2h10.4v-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            导出 Excel
+          </button>
+          <button class="btn-primary" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.6v10.8M4.6 10h10.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            生成本月账单
+          </button>
+        </div>
+      </div>
+
+      <div class="stat-strip">
+        <div class="stat"><b>¥128,600</b><span>本账期应收 · 86 张</span></div>
+        <div class="stat stat--good"><b>¥96,400</b><span>已收</span></div>
+        <div class="stat stat--alert"><b>¥32,200</b><span>未收 · 12 户</span></div>
+        <div class="stat"><b>3 笔</b><span>逾期 · ¥8,380</span></div>
+        <div class="stat stat--wide"><b>75.0%</b><span>回收率</span></div>
+      </div>
+
+      <section class="month-bars" aria-label="账期应收">
+        <div class="month-bars-head">
+          <h2>账期应收</h2>
+          <p>柱高是应收，绿色是已收 · 点一根切账期</p>
+        </div>
+        <div class="mb-row" id="monthRow"></div>
+      </section>
+
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <div class="segmented" role="tablist" aria-label="账单状态">
+            <button role="tab" aria-selected="true" class="is-active" type="button">全部</button>
+            <button role="tab" aria-selected="false" type="button">待收</button>
+            <button role="tab" aria-selected="false" type="button">已收</button>
+            <button role="tab" aria-selected="false" type="button">逾期</button>
+            <button role="tab" aria-selected="false" type="button">已作废</button>
+          </div>
+          <label class="mini-search">
+            <input type="search" placeholder="搜索账单号、租客、房间…" aria-label="搜索账单" />
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.4 10.4 2.8 2.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          </label>
+        </div>
+        <div class="toolbar-right">
+          <span class="sync">共 86 张 · 显示 1-10</span>
+        </div>
+      </div>
+
+      <section class="card" style="margin-top:16px">
+        <header class="card-head">
+          <div class="head-left">
+            <h2 id="billTitle">2026-10 账单</h2>
+            <span class="sync">点一行看费用构成与收款记录</span>
+          </div>
+        </header>
+        <table class="table table--roomy" id="billTable"></table>
+        <div class="table-foot">
+          <span>本页应收 <b style="color:var(--ink)">¥31,950</b> · 已收 <b style="color:var(--ink)">¥16,920</b></span>
+          <div class="pager-btns">
+            <button type="button" disabled>上一页</button>
+            <button type="button" class="is-active">1</button>
+            <button type="button">2</button>
+            <button type="button">3</button>
+            <button type="button">…</button>
+            <button type="button">9</button>
+            <button type="button">下一页</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script src="./shell.js"></script>
+<script>
+/* 12 个月应收 / 已收，最后一格是当前账期 */
+const MONTHS = ['25-11', '25-12', '26-01', '26-02', '26-03', '26-04', '26-05', '26-06', '26-07', '26-08', '26-09', '26-10'];
+const DUE = [94200, 96800, 98400, 92800, 105600, 112300, 108900, 118400, 121000, 116700, 124500, 128600];
+const GOT = [88900, 94100, 95200, 89100, 101800, 107900, 104200, 113600, 116300, 111400, 119800, 96400];
+
+const BILLS = [
+  { no: 'BILL-1024', room: 'A-101', tenant: '王建国', due: 3200, got: 0, state: 'pending', rent: 3020, power: 153.6, water: 26.4 },
+  { no: 'BILL-1025', room: 'A-102', tenant: '李秀兰', due: 2850, got: 2850, state: 'paid', rent: 2670, power: 153.6, water: 26.4 },
+  { no: 'BILL-1026', room: 'A-104', tenant: '张德福', due: 4100, got: 2000, state: 'overdue', days: 18, rent: 3920, power: 153.6, water: 26.4 },
+  { no: 'BILL-1027', room: 'A-105', tenant: '陈美玲', due: 2600, got: 2600, state: 'paid', rent: 2420, power: 153.6, water: 26.4 },
+  { no: 'BILL-1028', room: 'A-106', tenant: '刘志强', due: 3450, got: 0, state: 'pending', rent: 3270, power: 153.6, water: 26.4 },
+  { no: 'BILL-1029', room: 'A-107', tenant: '赵春梅', due: 3120, got: 3120, state: 'paid', rent: 2940, power: 153.6, water: 26.4 },
+  { no: 'BILL-1030', room: 'A-108', tenant: '孙立军', due: 2980, got: 0, state: 'overdue', days: 11, rent: 2800, power: 153.6, water: 26.4 },
+  { no: 'BILL-1031', room: 'A-109', tenant: '周桂芳', due: 3600, got: 3600, state: 'paid', rent: 3420, power: 153.6, water: 26.4 },
+  { no: 'BILL-1032', room: 'A-110', tenant: '吴海涛', due: 2750, got: 2750, state: 'paid', rent: 2570, power: 153.6, water: 26.4 },
+  { no: 'BILL-1033', room: 'A-112', tenant: '郑秀英', due: 3300, got: 0, state: 'overdue', days: 6, rent: 3120, power: 153.6, water: 26.4 },
+];
+
+const yuan = (n) => '¥' + Number(n).toLocaleString('zh-CN');
+const maxDue = Math.max(...DUE);
+
+/* ── 月柱 ─────────────────────────────────────────────────────────────── */
+
+document.getElementById('monthRow').innerHTML = MONTHS.map((m, i) => {
+  const h = Math.round((DUE[i] / maxDue) * 100);
+  const fill = Math.round((GOT[i] / DUE[i]) * 100);
+  return `<button class="mb-col ${i === MONTHS.length - 1 ? 'is-active' : ''}" type="button" data-i="${i}"
+    title="${m} · 应收 ${yuan(DUE[i])} · 已收 ${yuan(GOT[i])}">
+    <span class="mb-stack" style="height:${h}%">
+      <i class="mb-fill" style="height:${fill}%"></i>
+    </span>
+    <span class="mb-label">${m.split('-')[1]}</span>
+  </button>`;
+}).join('');
+
+document.querySelectorAll('.mb-col').forEach((col) => {
+  col.addEventListener('click', () => {
+    document.querySelectorAll('.mb-col').forEach((c) => c.classList.toggle('is-active', c === col));
+    const i = Number(col.dataset.i);
+    document.getElementById('billTitle').textContent = `20${MONTHS[i].replace('-', ' 年 ')} 月账单`;
+  });
+});
+
+/* ── 账单表 ───────────────────────────────────────────────────────────── */
+
+const table = document.getElementById('billTable');
+table.style.tableLayout = 'fixed';
+table.innerHTML = `
+  <colgroup>
+    <col style="width:15%"><col style="width:10%"><col style="width:9%"><col style="width:12%">
+    <col style="width:12%"><col style="width:12%"><col style="width:15%"><col style="width:10%"><col style="width:5%">
+  </colgroup>
+  <thead><tr>
+    <th>账单号</th><th>账期</th><th>房间</th><th>租客</th>
+    <th class="ta-r">应收</th><th class="ta-r">已收</th><th>状态</th><th>应缴日</th><th></th>
+  </tr></thead>
+  <tbody>
+    ${BILLS.map((b) => `
+      <tr data-no="${b.no}" style="cursor:pointer">
+        <td><span class="cell-id">${b.no}</span></td>
+        <td><span class="cell-muted">2026-10</span></td>
+        <td><span class="cell-strong">${b.room}</span></td>
+        <td>${b.tenant}</td>
+        <td class="ta-r cell-amount">${yuan(b.due)}</td>
+        <td class="ta-r">${b.got ? `<span class="cell-amount">${yuan(b.got)}</span>` : '<span class="dash">¥0</span>'}</td>
+        <td>${b.state === 'overdue' ? `${pill('overdue')}<span class="cell-sub" style="color:var(--red-ink)">逾期 ${b.days} 天</span>` : pill(b.state)}</td>
+        <td><span class="cell-muted">2026-10-04</span></td>
+        <td class="ta-r"><span class="dash">›</span></td>
+      </tr>`).join('')}
+  </tbody>`;
+
+document.querySelectorAll('#billTable tbody tr').forEach((tr) => {
+  tr.addEventListener('click', () => {
+    const b = BILLS.find((x) => x.no === tr.dataset.no);
+    const stateText = b.state === 'paid' ? '已收清' : b.state === 'overdue' ? `逾期 ${b.days} 天` : '待收';
+    openDrawer({
+      eyebrow: `${b.no} · 2026-10`,
+      title: b.tenant,
+      sub: `${b.room} · ${stateText}`,
+      body: `
+        <p class="dsection">费用构成</p>
+        <div class="drows">
+          <div class="drow"><span>租金</span><b>${yuan(b.rent)}</b></div>
+          <div class="drow"><span>电费</span><b>¥${b.power.toFixed(2)}</b></div>
+          <div class="drow"><span>水费</span><b>¥${b.water.toFixed(2)}</b></div>
+          <div class="drow"><span>合计</span><b>${yuan(b.due)}</b></div>
+        </div>
+        <p class="dsection">收款记录</p>
+        ${b.got ? `<ul class="dtimeline">
+            <li class="is-done">收款 ${yuan(b.got)}<small>${b.state === 'overdue' ? '10-14 · 微信 · 部分收款' : '10-18 · 微信 · 已开收据'}</small></li>
+            ${b.got < b.due ? `<li>还差 ${yuan(b.due - b.got)}<small>已逾期 ${b.days} 天，建议今天催缴</small></li>` : ''}
+          </ul>` : `<ul class="dtimeline"><li>还没收到款<small>应缴日 10-04${b.state === 'overdue' ? `，已逾期 ${b.days} 天` : ''}</small></li></ul>`}
+        <p class="dsection">操作记录</p>
+        <div class="drows">
+          <div class="drow"><span>出账</span><b>10-10 · 系统自动</b></div>
+          <div class="drow"><span>调整</span><b>无</b></div>
+        </div>`,
+      actions: b.got >= b.due
+        ? [{ label: '开发票' }, { label: '看收据', primary: true }]
+        : [{ label: '改金额' }, { label: '去收款', primary: true }],
+    });
+  });
+});
+
+/* 断言：本页应收 / 已收 / 逾期与 stat-strip 一致 */
+console.assert(BILLS.reduce((s, b) => s + b.due, 0) === 31950, '本页应收应为 ¥31,950');
+console.assert(BILLS.reduce((s, b) => s + b.got, 0) === 16920, '本页已收应为 ¥16,920');
+console.assert(BILLS.filter((b) => b.state === 'overdue').reduce((s, b) => s + (b.due - b.got), 0) === 8380, '逾期未收应为 ¥8,380');
+console.assert(DUE[11] === 128600 && GOT[11] === 96400, '当前账期应收 / 已收应与工作台一致');
+</script>
+</body>
+</html>

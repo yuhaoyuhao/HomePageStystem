@@ -51,11 +51,16 @@ describe('全局样式契约', () => {
     expect(css).toMatch(/\.business-td\.is-numeric\s*\{[^}]*text-align:\s*right/)
   })
 
-  it('顶栏导航不靠横向滚动藏入口：被裁掉的导航项等于入口消失', () => {
+  it('导航不靠横向滚动藏入口：被裁掉的导航项等于入口消失', () => {
     const layout = readFileSync(resolve(root, 'src/layout/MainLayout.vue'), 'utf8')
-    const nav = layout.slice(layout.indexOf('.topbar-nav {'), layout.indexOf('}', layout.indexOf('.topbar-nav {')))
+    // 侧栏改版后顶栏导航条没了，入口全在侧栏的 .sidebar-nav 里。
+    // 原来这条断言切的是已不存在的 .topbar-nav，indexOf 返回 -1，
+    // slice(-1, ...) 拿到空串，于是 expect('').not.toMatch(...) 恒真——护栏空转。
+    const navStart = layout.indexOf('.sidebar-nav {')
+    expect(navStart).toBeGreaterThan(-1)
+    const nav = layout.slice(navStart, layout.indexOf('}', navStart))
     expect(nav).not.toMatch(/overflow-x:\s*auto/)
-    // 工具区不能被导航挤走：两者抢空间时会叠在一起
+    // 工具区不能被挤走：两者抢空间时会叠在一起
     expect(layout).toMatch(/\.topbar-tools \{[^}]*flex:\s*0 0 auto/)
   })
 
@@ -66,24 +71,53 @@ describe('全局样式契约', () => {
   it('最小字号不低于 12px：10~11px 的表头与徽标在桌面上已经看不清', () => {
     // 只查默认档。html.font-sm 是「紧凑模式」，用户主动选的，11.5px 是它的卖点，不算违规。
     const rootBlock = css.slice(css.indexOf(':root {'), css.indexOf('html.font-sm'))
-    const sizes = [...rootBlock.matchAll(/--fs-(?:2xs|xs|sm|md|lg|section|title|kpi|hero):\s*([\d.]+)px/g)]
+    const sizes = [...rootBlock.matchAll(/--fs-(?:2xs|xs|sm|md|lg|section|title|kpi|hero|display):\s*([\d.]+)px/g)]
       .map((m) => Number(m[1]))
     expect(Math.min(...sizes)).toBeGreaterThanOrEqual(12)
   })
 
-  it('深色 centerpiece 是纯色，不用渐变：渐变读成「发光的卡片」', () => {
-    expect(rule('.key-panel')).toMatch(/background:\s*var\(--key-bg-1\)/)
+  it('字号四档覆盖全部字号令牌：漏掉一个，那个元素就永远不随适老字号变', () => {
+    // --fs-display 曾经漏在缩放档外，92px 的工作台主数字在四档里恒定不变，
+    // 而全站最大的元素反而是唯一不受控的。
+    const rootBlock = css.slice(css.indexOf(':root {'), css.indexOf('html.font-sm'))
+    const tokens = [...rootBlock.matchAll(/--fs-([a-z0-9-]+):/g)].map((m) => m[1])
+    expect(tokens.length).toBeGreaterThan(0)
+    for (const scale of ['font-sm', 'font-xl', 'font-max']) {
+      const start = css.indexOf(`html.${scale} {`)
+      expect(start).toBeGreaterThan(-1)
+      const block = css.slice(start, css.indexOf('}', start))
+      for (const name of tokens) {
+        expect(block, `html.${scale} 缺少 --fs-${name}`).toContain(`--fs-${name}:`)
+      }
+    }
+  })
+
+  it('字号随档位递增：档位排错会让「特大」比默认还小', () => {
+    const pick = (scale) => {
+      const start = css.indexOf(scale === 'root' ? ':root {' : `html.${scale} {`)
+      const block = css.slice(start, css.indexOf('}', start))
+      return Number(block.match(/--fs-display:\s*([\d.]+)px/)[1])
+    }
+    const values = [pick('root'), pick('font-sm'), pick('font-xl'), pick('font-max')]
+    expect(values[0]).toBeGreaterThan(values[1])
+    expect(values[2]).toBeGreaterThan(values[0])
+    expect(values[3]).toBeGreaterThan(values[2])
+  })
+
+  it('主数字是白底大字号，不用深色块抢注意力；全站不用渐变', () => {
+    // 改版后不再有深色 centerpiece：一屏只留一个主数字，靠字号不靠底色
+    expect(rule('.key-panel')).toMatch(/background:\s*var\(--card\)/)
     expect(rule('.key-panel')).not.toMatch(/gradient/)
     // 全局不允许有渐变：这套设计里没有「发光表面」这种东西
     expect(css).not.toMatch(/linear-gradient|radial-gradient/)
   })
 
-  it('深色面板的形态只有一份：工作台与报表页共用全局 .key-panel', () => {
+  it('主面板的形态只有一份：工作台与报表页共用全局 .key-panel', () => {
     const dashboard = readFileSync(resolve(root, 'src/views/Dashboard.vue'), 'utf8')
     const reports = readFileSync(resolve(root, 'src/views/Reports.vue'), 'utf8')
     expect(dashboard).toMatch(/class="key-panel/)
     expect(reports).toMatch(/class="key-panel/)
-    // 页面里不该再有自己抄一份的深色面板
+    // 页面里不该再有自己抄一份的面板
     expect(dashboard).not.toMatch(/\.panel-key\s*\{/)
     expect(reports).not.toMatch(/\.panel-key\s*\{/)
   })
@@ -97,9 +131,10 @@ describe('全局样式契约', () => {
 
   it('手机上导航是侧滑菜单，不是折行的导航条：10 个入口折三行像一堵字墙', () => {
     const layout = readFileSync(resolve(root, 'src/layout/MainLayout.vue'), 'utf8')
-    const mobile = layout.slice(layout.indexOf('@media (max-width: 767px)'))
-    expect(mobile).toMatch(/\.topbar-nav \{[^}]*display:\s*none/)
-    expect(mobile).toMatch(/\.topbar-menu-trigger \{[^}]*display:\s*inline-flex/)
+    // 平板（1023 以下）就收起侧栏：767 的窄屏规则在它之后，检查点放对断点
+    const tablet = layout.slice(layout.indexOf('@media (max-width: 1023px)'))
+    expect(tablet).toMatch(/\.app-sidebar \{[^}]*display:\s*none/)
+    expect(tablet).toMatch(/\.topbar-menu-trigger \{[^}]*display:\s*inline-flex/)
     // 菜单按钮的基础规则必须在媒体查询之前：同特异性下后出现者生效，写反了手机上不显示
     expect(layout.indexOf('.topbar-menu-trigger { display: none')).toBeLessThan(layout.indexOf('@media (max-width: 767px)'))
     // 抽屉里的入口来自同一套页面清单，不另维护一份
@@ -124,7 +159,7 @@ describe('全局样式契约', () => {
 
   it('媒体查询必须写在基础规则之后', () => {
     // 同特异性下只有后出现的规则生效。报表页 hero 的窄屏回退规则曾写在基础规则之前，
-    // 被后面那行 color: var(--key-ink) 整段压掉，浅底浅字等于看不见。
+    // 被后面那行 color 整段压掉，浅底浅字等于看不见。
     const reports = readFileSync(resolve(root, 'src/views/Reports.vue'), 'utf8')
     const heroBase = reports.indexOf('.report-kpi-value {')
     const heroMedia = reports.indexOf('@media (max-width: 767px) {')
@@ -150,7 +185,11 @@ describe('全局样式契约', () => {
 
   it('收据是凭证也有品牌色，但必须跟系统主色一致：印出去的那张纸不能是另一个颜色', () => {
     const receipt = readFileSync(resolve(root, 'src/views/Receipt.vue'), 'utf8')
-    expect(receipt).toMatch(/--rc-brand:\s*#2f5d50/)
+    const index = readFileSync(resolve(root, 'src/styles/index.css'), 'utf8')
+    // 收据的品牌色就是系统主色本身，不写死某个值——主色一改，这里必须跟着改
+    const primary = index.match(/--primary:\s*(#[0-9a-f]{6})/i)[1]
+    expect(receipt).toMatch(new RegExp(`--rc-brand:\\s*${primary}`))
+    expect(receipt).toMatch(new RegExp(`--rc-seal:\\s*${primary}`))
     // 旧的琥珀色板整套换掉
     expect(receipt).not.toMatch(/#b87c16/)
     expect(receipt).not.toMatch(/#8f6410/)
@@ -170,7 +209,7 @@ describe('全局样式契约', () => {
   })
 
   it('grid 与 flex 子项要允许收缩：默认 min-width:auto 会把容器撑破', () => {
-    // 深色 centerpiece 在 320px 下只有 238px 宽，grid 子项的最小宽度 241px 就撑破了
+    // 主面板在 320px 下只有 238px 宽，grid 子项的最小宽度 241px 就撑破了
     const reports = readFileSync(resolve(root, 'src/views/Reports.vue'), 'utf8')
     expect(reports).toMatch(/\.report-hero > \* \{[^}]*min-width:\s*0/)
     // 平面图方块里的租金同理：flex 子项 nowrap 文本的完整宽度会把格子撑破
@@ -210,7 +249,7 @@ describe('全局样式契约', () => {
     // --success 与 --primary 同值（都是 #2f5d50），不能拿它当第二色相
     expect(echarts).toMatch(/series: \[primary, info, muted\]/)
     const css = readFileSync(resolve(root, 'src/styles/index.css'), 'utf8')
-    expect(css).toMatch(/--success-on-light: #2f5d50/)
+    expect(css).toMatch(/--success-on-light: #266b2c/)
   })
 
   it('系统栏主题色跟顶栏走，不跟主色走：跟主色走会和页面顶栏断成两截', () => {

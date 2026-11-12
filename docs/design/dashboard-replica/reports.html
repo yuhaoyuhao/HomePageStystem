@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>统计报表 · 院落经营台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="./styles.css" />
+<link rel="stylesheet" href="./report.css" />
+</head>
+<body data-page="reports">
+<div class="shell">
+  <aside class="sidebar" id="appSidebar"></aside>
+
+  <main class="main">
+    <header class="topbar" id="appTopbar"></header>
+
+    <div class="page">
+      <div class="title-row">
+        <div class="title-block">
+          <h1>统计报表</h1>
+          <p class="title-desc">近 12 个月应收 ¥1,318,200 · 按到账月统计 · 押金单列不计收入</p>
+        </div>
+        <div class="title-tools">
+          <button class="date-pill" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.4" width="14" height="12.6" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 8.4h14M7 2.8v3M13 2.8v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <span>范围</span>
+            <i class="sep" aria-hidden="true"></i>
+            <span>2025-11 ~ 2026-10</span>
+          </button>
+          <button class="btn-ghost" type="button">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.6v7.2M5.4 7.2 8 9.8l2.6-2.6M2.8 11.4v2h10.4v-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            导出 Excel
+          </button>
+        </div>
+      </div>
+
+      <section class="card" style="margin-top:16px">
+        <header class="card-head">
+          <div class="head-left">
+            <h2>收入热力</h2>
+            <span class="sync">每个院落 × 每个月 · 颜色越深收得越多</span>
+          </div>
+          <div class="head-right">
+            <span class="sync">单位：元</span>
+          </div>
+        </header>
+        <div class="matrix-panel">
+          <div class="matrix" id="matrix"></div>
+          <div class="matrix-legend">
+            <span>低</span>
+            <span class="matrix-scale" id="matrixScale"></span>
+            <span>高</span>
+            <span style="margin-left:auto">全年最高：二院 · 2026-10 ¥48,868</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="row-bottom" style="margin-top:16px;align-items:start">
+        <article class="card">
+          <header class="card-head">
+            <div class="head-left">
+              <h2>押金滚存</h2>
+              <span class="sync">负债 · 期初 + 收取 − 退还 = 期末</span>
+            </div>
+            <span class="chip">在押 ¥201,800</span>
+          </header>
+          <div class="waterfall-wrap" id="waterfall"></div>
+          <div class="wf-legend">
+            <span><i style="background:#2f7d4f"></i>在押余额</span>
+            <span><i style="background:#7bc47f"></i>本期收取</span>
+            <span><i style="background:#e05b4b"></i>本期退还</span>
+          </div>
+        </article>
+
+        <div>
+          <article class="card">
+            <header class="card-head">
+              <div class="head-left">
+                <h2>入住率</h2>
+                <span class="sync">在租 / 可租</span>
+              </div>
+            </header>
+            <div class="spark-panel">
+              <div class="spark-head">
+                <b class="num">88.1%</b>
+                <span>本月 · 较上月 +0.3 个点</span>
+              </div>
+              <div id="occupancy"></div>
+            </div>
+          </article>
+
+          <article class="card" style="margin-top:16px">
+            <header class="card-head">
+              <h2>维修成本</h2>
+              <span class="sync">本月 ¥1,240</span>
+            </header>
+            <div class="bar-list" id="repairCost"></div>
+          </article>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script src="./shell.js"></script>
+<script>
+/* ── 数据 ─────────────────────────────────────────────────────────────── */
+
+const MONTHS = ['25-11', '25-12', '26-01', '26-02', '26-03', '26-04', '26-05', '26-06', '26-07', '26-08', '26-09', '26-10'];
+const REVENUE = [94200, 96800, 98400, 92800, 105600, 112300, 108900, 118400, 121000, 116700, 124500, 128600];
+
+/* 三个院落的占比，逐月略有浮动 */
+const COURT_SHARE = {
+  '一院': [0.41, 0.40, 0.42, 0.41, 0.40, 0.39, 0.40, 0.41, 0.40, 0.39, 0.40, 0.38],
+  '二院': [0.35, 0.36, 0.34, 0.35, 0.36, 0.37, 0.36, 0.35, 0.36, 0.37, 0.37, 0.38],
+  '三院': [0.24, 0.24, 0.24, 0.24, 0.24, 0.24, 0.24, 0.24, 0.24, 0.24, 0.23, 0.24],
+};
+
+const courts = Object.keys(COURT_SHARE);
+const matrixData = courts.map((name) => ({
+  name,
+  values: MONTHS.map((_, i) => Math.round(REVENUE[i] * COURT_SHARE[name][i])),
+}));
+
+const DEPOSIT = [
+  { label: '期初在押', value: 198400, kind: 'base' },
+  { label: '本期收取', value: 18400, kind: 'in' },
+  { label: '本期退还', value: -15000, kind: 'out' },
+  { label: '期末在押', value: 201800, kind: 'base' },
+];
+
+const OCCUPANCY = [82.5, 84.2, 86.0, 87.3, 85.8, 86.4, 87.9, 88.6, 87.2, 87.6, 87.8, 88.1];
+
+const REPAIR_COST = [
+  { label: '水电维修', value: 480 },
+  { label: '门窗五金', value: 320 },
+  { label: '家电维修', value: 260 },
+  { label: '其他', value: 180 },
+];
+
+/* ── 热力矩阵 ─────────────────────────────────────────────────────────── */
+
+const maxCell = Math.max(...matrixData.flatMap((r) => r.values));
+const minCell = Math.min(...matrixData.flatMap((r) => r.values));
+
+function heatColor(v) {
+  const t = (v - minCell) / (maxCell - minCell);
+  /* 从 #eef6ef 到 #2f7d4f，走 5 档更容易读 */
+  const stops = [
+    [238, 246, 239],
+    [200, 227, 205],
+    [146, 199, 158],
+    [88, 160, 112],
+    [47, 125, 79],
+  ];
+  const pos = Math.min(0.999, t) * (stops.length - 1);
+  const i = Math.floor(pos);
+  const f = pos - i;
+  const a = stops[i];
+  const b = stops[i + 1];
+  const rgb = a.map((c, k) => Math.round(c + (b[k] - c) * f));
+  return { css: `rgb(${rgb.join(',')})`, strong: t > 0.62 };
+}
+
+function renderMatrix() {
+  const el = document.getElementById('matrix');
+  const corner = '<div class="matrix-corner"></div>';
+  const months = MONTHS.map((m) => `<div class="matrix-month">${m.split('-')[1]}月</div>`).join('');
+  const rows = matrixData.map((row) => `
+    <div class="matrix-label">${row.name}</div>
+    ${row.values.map((v, i) => {
+      const c = heatColor(v);
+      return `<div class="matrix-cell${c.strong ? ' is-strong' : ''}" style="background:${c.css}"
+        title="${row.name} · ${MONTHS[i]} · ¥${v.toLocaleString('zh-CN')}">${(v / 1000).toFixed(1)}k</div>`;
+    }).join('')}
+  `).join('');
+  el.innerHTML = corner + months + rows;
+}
+
+function renderScale() {
+  const el = document.getElementById('matrixScale');
+  el.innerHTML = [0.08, 0.3, 0.5, 0.72, 0.95]
+    .map((t) => `<i style="background:${heatColor(minCell + (maxCell - minCell) * t).css}"></i>`)
+    .join('');
+}
+
+/* ── 瀑布图 ───────────────────────────────────────────────────────────── */
+
+const NS = 'http://www.w3.org/2000/svg';
+function el(name, attrs = {}, parent) {
+  const node = document.createElementNS(NS, name);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (parent) parent.appendChild(node);
+  return node;
+}
+
+function renderWaterfall() {
+  const wrap = document.getElementById('waterfall');
+  const w = Math.max(wrap.clientWidth, 520);
+  const h = 210;
+  const padL = 8, padR = 8, padT = 18, padB = 30;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const maxY = 240000;
+  const step = plotW / DEPOSIT.length;
+  const barW = Math.min(74, step * 0.5);
+
+  const svg = el('svg', { width: w, height: h, viewBox: `0 0 ${w} ${h}`, role: 'img' }, wrap);
+  svg.setAttribute('aria-label', '押金滚存瀑布图');
+
+  const yAt = (v) => padT + plotH - (v / maxY) * plotH;
+
+  /* 基线 */
+  el('line', { x1: padL, y1: yAt(0), x2: w - padR, y2: yAt(0), stroke: '#e7e7e3', 'stroke-width': 1 }, svg);
+
+  let running = 0;
+  const bars = DEPOSIT.map((d, i) => {
+    const start = d.kind === 'base' ? 0 : running;
+    const end = d.kind === 'base' ? d.value : running + d.value;
+    const top = Math.max(start, end);
+    const bottom = Math.min(start, end);
+    running = end;
+    return { ...d, start, end, top, bottom, x: padL + step * i + (step - barW) / 2 };
+  });
+
+  /* 连接线 */
+  bars.slice(0, -1).forEach((b, i) => {
+    const next = bars[i + 1];
+    const y = yAt(b.end);
+    el('line', {
+      x1: b.x + barW, y1: y, x2: next.x, y2: y,
+      stroke: '#cfcfc7', 'stroke-width': 1, 'stroke-dasharray': '3 3',
+    }, svg);
+  });
+
+  bars.forEach((b) => {
+    const color = b.kind === 'base' ? '#2f7d4f' : b.kind === 'in' ? '#7bc47f' : '#e05b4b';
+    const y = yAt(b.top);
+    const height = Math.max(2, yAt(b.bottom) - yAt(b.top));
+
+    el('rect', {
+      x: b.x, y, width: barW, height, rx: 3,
+      fill: color,
+      opacity: b.kind === 'base' ? 1 : 0.92,
+    }, svg);
+
+    /* 数值 */
+    const valueText = b.kind === 'out' ? '−¥' + Math.abs(b.value).toLocaleString('zh-CN') : '¥' + b.value.toLocaleString('zh-CN');
+    const t = el('text', {
+      x: b.x + barW / 2, y: y - 6, 'text-anchor': 'middle',
+      fill: '#111110', 'font-size': '10.5', 'font-weight': '600',
+      'font-family': 'Inter, sans-serif',
+    }, svg);
+    t.textContent = valueText;
+
+    /* 标签 */
+    const label = el('text', {
+      x: b.x + barW / 2, y: h - 10, 'text-anchor': 'middle',
+      fill: '#8c8c87', 'font-size': '10', 'font-family': 'Inter, sans-serif',
+    }, svg);
+    label.textContent = b.label;
+  });
+}
+
+/* ── 入住率细线 ───────────────────────────────────────────────────────── */
+
+function renderOccupancy() {
+  const wrap = document.getElementById('occupancy');
+  const w = Math.max(wrap.clientWidth, 300);
+  const h = 74;
+  const padT = 8, padB = 16;
+  const plotH = h - padT - padB;
+  const min = 80, max = 92;
+  const xAt = (i) => (w * i) / (OCCUPANCY.length - 1);
+  const yAt = (v) => padT + plotH - ((v - min) / (max - min)) * plotH;
+
+  const svg = el('svg', { width: w, height: h, viewBox: `0 0 ${w} ${h}`, role: 'img' }, wrap);
+  svg.setAttribute('aria-label', '近 12 个月入住率');
+
+  const pts = OCCUPANCY.map((v, i) => [xAt(i), yAt(v)]);
+  let d = `M ${pts[0][0]} ${pts[0][1]}`;
+  for (let i = 1; i < pts.length; i += 1) {
+    const p0 = pts[i - 1], p1 = pts[i];
+    const cx = (p0[0] + p1[0]) / 2;
+    d += ` C ${cx} ${p0[1]}, ${cx} ${p1[1]}, ${p1[0]} ${p1[1]}`;
+  }
+  el('path', { d, fill: 'none', stroke: '#7bc47f', 'stroke-width': 2, 'stroke-linecap': 'round' }, svg);
+
+  const last = pts[pts.length - 1];
+  el('circle', { cx: last[0], cy: last[1], r: 3.5, fill: '#7bc47f', stroke: '#fff', 'stroke-width': 2 }, svg);
+
+  /* 上下界，让 2px 的线有量级 */
+  const hi = el('text', { x: 0, y: padT + 3, fill: '#b0b0a9', 'font-size': '9', 'font-family': 'Inter, sans-serif' }, svg);
+  hi.textContent = '92%';
+  const lo = el('text', { x: 0, y: padT + plotH, fill: '#b0b0a9', 'font-size': '9', 'font-family': 'Inter, sans-serif' }, svg);
+  lo.textContent = '80%';
+}
+
+/* ── 维修成本条形 ─────────────────────────────────────────────────────── */
+
+function renderRepairCost() {
+  const wrap = document.getElementById('repairCost');
+  const max = Math.max(...REPAIR_COST.map((r) => r.value));
+  wrap.innerHTML = REPAIR_COST.map((r) => `
+    <div class="bar-row">
+      <div class="bar-row__top"><span>${r.label}</span><b class="num">¥${r.value.toLocaleString('zh-CN')}</b></div>
+      <div class="bar-row__track"><i style="width:${(r.value / max) * 100}%"></i></div>
+    </div>`).join('');
+}
+
+/* ── 启动 ─────────────────────────────────────────────────────────────── */
+
+renderMatrix();
+renderScale();
+renderWaterfall();
+renderOccupancy();
+renderRepairCost();
+
+let timer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(timer);
+  timer = setTimeout(renderWaterfall, 140);
+});
+
+/* 断言：矩阵每月三院合计 = 当月应收；押金滚存闭合 */
+MONTHS.forEach((m, i) => {
+  const sum = matrixData.reduce((s, row) => s + row.values[i], 0);
+  console.assert(Math.abs(sum - REVENUE[i]) <= 3, `${m} 三院合计应与应收一致，实际 ${sum} vs ${REVENUE[i]}`);
+});
+console.assert(REVENUE.reduce((a, b) => a + b, 0) === 1318200, '12 个月合计应为 ¥1,318,200');
+console.assert(198400 + 18400 - 15000 === 201800, '押金期末应闭合');
+console.assert(REPAIR_COST.reduce((s, r) => s + r.value, 0) === 1240, '维修成本合计应为 ¥1,240');
+</script>
+</body>
+</html>

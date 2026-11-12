@@ -6,7 +6,13 @@
       </template>
     </PageHeader>
 
-    <FilterTabs v-model="query.status" :items="statusTabs" @update:model-value="reload" />
+    <div class="view-bar">
+      <FilterTabs v-model="query.status" :items="statusTabs" @update:model-value="reload" />
+      <div class="view-switch" role="tablist" aria-label="视图">
+        <button type="button" role="tab" :aria-selected="viewMode === 'list'" :class="{ active: viewMode === 'list' }" @click="viewMode = 'list'">列表</button>
+        <button type="button" role="tab" :aria-selected="viewMode === 'board'" :class="{ active: viewMode === 'board' }" @click="openBoard">看板</button>
+      </div>
+    </div>
 
     <div class="filter-bar panel-card">
       <UFormField label="院落" name="courtyard_id">
@@ -30,7 +36,7 @@
 
     <!-- 已有数据时筛选 / 翻页不把整张表换成骨架（滚动位置会丢，D-17），表格自己显示加载中 -->
     <LoadState
-      v-if="error || !items.length"
+      v-if="viewMode === 'list' && (error || !items.length)"
       :error="error"
       :loading="loading"
       :empty="loaded && !loading && !items.length"
@@ -39,8 +45,29 @@
       @retry="load"
     />
     <template v-else>
+      <!-- 看板不受 .desktop-only 约束：看板本来就有 1023px 单列规则（.kanban），
+           窄屏三列会折成一列。被 .desktop-only 包住等于窄屏点「看板」一屏空白。 -->
+      <div v-if="viewMode === 'board'" class="kanban" aria-label="工单看板">
+        <section v-for="col in boardCols" :key="col.key" class="kanban-col">
+          <header class="kanban-head">
+            <i class="kdot" :class="col.dot" aria-hidden="true" />
+            <h3>{{ col.label }}</h3>
+            <span class="kcount">{{ board[col.key].total }}</span>
+          </header>
+          <button v-for="row in board[col.key].rows" :key="row.id" type="button" class="kcard" @click="openHandle(row)">
+            <span class="kcard-top">
+              <span class="kcard-no">{{ row.order_no }} · {{ row.room?.room_no || row.room_no || '—' }}</span>
+              <span class="kcard-cost">{{ row.cost == null ? '待估价' : money(row.cost) }}</span>
+            </span>
+            <span class="kcard-title">{{ row.title || '—' }}</span>
+            <span class="kcard-meta">{{ row.handler?.name || row.handler_name || '未指派' }} · {{ row.created_at || '—' }}</span>
+          </button>
+          <p v-if="!board[col.key].rows.length" class="kanban-empty">{{ board[col.key].loading ? '加载中…' : '这一列是空的' }}</p>
+        </section>
+      </div>
+
       <div class="desktop-only">
-      <DataTable :rows="items" :columns="columns" :loading="loading" empty-label="暂无报修工单">
+      <DataTable v-if="viewMode === 'list'" :rows="items" :columns="columns" :loading="loading" empty-label="暂无报修工单">
         <template #order_no="{ row }"><span class="num order-no">{{ row.order_no }}</span></template>
         <template #room="{ row }">
           <div class="room-cell">
@@ -280,6 +307,37 @@ const columns = [
 const createVisible = ref(false)
 const creating = ref(false)
 const createForm = reactive({ room_id: null, category: 'other', title: '', description: '', reporter: '' })
+// 看板：三列各取一次（后端只给合并后的 open_count，分开计数只能各自请求）
+const viewMode = ref('list')
+const boardCols = [
+  { key: 'pending', label: '待受理', dot: 'kdot--amber' },
+  { key: 'processing', label: '处理中', dot: 'kdot--blue' },
+  { key: 'done', label: '已完成', dot: 'kdot--green' },
+]
+const board = reactive({
+  pending: { rows: [], total: 0, loading: false },
+  processing: { rows: [], total: 0, loading: false },
+  done: { rows: [], total: 0, loading: false },
+})
+
+async function openBoard() {
+  viewMode.value = 'board'
+  const keys = ['pending', 'processing', 'done']
+  await Promise.all(keys.map(async (key) => {
+    board[key].loading = true
+    try {
+      const res = await listRepairs({ status: key, page: 1, page_size: 8 })
+      board[key].rows = res?.items || []
+      board[key].total = res?.total ?? board[key].rows.length
+    } catch {
+      board[key].rows = []
+      board[key].total = 0
+    } finally {
+      board[key].loading = false
+    }
+  }))
+}
+
 const openCreate = async () => {
   if (creating.value) return
   Object.assign(createForm, { room_id: null, category: 'other', title: '', description: '', reporter: '' })
@@ -352,6 +410,32 @@ onMounted(() => meta.ensure())
 defineExpose({ items, total, summary, loading, loaded, error, query, load, reload, rooms, roomsLoading, roomsError, roomsTotal, roomPage, roomKeyword, loadRooms, searchRooms, loadMoreRooms, openCreate, createVisible, creating, createForm, submitCreate, openHandle, handleVisible, current, handleForm, saving, willBill, billBlocked, isClosed, reopening, submitHandle, remove, clearRoomFilter })
 </script>
 
+<style scoped>
+.view-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap; }
+.view-switch { display: inline-flex; gap: var(--sp-0); padding: var(--sp-05); border-radius: var(--radius-control); background: var(--fill); }
+.view-switch button { height: 30px; padding: var(--sp-0) var(--sp-15); border: 0; border-radius: var(--radius-sm); background: transparent; font-size: var(--fs-sm); color: var(--text-secondary); }
+.view-switch button.active { background: var(--card); color: var(--text-title); font-weight: 650; box-shadow: var(--shadow-hover); }
+
+.kanban { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); align-items: start; }
+.kanban-col { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.kanban-head { display: flex; align-items: center; gap: var(--sp-1); padding: var(--sp-15) var(--sp-2); border-bottom: 1px solid var(--line-soft); }
+.kanban-head h3 { font-size: var(--fs-sm); font-weight: 650; }
+.kcount { margin-inline-start: auto; padding: var(--sp-0) var(--sp-05); border-radius: var(--radius-xs); background: var(--fill); color: var(--text-secondary); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+.kdot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.kdot--amber { background: var(--warning); }
+.kdot--blue { background: var(--info); }
+.kdot--green { background: var(--success); }
+.kcard { display: flex; flex-direction: column; gap: var(--sp-05); width: 100%; padding: var(--sp-15) var(--sp-2); border: 0; border-top: 1px solid var(--line-soft); background: var(--card); text-align: start; cursor: pointer; }
+.kcard:first-of-type { border-top: 0; }
+.kcard:hover { background: var(--fill); }
+.kcard-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-1); }
+.kcard-no { font-size: var(--fs-2xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.kcard-cost { font-size: var(--fs-xs); font-weight: 650; font-variant-numeric: tabular-nums; }
+.kcard-title { font-size: var(--fs-sm); font-weight: 500; color: var(--text-title); }
+.kcard-meta { font-size: var(--fs-2xs); color: var(--text-muted); }
+.kanban-empty { padding: var(--sp-2); font-size: var(--fs-xs); color: var(--text-muted); }
+@media (max-width: 1023px) { .kanban { grid-template-columns: minmax(0, 1fr); } }
+</style>
 <style scoped>
 .filter-bar { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(150px, 1fr) minmax(220px, 1.5fr) auto; align-items: end; gap: var(--sp-15); padding: var(--sp-2) var(--sp-25); }
 .keyword-field { min-width: 0; }

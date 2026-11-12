@@ -1,0 +1,468 @@
+/* ==========================================================================
+   房态看板 v2 · 院落平面
+   深色墙线 + 白房间 + 点阵天井，像一张建筑图纸而不是卡片墙
+   ========================================================================== */
+
+/* ── 视图条 ───────────────────────────────────────────────────────────── */
+
+.view-bar {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.view-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 4px;
+  background: var(--fill);
+  border-radius: 10px;
+}
+
+.view-tabs button {
+  height: 30px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--ink-3);
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.view-tabs button:hover { color: var(--ink); }
+
+.view-tabs button.is-active {
+  background: #fff;
+  color: var(--ink);
+  font-weight: 550;
+  box-shadow: 0 1px 2px rgba(17, 17, 16, 0.07);
+}
+
+.view-tools { display: flex; align-items: center; gap: 10px; }
+
+.heat-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.heat-toggle .switch { width: 30px; height: 18px; }
+.heat-toggle .switch::after { width: 14px; height: 14px; }
+.heat-toggle .switch.is-on::after { transform: translateX(12px); }
+
+/* ── 主区：平面 + 右侧检视器 ─────────────────────────────────────────── */
+
+.plan-wrap {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 372px;
+  gap: 16px;
+  align-items: start;
+}
+
+.plan-card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.plan-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15px 20px;
+}
+
+.plan-card-head h2 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.plan-card-head .sync { margin-left: 8px; }
+
+.plan-stage {
+  padding: 0 20px 18px;
+}
+
+/* 平面图本体：gap 露出深色底 = 墙线 */
+.plan {
+  display: grid;
+  gap: 2px;
+  padding: 2px;
+  background: #33332d;
+  border-radius: 10px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.5) inset;
+}
+
+.plan .room {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 10px 10px 10px 13px;
+  min-height: 118px;
+  align-self: stretch;
+  background: #fff;
+  border: 0;
+  border-radius: 2px;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+              box-shadow 150ms ease,
+              background 260ms ease;
+  animation: roomIn 420ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation-delay: calc(var(--i, 0) * 14ms);
+}
+
+@keyframes roomIn {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+/* 状态色条：贴在房间左墙 */
+.plan .room::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 2px 0 0 2px;
+  background: var(--green);
+}
+
+.plan .room--vacant::before { background: transparent; }
+.plan .room--repair::before { background: var(--amber); }
+.plan .room--disabled::before { background: #c9c9c2; }
+
+.plan .room:hover {
+  transform: translateY(-2px) scale(1.02);
+  box-shadow: 0 12px 26px -10px rgba(17, 17, 16, 0.35);
+  z-index: 3;
+}
+
+.plan .room.is-selected {
+  outline: 2px solid #111110;
+  outline-offset: -2px;
+  z-index: 4;
+}
+
+.plan .room:focus-visible { outline: 2px solid #111110; outline-offset: -2px; }
+
+.room__no {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.room__who {
+  font-size: 11px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.room__end {
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.room__rent {
+  margin-top: auto;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.room__rent small { font-size: 10px; font-weight: 400; color: var(--muted); margin-left: 1px; }
+
+.room__tag {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.room__cta {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--green-ink);
+  margin-top: 2px;
+}
+
+.room__arrears {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--red-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 空置：虚线内框 */
+.plan .room--vacant {
+  background: #fafaf8;
+  outline: 1.5px dashed #bdbdb2;
+  outline-offset: -1px;
+}
+
+.plan .room--vacant:hover { background: #fff; }
+
+/* 维修：斜纹 */
+.plan .room--repair {
+  background: repeating-linear-gradient(
+    45deg,
+    #fdf8ec 0 7px,
+    #f7eed6 7px 14px
+  );
+}
+
+/* 停用：灰 */
+.plan .room--disabled { background: #f2f2ef; }
+.plan .room--disabled .room__no { color: var(--muted); }
+
+/* 欠费热力：房间底色按欠费额渐变，空置与维修不参与 */
+.plan.is-heat .room--rented {
+  background: color-mix(in srgb, #b4472e var(--heat, 0%), #fff);
+}
+
+/* 热力底色最浅也是浅红，文字保持深色才够对比；欠费额本身用红字再强调一次 */
+.plan.is-heat .room[data-arrears] .room__arrears { color: #7d2f1e; font-weight: 600; }
+.plan.is-heat .room[data-arrears] .room__end,
+.plan.is-heat .room[data-arrears] .room__who { color: #6b4033; }
+
+.heat-note { display: none; }
+.plan-wrap.is-heat .heat-note { display: inline-flex; }
+
+/* 天井 */
+.yard {
+  display: grid;
+  place-content: center;
+  gap: 3px;
+  text-align: center;
+  background: #f4f1ea;
+  background-image: radial-gradient(#ddd7ca 1px, transparent 1px);
+  background-size: 14px 14px;
+  border-radius: 2px;
+}
+
+.yard__name {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: #6b6558;
+}
+
+.yard__stat {
+  font-size: 10.5px;
+  color: #8f897b;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 图例 */
+.plan-legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.plan-legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+.legend-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  border: 1px solid var(--line-strong);
+  flex: none;
+}
+
+.legend-swatch--rented { background: #fff; border-left: 3px solid var(--green); }
+.legend-swatch--vacant { background: #fafaf8; border-style: dashed; }
+.legend-swatch--repair { background: repeating-linear-gradient(45deg, #fdf8ec 0 4px, #f7eed6 4px 8px); }
+.legend-swatch--disabled { background: #f2f2ef; }
+
+/* ── 右侧检视器 ───────────────────────────────────────────────────────── */
+
+.inspector {
+  position: sticky;
+  top: 16px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.inspector-head {
+  padding: 16px 18px 0;
+}
+
+.inspector-head .eyebrow {
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.inspector-head h2 {
+  margin-top: 4px;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+}
+
+.inspector-head .sub {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.inspector-body {
+  padding: 14px 18px 18px;
+  animation: inspectIn 240ms ease;
+}
+
+@keyframes inspectIn {
+  from { opacity: 0; transform: translateY(5px); }
+}
+
+.inspector-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line-soft);
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+
+.inspector-kpi {
+  background: #fff;
+  padding: 10px 11px 11px;
+}
+
+.inspector-kpi b {
+  display: block;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.inspector-kpi span { display: block; margin-top: 2px; font-size: 10.5px; color: var(--muted); }
+
+.inspector-rows { display: flex; flex-direction: column; }
+
+.inspector-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  font-size: 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.inspector-row:last-child { border-bottom: 0; }
+.inspector-row span { color: var(--muted); }
+.inspector-row b { font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
+
+.inspector-actions {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.inspector-actions button {
+  height: 34px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: #fff;
+  font-size: 12px;
+  color: var(--ink-2);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.inspector-actions button:hover { background: var(--surface-quiet); border-color: #d8d8d2; }
+.inspector-actions button.is-primary { background: var(--ink); border-color: var(--ink); color: #fff; }
+.inspector-actions button.is-primary:hover { background: #26261f; }
+
+.inspector-empty {
+  padding: 26px 18px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* 待办列表 */
+.todo {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 12px;
+}
+
+.todo:last-child { border-bottom: 0; }
+
+.todo i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex: none;
+  background: var(--amber);
+}
+
+.todo i.is-red { background: var(--red); }
+
+.todo div { min-width: 0; }
+.todo strong { display: block; font-weight: 500; color: var(--ink); }
+.todo small { display: block; margin-top: 1px; font-size: 10.5px; color: var(--muted); }
+
+/* ── 网格视图（保留紧凑模式） ─────────────────────────────────────────── */
+
+.grid-view { display: none; }
+.grid-view.is-on { display: block; }
+.plan-view.is-off { display: none; }
+
+/* ── 窄屏 ─────────────────────────────────────────────────────────────── */
+
+@media (max-width: 1280px) {
+  .plan-wrap { grid-template-columns: minmax(0, 1fr); }
+  .inspector { position: static; }
+}
+
+@media (max-width: 900px) {
+  .stat-strip { flex-wrap: wrap; }
+  .stat { flex: 1 1 33%; border-left: 0; border-top: 1px solid var(--line-soft); }
+  .stat:nth-child(-n + 3) { border-top: 0; }
+  .plan .room { min-height: 72px; padding: 6px 7px 6px 9px; }
+  .room__who { display: none; }
+}

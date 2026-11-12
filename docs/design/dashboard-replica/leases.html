@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>合同管理 · 院落经营台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="./styles.css" />
+<link rel="stylesheet" href="./ui2.css" />
+</head>
+<body data-page="leases">
+<div class="shell">
+  <aside class="sidebar" id="appSidebar"></aside>
+
+  <main class="main">
+    <header class="topbar" id="appTopbar"></header>
+
+    <div class="page">
+      <div class="title-row">
+        <div class="title-block">
+          <h1>合同管理</h1>
+          <p class="title-desc">37 份在租 · 只有月付、无固定费用 · 横轴是未来 12 个月</p>
+        </div>
+        <div class="title-tools">
+          <button class="btn-ghost" type="button">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.6v7.2M5.4 7.2 8 9.8l2.6-2.6M2.8 11.4v2h10.4v-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            导出合同
+          </button>
+          <button class="btn-primary" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.6v10.8M4.6 10h10.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            新签合同
+          </button>
+        </div>
+      </div>
+
+      <div class="stat-strip">
+        <div class="stat"><b>37</b><span>份在租</span></div>
+        <div class="stat stat--alert"><b>3</b><span>30 天内到期</span></div>
+        <div class="stat"><b>4</b><span>90 天内到期</span></div>
+        <div class="stat"><b>2</b><span>已退租</span></div>
+        <div class="stat stat--wide"><b>¥201,800</b><span>在押合计</span></div>
+      </div>
+
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <div class="segmented" role="tablist" aria-label="合同状态">
+            <button role="tab" aria-selected="true" class="is-active" type="button">全部</button>
+            <button role="tab" aria-selected="false" type="button">30 天内</button>
+            <button role="tab" aria-selected="false" type="button">90 天内</button>
+            <button role="tab" aria-selected="false" type="button">已退租</button>
+          </div>
+        </div>
+        <div class="toolbar-right">
+          <span class="sync">按到期日排序 · 点一行看合同</span>
+        </div>
+      </div>
+
+      <section class="gantt" aria-label="合同到期时间轴">
+        <div class="gantt-head">
+          <div style="padding:10px 16px;font-size:10.5px;color:var(--muted)">合同 / 租客</div>
+          <div class="gantt-months" id="ganttMonths"></div>
+        </div>
+        <div id="ganttRows"></div>
+      </section>
+
+      <p class="sync" style="margin-top:10px;display:flex;gap:16px;align-items:center">
+        <span style="display:inline-flex;align-items:center;gap:5px"><i style="width:8px;height:8px;border-radius:2px;background:#e05b4b"></i>30 天内</span>
+        <span style="display:inline-flex;align-items:center;gap:5px"><i style="width:8px;height:8px;border-radius:2px;background:#f5c33b"></i>90 天内</span>
+        <span style="display:inline-flex;align-items:center;gap:5px"><i style="width:8px;height:8px;border-radius:2px;background:#7bc47f"></i>90 天以上</span>
+        <span style="margin-left:auto">共 39 份 · 显示 10 份</span>
+      </p>
+    </div>
+  </main>
+</div>
+
+<script src="./shell.js"></script>
+<script>
+/* 到期日与房态看板逐间一致；今天 2026-10-22 */
+const TODAY = new Date('2026-10-22');
+const LEASES = [
+  { no: 'HT-2024-035', tenant: '周桂芳', room: 'A-109', start: '2024-12-15', end: '2026-11-08', rent: 3050, deposit: 6100 },
+  { no: 'HT-2025-041', tenant: '刘志强', room: 'A-106', start: '2025-12-01', end: '2026-11-15', rent: 2900, deposit: 5800 },
+  { no: 'HT-2024-030', tenant: '赵春梅', room: 'A-107', start: '2024-06-01', end: '2026-11-20', rent: 3150, deposit: 6300 },
+  { no: 'HT-2025-003', tenant: '李秀兰', room: 'A-102', start: '2025-01-01', end: '2026-12-31', rent: 2850, deposit: 5700 },
+  { no: 'HT-2025-006', tenant: '陈美玲', room: 'A-105', start: '2025-01-01', end: '2027-01-31', rent: 3000, deposit: 6000 },
+  { no: 'HT-2025-012', tenant: '孙立军', room: 'A-108', start: '2025-03-01', end: '2027-02-28', rent: 2950, deposit: 5900 },
+  { no: 'HT-2024-018', tenant: '王建国', room: 'A-101', start: '2024-04-01', end: '2027-03-31', rent: 3200, deposit: 6400 },
+  { no: 'HT-2026-004', tenant: '郑秀英', room: 'A-112', start: '2025-05-01', end: '2027-04-30', rent: 2880, deposit: 5760 },
+  { no: 'HT-2024-022', tenant: '张德福', room: 'A-104', start: '2024-07-01', end: '2027-06-30', rent: 3100, deposit: 6200 },
+  { no: 'HT-2025-020', tenant: '吴海涛', room: 'A-110', start: '2025-09-01', end: '2027-08-31', rent: 3200, deposit: 6400 },
+];
+
+const yuan = (n) => '¥' + Number(n).toLocaleString('zh-CN');
+const daysBetween = (a, b) => Math.round((b - a) / 86400000);
+
+/* 横轴：未来 12 个月，从 2026-11 起 */
+const MONTH_LABELS = ['11月', '12月', '01月', '02月', '03月', '04月', '05月', '06月', '07月', '08月', '09月', '10月'];
+const HORIZON = 365;
+
+document.getElementById('ganttMonths').innerHTML = MONTH_LABELS
+  .map((m) => `<div class="gantt-month">${m}</div>`).join('');
+
+function barClass(days) {
+  if (days <= 30) return '';
+  if (days <= 90) return ' gantt-bar--expiring';
+  return '';
+}
+
+document.getElementById('ganttRows').innerHTML = LEASES.map((l) => {
+  const days = daysBetween(TODAY, new Date(l.end));
+  const width = Math.min(100, (days / HORIZON) * 100);
+  const cls = days <= 30 ? 'gantt-bar' : days <= 90 ? 'gantt-bar gantt-bar--expiring' : 'gantt-bar';
+  const color = days <= 30 ? 'background:#e05b4b' : days <= 90 ? 'background:#f5c33b' : 'background:#7bc47f';
+
+  return `<div class="gantt-row" data-no="${l.no}" role="button" tabindex="0">
+    <div class="gantt-label">
+      <strong>${l.no} · ${l.tenant}</strong>
+      <small>${l.room} · ${l.end} · ${days} 天</small>
+    </div>
+    <div class="gantt-track">
+      <div class="${cls}" style="left:0;width:${width}%;${color}"></div>
+      <i class="gantt-today"></i>
+    </div>
+  </div>`;
+}).join('');
+
+document.querySelectorAll('.gantt-row').forEach((row) => {
+  const open = () => {
+    const l = LEASES.find((x) => x.no === row.dataset.no);
+    const days = daysBetween(TODAY, new Date(l.end));
+    openDrawer({
+      eyebrow: `${l.no} · ${l.room}`,
+      title: l.tenant,
+      sub: `${l.start} ~ ${l.end} · 还有 ${days} 天`,
+      body: `
+        <p class="dsection">合同条款</p>
+        <div class="drows">
+          <div class="drow"><span>月租</span><b>${yuan(l.rent)}</b></div>
+          <div class="drow"><span>押金</span><b>${yuan(l.deposit)}</b></div>
+          <div class="drow"><span>付款周期</span><b>月付 · 无固定费用</b></div>
+          <div class="drow"><span>应缴日</span><b>每月 4 日 · 不早于起租日</b></div>
+          <div class="drow"><span>水电单价</span><b>水 ¥4.5 / 吨 · 电 ¥1.2 / 度</b></div>
+        </div>
+        <p class="dsection">执行情况</p>
+        <ul class="dtimeline">
+          <li class="is-done">合同生效<small>${l.start}</small></li>
+          <li class="is-done">本月账单已出<small>10-10 · 租金 + 水电</small></li>
+          <li>到期<small>${l.end} · 还有 ${days} 天${days <= 30 ? '，建议本周联系续约' : ''}</small></li>
+        </ul>`,
+      actions: days <= 30
+        ? [{ label: '看账单' }, { label: '发起续约', primary: true }]
+        : [{ label: '看账单' }, { label: '编辑条款', primary: true }],
+    });
+  };
+  row.addEventListener('click', open);
+  row.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+});
+
+/* 断言：押金恒为两个月租金；30 天内到期 3 份 */
+LEASES.forEach((l) => console.assert(l.deposit === l.rent * 2, `${l.no} 押金应为两个月租金`));
+console.assert(LEASES.filter((l) => daysBetween(TODAY, new Date(l.end)) <= 30).length === 3, '30 天内到期应为 3 份');
+console.assert(LEASES.filter((l) => daysBetween(TODAY, new Date(l.end)) <= 90).length === 4, '90 天内到期应为 4 份');
+</script>
+</body>
+</html>

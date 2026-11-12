@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>院落与房间 · 院落经营台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="./styles.css" />
+<link rel="stylesheet" href="./ui2.css" />
+</head>
+<body data-page="rooms">
+<div class="shell">
+  <aside class="sidebar" id="appSidebar"></aside>
+
+  <main class="main">
+    <header class="topbar" id="appTopbar"></header>
+
+    <div class="page">
+      <div class="title-row">
+        <div class="title-block">
+          <h1>院落与房间</h1>
+          <p class="title-desc">3 个院落 · 43 间房 · 点一行看档案与定价</p>
+        </div>
+        <div class="title-tools">
+          <button class="btn-ghost" type="button">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.6v7.2M5.4 7.2 8 9.8l2.6-2.6M2.8 11.4v2h10.4v-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            导出房间表
+          </button>
+          <button class="btn-primary" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.6v10.8M4.6 10h10.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            新增房间
+          </button>
+        </div>
+      </div>
+
+      <div class="stat-strip">
+        <div class="stat"><b>3</b><span>个院落</span></div>
+        <div class="stat"><b>43</b><span>间房</span></div>
+        <div class="stat"><b>42</b><span>间可租</span></div>
+        <div class="stat stat--alert"><b>4</b><span>间空置</span></div>
+        <div class="stat stat--wide"><b>¥2,727</b><span>在租均价 / 月 · 37 户</span></div>
+      </div>
+
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <div class="segmented" role="tablist" aria-label="院落筛选">
+            <button role="tab" aria-selected="true" class="is-active" type="button">全部</button>
+            <button role="tab" aria-selected="false" type="button">一院</button>
+            <button role="tab" aria-selected="false" type="button">二院</button>
+            <button role="tab" aria-selected="false" type="button">三院</button>
+          </div>
+          <label class="mini-search">
+            <input type="search" placeholder="搜索房号、租客…" aria-label="搜索房间" />
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.4 10.4 2.8 2.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          </label>
+        </div>
+        <div class="toolbar-right">
+          <button class="tool-btn" type="button">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.6 4.2h10.8M4.6 8h6.8M6.6 11.8h2.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            筛选
+          </button>
+          <button class="tool-btn" type="button">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.6 10.4V3.4M4.6 3.4 2.6 5.4M4.6 3.4l2 2M11.4 5.6v7M11.4 12.6l2-2M11.4 12.6l-2-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            排序
+          </button>
+        </div>
+      </div>
+
+      <section class="card" style="margin-top:16px">
+        <header class="card-head">
+          <div class="head-left">
+            <h2>房间档案</h2>
+            <span class="sync">共 43 间 · 显示 1-12</span>
+          </div>
+          <span class="chip">一院 · A 栋</span>
+        </header>
+        <table class="table table--roomy" id="roomTable"></table>
+        <div class="table-foot">
+          <span>1-12 / 共 43 间</span>
+          <div class="pager-btns">
+            <button type="button" disabled>上一页</button>
+            <button type="button" class="is-active">1</button>
+            <button type="button">2</button>
+            <button type="button">3</button>
+            <button type="button">4</button>
+            <button type="button">下一页</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script src="./shell.js"></script>
+<script>
+const ROOMS = [
+  { no: 'A-101', court: '一院', area: 18, rent: 3200, water: 4.5, power: 1.2, status: 'rented', tenant: '王建国', end: '2027-03-31', arrears: 3200 },
+  { no: 'A-102', court: '一院', area: 17, rent: 2850, water: 4.5, power: 1.2, status: 'rented', tenant: '李秀兰', end: '2026-12-31', arrears: 0 },
+  { no: 'A-103', court: '一院', area: 17, rent: 2800, water: 4.5, power: 1.2, status: 'vacant', tenant: null, days: 46 },
+  { no: 'A-104', court: '一院', area: 19, rent: 3100, water: 4.5, power: 1.2, status: 'rented', tenant: '张德福', end: '2027-06-30', arrears: 2100 },
+  { no: 'A-105', court: '一院', area: 18, rent: 3000, water: 4.5, power: 1.2, status: 'rented', tenant: '陈美玲', end: '2027-01-31', arrears: 0 },
+  { no: 'A-106', court: '一院', area: 16, rent: 2900, water: 4.5, power: 1.2, status: 'rented', tenant: '刘志强', end: '2026-11-15', arrears: 3450 },
+  { no: 'A-107', court: '一院', area: 19, rent: 3150, water: 4.5, power: 1.2, status: 'rented', tenant: '赵春梅', end: '2026-11-20', arrears: 0 },
+  { no: 'A-108', court: '一院', area: 17, rent: 2950, water: 4.5, power: 1.2, status: 'rented', tenant: '孙立军', end: '2027-02-28', arrears: 2980 },
+  { no: 'A-109', court: '一院', area: 18, rent: 3050, water: 4.5, power: 1.2, status: 'rented', tenant: '周桂芳', end: '2026-11-08', arrears: 0 },
+  { no: 'A-110', court: '一院', area: 19, rent: 3200, water: 4.5, power: 1.2, status: 'rented', tenant: '吴海涛', end: '2027-08-31', arrears: 0 },
+  { no: 'A-111', court: '一院', area: 18, rent: 3000, water: 4.5, power: 1.2, status: 'repair', tenant: null, note: '下水堵塞 · 预计 10-28' },
+  { no: 'A-112', court: '一院', area: 16, rent: 2880, water: 4.5, power: 1.2, status: 'rented', tenant: '郑秀英', end: '2027-04-30', arrears: 3300 },
+];
+
+const yuan = (n) => '¥' + Number(n).toLocaleString('zh-CN');
+const kebab = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="4.6" r="1.3" fill="currentColor"/><circle cx="10" cy="10" r="1.3" fill="currentColor"/><circle cx="10" cy="15.4" r="1.3" fill="currentColor"/></svg>';
+
+const table = document.getElementById('roomTable');
+table.style.tableLayout = 'fixed';
+table.innerHTML = `
+  <colgroup>
+    <col style="width:11%"><col style="width:9%"><col style="width:8%"><col style="width:12%">
+    <col style="width:16%"><col style="width:10%"><col style="width:17%"><col style="width:11%"><col style="width:6%">
+  </colgroup>
+  <thead><tr>
+    <th>房间</th><th>院落</th><th class="ta-r">面积</th><th class="ta-r">月租</th>
+    <th>水电单价</th><th>状态</th><th>当前租客</th><th class="ta-r">本月</th><th></th>
+  </tr></thead>
+  <tbody>
+    ${ROOMS.map((r) => `
+      <tr data-room="${r.no}" style="cursor:pointer">
+        <td><span class="cell-strong">${r.no}</span></td>
+        <td><span class="cell-muted">${r.court}</span></td>
+        <td class="ta-r">${r.area} m²</td>
+        <td class="ta-r cell-amount">${yuan(r.rent)}</td>
+        <td><span class="cell-muted">水 ${r.water.toFixed(1)} · 电 ${r.power.toFixed(1)}</span></td>
+        <td>${pill(r.status)}</td>
+        <td>${r.tenant ? `<span class="cell-strong">${r.tenant}</span>` : '<span class="dash">—</span>'}</td>
+        <td class="ta-r">${r.arrears ? `<span style="color:var(--red-ink);font-weight:500">欠 ${r.arrears.toLocaleString('zh-CN')}</span>` : r.status === 'rented' ? '<span class="cell-muted">已结清</span>' : '<span class="dash">—</span>'}</td>
+        <td class="ta-r"><button class="icon-btn icon-btn--sm" type="button" aria-label="更多操作">${kebab}</button></td>
+      </tr>`).join('')}
+  </tbody>`;
+
+/* 点行出抽屉 */
+document.querySelectorAll('#roomTable tbody tr').forEach((tr) => {
+  tr.addEventListener('click', (e) => {
+    if (e.target.closest('button')) return;
+    const r = ROOMS.find((x) => x.no === tr.dataset.room);
+    const stateText = { rented: '在租', vacant: '空置', repair: '维修中', disabled: '停用' }[r.status];
+
+    openDrawer({
+      eyebrow: `${r.court} · ${r.no}`,
+      title: stateText,
+      sub: r.tenant ? `${r.tenant} · 月租 ${yuan(r.rent)}` : `月租 ${yuan(r.rent)}`,
+      body: `
+        <p class="dsection">档案</p>
+        <div class="drows">
+          <div class="drow"><span>面积</span><b>${r.area} m²</b></div>
+          <div class="drow"><span>月租</span><b>${yuan(r.rent)}</b></div>
+          <div class="drow"><span>水价 / 电价</span><b>¥${r.water.toFixed(1)} / 吨 · ¥${r.power.toFixed(1)} / 度</b></div>
+          <div class="drow"><span>押金规则</span><b>两个月租金 ${yuan(r.rent * 2)}</b></div>
+          <div class="drow"><span>设施</span><b>独立卫浴 · 空调 · 热水器</b></div>
+        </div>
+        ${r.status === 'rented' ? `
+          <p class="dsection">当前合同</p>
+          <div class="drows">
+            <div class="drow"><span>租客</span><b>${r.tenant}</b></div>
+            <div class="drow"><span>到期日</span><b>${r.end}</b></div>
+            <div class="drow"><span>本月账单</span><b style="color:${r.arrears ? 'var(--red-ink)' : 'var(--green-ink)'}">${r.arrears ? '欠 ' + yuan(r.arrears) : '已结清'}</b></div>
+          </div>` : `
+          <p class="dsection">${r.status === 'vacant' ? '空置信息' : '维修信息'}</p>
+          <div class="drows">
+            <div class="drow"><span>${r.status === 'vacant' ? '空置天数' : '工单'}</span><b>${r.status === 'vacant' ? r.days + ' 天' : r.note}</b></div>
+            <div class="drow"><span>可租状态</span><b>${r.status === 'vacant' ? '可立即出租' : '维修中不可租'}</b></div>
+          </div>`}`,
+      actions: r.status === 'rented'
+        ? [{ label: '收租' }, { label: '编辑档案', primary: true }]
+        : r.status === 'vacant'
+          ? [{ label: '编辑定价' }, { label: '立即出租', primary: true }]
+          : [{ label: '看工单' }, { label: '完成维修', primary: true }],
+    });
+  });
+});
+
+/* 便于截图/评审：?drawer=1 自动打开第一行 */
+if (new URLSearchParams(location.search).get('drawer') === '1') {
+  document.querySelector('#roomTable tbody tr').click();
+}
+
+console.assert(ROOMS.length === 12, '一院应为 12 间');
+console.assert(ROOMS.filter((r) => r.status === 'rented').length === 10, '一院在租应为 10 间');
+console.assert(ROOMS.reduce((s, r) => s + r.rent, 0) > 0, '月租合计应大于 0');
+</script>
+</body>
+</html>

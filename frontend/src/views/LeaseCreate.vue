@@ -933,15 +933,19 @@ onBeforeUnmount(() => {
 .confirm-list dd.money { color: var(--success); font-weight: 700; }
 .wizard-footer { display: flex; justify-content: flex-end; gap: var(--sp-1); }
 .wizard-error { color: var(--danger); padding: var(--sp-15) var(--sp-2); background: var(--danger-soft); border-radius: var(--radius-control); }
-.confirmation-panel { position: sticky; top: var(--sp-2); padding: var(--sp-25); }
-.context-heading { margin-bottom: 0; }
+/* 合同纸：签约预览是张纸，不是一张卡片。position 保持 sticky，
+   让长表单滚动时摘要一直跟着——sticky 本身也是定位上下文，
+   待签章照样能绝对定位在纸面上；改成 relative 会把 sticky 顶掉。 */
+.confirmation-panel { position: sticky; top: var(--sp-2); padding: var(--sp-25); background: var(--paper-bg); border-color: var(--paper-line); }
 .summary-section { padding: var(--sp-2) 0; border-top: 1px solid var(--line-soft); }
+/* 待签章：只做视觉提示，不拦截点击 */
+.confirmation-panel::after { content: '待签'; position: absolute; inset-block-end: var(--sp-3); inset-inline-end: var(--sp-3); display: grid; place-items: center; width: 44px; height: 44px; border: 1.5px solid var(--paper-line); border-radius: 50%; color: var(--paper-muted); font-size: var(--fs-xs); letter-spacing: .08em; transform: rotate(-8deg); opacity: .75; pointer-events: none; }
 .summary-section:first-of-type { margin-top: var(--sp-2); }
-.summary-label { display: block; margin-bottom: var(--sp-05); color: var(--text-muted); font-size: var(--fs-xs); }
-.summary-section > strong { display: block; color: var(--text-title); font-size: var(--fs-md); }
+.summary-label { display: block; margin-bottom: var(--sp-05); color: var(--paper-muted); font-size: var(--fs-xs); }
+.summary-section > strong { display: block; color: var(--paper-ink); font-size: var(--fs-md); }
 .summary-section dl { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-05) var(--sp-2); margin: var(--sp-15) 0 0; }
-.summary-section dt { color: var(--text-muted); font-size: var(--fs-xs); }
-.summary-section dd { margin: 0; color: var(--text-body); font-size: var(--fs-sm); }
+.summary-section dt { color: var(--paper-muted); font-size: var(--fs-xs); }
+.summary-section dd { margin: 0; color: var(--paper-ink); font-size: var(--fs-sm); }
 /* 大人 / 小孩两个步进框：列窄时自动换成上下两行，框本身可收缩，不再伸出卡片 */
 .headcount-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr)); gap: var(--sp-1); }
 .deposit-total { color: var(--text-title); font-weight: 600; }
