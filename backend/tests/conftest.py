@@ -1,4 +1,6 @@
-"""测试夹具：每个用例一套干净的库，互不串数据。
+"""测试夹具：每个用例一套干净的数据，互不串数据。
+
+会话开始整库重建一次；之后每个用例前清空全部表（TRUNCATE），表结构不再反复删建。
 
 跑法（在 backend 目录）：
     ../.venv/bin/python -m pytest tests/ -v
@@ -39,6 +41,8 @@ os.environ.setdefault("TIMEZONE", "Asia/Shanghai")
 os.environ.setdefault("INTEGRITY_CACHE_SECONDS", "0")
 # 锁序自检（services/locks.py）：同一事务里回头锁前面的层级直接抛错，不等到并发死锁才发现
 os.environ.setdefault("LOCK_ORDER_STRICT", "1")
+# bcrypt 用最小成本：每个用例的夹具要哈希 5 次，12 轮时单这一项就占全量一半以上的耗时
+os.environ.setdefault("BCRYPT_ROUNDS", "4")
 
 from contextlib import contextmanager  # noqa: E402
 
@@ -47,7 +51,7 @@ from sqlalchemy import URL, create_engine, text  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
 from sqlalchemy.exc import SQLAlchemyError  # noqa: E402
 
-from app.core.database import Base, engine  # noqa: E402
+from app.core.database import engine  # noqa: E402
 from app.domain import clock as clock_module  # noqa: E402
 from app.domain.clock import FrozenClock  # noqa: E402
 from app.main import app  # noqa: E402
@@ -221,14 +225,34 @@ def _reset_clock() -> None:
         clock_module.use(FrozenClock(FROZEN_TODAY))
 
 
+def _truncate_all_tables() -> None:
+    """清空测试库里的全部表，表结构保留。
+
+    以前每个用例前后各 drop_all 一次、lifespan 里再 create_all 一次：17 张表三轮 DDL，
+    每个用例约 0.5 秒，全量光这一项就是几分钟。表结构整个会话不变（session 开始已整库重建），
+    用例之间只需要清数据。TRUNCATE 会把自增 id 归零，和以前删表重建后的起点一致。
+    表还没建（会话第一个用例）时查不到表，直接跳过；lifespan 的 create_all 会补齐。
+    """
+    with engine.begin() as conn:
+        tables = conn.execute(text(
+            "SELECT TABLE_NAME FROM information_schema.TABLES "
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'"
+        )).scalars().all()
+        conn.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
+        try:
+            for name in tables:
+                conn.execute(text(f"TRUNCATE TABLE `{name}`"))
+        finally:
+            conn.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
+
+
 @pytest.fixture()
 def client(database):
     _reset_clock()
-    Base.metadata.drop_all(bind=engine)
-    with TestClient(app) as c:  # lifespan 里会 create_all + 建初始管理员
+    _truncate_all_tables()
+    with TestClient(app) as c:  # lifespan 里会 create_all（表已在则跳过）+ 建初始管理员
         yield c
     _reset_clock()
-    Base.metadata.drop_all(bind=engine)
 
 
 @pytest.fixture()

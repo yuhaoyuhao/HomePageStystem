@@ -49,6 +49,7 @@ os.environ.setdefault("JWT_SECRET", "test-secret-only-for-pytest-0123456789")
 os.environ.setdefault("AES_KEY", "test-aes-key-only-for-pytest-0123456789")
 os.environ.setdefault("TIMEZONE", "Asia/Shanghai")
 os.environ.setdefault("INTEGRITY_CACHE_SECONDS", "0")  # 用例间改数据后立刻看工作台自检
+os.environ.setdefault("BCRYPT_ROUNDS", "4")  # 测试用最小成本，生产默认 12
 os.environ["ADMIN_INIT_PASSWORD"] = "Init#Func2026"
 os.environ["SEED_STAFF_PASSWORD"] = "Staff#Func2026"
 ADMIN_INIT_PASSWORD = os.environ["ADMIN_INIT_PASSWORD"]

@@ -1,6 +1,7 @@
 import logging
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 模板/占位密钥：出现在生产环境即视为未配置。
@@ -41,6 +42,10 @@ class Settings(BaseSettings):
     # 登录失败锁定：连续 N 次失败锁定 M 分钟
     LOGIN_MAX_ATTEMPTS: int = 5
     LOGIN_LOCK_MINUTES: int = 15
+    # bcrypt 成本因子：生产保持 12。测试把它降到 4（bcrypt 允许的最小值），
+    # 否则每个用例建管理员、登录、改密要做 5 次 0.19 秒的哈希，占掉全量测试一半以上的时间。
+    # 已存的哈希自带轮数，改这个值不影响旧密码校验。
+    BCRYPT_ROUNDS: int = Field(default=12, ge=4, le=31)
     # 工作台自检结果的缓存秒数：工作台每次刷新都跑一遍全量自检（全表扫合同、建押金索引），
     # 每人每次刷新都付这份开销（B-20）。0 = 不缓存（测试用）；管理员「重新检查」会刷新缓存
     INTEGRITY_CACHE_SECONDS: int = 60

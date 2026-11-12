@@ -69,7 +69,7 @@ frontend/src/
 | 地址 | `127.0.0.1:3306`（本机 MySQL） | `127.0.0.1:3307`（容器 `rental-mysql-dev`） |
 | 库名 | `rental_system` | `rental_test` |
 | 账号 | `rental`（`.env` 的 `DATABASE_URL`） | `root`（`TEST_DATABASE_URL`） |
-| 生命周期 | 永久，靠迁移管理 | 每次 pytest 会话开始 `DROP DATABASE` 整库重建；每个用例前后再 `drop_all` / `create_all` 清空所有表 |
+| 生命周期 | 永久，靠迁移管理 | 每次 pytest 会话开始 `DROP DATABASE` 整库重建；每个用例前 `TRUNCATE` 清空所有表（表结构整个会话只建一次） |
 
 - 应用只读 `.env` 的 `DATABASE_URL`，连的永远是真实库；pytest 在 `conftest.py` 里
   把它覆盖成 `TEST_DATABASE_URL`（没设就用内置默认）。
@@ -90,7 +90,7 @@ export TEST_DATABASE_URL="mysql+pymysql://root:root@127.0.0.1:3307/rental_test?c
 # 账期整体偏移一天，折算/周期/押金那 20 条会集体误报失败——看着像代码坏了，
 # 其实是没给日期。CI 与本地都用这个值。
 export TEST_TODAY=2026-09-29
-../.venv/bin/python -m pytest tests/ -v            # 全量测试（约 700 个，约 13 分钟）
+../.venv/bin/python -m pytest tests/ -v            # 全量测试（约 835 个，约 4 分钟）
 ../.venv/bin/python -m pytest tests/test_billing_rules.py -v   # 不碰数据库的规则单测
 ../.venv/bin/python -m alembic upgrade head        # 迁移（对真实库，慎用）
 ../.venv/bin/python -m alembic check               # 校验模型与迁移一致
