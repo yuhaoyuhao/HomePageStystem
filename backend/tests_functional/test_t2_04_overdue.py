@@ -168,8 +168,8 @@ def test_refund_bill_not_overdue(api):
 
 
 def test_terminated_lease_stops_chasing_cycle_bills_but_chases_manual_bills(api):
-    """已退租合同：退租账期之后的**周期单**（部分收款而被保留的 9 月租金单）不再追缴；
-    退租后手工开的赔偿单照常追缴（文档 CONTEXT「逾期」）。"""
+    """已退租合同：退租账期之后的**周期单**（部分收款而被保留的 9 月租金单）不再追缴——
+    退租把它的应收调到已收（300），单子结清；退租后手工开的赔偿单照常追缴（文档 CONTEXT「逾期」）。"""
     api.generate("2026-08"), api.generate("2026-09")  # 先让之前用例遗留的合同把账出完，快照才干净
     before = snap(api)
     L = new_lease(api, rent="1000", start=date(2026, 8, 1), end=date(2027, 7, 31), deposit="5000", electric_deposit="0")
@@ -184,8 +184,8 @@ def test_terminated_lease_stops_chasing_cycle_bills_but_chases_manual_bills(api)
     assert diff(before, mid)["count"] == 1, "退租前：9 月单(应缴日 9/1，部分已收)逾期 1 张，余额 700"
     api.checkout_ok(lid, date(2026, 8, 20))
     kept = api.bill(sep["id"])
-    assert kept["status"] == "partial" and d2(kept["amount_received"]) == D("300.00")
-    assert kept["effective_status"] == "partial", "退租账期之后的预收周期单不再展示逾期"
+    assert (kept["status"], d2(kept["amount_due"]), d2(kept["amount_received"])) == ("paid", D("300.00"), D("300.00"))
+    assert kept["effective_status"] == "paid", "退租取消未收的未来应收，预收周期单不再展示逾期"
     g = diff(before, snap(api))
     assert g["count"] == 0 and g["amount"] == D("0.00"), "退租后 9 月周期单不进逾期汇总"
     # 退租后补开一张赔偿单（账期 2026-09，应缴日 9/5）：这是真实债务，照常追缴

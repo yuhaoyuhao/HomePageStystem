@@ -103,7 +103,8 @@ def test_backdated_checkout_without_final_reading_keeps_checkout_month_reading(a
 
 
 def test_backdated_checkout_keeps_partly_paid_future_carrier_and_reports_prepaid(api):
-    """9 月承载单 1060 已收 300（预收）后再补办 7/20 退租：9 月单不作废（已收的钱不能凭空消失），也不再追缴（周期单在退租账期之后），
+    """9 月承载单 1060 已收 300（预收）后再补办 7/20 退租：9 月单不作废（已收的钱不能凭空消失），应收调到已收 300、
+    单子结清，不再追缴（周期单在退租账期之后），
     提示「未来账期还有预收款项 300.00，不自动退还，请人工处理」；8 月单（未收）照常作废；8、9 月水费记录照样删除；自检全绿。
     结算与上一个用例相同：720.16，应退 279.84（预收的 300 不并入退款）。"""
     L, room = build(api)
@@ -113,8 +114,8 @@ def test_backdated_checkout_keeps_partly_paid_future_carrier_and_reports_prepaid
     assert (d2(res["unpaid_total"]), d2(res["refund"])) == (D("720.16"), D("279.84")), res
     assert "未来账期还有预收款项 300.00" in res["note"], res["note"]
     after = api.bill(sep["id"])
-    assert (after["status"], d2(after["amount_received"])) == ("partial", D("300.00"))
-    assert after["effective_status"] == "partial", "退租账期之后的周期单不再追缴，不进逾期"
+    assert (after["status"], d2(after["amount_due"]), d2(after["amount_received"])) == ("paid", D("300.00"), D("300.00"))
+    assert after["effective_status"] == "paid", "退租账期之后的周期单不再追缴，不进逾期"
     assert [b["status"] for b in bills_of(api, L["id"], "rent", "2026-08", include_voided=True)] == ["voided"]
     assert sorted(w["billing_month"] for w in api.data(api.get("/water-charges", lease_id=L["id"]))) == ["2026-06", "2026-07"]
     over = api.data(api.get("/bills", status="overdue", lease_id=L["id"], page_size=20))["items"]

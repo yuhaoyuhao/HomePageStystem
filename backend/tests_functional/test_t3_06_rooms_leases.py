@@ -48,8 +48,9 @@ def test_room_status_counts_and_occupancy_rate(client, admin):
     put(client, admin, f"/rooms/{room['id']}/status", {"status": "disabled"})
     k3 = _kpi(client, admin)
     assert k3["total_rooms"] == k1["total_rooms"] and k3["rentable_rooms"] == k1["rentable_rooms"] - 1
-    # 停用房不进空置损失表、不进入住率分母
-    assert _vac_row(client, admin, room["id"]) is None
+    # 报表按房态历史算（CONTEXT「房态」）：停用房仍列在空置损失表里，停用起的日子不计空置、不计损失
+    v = _vac_row(client, admin, room["id"])
+    assert v["vacant_days"] == 0 and money(v["estimated_loss"]) == D("0.00")
 
     put(client, admin, f"/rooms/{room['id']}/status", {"status": "vacant"})
     lease = new_lease(client, admin, room["id"], "2026-09-10", "2027-09-09", rent="900", deposit="0")
