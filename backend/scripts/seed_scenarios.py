@@ -2277,8 +2277,12 @@ def reset_database(confirm: str | None) -> None:
     init_db()  # 保证表存在（create_all 对已存在的表是空操作；迁移管理的库不受影响）
     tables = list(Base.metadata.sorted_tables)  # 外键依赖序：被引用的在前
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        # bill.refund_source_bill_id、receipt.replacement_id 是自引用外键，按表排序清不掉；
+        # 整库清空时本连接临时关外键检查（只影响本会话）
+        conn.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
         for table in reversed(tables):  # 子表先清
             conn.execute(table.delete())
+        conn.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
         for table in tables:
             conn.execute(text(f"ALTER TABLE `{table.name}` AUTO_INCREMENT = 1"))
     print(f"已清空 {len(tables)} 张业务表（保留 alembic_version），自增 id 复位")
