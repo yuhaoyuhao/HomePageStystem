@@ -39,6 +39,30 @@ beforeEach(() => {
 })
 
 describe('Receipt 退款凭证', () => {
+  it('普通退款流水凭证标明原收款，并保持原账单的待收语义', async () => {
+    const data = refundReceipt('partial', 50, 50, [{
+      amount: -30, method: '现金', paid_at: '2026-09-30 10:01',
+      voucher_no: 'TK3', direction: 'out', source_voucher_no: 'SJ1',
+    }])
+    data.is_payment_receipt = true
+    Object.assign(data.bill, { direction: 'in', is_refund: false, type_label: '其他', amount_due: 100 })
+    apiMocks.getPublicReceipt.mockResolvedValue(data)
+    const wrapper = mount(Receipt, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    expect(wrapper.find('h1').text()).toBe('退款收据')
+    expect(wrapper.find('.receipt-total').text()).toContain('¥30.00')
+    expect(wrapper.find('.receipt-balance').text()).toContain('剩余待收 ¥50.00')
+    expect(wrapper.text()).toContain('SJ1')
+  })
+
+  it('历史实时凭证明确提示不能验证原始签发内容', async () => {
+    apiMocks.getPublicReceipt.mockResolvedValue({ ...refundReceipt('paid', 800, 0), snapshot_status: 'legacy_live', generated_at: null })
+    const wrapper = mount(Receipt, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('历史链接显示当前数据，无法验证原始签发内容')
+    expect(wrapper.text()).not.toContain('签发时间：')
+  })
+
   it('已退退款凭证显示已退金额和退款记录，不显示收款记录', async () => {
     apiMocks.getPublicReceipt.mockResolvedValue(refundReceipt(
       'paid',

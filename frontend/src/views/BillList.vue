@@ -7,6 +7,30 @@
       </template>
     </PageHeader>
 
+    <!-- 账期月柱：柱高是应收，绿色是已收。点一根就切账期 -->
+    <section v-if="periodSummary.length" class="month-bars" :aria-label="`近 ${periodSummary.length} 个账期应收`">
+      <div class="month-bars-head">
+        <h2>账期应收</h2>
+        <p>柱高是应收（对数刻度），绿色是已收 · 点一根切账期</p>
+      </div>
+      <div class="mb-row" :style="{ gridTemplateColumns: `repeat(${periodSummary.length}, minmax(0, 1fr))` }">
+        <button
+          v-for="item in periodSummary"
+          :key="item.period"
+          type="button"
+          class="mb-col"
+          :class="{ 'is-active': (query.period || currentPeriod) === item.period }"
+          :title="`${item.period} · 应收 ${money(item.due)} · 账期实收 ${money(item.received)}`"
+          @click="pickPeriod(item.period)"
+        >
+          <span class="mb-stack" :style="{ height: barHeight(item) }">
+            <i class="mb-fill" :style="{ height: fillHeight(item) }" />
+          </span>
+          <span class="mb-label">{{ item.period.slice(5) }}</span>
+        </button>
+      </div>
+    </section>
+
     <section class="bill-overview" aria-label="账单金额汇总">
       <div class="kpi-strip bill-kpis" aria-label="账单汇总">
         <div v-for="card in billKpis" :key="card.label" class="kpi-item">
@@ -103,9 +127,12 @@
           <template #actions="{ row }">
             <div class="table-actions">
               <UButton v-if="isAdmin && row.is_refund && row.status !== 'paid' && row.status !== 'voided'" color="primary" variant="solid" size="sm" @click="openRefund(row)">登记退款</UButton>
-              <UButton v-else-if="!row.is_refund && !['paid', 'voided'].includes(row.status)" :color="row.effective_status === 'overdue' ? 'primary' : 'neutral'" :variant="row.effective_status === 'overdue' ? 'solid' : 'soft'" size="sm" @click="openPay(row.id)">收款</UButton>
+              <UButton v-if="canOrdinaryRefund(row)" color="warning" variant="soft" size="sm" @click="openOrdinaryRefund(row)">退款</UButton>
+              <UButton v-if="!row.is_refund && !['paid', 'voided'].includes(row.status)" :color="row.effective_status === 'overdue' ? 'primary' : 'neutral'" :variant="row.effective_status === 'overdue' ? 'solid' : 'soft'" size="sm" @click="openPay(row.id)">收款</UButton>
               <UButton v-if="canEdit(row)" color="neutral" variant="ghost" size="sm" @click="openEdit(row)">调整</UButton>
               <UButton v-if="canShare(row)" color="neutral" variant="ghost" size="sm" :loading="receiptBusy(row.id)" :disabled="receiptBusy(row.id)" @click="shareReceipt(row)">收据</UButton>
+              <UButton v-if="isAdmin && receiptCodeFor(row.id)" color="neutral" variant="ghost" size="sm" :loading="receiptAdminBusy(row.id)" :disabled="receiptAdminBusy(row.id)" @click="revokeSharedReceipt(row)">撤销收据</UButton>
+              <UButton v-if="isAdmin && receiptCodeFor(row.id)" color="neutral" variant="ghost" size="sm" :loading="receiptAdminBusy(row.id)" :disabled="receiptAdminBusy(row.id)" @click="reissueSharedReceipt(row)">重签收据</UButton>
               <UDropdownMenu v-if="canVoid(row)" :items="[[{ label: '作废', icon: 'i-lucide-ban', color: 'error', onSelect: () => remove(row) }]]" :content="{ align: 'end' }">
                 <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-ellipsis" aria-label="账单更多操作">更多</UButton>
               </UDropdownMenu>
@@ -139,9 +166,12 @@
             <span class="text-muted num">应缴 {{ row.due_date }}</span>
             <div class="table-actions">
               <UButton v-if="isAdmin && row.is_refund && row.status !== 'paid' && row.status !== 'voided'" color="primary" variant="solid" size="sm" @click="openRefund(row)">登记退款</UButton>
-              <UButton v-else-if="!row.is_refund && !['paid', 'voided'].includes(row.status)" :color="row.effective_status === 'overdue' ? 'primary' : 'neutral'" :variant="row.effective_status === 'overdue' ? 'solid' : 'soft'" size="sm" @click="openPay(row.id)">收款</UButton>
+              <UButton v-if="canOrdinaryRefund(row)" color="warning" variant="soft" size="sm" @click="openOrdinaryRefund(row)">退款</UButton>
+              <UButton v-if="!row.is_refund && !['paid', 'voided'].includes(row.status)" :color="row.effective_status === 'overdue' ? 'primary' : 'neutral'" :variant="row.effective_status === 'overdue' ? 'solid' : 'soft'" size="sm" @click="openPay(row.id)">收款</UButton>
               <UButton v-if="canEdit(row)" color="neutral" variant="ghost" size="sm" @click="openEdit(row)">调整</UButton>
               <UButton v-if="canShare(row)" color="neutral" variant="ghost" size="sm" :loading="receiptBusy(row.id)" :disabled="receiptBusy(row.id)" @click="shareReceipt(row)">收据</UButton>
+              <UButton v-if="isAdmin && receiptCodeFor(row.id)" color="neutral" variant="ghost" size="sm" :loading="receiptAdminBusy(row.id)" :disabled="receiptAdminBusy(row.id)" @click="revokeSharedReceipt(row)">撤销收据</UButton>
+              <UButton v-if="isAdmin && receiptCodeFor(row.id)" color="neutral" variant="ghost" size="sm" :loading="receiptAdminBusy(row.id)" :disabled="receiptAdminBusy(row.id)" @click="reissueSharedReceipt(row)">重签收据</UButton>
               <UDropdownMenu v-if="canVoid(row)" :items="[[{ label: '作废', icon: 'i-lucide-ban', color: 'error', onSelect: () => remove(row) }]]" :content="{ align: 'end' }">
                 <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-ellipsis" aria-label="账单更多操作">更多</UButton>
               </UDropdownMenu>
@@ -168,6 +198,40 @@
       <template #footer>
         <UButton color="neutral" variant="outline" :disabled="generating" @click="genVisible = false">取消</UButton>
         <UButton color="primary" :loading="generating" @click="doGenerate">生成账单</UButton>
+      </template>
+    </DialogPanel>
+
+    <DialogPanel v-model="ordinaryRefundVisible" title="登记普通账单退款" description="退款必须选择原收款流水和处理方式，原流水与退款流水都会保留。" :busy="ordinaryRefunding || ordinaryRefundLoading" width="42rem">
+      <div v-if="ordinaryRefundTarget" class="detail-list">
+        <div class="detail-row"><span class="text-muted">账单</span><strong>{{ ordinaryRefundTarget.bill_no || '—' }} · {{ ordinaryRefundTarget.type_label || '—' }}</strong></div>
+        <div class="detail-row"><span class="text-muted">当前已收</span><AmountValue :value="ordinaryRefundTarget.amount_received" strong /></div>
+      </div>
+      <p v-if="ordinaryRefundLoading" class="text-muted">正在读取可退款流水…</p>
+      <template v-else>
+        <div v-if="!ordinaryRefundPaymentItems.length" class="empty-state compact"><strong>没有可退款的原收款</strong><span>已退清、系统抵扣或来源无法核实的流水不能从这里退款。</span></div>
+        <div v-else class="form-grid">
+          <UFormField label="原收款流水" name="ordinary-refund-payment" required>
+            <USelect v-model="ordinaryRefundForm.payment_id" :items="ordinaryRefundPaymentItems" value-key="value" :disabled="ordinaryRefunding" aria-label="原收款流水" />
+          </UFormField>
+          <UFormField label="本次退款（元）" name="ordinary-refund-amount" required>
+            <UInputNumber v-model="ordinaryRefundForm.amount" :min="0" :max="ordinaryRefundRemaining" :step="0.01" :step-snapping="false" :disabled="ordinaryRefunding" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
+          </UFormField>
+          <UFormField label="退款后的账务处理" name="ordinary-refund-effect" required>
+            <USelect v-model="ordinaryRefundForm.effect" :items="ordinaryRefundEffectItems" value-key="value" :disabled="ordinaryRefunding" aria-label="退款后的账务处理" />
+          </UFormField>
+          <UFormField label="退款方式" name="ordinary-refund-method" required>
+            <USelect v-model="ordinaryRefundForm.pay_method" :items="payMethodItems" value-key="value" :disabled="ordinaryRefunding" aria-label="普通退款方式" />
+          </UFormField>
+          <UFormField label="备注（选填）" name="ordinary-refund-remark" class="form-grid-wide">
+            <UInput v-model="ordinaryRefundForm.remark" :disabled="ordinaryRefunding" placeholder="例如：退还多收租金" />
+          </UFormField>
+        </div>
+        <p v-if="ordinaryRefundForm.effect === 'restore_due' && ordinaryRefundRemaining > 0" class="edit-hint">恢复待收：原账单会按退款金额重新产生待收。</p>
+        <p v-else-if="ordinaryRefundForm.effect === 'discount'" class="edit-hint">同步减免：原账单应收同步减少，费用明细保留原调增和减免，并追加退款减免行。</p>
+      </template>
+      <template #footer>
+        <UButton color="neutral" variant="outline" :disabled="ordinaryRefunding" @click="ordinaryRefundVisible = false">取消</UButton>
+        <UButton v-if="ordinaryRefundPaymentItems.length" color="primary" :loading="ordinaryRefunding" @click="submitOrdinaryRefund">确认退款</UButton>
       </template>
     </DialogPanel>
 
@@ -210,7 +274,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { listBills, generateBills, updateBill, voidBill, exportBills, refundBill, createReceipt } from '../api'
+import { listBills, getPeriodSummary, generateBills, updateBill, voidBill, exportBills, getBill, refundBill, refundPayment, createReceipt, listReceiptStatus, revokeReceipt, reissueReceipt } from '../api'
 import { money, normalizePeriod, periodStr, billOverpaid, billRemaining, overpaidNote, BILL_STATUS, BILL_TYPE, SEMANTIC, manualPayMethodItems } from '../utils/format'
 import { saveBlob } from '../utils/download'
 import { newIdempotencyKey } from '../utils/idempotency'
@@ -439,20 +503,152 @@ const copyBillNo = async (row) => {
 // 电子收据:已有收款的账单可生成免登录分享链接
 const receiptVisible = ref(false)
 const receiptCode = ref('')
+const receiptCodes = reactive(new Map())
+const receiptAdminLoading = reactive(new Set())
+const receiptCodeFor = (id) => receiptCodes.get(id) || ''
+const receiptAdminBusy = (id) => receiptAdminLoading.has(id)
 const canShare = (row) => row.status !== 'voided' && (row.amount_received > 0 || ['paid', 'partial'].includes(row.status))
 const receiptBusy = (id) => receiptLoading.has(id)
 const shareReceipt = async (row) => {
   if (!canShare(row) || !pageActive.value || receiptLoading.has(row.id)) return
   receiptLoading.add(row.id)
   try {
-    const r = await createReceipt(row.id)
+    // 先查询已签发状态，刷新页面后可以继续管理旧码；只有用户明确点击分享且没有当前码时才签发。
+    let active = []
+    try { active = await listReceiptStatus(row.id) } catch { active = [] }
+    const current = Array.isArray(active) ? active.find((item) => item.active && item.payment_id == null) : null
+    const r = current || await createReceipt(row.id)
     if (!pageActive.value) return
     receiptCode.value = r.code
+    receiptCodes.set(row.id, r.code)
     receiptVisible.value = true
   } catch (error) {
     if (pageActive.value && !handledByRequestLayer(error)) notify.error(error?.message || '收据生成失败，请重试')
   } finally {
     receiptLoading.delete(row.id)
+  }
+}
+
+const revokeSharedReceipt = async (row) => {
+  if (!isAdmin.value || !row?.id || receiptAdminLoading.has(row.id)) return
+  const code = receiptCodeFor(row.id)
+  if (!code) return notify.warning('请先生成收据链接')
+  const confirmed = await confirmAction(`撤销 ${row.bill_no || '这张账单'} 的收据链接？旧链接撤销后立即失效。`, {
+    title: '撤销收据', confirmLabel: '确认撤销', cancelLabel: '取消', tone: 'danger',
+  })
+  if (!confirmed) return
+  receiptAdminLoading.add(row.id)
+  try {
+    await revokeReceipt(code, { reason: '管理员撤销分享链接' })
+    receiptCodes.delete(row.id)
+    if (receiptCode.value === code) {
+      receiptCode.value = ''
+      receiptVisible.value = false
+    }
+    notify.success('收据链接已撤销')
+  } catch (error) {
+    if (!handledByRequestLayer(error)) notify.error(error?.message || '收据撤销失败，请重试')
+  } finally {
+    receiptAdminLoading.delete(row.id)
+  }
+}
+
+const reissueSharedReceipt = async (row) => {
+  if (!isAdmin.value || !row?.id || receiptAdminLoading.has(row.id)) return
+  if (!receiptCodeFor(row.id)) return notify.warning('请先生成收据链接')
+  receiptAdminLoading.add(row.id)
+  try {
+    const result = await reissueReceipt(row.id, { code: receiptCodeFor(row.id), reason: '管理员重新签发收据' })
+    receiptCodes.set(row.id, result.code)
+    receiptCode.value = result.code
+    receiptVisible.value = true
+    notify.success('收据已重新签发，旧链接已失效')
+  } catch (error) {
+    if (!handledByRequestLayer(error)) notify.error(error?.message || '收据重签失败，请重试')
+  } finally {
+    receiptAdminLoading.delete(row.id)
+  }
+}
+
+// 普通账单退款。先取账单详情，再让管理员选择原收款流水与退款效果，避免列表摘要缺字段时误退款。
+const ordinaryRefundVisible = ref(false)
+const ordinaryRefundLoading = ref(false)
+const ordinaryRefunding = ref(false)
+const ordinaryRefundTarget = ref(null)
+const ordinaryRefundDetail = ref(null)
+const ordinaryRefundForm = reactive({
+  payment_id: null,
+  amount: null,
+  pay_method: 'cash',
+  effect: 'restore_due',
+  idempotency_key: '',
+  remark: '',
+})
+const ordinaryRefundEffectItems = [
+  { label: '恢复待收', value: 'restore_due' },
+  { label: '同步减免', value: 'discount' },
+]
+const canOrdinaryRefund = (row) => isAdmin.value && !row?.is_refund && row?.status !== 'voided' && Number(row?.amount_received || 0) > 0
+const ordinaryRefundPaymentItems = computed(() => (ordinaryRefundDetail.value?.payments || [])
+  .filter((payment) => payment.direction === 'in' && Number(payment.refundable_amount || 0) > 0)
+  .map((payment) => ({
+    value: payment.id,
+    label: `${payment.voucher_no || `流水 #${payment.id}`} · 可退 ${money(payment.refundable_amount)} · ${payment.paid_at || '—'}`,
+  })))
+const ordinaryRefundPayment = computed(() => (ordinaryRefundDetail.value?.payments || []).find((payment) => payment.id === ordinaryRefundForm.payment_id) || null)
+const ordinaryRefundRemaining = computed(() => Number(ordinaryRefundPayment.value?.refundable_amount || 0))
+const selectOrdinaryRefundPayment = (paymentId) => {
+  const payment = (ordinaryRefundDetail.value?.payments || []).find((item) => item.id === paymentId)
+  ordinaryRefundForm.amount = payment ? Number(payment.refundable_amount) : null
+  ordinaryRefundForm.idempotency_key = newIdempotencyKey(`ordinary-refund-${ordinaryRefundTarget.value?.id || 'bill'}-${paymentId || 'payment'}`)
+}
+watch(() => ordinaryRefundForm.payment_id, (paymentId, previous) => {
+  if (paymentId !== previous) selectOrdinaryRefundPayment(paymentId)
+})
+const openOrdinaryRefund = async (row) => {
+  if (!canOrdinaryRefund(row) || ordinaryRefundLoading.value || ordinaryRefunding.value) return
+  ordinaryRefundTarget.value = { ...row }
+  ordinaryRefundDetail.value = null
+  ordinaryRefundForm.payment_id = null
+  ordinaryRefundForm.amount = null
+  ordinaryRefundForm.effect = 'restore_due'
+  ordinaryRefundForm.pay_method = 'cash'
+  ordinaryRefundForm.remark = ''
+  ordinaryRefundLoading.value = true
+  ordinaryRefundVisible.value = true
+  try {
+    ordinaryRefundDetail.value = await getBill(row.id)
+    const first = ordinaryRefundPaymentItems.value[0]
+    if (first) ordinaryRefundForm.payment_id = first.value
+    else notify.warning('没有可退款的原收款')
+  } catch (error) {
+    ordinaryRefundVisible.value = false
+    if (!handledByRequestLayer(error)) notify.error(error?.message || '读取账单收款失败，请重试')
+  } finally {
+    ordinaryRefundLoading.value = false
+  }
+}
+const submitOrdinaryRefund = async () => {
+  if (ordinaryRefunding.value || !isAdmin.value || !ordinaryRefundTarget.value || !ordinaryRefundPayment.value) return
+  const amount = Number(ordinaryRefundForm.amount)
+  if (!Number.isFinite(amount) || amount <= 0) return notify.warning('请输入退款金额')
+  if (Math.round(amount * 100) > Math.round(ordinaryRefundRemaining.value * 100)) return notify.warning(`退款金额不能超过原收款可退余额 ${money(ordinaryRefundRemaining.value)}`)
+  ordinaryRefunding.value = true
+  try {
+    await refundPayment(ordinaryRefundTarget.value.id, ordinaryRefundForm.payment_id, {
+      amount,
+      pay_method: ordinaryRefundForm.pay_method,
+      effect: ordinaryRefundForm.effect,
+      idempotency_key: ordinaryRefundForm.idempotency_key || newIdempotencyKey(`ordinary-refund-${ordinaryRefundTarget.value.id}-${ordinaryRefundForm.payment_id}`),
+      remark: ordinaryRefundForm.remark || undefined,
+    })
+    notify.success(ordinaryRefundForm.effect === 'discount' ? '已退款并同步减免应收' : '已退款，账单恢复待收')
+    ordinaryRefundVisible.value = false
+    load()
+  } catch (error) {
+    if (!handledByRequestLayer(error)) notify.error(error?.message || '退款失败，请重试')
+  } finally {
+    ordinaryRefunding.value = false
   }
 }
 
@@ -624,11 +820,56 @@ const exportExcel = async () => {
   }
 }
 
+const periodSummary = ref([])
+const currentPeriod = periodStr()
+// 柱高用对数刻度，不用绝对值。
+// 真实数据里 9、10 两个账期是 1.5 亿 / 1.0 亿，前面十个月是 0 ~ 4.8 万——
+// 线性刻度下 1.5 亿那根柱占满全高，其余十根全被压成 0.3%，图上只剩两根柱。
+// log 刻度下 4.8 万与 1.5 亿都能看出高低，趋势才读得出来。
+// 绝对值在 tooltip 里给，柱子只管「这个月比别的月高还是低」。
+const summaryMaxDue = computed(() => Math.max(0, ...periodSummary.value.map((item) => Number(item.due) || 0)))
+const barHeight = (item) => {
+  const due = Number(item.due) || 0
+  if (!due || !summaryMaxDue.value) return '0%'
+  const scale = Math.log1p(summaryMaxDue.value)
+  if (scale <= 0) return '0%'
+  return Math.round((Math.log1p(due) / scale) * 100) + '%'
+}
+// 填充高度直接用后端给的已收，不在前端再封一次顶。
+// 封顶实收的唯一所有者是后端 services/income.capped_received，
+// 后端已逐单封好（received ≤ due 恒成立），前端再套一层 Math.min 就是重推规则（ADR-0008）：
+// 后端哪天改口径，这里会静默按旧规则截断，和报表页分叉。
+// 前端只负责「负数不画成负高度」这一件事。
+const fillHeight = (item) => {
+  const due = Number(item.due) || 0
+  if (!due) return '0%'
+  const received = Math.max(Number(item.received) || 0, 0)
+  return Math.round((received / due) * 100) + '%'
+}
+function pickPeriod(period) {
+  query.period = period
+  reload()
+}
+async function loadPeriodSummary() {
+  try {
+    const res = await getPeriodSummary({ months: 12 })
+    periodSummary.value = Array.isArray(res) ? res : []
+  } catch (e) {
+    // 静默失败会让月柱悄悄消失，而页面上没有任何解释——看起来像「这个月没有账」。
+    // 记一行，排查时能看出是接口挂了还是真没数据。
+    periodSummary.value = []
+    console.warn('[bills] 账期汇总加载失败', e)
+  }
+}
+
 onMounted(() => meta.ensure())
+onMounted(loadPeriodSummary)
 onBeforeUnmount(() => {
   pageActive.value = false
   receiptVisible.value = false
   receiptLoading.clear()
+  receiptAdminLoading.clear()
+  receiptCodes.clear()
   billNoCopying.clear()
 })
 watch(() => route.query, (params) => {
@@ -641,6 +882,22 @@ watch(() => route.query, (params) => {
 })
 </script>
 
+<style scoped>
+.month-bars { margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-25) var(--sp-15); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+.month-bars-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-15); margin-bottom: var(--sp-1); }
+.month-bars-head h2 { font-size: var(--fs-section); font-weight: 650; letter-spacing: -.015em; }
+.month-bars-head p { font-size: var(--fs-2xs); color: var(--text-muted); }
+/* 列数由模板按返回的账期数内联设置（repeat(N, …)），这里不再写死 12：
+   写死一份等于留一条会退回旧行为的路。 */
+.mb-row { display: grid; gap: var(--sp-1); align-items: end; height: 128px; }
+.mb-col { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; padding: var(--sp-0); border: 0; border-radius: var(--radius-xs); background: transparent; cursor: pointer; }
+.mb-col:hover { background: var(--fill); }
+.mb-stack { display: flex; flex-direction: column-reverse; width: 100%; border-radius: var(--radius-xs) var(--radius-xs) 0 0; background: var(--fill-hover); overflow: hidden; }
+.mb-fill { display: block; width: 100%; background: var(--success); }
+.mb-col.is-active .mb-stack { box-shadow: inset 0 0 0 2px var(--text-title); }
+.mb-label { margin-top: var(--sp-05); font-size: var(--fs-2xs); color: var(--text-muted); text-align: center; font-variant-numeric: tabular-nums; }
+.mb-col.is-active .mb-label { color: var(--text-title); font-weight: 650; }
+</style>
 <style scoped>
 .bills-header { flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin-bottom: var(--sp-15); }
 .bills-status-tabs { margin-bottom: var(--sp-1); }

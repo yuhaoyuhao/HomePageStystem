@@ -65,16 +65,17 @@
         </div>
         <strong class="num">{{ money(paidAmount()) }}</strong>
       </section>
-      <p class="receipt-balance num">{{ isRefund ? '已退合计' : '已收合计' }} {{ money(data.bill.amount_received) }} · <template v-if="data.bill.remaining >= 0">{{ isRefund ? '待退' : '剩余待收' }} {{ money(data.bill.remaining) }}</template><template v-else-if="isRefund">应退结余 {{ money(-data.bill.remaining) }}</template><template v-else>剩余待收 {{ money(0) }}（{{ overpaidNote(-data.bill.remaining) }}）</template></p>
+      <p class="receipt-balance num">{{ isRefundBill ? '已退合计' : '已收合计' }} {{ money(data.bill.amount_received) }} · <template v-if="data.bill.remaining >= 0">{{ isRefundBill ? '待退' : '剩余待收' }} {{ money(data.bill.remaining) }}</template><template v-else-if="isRefundBill">应退结余 {{ money(-data.bill.remaining) }}</template><template v-else>剩余待收 {{ money(0) }}（{{ overpaidNote(-data.bill.remaining) }}）</template></p>
 
       <section v-if="data.payments?.length" class="receipt-flow">
         <h2>{{ isRefund ? '退款流水' : '收款流水' }}</h2>
         <dl class="receipt-flow-list">
           <div v-for="payment in data.payments" :key="payment.voucher_no">
-            <dt>{{ isRefund ? '退款方式' : '收款方式' }}</dt><dd>{{ payment.method }}</dd>
-            <dt>{{ isRefund ? '退款时间' : '收款时间' }}</dt><dd class="num">{{ payment.paid_at }}</dd>
+            <dt>{{ payment.direction === 'out' ? '退款方式' : '记账方式' }}</dt><dd>{{ payment.method }}</dd>
+            <dt>{{ payment.direction === 'out' ? '退款时间' : '记账时间' }}</dt><dd class="num">{{ payment.paid_at }}</dd>
             <dt>流水号</dt><dd class="num">{{ payment.voucher_no }}</dd>
-            <dt>金额</dt><dd class="num">{{ payment.direction === 'out' ? '−' : '+' }}{{ money(payment.amount) }}</dd>
+            <template v-if="payment.source_voucher_no"><dt>原收款流水</dt><dd class="num">{{ payment.source_voucher_no }}</dd></template>
+            <dt>金额</dt><dd class="num">{{ payment.direction === 'out' || payment.amount < 0 ? '−' : '+' }}{{ money(Math.abs(payment.amount)) }}</dd>
           </div>
         </dl>
       </section>
@@ -88,7 +89,8 @@
       </footer>
       <footer class="receipt-foot">
         <p>本凭证不含联系电话与证件号，承租人姓名按凭证惯例保留。</p>
-        <p>由 {{ companyName }} 生成 · {{ data.generated_at }} · 可凭{{ data.is_payment_receipt ? '流水号' : '凭证编号' }}向房东核实</p>
+        <p v-if="data.snapshot_status === 'legacy_live'">历史链接显示当前数据，无法验证原始签发内容。</p>
+        <p>由 {{ companyName }} 生成<span v-if="data.generated_at"> · 签发时间：{{ data.generated_at }}</span> · 可凭{{ data.is_payment_receipt ? '流水号' : '凭证编号' }}向房东核实</p>
       </footer>
     </article>
   </main>
@@ -106,10 +108,12 @@ const route = useRoute()
 const data = ref(null)
 const loading = ref(true)
 const error = ref('')
-const isRefund = computed(() => data.value?.bill.is_refund || data.value?.bill.direction === 'out')
+const isRefundBill = computed(() => data.value?.bill.is_refund || data.value?.bill.direction === 'out')
+const isPaymentRefund = computed(() => data.value?.is_payment_receipt && data.value?.payments?.[0]?.direction === 'out')
+const isRefund = computed(() => isRefundBill.value || isPaymentRefund.value)
 /** 收讫章：退款凭证写「退讫」。退款单上盖「已收讫」是把退钱说成收钱，凭证不能自相矛盾。 */
 const stampText = computed(() => {
-  const partial = Number(data.value?.bill.remaining || 0) > 0
+  const partial = !isPaymentRefund.value && Number(data.value?.bill.remaining || 0) > 0
   return isRefund.value ? (partial ? '部分退讫' : '已退讫') : (partial ? '部分收讫' : '已收讫')
 })
 
@@ -117,7 +121,7 @@ const stampText = computed(() => {
 // 而全局是 '—'（无数据）。收据是要发给租客的凭证，两种说法不能混。
 const paidAmount = () => {
   const pays = data.value?.payments || []
-  return pays.length === 1 ? pays[0].amount : data.value.bill.amount_received
+  return data.value.is_payment_receipt && pays.length === 1 ? Math.abs(pays[0].amount) : data.value.bill.amount_received
 }
 
 /** 实收押金：押金与电费押金两个行项目相加。押金退还是退出去的钱，不算实收。 */

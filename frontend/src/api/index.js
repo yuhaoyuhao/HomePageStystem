@@ -67,13 +67,22 @@ export const deleteWaterCharge = (id) => request.delete(`/water-charges/${id}`)
 // ---------- 账单 / 收款 ----------
 export const generateBills = (period) => request.post('/bills/generate', { period })
 export const listBills = (params, config) => request.get('/bills', { ...config, params })
+// 账单页月柱：近 N 个账期的应收 / 实收，一次拿完，不在前端循环请求
+export const getPeriodSummary = (params, config) => request.get('/bills/period-summary', { ...config, params })
 export const getBill = (id) => request.get(`/bills/${id}`)
 export const createBill = (data) => request.post('/bills', data)
 export const updateBill = (id, data) => request.put(`/bills/${id}`, data)
 export const voidBill = (id) => request.post(`/bills/${id}/void`)
 export const payBill = (id, data) => request.post(`/bills/${id}/pay`, data)
 export const refundBill = (id, data) => request.post(`/bills/${id}/refund`, data)
+// 普通账单退款必须绑定原收款流水；服务器按管理员选择恢复待收或同步减免，
+// 采用与收款相同的幂等/行锁规则，前端只负责传递来源与表现选择。
+export const refundPayment = (billId, paymentId, data) => request.post(`/bills/${billId}/payments/${paymentId}/refund`, data)
 export const createReceipt = (id, paymentId) => request.post(`/bills/${id}/receipt`, paymentId ? { payment_id: paymentId } : {})
+export const revokeReceipt = (code, data = {}) => request.post(`/receipts/${code}/revoke`, data)
+export const reissueReceipt = (id, data = {}) => request.post(`/bills/${id}/receipt/reissue`, data)
+export const reissueReceiptByCode = (code, data = {}) => request.post(`/receipts/${code}/reissue`, data)
+export const listReceiptStatus = (id, paymentId) => request.get(`/bills/${id}/receipts`, { params: paymentId ? { payment_id: paymentId } : undefined })
 export const getPublicReceipt = (code) => request.get(`/public/receipts/${code}`, { silent: true, skipAuth: true })
 // 导出走 axios blob（带 Authorization 头）；window.open 裸 URL 会 401。
 // 截断要看得见：后端导出超过阈值时只给前 N 条，并在响应头里回 X-Total-Count /

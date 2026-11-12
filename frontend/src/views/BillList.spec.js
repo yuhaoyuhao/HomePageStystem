@@ -11,8 +11,16 @@ const apiMocks = vi.hoisted(() => ({
   updateBill: vi.fn(),
   voidBill: vi.fn(),
   exportBills: vi.fn(),
+  getBill: vi.fn(),
   refundBill: vi.fn(),
+  refundPayment: vi.fn(),
   createReceipt: vi.fn(),
+  listReceiptStatus: vi.fn(),
+  revokeReceipt: vi.fn(),
+  reissueReceipt: vi.fn(),
+  // 月柱要靠它渲染。少了这个导出，Vitest 的 mock 会抛「No export defined」，
+  // 那个抛错又被组件里的 catch 吞掉 → 月柱永远不出现，测试却全绿（假绿）。
+  getPeriodSummary: vi.fn(),
 }))
 const routeHolder = vi.hoisted(() => ({ value: null }))
 const userMock = vi.hoisted(() => ({ isAdmin: false }))
@@ -77,6 +85,9 @@ beforeEach(() => {
   userMock.isAdmin = false
   routeMock.query = {}
   metaMock.ensure.mockResolvedValue()
+  apiMocks.getPeriodSummary.mockResolvedValue([])
+  apiMocks.getBill.mockResolvedValue({ ...rent, payments: [] })
+  apiMocks.listReceiptStatus.mockResolvedValue([])
   apiMocks.listBills.mockResolvedValue({
     items: [refund, rent],
     total: 2,
@@ -415,6 +426,101 @@ describe('BillList 退款方式', () => {
   })
 })
 
+describe('BillList 普通账单退款', () => {
+  it('管理员从原收款流水选择退款方式并提交普通退款', async () => {
+    userMock.isAdmin = true
+    const paid = { ...rent, amount_received: 80, status: 'partial', effective_status: 'partial' }
+    apiMocks.listBills.mockResolvedValue({ items: [paid], total: 1, summary: {} })
+    apiMocks.getBill.mockResolvedValue({
+      ...paid,
+      payments: [{ id: 501, direction: 'in', voucher_no: 'SJ-1', paid_at: '2026-09-02 10:00:00', refundable_amount: 30, pay_method_label: '现金' }],
+    })
+    apiMocks.refundPayment.mockResolvedValue({ payment: { id: 601, amount: -20 } })
+    const wrapper = mountList()
+    await flushPromises()
+
+    const button = wrapper.findAll('button').find((item) => item.text() === '退款')
+    expect(button).toBeTruthy()
+    await button.trigger('click')
+    await flushPromises()
+    expect(apiMocks.getBill).toHaveBeenCalledWith(paid.id)
+    expect(wrapper.vm.ordinaryRefundVisible).toBe(true)
+    expect(wrapper.vm.ordinaryRefundForm.payment_id).toBe(501)
+    expect(wrapper.vm.ordinaryRefundForm.amount).toBe(30)
+
+    wrapper.vm.ordinaryRefundForm.amount = 20
+    wrapper.vm.ordinaryRefundForm.effect = 'discount'
+    await wrapper.vm.submitOrdinaryRefund()
+    expect(apiMocks.refundPayment).toHaveBeenCalledWith(42, 501, expect.objectContaining({
+      amount: 20,
+      effect: 'discount',
+      idempotency_key: expect.stringContaining('ordinary-refund-42-501-'),
+    }))
+    expect(messages.success).toHaveBeenCalledWith('已退款并同步减免应收')
+    wrapper.unmount()
+  })
+
+  it('房管员看不到普通退款入口，且没有请求账单收款详情', async () => {
+    const paid = { ...rent, amount_received: 80, status: 'partial', effective_status: 'partial' }
+    apiMocks.listBills.mockResolvedValue({ items: [paid], total: 1, summary: {} })
+    const wrapper = mountList()
+    await flushPromises()
+    expect(wrapper.findAll('button').some((item) => item.text() === '退款')).toBe(false)
+    expect(apiMocks.getBill).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+describe('BillList 收据撤销与重签', () => {
+  it('管理员分享后可以撤销并重新签发当前账单收据', async () => {
+    userMock.isAdmin = true
+    const paid = { ...rent, amount_received: 100, status: 'partial', effective_status: 'partial' }
+    apiMocks.listBills.mockResolvedValue({ items: [paid], total: 1, summary: {} })
+    apiMocks.createReceipt.mockResolvedValue({ code: 'old-code' })
+    apiMocks.listReceiptStatus.mockResolvedValue([])
+    apiMocks.reissueReceipt.mockResolvedValue({ old_code: 'old-code', code: 'new-code', revoked: true })
+    apiMocks.revokeReceipt.mockResolvedValue({ code: 'new-code', revoked: true })
+    const wrapper = mountList()
+    await flushPromises()
+
+    const share = wrapper.findAll('button').find((item) => item.text() === '收据')
+    expect(share).toBeTruthy()
+    await share.trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.receiptCodeFor(paid.id)).toBe('old-code')
+
+    const reissue = wrapper.findAll('button').find((item) => item.text() === '重签收据')
+    expect(reissue).toBeTruthy()
+    await reissue.trigger('click')
+    await flushPromises()
+    expect(apiMocks.reissueReceipt).toHaveBeenCalledWith(paid.id, expect.any(Object))
+    expect(wrapper.vm.receiptCodeFor(paid.id)).toBe('new-code')
+
+    const revoke = wrapper.findAll('button').find((item) => item.text() === '撤销收据')
+    expect(revoke).toBeTruthy()
+    await revoke.trigger('click')
+    await flushPromises()
+    expect(apiMocks.revokeReceipt).toHaveBeenCalledWith('new-code', expect.any(Object))
+    expect(wrapper.vm.receiptCodeFor(paid.id)).toBe('')
+    wrapper.unmount()
+  })
+
+  it('刷新后先查询收据状态，已有整单收据时不重复签发', async () => {
+    userMock.isAdmin = true
+    const paid = { ...rent, amount_received: 100, status: 'partial', effective_status: 'partial' }
+    apiMocks.listBills.mockResolvedValue({ items: [paid], total: 1, summary: {} })
+    apiMocks.listReceiptStatus.mockResolvedValue([{ id: 10, code: 'existing-code', active: true, payment_id: null }])
+    const wrapper = mountList()
+    await flushPromises()
+    await wrapper.findAll('button').find((item) => item.text() === '收据').trigger('click')
+    await flushPromises()
+    expect(apiMocks.listReceiptStatus).toHaveBeenCalledWith(paid.id)
+    expect(apiMocks.createReceipt).not.toHaveBeenCalled()
+    expect(wrapper.vm.receiptCodeFor(paid.id)).toBe('existing-code')
+    wrapper.unmount()
+  })
+})
+
 describe('BillList 调整账单（D2 / D4）与多缴说明', () => {
   const partialRent = { ...rent, id: 43, amount_due: 1000, amount_received: 600, status: 'partial', effective_status: 'partial' }
   const depositBill = { ...rent, id: 44, type: 'deposit', type_label: '押金', amount_due: 1000, amount_received: 300, status: 'partial', effective_status: 'partial' }
@@ -698,6 +804,7 @@ describe('BillList 展示与异步操作护栏', () => {
 
     const first = wrapper.vm.shareReceipt(row)
     const second = wrapper.vm.shareReceipt(row)
+    await flushPromises()
     expect(apiMocks.createReceipt).toHaveBeenCalledExactlyOnceWith(row.id)
     expect(wrapper.vm.receiptBusy(row.id)).toBe(true)
     pending.reject(new Error('网络错误'))
@@ -781,5 +888,91 @@ describe('BillList 展示与异步操作护栏', () => {
     expect(wrapper.find('.mobile-more-filters').exists()).toBe(false)
     wrapper.unmount()
     metaMock.courtyards = []
+  })
+})
+
+describe('BillList 账期月柱', () => {
+  it('按接口返回的账期数渲染柱子，柱高是应收、填充是已收', async () => {
+    apiMocks.getPeriodSummary.mockResolvedValue([
+      { period: '2026-09', due: 1000, received: 400 },
+      { period: '2026-10', due: 2000, received: 2000 },
+    ])
+    const wrapper = mount(BillList, { global: { stubs: uiStubs() } })
+    await flushPromises()
+
+    const bars = wrapper.findAll('.mb-col')
+    expect(bars).toHaveLength(2)
+    // 柱高按对数刻度：log1p(1000)/log1p(2000) ≈ 91%，log1p(2000)/log1p(2000) = 100%
+    expect(bars[0].find('.mb-stack').attributes('style')).toContain('height: 91%')
+    expect(bars[1].find('.mb-stack').attributes('style')).toContain('height: 100%')
+    // 填充按已收占应收的比例：400/1000 = 40%，2000/2000 = 100%
+    expect(bars[0].find('.mb-fill').attributes('style')).toContain('height: 40%')
+    expect(bars[1].find('.mb-fill').attributes('style')).toContain('height: 100%')
+    wrapper.unmount()
+  })
+
+  it('离群账期不会把其余账期的柱子压没：柱高用对数刻度', async () => {
+    // 真实数据形态：9、10 两个账期是 1.5 亿 / 1.0 亿，前面十个月是几千到几万。
+    // 线性刻度下 1.5 亿那根占满全高，其余全被压成 0.3%，图上只剩两根柱。
+    apiMocks.getPeriodSummary.mockResolvedValue([
+      { period: '2026-08', due: 48000, received: 48000 },
+      { period: '2026-09', due: 150044958, received: 150026490 },
+    ])
+    const wrapper = mount(BillList, { global: { stubs: uiStubs() } })
+    await flushPromises()
+
+    const bars = wrapper.findAll('.mb-col')
+    // 常规月在对数刻度下仍要有可见高度（线性刻度下只有 0.03%）
+    const smallHeight = parseInt(bars[0].find('.mb-stack').attributes('style').match(/height:\s*(\d+)%/)[1], 10)
+    expect(smallHeight).toBeGreaterThanOrEqual(50)
+    // 离群月是满高
+    expect(bars[1].find('.mb-stack').attributes('style')).toContain('height: 100%')
+    wrapper.unmount()
+  })
+
+  it('网格列数跟着返回的账期数走，不写死 12 列', async () => {
+    apiMocks.getPeriodSummary.mockResolvedValue([
+      { period: '2026-09', due: 1000, received: 0 },
+      { period: '2026-10', due: 1000, received: 0 },
+      { period: '2026-11', due: 1000, received: 0 },
+    ])
+    const wrapper = mount(BillList, { global: { stubs: uiStubs() } })
+    await flushPromises()
+
+    expect(wrapper.find('.mb-row').attributes('style')).toContain('repeat(3, minmax(0, 1fr))')
+    wrapper.unmount()
+  })
+
+  it('tooltip 写明是账期实收，与报表页的到账月口径区分开', async () => {
+    apiMocks.getPeriodSummary.mockResolvedValue([{ period: '2026-10', due: 1000, received: 400 }])
+    const wrapper = mount(BillList, { global: { stubs: uiStubs() } })
+    await flushPromises()
+
+    expect(wrapper.find('.mb-col').attributes('title')).toContain('账期实收')
+    wrapper.unmount()
+  })
+
+  it('接口没有账期数据时不渲染月柱，不留一排空柱子', async () => {
+    apiMocks.getPeriodSummary.mockResolvedValue([])
+    const wrapper = mount(BillList, { global: { stubs: uiStubs() } })
+    await flushPromises()
+
+    expect(wrapper.find('.month-bars').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('前端不再自己封顶已收：封顶规则归后端，前端套一层 Math.min 就是重推规则（ADR-0008）', async () => {
+    // 后端已逐单封好（received ≤ due 恒成立）。如果前端再封一次，
+    // 后端哪天改口径（例如允许某类多缴计入账期实收），月柱会静默按旧规则截断。
+    // 用 received > due 的数据验证：前端原样画，不截断。
+    apiMocks.getPeriodSummary.mockResolvedValue([
+      { period: '2026-10', due: 1000, received: 1500 },
+    ])
+    const wrapper = mount(BillList, { global: { stubs: uiStubs() } })
+    await flushPromises()
+
+    // 不截断成 100%，就是 150%
+    expect(wrapper.find('.mb-fill').attributes('style')).toContain('height: 150%')
+    wrapper.unmount()
   })
 })
