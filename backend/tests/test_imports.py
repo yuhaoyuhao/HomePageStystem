@@ -16,7 +16,7 @@ def _overlap_injection(db, item):
     db.add(Lease(
         lease_no=next_no(db, "HT"), room_id=item["room_id"], tenant_id=item["tenant_id"],
         start_date=item["start"], end_date=item["end"], rent_price=item["rent"],
-        deposit=item["deposit"], payment_cycle=item["cycle"], payment_day=item["pay_day"],
+        deposit=item["deposit"], payment_day=item["pay_day"],
         sign_date=item["sign_date"], status="active",
     ))
     db.flush()

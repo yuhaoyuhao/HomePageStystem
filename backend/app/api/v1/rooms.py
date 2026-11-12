@@ -338,7 +338,6 @@ def room_detail(room_id: int, db: Session = Depends(get_db), user=Depends(get_cu
                     "electric_deposit": float(l.electric_deposit) if l.electric_deposit is not None else None,
                     "adults": l.adults,
                     "children": l.children,
-                    "payment_cycle": l.payment_cycle,
                     "status": l.status,
                     "checkout_date": str(l.checkout_date or ""),
                 }

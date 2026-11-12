@@ -43,7 +43,6 @@ def lease(**over) -> Lease:
         start_date=date(2026, 1, 1),
         end_date=date(2026, 12, 31),
         rent_price=Decimal("3000"),
-        payment_cycle="monthly",
         payment_day=1,
         checkout_date=None,
     )

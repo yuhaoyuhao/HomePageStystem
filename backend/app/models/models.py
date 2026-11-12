@@ -178,16 +178,7 @@ class Lease(Base):
     # 小孩由录入人判断，系统不按年龄自动算
     adults = Column(SmallInteger, nullable=False, default=1, server_default="1", comment="入住大人数")
     children = Column(SmallInteger, nullable=False, default=0, server_default="0", comment="入住小孩数")
-    payment_cycle = Column(
-        Enum("monthly", "quarterly", "semiyearly", "yearly", name="pay_cycle"),
-        nullable=False,
-        default="monthly",
-        server_default="monthly",
-        comment="付款周期",
-    )
     payment_day = Column(SmallInteger, nullable=False, default=1, server_default="1", comment="每期交租日")
-    # 每月固定收取的杂费，如 [{"name":"网费","amount":50}]
-    fixed_fees = Column(JSON, comment="固定费用项(每月)")
     status = Column(
         Enum("pending", "active", "expiring", "expired", "terminated", name="lease_status"),
         nullable=False,

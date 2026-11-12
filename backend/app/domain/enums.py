@@ -52,7 +52,7 @@ PAY_METHOD = {"cash": "现金", "wechat": "微信", "alipay": "支付宝", "bank
 MANUAL_PAY_METHODS: list[str] = [k for k in PAY_METHOD if k != "deposit"]
 DEPOSIT_OFFSET_PAY_METHOD = "deposit"
 
-# 平房只有月付（D1）；合同表的 payment_cycle 枚举列保留全部取值只为不动表结构。
+# 平房只有月付（D1）；合同表不存付款周期（迁移 0020 删除该列），这里只给展示用的标签。
 PAY_CYCLE = {"monthly": "月付"}
 
 REPAIR_CATEGORY = {

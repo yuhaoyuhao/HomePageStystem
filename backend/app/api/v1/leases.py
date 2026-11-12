@@ -15,7 +15,7 @@ from ...core.errors import (
     TENANT_REQUIRED,
 )
 from ...core.deps import get_clock, get_current_user
-from ...domain import enums
+from ...domain import enums, periods
 from ...domain.charges import q2
 from ...domain.clock import Clock
 from ...models.models import Bill, Lease, Room, Tenant
@@ -79,8 +79,9 @@ def _serialize(lease: Lease, unpaid: float | None = None, deposits: dict | None 
         ),
         "adults": lease.adults,
         "children": lease.children,
-        "payment_cycle": lease.payment_cycle,
-        "payment_cycle_label": enums.PAY_CYCLE.get(lease.payment_cycle, lease.payment_cycle),
+        # D1：合同一律月付，表里不存付款周期（迁移 0020），这里只按规则展示
+        "payment_cycle": periods.SIGNABLE_CYCLES[0],
+        "payment_cycle_label": enums.PAY_CYCLE[periods.SIGNABLE_CYCLES[0]],
         "payment_day": lease.payment_day,
         "status": lease.status,
         "sign_date": str(lease.sign_date or ""),

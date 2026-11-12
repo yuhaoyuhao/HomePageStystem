@@ -162,7 +162,7 @@ def create_lease(
     end_date: date,
     rent_price: Decimal,
     deposit: Decimal = Decimal("0"),
-    payment_cycle: str = "monthly",
+    payment_cycle: str | None = None,
     payment_day: int = 1,
     sign_date: date | None = None,
     fixed_fees: list | None = None,
@@ -237,9 +237,7 @@ def create_lease(
         electric_deposit=None if electric_deposit_unset else electric_deposit_amount(db, electric_deposit),
         adults=adults,
         children=children,
-        payment_cycle=payment_cycle,
         payment_day=payment_day,
-        fixed_fees=fixed_fees or [],
         sign_date=sign_date or today_,
         contract_files=contract_files or [],
         remark=remark,
@@ -350,7 +348,7 @@ def create_renewal(
     锁顺序：先房后客（`lock_for_signing`，与签约一致），再锁原合同。原合同的状态与
     接续检查都在锁内重新读，并发重复续约的后到者会看到前者已建的接续合同。
 
-    D1 / D8：新合同一律月付、无固定费用（不沿用原合同的季付或固定费）；入参里带了非月付
+    D1 / D8：合同一律月付、无固定费用，表里不再存这两项（迁移 0020）；入参里带了非月付
     或固定费用直接拒绝。
 
     到期未退、已出过超期占用单的原合同（U-03）：新合同起租日不在未来时原合同收口，
@@ -427,10 +425,7 @@ def create_renewal(
         electric_deposit=new_electric,
         adults=adults if adults is not None else (lease.adults or 1),
         children=children if children is not None else (lease.children or 0),
-        # D1 / D8：续约出的合同一律月付、无固定费用，原合同是季付或带固定费的也不沿用
-        payment_cycle=periods.SIGNABLE_CYCLES[0],
         payment_day=payment_day or lease.payment_day,
-        fixed_fees=[],
         sign_date=today_,
         remark=remark or f"由合同 {lease.lease_no} 续约",
         status=occupancy.initial_lease_status(start_date, end_date, today_),
