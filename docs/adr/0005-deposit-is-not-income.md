@@ -32,10 +32,10 @@
 两条修正的口径都在 `services/deposit_settlement.py`，报表与工作台 import，不另写：
 
 - **押金抵扣**：退租时欠缴从押金里扣，被扣的账单记一笔 `pay_method=deposit` 的收款流水
-  （走 `register_payment`，幂等键 `dep-offset:` 前缀）。这笔流水计入收入；押金台账
+  （走 `payment_service.record_offset`，幂等键 `dep-offset:` 前缀）。这笔流水计入收入；押金台账
   在手押金同步扣掉（`ledger()["applied"]`）。以前只在算术上扣、不落账，被扣的单退租后
   仍进逾期与账龄，在手押金永远偏高。押金不够时再用多缴抵（`ovp-offset:` 前缀）——
-  那是已计过收入的钱挪去抵欠，`income_flow_clause()` 把它排除，不重复计收入。
+  那是已计过收入的钱挪去抵欠，`income_record_clause()` 按 `TRANSFER_FLOWS` 把它排除，不重复计收入。
 - **退回的多缴**：按到账月的收入在退租账期冲回退款单 `detail.overpaid`
   （`overpaid_returned_by_period()`）；按账期的实收每张单只计 `least(已收, 应收)`
   （`capped_received()`），退租折算后「已收 > 应收」的租金单不再让回收率超过 100%。
@@ -140,7 +140,7 @@ A 的 8 月租金与手工赔偿没交，B 退租时押金照退，A 的欠款�
 
 **C：追加扣款整笔算「其他收入」、记在改单当天。** 上一节写的「动到多缴时到账月口径体现为退租账期
 少冲回」作废：那会把收入记进退租月的租金桶，还事后改写已过去的月份（T3u Q1、Q2）。现在扣款单上
-动用多缴的那笔流水用 `ovp-deduct` 前缀（计收入，`income_flow_clause` 只排除 `ovp-offset`），与押金
+动用多缴的那笔流水用 `ovp-deduct` 前缀（计收入，`income_record_clause` 只排除 `ovp-offset` 这类结转流水），与押金
 部分一起按扣款单类型进「其他」桶、到账月 = 改单当天；退还单 `overpaid` 照旧调小（台账待退、自检
 上限按它），退租账期冲回改按结算时的值 `overpaid_settled`（第一次改动前写入，`settled_overpaid`）。
 账期口径记在扣款单的账期（当月）。撤销扣款用负数同前缀流水，当天冲回。（功能上线前按旧口径扣过的

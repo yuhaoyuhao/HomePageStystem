@@ -68,10 +68,9 @@ def test_checkout_waits_for_predecessor_payment_before_calculating(client, admin
     pool = ThreadPoolExecutor(max_workers=1)
     event.listen(engine, "before_cursor_execute", observe_chain_lock)
     try:
-        payment_service.register_payment(
+        payment_service.receive(
             payment, bill_id=previous["id"], amount=Decimal("1000"), pay_method="cash",
-            paid_at=None, operator_id=1, direction="in", idempotency_key="predecessor-race",
-            commit=False, client=True,
+            paid_at=None, operator_id=1, idempotency_key="predecessor-race", commit=False,
         )
         future = pool.submit(client.post, f"{API}/leases/{new['id']}/checkout", headers=admin,
                              json={"checkout_date": "2026-09-29", "compensation": "0"})

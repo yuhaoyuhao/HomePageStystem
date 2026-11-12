@@ -7,7 +7,7 @@ ADR-0004 把合同状态改成了读时推进，本模块回答另一个问题�
 这些等式就会先断：
 
 1. 应收金额 = 费用行项目之和（ADR-0002：amount_due 只能由 Charges.apply_to 写）
-2. 已收金额 = 该账单收付款流水之和（register_payment 的两处入账）
+2. 已收金额 = 该账单收付款流水之和（payment_service 的入账）
 3. 已收不超过应收、作废单没有收款
    （金额非负不在这里查：`ck_bill_amount_due_nonneg` / `ck_bill_amount_received_nonneg`
    两个 CHECK 约束在数据库层已经挡住了，DB 拒绝的值这里根本查不到）
@@ -467,14 +467,9 @@ def _check_income_allocation(db, limit: int, offset: int = 0) -> tuple[int, list
     到账月收入只认这份分桶（`income.income_payments`）；缺分桶的流水会按账单当前构成
     临时折算，后来改单就把过去月份的分类悄悄改了。哪些流水算收入取所有者 `income` 的条件。
     """
-    from .income import income_flow_clause
+    from .income import income_record_clause
 
-    criteria = and_(
-        PaymentRecord.income_allocation.is_(None),
-        or_(PaymentRecord.direction == "in", PaymentRecord.refund_of_payment_id.isnot(None)),
-        Bill.type.notin_(bill_kind.NON_INCOME_CODES),
-        income_flow_clause(),
-    )
+    criteria = and_(PaymentRecord.income_allocation.is_(None), income_record_clause())
     base = db.query(PaymentRecord).join(Bill, PaymentRecord.bill_id == Bill.id).filter(criteria)
     total = base.with_entities(func.count(PaymentRecord.id)).scalar() or 0
     samples = []

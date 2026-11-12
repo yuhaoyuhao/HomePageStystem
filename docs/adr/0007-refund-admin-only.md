@@ -49,7 +49,7 @@
   不超过结算应退额（`refund_raise_exceeds_settlement`）。撤销抵扣用一笔**负数**的同前缀
   流水（`payment_service.reverse_offset`）：资金记录只增不删，「已收 = 流水之和」与台账
   `applied` 按前缀求和都自动成立。`amount_received` 仍只在 payment_service 里改
-- **客户端入参**（`register_payment(client=True)`，收款与退款都适用）：空幂等键当没带键；
+- **客户端入参**（`payment_service.receive` / `refund` / `refund_receipt`，收款与退款都适用）：空幂等键当没带键；
   系统保留前缀（`deposit_settlement.RESERVED_KEY_PREFIXES`）开头的键 400
   `idempotency_key_reserved`；`paid_at` 带时区先换算业务时区、微秒截断，早于合同起租日
   或晚于当前业务时间 400 `paid_at_invalid`

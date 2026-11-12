@@ -1,8 +1,15 @@
 """资金流水：收款与押金退款是同一件事的两个方向，规则在这里单点维护。
 
 以前两条流程在 API 层各写一份约 80 行的副本（幂等、行锁、校验、入账、状态推进），
-改一处很容易漏另一处——比如退款路径就漏了幂等键并发撞车的兜底。现在统一走
-register_payment：
+改一处很容易漏另一处——比如退款路径就漏了幂等键并发撞车的兜底。
+
+入口按操作分开，每个只收自己用得到的参数：
+- `receive`：接口登记收款（钱进）；
+- `refund`：接口登记押金退还单的退款（钱出）；
+- `refund_receipt`：普通退款，逐笔冲回一笔原收款；
+- `record_offset`：系统流水，押金 / 多缴抵扣进一张欠缴单（不提交，调用方持锁统一提交）。
+
+前三个共用同一套核心规则（`_register`），普通退款另有组装（`_register_ordinary_refund`）：
 
 - 幂等键先查后撞：查询命中直接返回既有流水；并发撞唯一约束时回退再查
 - FOR UPDATE 行锁：并发收款时后到者等前一笔提交后读到新的 amount_received，
@@ -46,13 +53,14 @@ from ..core.errors import (
 )
 from ..domain import bill_kind, ledger_keys, occupancy, overdue
 from ..domain.charges import Charges, q2
+from ..domain.enums import DEPOSIT_OFFSET_PAY_METHOD
 from ..models.models import Bill, Lease, PaymentRecord
 from ..utils import timez
 from ..utils.seq import next_no
 from ..utils.timez import now
 from .locks import lock_bill
 from .ordinary_refund import RefundEffect, allocate_refund_buckets, plan_refund
-from . import ledger
+from . import bill_state, ledger
 
 # 方向 → (流水编号前缀, 校验文案前缀)
 DIRECTION_RULES = {
@@ -139,49 +147,98 @@ def _idempotent_hit(
     return record
 
 
-def register_payment(
+AfterFlush = Callable[[Bill, PaymentRecord], None]
+
+
+def receive(
+    db: Session, *, bill_id: int, amount: Decimal | float, pay_method: str, paid_at: datetime | None,
+    operator_id: int, idempotency_key: str | None, remark: str | None = None,
+    before_commit: AfterFlush | None = None, commit: bool = True,
+) -> tuple[Bill, PaymentRecord, bool]:
+    """接口登记一笔收款（钱进），返回 (账单, 流水, 是否幂等命中)。
+
+    `before_commit`：新流水落库前、同一事务里调用（接口用它写操作日志）。以前日志在
+    提交流水之后另起一次提交：那次提交失败、前端带同一幂等键重试时命中「已入账」，
+    这笔收款就永远没有日志（B-07）。幂等命中时不调用——日志随首次入账一起写过了。
+
+    `commit=False`：只 flush 不提交，由调用方在自己的事务里统一提交；此时幂等键撞唯一约束的
+    兜底（回滚再查）不适用，IntegrityError 原样抛给调用方。
+    """
+    return _register(
+        db, bill_id=bill_id, amount=amount, pay_method=pay_method, paid_at=paid_at, operator_id=operator_id,
+        direction="in", idempotency_key=idempotency_key, client=True, remark=remark,
+        before_commit=before_commit, commit=commit,
+    )
+
+
+def refund(
+    db: Session, *, bill_id: int, amount: Decimal | float | None, pay_method: str, paid_at: datetime | None,
+    operator_id: int, idempotency_key: str | None, remark: str | None = None,
+    before_commit: AfterFlush | None = None,
+) -> tuple[Bill, PaymentRecord, bool]:
+    """接口登记押金退还单的一笔退款（钱出）。`amount=None` 按待退金额全额退还。
+
+    只能登记在押金退还单上（`DIRECTION_RULES`）；仅管理员可调（ADR-0007，权限在路由）。
+    """
+    return _register(
+        db, bill_id=bill_id, amount=amount, pay_method=pay_method, paid_at=paid_at, operator_id=operator_id,
+        direction="out", idempotency_key=idempotency_key, client=True, remark=remark,
+        before_commit=before_commit,
+    )
+
+
+def refund_receipt(
+    db: Session, *, bill_id: int, source_payment_id: int, amount: Decimal | float, effect: RefundEffect,
+    pay_method: str, paid_at: datetime | None, operator_id: int, idempotency_key: str | None,
+    remark: str | None = None, before_commit: AfterFlush | None = None,
+) -> tuple[Bill, PaymentRecord, bool]:
+    """普通退款：逐笔冲回账单上的一笔原收款，`effect` 决定恢复待收还是同步减免。会提交。"""
+    return _register_ordinary_refund(
+        db, bill_id=bill_id, source_id=source_payment_id, amount=q2(amount), effect=effect,
+        pay_method=pay_method, paid_at=paid_at, operator_id=operator_id,
+        key=client_idempotency_key(idempotency_key), remark=remark, before_commit=before_commit,
+    )
+
+
+def record_offset(
+    db: Session, *, bill_id: int, amount: Decimal, flow_kind: str, settlement_lease_id: int,
+    operator_id: int | None, paid_at: datetime | None, idempotency_key: str, remark: str,
+    carry_source_bill_id: int | None = None,
+) -> tuple[Bill, PaymentRecord, bool]:
+    """系统流水：把押金或多缴抵扣进一张欠缴单（`pay_method=deposit`）。**不提交**。
+
+    退租结算、追加扣款、续约承接的多缴转抵都在持有合同行锁的事务里调它，中途提交会提前
+    释放锁。幂等键用 `ledger_keys` 的保留前缀，不走客户端规则。
+    """
+    return _register(
+        db, bill_id=bill_id, amount=amount, pay_method=DEPOSIT_OFFSET_PAY_METHOD, paid_at=paid_at,
+        operator_id=operator_id, direction="in", idempotency_key=idempotency_key, remark=remark, commit=False,
+        flow_kind=flow_kind, settlement_lease_id=settlement_lease_id, carry_source_bill_id=carry_source_bill_id,
+    )
+
+
+def _register(
     db: Session,
     *,
     bill_id: int,
     amount: Decimal | float | None,
     pay_method: str,
     paid_at: datetime | None,
-    operator_id: int,
+    operator_id: int | None,
     direction: str,
     idempotency_key: str | None,
     remark: str | None = None,
     commit: bool = True,
     client: bool = False,
-    before_commit: Callable[[Bill, PaymentRecord], None] | None = None,
-    refund_of_payment_id: int | None = None,
-    refund_effect: RefundEffect | None = None,
+    before_commit: AfterFlush | None = None,
     flow_kind: str | None = None,
     settlement_lease_id: int | None = None,
     carry_source_bill_id: int | None = None,
 ) -> tuple[Bill, PaymentRecord, bool]:
-    """登记一笔资金流水并推进账单状态，返回 (账单, 流水, 是否幂等命中)。
+    """收款、退还单退款、系统抵扣共用的核心：幂等、行锁、方向与金额校验、入账、状态推进。
 
-    退款（direction="out"）的 amount 传 None 表示按待退金额全额退还。
-
-    `commit=False`：只 flush 不提交，由调用方在自己的事务里统一提交——退租结算要在
-    持有合同行锁的同一个事务里登记押金抵扣，中途提交会提前释放锁。此时幂等键撞
-    唯一约束的兜底（回滚再查）不适用，IntegrityError 原样抛给调用方。
-
-    `client=True`：入参来自收款/退款接口——幂等键与收退款时间按客户端规则校验
-    （见模块 docstring）。系统内部流水（押金抵扣）用保留前缀的键，不传它。
-
-    `before_commit`：新流水落库前、同一事务里调用（接口用它写操作日志）。以前日志在
-    提交流水之后另起一次提交：那次提交失败、前端带同一幂等键重试时命中「已入账」，
-    这笔收退款就永远没有日志（B-07）。幂等命中时不调用——日志随首次入账一起写过了。
+    `client=True` 时幂等键与收退款时间按客户端规则校验（见模块 docstring）。
     """
-    if refund_of_payment_id is not None:
-        if direction != "out" or amount is None or refund_effect is None or not commit:
-            raise ValueError("普通退款必须明确金额、处理方式及提交边界")
-        return _register_ordinary_refund(
-            db, bill_id=bill_id, source_id=refund_of_payment_id, amount=q2(amount),
-            effect=refund_effect, pay_method=pay_method, paid_at=paid_at, operator_id=operator_id,
-            key=client_idempotency_key(idempotency_key), remark=remark, before_commit=before_commit,
-        )
     rules = DIRECTION_RULES[direction]
     if client:
         idempotency_key = client_idempotency_key(idempotency_key)
@@ -256,11 +313,7 @@ def register_payment(
             record.settlement_lease_id = bill.lease_id
     db.add(record)
     bill.amount_received = Decimal(bill.amount_received) + final_amount
-    if bill.amount_received >= bill.amount_due:
-        bill.status = "paid"
-        bill.paid_at = paid_at
-    else:
-        bill.status = "partial"
+    bill_state.settle(bill, paid_at, restamp=True)
     try:
         # 流水 flush、审计回调和 commit 放在同一个 IntegrityError 边界里。
         # 带 API 回调时，并发重复键通常在第一次 flush 就失败，而不是等到 commit。
@@ -413,7 +466,7 @@ def _register_ordinary_refund(
         bill_id=bill_id, amount=-amount, pay_method=pay_method, direction="out", paid_at=timestamp,
         operator_id=operator_id, voucher_no=next_no(db, "TK"), idempotency_key=key,
         refund_of_payment_id=source_id, refund_effect=effect, remark=(remark or "").strip() or None,
-        flow_kind="ordinary_refund", income_allocation={bucket: str(-value) for bucket, value in allocated.items()},
+        flow_kind=ledger.ORDINARY_REFUND, income_allocation={bucket: str(-value) for bucket, value in allocated.items()},
         settlement_lease_id=source.settlement_lease_id or (
             bill.lease_id if bill.lease is not None and bill.lease.checkout_date is not None else None
         ),
@@ -436,11 +489,7 @@ def _register_ordinary_refund(
     if effect == "discount" or adjusted_pending:
         plan.charges.apply_to(bill)
     bill.amount_received = plan.received
-    if bill.amount_received >= bill.amount_due:
-        bill.status = "paid"
-    else:
-        bill.status = "partial" if bill.amount_received > 0 else "unpaid"
-        bill.paid_at = None
+    bill_state.settle(bill, timestamp)
     db.add(record)
     try:
         db.flush()
@@ -488,17 +537,12 @@ def reverse_offset(
         voucher_no=next_no(db, DIRECTION_RULES[record.direction]["voucher_prefix"]),
         idempotency_key=idempotency_key,
         remark=remark,
-        flow_kind=ledger.flow_kind(record),
-        settlement_lease_id=ledger.settlement_lease_id(record),
+        flow_kind=record.flow_kind,
+        settlement_lease_id=record.settlement_lease_id,
         income_allocation={bucket: str(-value) for bucket, value in allocation.items()},
     )
     db.add(reversal)
     bill.amount_received = q2(Decimal(bill.amount_received) - amount)
-    if bill.amount_received <= 0:
-        bill.status = "unpaid"
-        bill.paid_at = None
-    elif bill.amount_received < bill.amount_due:
-        bill.status = "partial"
-        bill.paid_at = None
+    bill_state.settle(bill)
     db.flush()
     return reversal

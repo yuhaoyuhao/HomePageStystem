@@ -23,7 +23,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from ..domain import bill_kind
@@ -73,13 +73,25 @@ def period_totals(db: Session, months: list[str]) -> dict[str, tuple[Decimal, De
 
 
 # ---------------------------------------------------------------- 到账月口径
-def income_flow_clause():
-    """收款流水里算「新收入」的那部分：排除「多缴挪去抵欠」的转账流水。
+# 把已经计过收入的钱挪去别处的转账流水：多缴挪去抵欠、多缴转结、结算占用释放。
+# 那笔钱最初收进来时已经计过一次收入（多缴的来源单），再计就是同一笔钱算两遍。
+# 押金抵扣（deposit_offset）不在其中：押金转成了租金 / 水电收入，照常计入。
+TRANSFER_FLOWS = (ledger.OVERPAID, ledger.CARRY, ledger.RELEASE)
 
-    那笔钱最初收进来时已经计过一次收入（多缴的来源单），抵欠时再计就是同一笔钱算两遍。
-    押金抵扣（dep-offset）照常计入：押金转成了租金/水电收入。
+
+def income_record_clause():
+    """SQL：这笔流水计入到账收入。调用方须已 join `Bill`。
+
+    三个条件缺一不可，只在这里拼：
+    1. 现金方向：收款，或冲回收款的普通退款（`refund_of_payment_id` 非空）；
+    2. 账单类型计收入（押金收退不是收入，ADR-0005，`bill_kind`）；
+    3. 不是转账流水（`TRANSFER_FLOWS`）。
     """
-    return ~func.coalesce(ledger.flow_clause(ledger.OVERPAID, ledger.CARRY, ledger.RELEASE), False)
+    return and_(
+        or_(PaymentRecord.direction == "in", PaymentRecord.refund_of_payment_id.isnot(None)),
+        Bill.type.notin_(bill_kind.NON_INCOME_CODES),
+        ~func.coalesce(PaymentRecord.flow_kind.in_(TRANSFER_FLOWS), False),
+    )
 
 
 def split_payment(bill_type: str, detail, due, amount, received_before=0) -> tuple[float, float, float]:
@@ -181,7 +193,7 @@ def payment_allocation(bill: Bill, amount, before=0) -> dict[str, str]:
 def _split(btype, detail, due, snapshot, amount, before):
     """流水的分桶：取入账时写下的 `income_allocation`。
 
-    计收入的收款、抵扣、撤销、普通退款在写入时都带分桶（`register_payment`、`reverse_offset`、
+    计收入的收款、抵扣、撤销、普通退款在写入时都带分桶（`payment_service._register`、`reverse_offset`、
     普通退款）。没有分桶的只有不计收入的流水（结算占用释放等），这里按当前构成算一个值，
     只用来推进同一账单的累计已收，不进收入统计。
     """
@@ -203,8 +215,9 @@ def bill_allocations(db: Session, bill: Bill):
 
 
 def _recognized(record: PaymentRecord) -> bool:
-    return (record.direction == "in" or record.refund_of_payment_id is not None) and ledger.flow_kind(record) not in (
-        ledger.OVERPAID, ledger.CARRY, ledger.RELEASE,
+    """`income_record_clause` 的 Python 版，用在已知计收入的单张账单上（条件 2 由调用方保证）。"""
+    return (record.direction == "in" or record.refund_of_payment_id is not None) and (
+        record.flow_kind not in TRANSFER_FLOWS
     )
 
 
@@ -258,8 +271,7 @@ def record_checkout_adjustment(db: Session, bill: Bill, charges: Charges, on: da
 def income_payments(db: Session, start: date, end: date | None = None):
     """到账月收入口径的收款流水：[(paid_at, 租金, 水电, 其他), ...]，取每笔入账时写下的分桶。
 
-    - 只取收款方向、计收入类型的账单（押金收退不是收入，ADR-0005）；
-    - 「多缴挪去抵欠」的转账流水不是新收入（`income_flow_clause`）；
+    - 哪些流水算收入只认 `income_record_clause`（现金方向、计收入的账单类型、非转账流水）；
     - 分桶是入账那一刻定下的（`income_allocation`）：后来改单、退租折算不重分过去的流水，
       分类变化另记 `IncomeAdjustment`。
 
@@ -268,17 +280,15 @@ def income_payments(db: Session, start: date, end: date | None = None):
     window = [PaymentRecord.paid_at >= start]
     if end is not None:
         window.append(PaymentRecord.paid_at < end + timedelta(days=1))
-    cash = or_(PaymentRecord.direction == "in", PaymentRecord.refund_of_payment_id.isnot(None))
     query = (
         db.query(PaymentRecord.paid_at, PaymentRecord.amount, Bill.type, Bill.detail, Bill.amount_due,
                  PaymentRecord.income_allocation)
         .join(Bill, PaymentRecord.bill_id == Bill.id)
         .filter(
-            *window, cash,
+            *window,
             # 已记过的到账及撤销必须保留；作废不能抹掉历史月份。
             or_(Bill.status != "voided", PaymentRecord.income_allocation.isnot(None)),
-            Bill.type.notin_(bill_kind.NON_INCOME_CODES),
-            income_flow_clause(),
+            income_record_clause(),
         )
     )
     return [

@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from app.core.database import SessionLocal
 from app.models.models import Bill, OperationLog, PaymentRecord
 from app.services.locks import lock_bill
-from app.services.payment_service import register_payment
+from app.services.payment_service import receive
 
 
 API = "/api/v1"
@@ -241,14 +241,13 @@ def test_commit_false_integrity_error_does_not_rollback_outer_transaction(client
             raise IntegrityError("simulated duplicate", {}, RuntimeError("simulated duplicate"))
 
         with pytest.raises(IntegrityError, match="simulated duplicate"):
-            register_payment(
+            receive(
                 db,
                 bill_id=bill["id"],
                 amount=Decimal("100"),
                 pay_method="cash",
                 paid_at=None,
                 operator_id=1,
-                direction="in",
                 idempotency_key="commit-false-integrity",
                 commit=False,
                 before_commit=fail_after_flush,

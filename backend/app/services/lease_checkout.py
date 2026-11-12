@@ -21,7 +21,9 @@ from ..domain.clock import Clock
 from ..domain.enums import OCCUPYING_LEASE_STATUSES
 from ..models.models import Bill, Lease, PaymentRecord
 from ..utils.text import append_remark
-from . import deposit_settlement, income, locks, meter_chain, payment_service, succession, utility_billing, water_fee
+from . import (
+    bill_state, deposit_settlement, income, locks, meter_chain, payment_service, succession, utility_billing, water_fee,
+)
 from .bill_service import create_bill
 from .occupancy import sync_rooms
 
@@ -66,34 +68,7 @@ def _void_bills(db: Session, query, note: str) -> None:
 def _unpaid_without_payment_history(db: Session, bill: Bill) -> bool:
     if bill.status != "unpaid" or bill.amount_received != 0:
         return False
-    return db.query(PaymentRecord.id).filter(PaymentRecord.bill_id == bill.id).first() is None
-
-
-def _settle_to(bill: Bill, charges: Charges, checkout: date) -> Decimal:
-    """把一张已有收款的单改写成退租后的公平构成，返回这张单的多缴（已收 − 公平应收，≥0）。
-
-    **不 floor**（U-04）：以前「应收不低于已收」，差额只能落成一条**正的** discount 行
-    （amount_due 必须等于行项目之和），明细里看不到真实的租金折算与水电，收入分桶也跟着
-    错（正 discount 归「其他」）。现在应收就是公平值，已收高出的部分是租客多缴：记在
-    这张单自己的 `detail.overpaid_out`（E1 追溯用），随押金退还单退回或挪去抵欠。
-    自检第 3 项对已退租合同豁免「已收 > 应收」，正是为这种单。
-    """
-    received = q2(bill.amount_received)
-    target = charges.total()
-    out = q2(max(received - target, Decimal("0")))
-    if out > 0:
-        charges.set_meta(overpaid_out=out)
-    charges.apply_to(bill)
-    if received >= bill.amount_due:
-        bill.status = "paid"
-        bill.paid_at = bill.paid_at or checkout
-    elif received > 0:
-        bill.status = "partial"
-        bill.paid_at = None
-    else:
-        bill.status = "unpaid"
-        bill.paid_at = None
-    return out
+    return not bill_state.has_payment_history(db, bill.id)
 
 
 def checkout_settlement(
@@ -238,11 +213,12 @@ def checkout_settlement(
         # （租金折算 + 水 + 电 + 按比例保留的减免），不再用 discount 行吸收差额
         # （U-04）。应收就是公平值，已收高出的部分是租客多缴，并入押金退还。
         old_total = q2(rent_bill.amount_due)
-        # 保留说明性 meta；overpaid_out 由 _settle_to 按本次最终结果重写
+        # 保留说明性 meta；overpaid_out 按本次最终结果重写（不 floor，U-04；自检第 3 项对
+        # 已退租合同豁免「已收 > 应收」，正是为这种单）
         meta = {k: v for k, v in Charges.of(rent_bill).meta.items() if k != "overpaid_out"}
         rewritten = Charges(settle.items(), meta=meta)
         income.record_checkout_adjustment(db, rent_bill, rewritten, checkout)
-        current_overpaid = _settle_to(rent_bill, rewritten, checkout)
+        current_overpaid = bill_state.reprice_keeping_overpaid(rent_bill, rewritten, checkout)
         reserved_sources[rent_bill.id] = current_overpaid
         overpaid = q2(overpaid + current_overpaid)
         if rent_bill.amount_due != old_total:
@@ -261,14 +237,9 @@ def checkout_settlement(
         )
     )
     for bill, has_history in future:
-        if has_history or bill.amount_received > 0:
-            # 取消尚未收的未来应收，保留原单、预收余额及双向资金记录。
-            Charges.of(bill).adjust_total_to(bill.amount_received).apply_to(bill)
-            bill.status = "paid"
-            bill.remark = append_remark(bill.remark, "退租取消未来应收，保留收退款记录")
-        else:
-            bill.status = "voided"
-            bill.remark = append_remark(bill.remark, "退租作废")
+        # 取消尚未收的未来应收；有收退款记录的保留原单、预收余额及双向资金记录。
+        kept = bill_state.cancel_remaining(db, bill, checkout, has_history=bool(has_history))
+        bill.remark = append_remark(bill.remark, "退租取消未来应收，保留收退款记录" if kept else "退租作废")
     db.flush()
 
     # 4. 结算：应退 = 实收押金 - 欠缴 - 赔偿扣款 + 多缴（负数表示租客还需补缴）。
@@ -308,8 +279,7 @@ def checkout_settlement(
     ).all():
         old_due = q2(dep_bill.amount_due)
         Charges.of(dep_bill).adjust_total_to(dep_bill.amount_received).apply_to(dep_bill)
-        dep_bill.status = "paid"
-        dep_bill.paid_at = dep_bill.paid_at or checkout
+        bill_state.settle(dep_bill, checkout)
         dep_bill.remark = append_remark(dep_bill.remark, f"退租按实收结清：应收{old_due}→{dep_bill.amount_due}")
 
     # 本合同与续约链前驱上记着、还没处理的多缴（续约降租、续约承接拆分到期月留下的）一并结算：
@@ -356,12 +326,9 @@ def checkout_settlement(
     offset_list = [{k: v for k, v in row.items() if k != "manual"} for row in offset_rows]
 
     if refund > 0:
-        # 应退超过金额列上限时拆成几张（U-23），否则 DataError 500、合同永远退不了租
-        for part in deposit_settlement.refund_chunks(refund_charges):
-            b = create_bill(
-                db, lease, bill_kind.DEPOSIT_REFUND_CODE, period, part, checkout,
-                remark=f"押金退还：{formula}",
-            )
+        for b in deposit_settlement.open_refund_bills(
+            db, lease, period, refund_charges, checkout, remark=f"押金退还：{formula}",
+        ):
             created_bills.append(b.bill_no)
             created_ids.add(b.id)
 

@@ -5,7 +5,7 @@
 收款 / 退款不得使用这些前缀（U-22），否则会撞上系统流水的幂等键被当成「已执行」静默跳过。
 
 以前前缀定义在 `deposit_settlement`，而 `payment_service` 要用它校验客户端的键，
-`deposit_settlement` 又要调 `payment_service.register_payment` 记流水——两个资金 module
+`deposit_settlement` 又要调 `payment_service.record_offset` 记流水——两个资金 module
 因为一个常量互相 import。前缀是纯数据，放在 domain 层，两边都只依赖这里。
 """
 

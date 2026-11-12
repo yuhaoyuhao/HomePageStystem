@@ -37,7 +37,7 @@
 
 - **单点写入口**：`amount_due` 只能由 `Charges.apply_to` 写（ADR-0002）、
   `Room.status` 只能由 `occupancy.derive` 派生（ADR-0003）、
-  收退款只能走 `payment_service.register_payment`（ADR-0007）
+  收退款只能走 `payment_service` 的入口（ADR-0007）
 - **金额与列宽上限取自 `domain/limits.py`**，那里的数字来自列的 DECIMAL 定义，不是业务偏好
 - **新增一种付款周期 / 费用类型 / 账单状态时，先问「谁拥有这条规则」**，
   在那个文件里改，不要在调用点加分支

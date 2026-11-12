@@ -19,8 +19,8 @@ from ..domain import bill_kind, periods
 from ..domain.charges import Charges, q2
 from ..models.models import Bill, Lease, MeterReading, WaterCharge
 from ..utils.text import append_remark
-from . import deposit_settlement, locks
-from .bill_service import create_bill, has_payment_history
+from . import bill_state, deposit_settlement, locks
+from .bill_service import create_bill
 
 
 def _reprice_rent_line(db: Session, bill: Bill, rent: Decimal, *, basis: str, cut: str) -> str:
@@ -34,34 +34,19 @@ def _reprice_rent_line(db: Session, bill: Bill, rent: Decimal, *, basis: str, cu
 
     `basis` / `cut` 只进备注：「按{basis}应收…」「{cut}多缴…」（续约是「新合同」「续约降租后」）。
     """
-    from ..utils.timez import now
-
     charges = Charges.of(bill)
     charges.set("rent", rent)
     received = q2(bill.amount_received or 0)
     total = charges.total()
     if total == 0 and received == 0:
         charges.apply_to(bill)
-        history = has_payment_history(db, bill.id)
-        bill.status = "paid" if history else "voided"
-        return f"；{basis}该月无租期，" + ("保留收退款记录" if history else "作废")
+        kept = bill_state.cancel_remaining(db, bill)
+        return f"；{basis}该月无租期，" + ("保留收退款记录" if kept else "作废")
     if total < received and bill.status == "paid":
         return f"；按{basis}应收 {total} 低于已收 {received}，金额未改，差额请人工退还"
-    if total < received:
-        out = q2(received - total)
-        charges.set_meta(overpaid_out=out)
-        charges.apply_to(bill)
-        bill.status = "paid"
-        bill.paid_at = bill.paid_at or now()
+    out = bill_state.reprice_keeping_overpaid(bill, charges)
+    if out > 0:
         return f"，按{basis}重算应收 {total}；{cut}多缴 {out}，退租结算时随押金退还或抵欠缴"
-    charges.apply_to(bill)
-    if received > 0 and received >= total:
-        bill.status = "paid"
-        bill.paid_at = bill.paid_at or now()
-    elif received > 0:
-        # 从结清退回部分收款：结清时间一并清掉（A-15，与 refund_adjustment.settle_status 同口径）
-        bill.status = "partial"
-        bill.paid_at = None
     return f"，按{basis}重算应收 {total}"
 
 
@@ -105,8 +90,6 @@ def _split_expiry_month(db: Session, old: Lease, new: Lease, operator_id: int | 
 
     不这样拆的话，已交清的原单「金额不动」、接续合同再开一张，同几天收两次。
     """
-    from ..utils.timez import now
-
     period = old.end_date.strftime("%Y-%m")
     old_bill = locks.for_update(
         db,
@@ -119,19 +102,9 @@ def _split_expiry_month(db: Session, old: Lease, new: Lease, operator_id: int | 
     if old_bill is not None:
         charges = Charges.of(old_bill)
         charges.set("rent", periods.rent_for_period(old, period))
-        received = q2(old_bill.amount_received or 0)
         total = charges.total()
         if total != q2(old_bill.amount_due):
-            if received > total:
-                excess = q2(received - total)
-                charges.set_meta(overpaid_out=excess)
-            charges.apply_to(old_bill)
-            if received > 0 and received >= old_bill.amount_due:
-                old_bill.status = "paid"
-                old_bill.paid_at = old_bill.paid_at or now()
-            elif received > 0:
-                old_bill.status = "partial"
-                old_bill.paid_at = None
+            excess = bill_state.reprice_keeping_overpaid(old_bill, charges)
             old_bill.remark = append_remark(
                 old_bill.remark,
                 f"续约承接：到期月折算到 {old.end_date}，应收 {total}"

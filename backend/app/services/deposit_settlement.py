@@ -19,7 +19,7 @@
    被多缴扣成负数；自检的上限要加上它，否则正常结算被报成押金透支。
 
 4. **从押金里扣掉的欠缴必须核销到账单上。** 退租时欠缴从押金里扣，被扣的账单要记一笔
-   「押金抵扣」流水（`pay_method=deposit`，走 `payment_service.register_payment`）。
+   「押金抵扣」流水（`pay_method=deposit`，走 `payment_service.record_offset`）。
    只在算术上扣、不落账，账单仍是未收 → 退租后进逾期、账龄、工作台 KPI，押金台账的
    在手押金也一直偏高。抵扣先用押金、押金不够再用多缴；两种来源用幂等键前缀区分
    （`dep-offset:` / `ovp-offset:`），台账与收入口径都靠它区分「押金转收入」与
@@ -46,7 +46,6 @@ from sqlalchemy.orm import Session
 
 from ..domain import bill_kind, occupancy
 from ..domain.charges import Charges, q2
-from ..domain.enums import DEPOSIT_OFFSET_PAY_METHOD
 from ..domain.ledger_keys import (
     DEPOSIT_OFFSET_PREFIX,
     OVERPAID_DEDUCT_PREFIX,
@@ -158,11 +157,11 @@ def _consumed_by_lease(db: Session, lease_ids: set[int] | None = None) -> tuple[
     applied_rows = _scoped(
         db.query(PaymentRecord, Bill.lease_id)
         .join(Bill, Bill.id == PaymentRecord.bill_id)
-        .filter(flows.flow_clause(flows.DEPOSIT)),
+        .filter(PaymentRecord.flow_kind == flows.DEPOSIT),
         lease_ids,
     ).all()
     for record, bill_lease in applied_rows:
-        lease_id = flows.settlement_lease_id(record, bill_lease)
+        lease_id = record.settlement_lease_id or bill_lease
         consumed[lease_id] = q2(consumed.get(lease_id, Decimal("0")) + q2(record.amount or 0))
     refunded_leases: set[int] = set()
     for lease_id, amount_due, detail in _scoped(
@@ -473,9 +472,9 @@ def pending_overpaid(db: Session, lease: Lease, exclude_ids: set[int]) -> list[t
     for record in (
         db.query(PaymentRecord)
         .join(Bill, Bill.id == PaymentRecord.bill_id)
-        .filter(Bill.lease_id.in_(ids), flows.flow_clause(flows.OVERPAID))
+        .filter(Bill.lease_id.in_(ids), PaymentRecord.flow_kind == flows.OVERPAID)
     ):
-        settled.add(flows.settlement_lease_id(record))
+        settled.add(record.settlement_lease_id)
     rows = locks.for_update(
         db,
         db.query(Bill).filter(Bill.lease_id.in_(ids), Bill.status != "voided").order_by(Bill.id),
@@ -542,55 +541,60 @@ class OffsetPlan:
     from_overpaid: Decimal = Decimal("0")
 
 
-def plan_offsets(bills: list[Bill], held: Decimal, tenant_overpaid: Decimal) -> OffsetPlan:
-    """把押金（先）与多缴（后）按账单顺序分配到欠缴上。纯计算，不写库。
+def deposit_first(amount: Decimal, deposit: Decimal) -> tuple[Decimal, Decimal]:
+    """一笔扣减先动押金、押金不够再动多缴：返回 `(动用押金, 动用多缴)`。纯计算。
 
     先用押金：押金是负债，抵欠即转为收入；多缴本来就计过收入，挪去抵欠只是转账。
-    这个顺序决定了台账（在手押金扣多少）与收入口径（哪些流水算新收入）。
+    这个顺序决定了台账（在手押金扣多少）与收入口径（哪些流水算新收入），只在这里定义：
+    退租核销（`plan_offsets`）、应退公式里退回多少多缴（`refund_plan`）、
+    退还单改低（`refund_adjustment`）都按它分。`amount` 超过两者之和时，超出部分算在多缴上，
+    由调用方保证不会发生。
     """
+    amount = q2(max(amount, Decimal("0")))
+    from_deposit = q2(min(amount, max(deposit, Decimal("0"))))
+    return from_deposit, q2(amount - from_deposit)
+
+
+def plan_offsets(bills: list[Bill], held: Decimal, tenant_overpaid: Decimal) -> OffsetPlan:
+    """把押金与多缴按账单顺序分配到欠缴上，每张单内按 `deposit_first`。纯计算，不写库。"""
     plan = OffsetPlan()
-    pools = [[DEPOSIT_OFFSET_PREFIX, q2(max(held, Decimal("0")))],
-             [OVERPAID_OFFSET_PREFIX, q2(max(tenant_overpaid, Decimal("0")))]]
+    deposit_left = q2(max(held, Decimal("0")))
+    overpaid_left = q2(max(tenant_overpaid, Decimal("0")))
     for bill in bills:
         remaining = q2(Decimal(bill.amount_due) - Decimal(bill.amount_received))
-        for pool in pools:
-            if remaining <= 0:
-                break
-            take = min(remaining, pool[1])
-            if take <= 0:
-                continue
-            plan.offsets.append(Offset(bill, take, pool[0]))
-            pool[1] = q2(pool[1] - take)
-            remaining = q2(remaining - take)
-            if pool[0] == DEPOSIT_OFFSET_PREFIX:
-                plan.from_deposit = q2(plan.from_deposit + take)
-            else:
-                plan.from_overpaid = q2(plan.from_overpaid + take)
+        need = q2(min(max(remaining, Decimal("0")), deposit_left + overpaid_left))
+        if need <= 0:
+            continue
+        from_deposit, from_overpaid = deposit_first(need, deposit_left)
+        for prefix, take in ((DEPOSIT_OFFSET_PREFIX, from_deposit), (OVERPAID_OFFSET_PREFIX, from_overpaid)):
+            if take > 0:
+                plan.offsets.append(Offset(bill, take, prefix))
+        deposit_left = q2(deposit_left - from_deposit)
+        overpaid_left = q2(overpaid_left - from_overpaid)
+        plan.from_deposit = q2(plan.from_deposit + from_deposit)
+        plan.from_overpaid = q2(plan.from_overpaid + from_overpaid)
     return plan
 
 
 def apply_offsets(db: Session, lease: Lease, plan: OffsetPlan, operator_id: int, on: date) -> None:
     """把抵扣计划落成收款流水。**不提交**：调用方（退租结算）在同一事务里统一 commit。
 
-    走 register_payment 而不是直接改 amount_received：已收 = 流水之和（自检第 2 项）、
+    走 payment_service.record_offset 而不是直接改 amount_received：已收 = 流水之和（自检第 2 项）、
     方向规则、行锁都在那里（ADR-0007）。
     """
     paid_at = datetime.combine(on, time(0, 0))
     for item in plan.offsets:
         label = "押金" if item.prefix == DEPOSIT_OFFSET_PREFIX else "多缴"
-        payment_service.register_payment(
+        payment_service.record_offset(
             db,
             bill_id=item.bill.id,
             amount=item.amount,
-            pay_method=DEPOSIT_OFFSET_PAY_METHOD,
-            paid_at=paid_at,
-            operator_id=operator_id,
-            direction="in",
-            idempotency_key=offset_key(item.prefix, lease.id, item.bill.id),
             flow_kind=flows.kind_for_prefix(item.prefix),
             settlement_lease_id=lease.id,
+            operator_id=operator_id,
+            paid_at=paid_at,
+            idempotency_key=offset_key(item.prefix, lease.id, item.bill.id),
             remark=f"退租结算：{label}抵扣欠缴",
-            commit=False,
         )
         item.bill.remark = append_remark(item.bill.remark, f"退租{label}抵扣 {item.amount}")
 
@@ -601,27 +605,24 @@ def carry_overpaid(
     """把来源单的多缴转抵到另一张单上（续约承接拆分到期月时用）。**不提交。**
 
     与退租时「多缴挪去抵欠」是同一种钱：最初收进来时已经计过收入，所以同样记 `ovp-offset`
-    前缀的流水，收入口径（`income.income_flow_clause`）不重复计，账期口径算到被抵的账期。
+    前缀的流水，收入口径（`income.income_record_clause`）不重复计，账期口径算到被抵的账期。
     幂等键在退租抵扣的键后面加 `carry-来源单`：接续合同以后退租时多缴抵到同一张单，
     键 `ovp-offset:合同:账单` 不能和这一笔撞上，否则那笔抵扣会被当成重复请求静默跳过。
     """
     from ..utils.timez import now
 
     payment_service.reserve_checkout_cash(db, None, {src.id: amount})
-    payment_service.register_payment(
+    payment_service.record_offset(
         db,
         bill_id=dst.id,
         amount=amount,
-        pay_method=DEPOSIT_OFFSET_PAY_METHOD,
-        paid_at=now(),
-        operator_id=operator_id,
-        direction="in",
-        idempotency_key=f"{offset_key(OVERPAID_OFFSET_PREFIX, dst_lease.id, dst.id)}:carry-{src.id}",
         flow_kind=flows.CARRY,
         settlement_lease_id=dst_lease.id,
-        carry_source_bill_id=src.id,
+        operator_id=operator_id,
+        paid_at=now(),
+        idempotency_key=f"{offset_key(OVERPAID_OFFSET_PREFIX, dst_lease.id, dst.id)}:carry-{src.id}",
         remark=remark,
-        commit=False,
+        carry_source_bill_id=src.id,
     )
 
 
@@ -653,7 +654,7 @@ def _offset_sum(db: Session, prefix: str) -> Decimal:
     kinds = (flows.OVERPAID, flows.CARRY) if prefix == OVERPAID_OFFSET_PREFIX else (flows.kind_for_prefix(prefix),)
     total = (
         db.query(func.coalesce(func.sum(PaymentRecord.amount), 0))
-        .filter(flows.flow_clause(*kinds))
+        .filter(PaymentRecord.flow_kind.in_(kinds))
         .scalar()
     )
     return q2(total or 0)
@@ -727,7 +728,7 @@ def refund_chunks(charges: Charges) -> list[Charges]:
     应退 = 押金 + 多缴，两者各自不超过列宽，相加却可能超过：以前直接开一张单，DataError 500，
     合同永远退不了租。拆单后每张都是普通的押金退还单，台账与自检按合同汇总，口径不变。
     多缴（`detail.overpaid`）从最后一张往前分配，每张不超过该张金额：前面几张先退押金，
-    与 `refund_plan` 里「押金先、多缴后」的口径一致。不超限时原样返回一张。
+    与 `deposit_first`「押金先、多缴后」的顺序一致。不超限时原样返回一张。
     """
     total = charges.total()
     if total <= MONEY_MAX:
@@ -753,6 +754,21 @@ def refund_chunks(charges: Charges) -> list[Charges]:
     return chunks
 
 
+def open_refund_bills(
+    db: Session, lease: Lease, period: str, charges: Charges, on: date, remark: str,
+) -> list[Bill]:
+    """开押金退还单，超过金额列上限时按 `refund_chunks` 拆成几张（U-23）。
+
+    退租结算与取消合同共用这一个入口：以前取消合同自己 `create_bill` 一张，漏了拆单。
+    """
+    from .bill_service import create_bill
+
+    return [
+        create_bill(db, lease, bill_kind.DEPOSIT_REFUND_CODE, period, part, on, remark=remark)
+        for part in refund_chunks(charges)
+    ]
+
+
 
 def refund_plan(
     deposit: Decimal,
@@ -771,8 +787,8 @@ def refund_plan(
 
     多缴记进费用行项目的 meta 而不是倒算回押金：押金台账与自检都按「押金」和「多缴」
     分开取数，混在一行里就都取不到了（`overpaid` 读的就是这个 meta）。meta 记的是
-    **这张单里实际退回的多缴**：欠缴与赔偿先扣押金，押金不够才动多缴（与 `plan_offsets`
-    同一顺序），被扣掉的那部分多缴没有退给租客，不能算进「退回的多缴」。
+    **这张单里实际退回的多缴**：欠缴与赔偿按 `deposit_first` 先扣押金，被扣掉的那部分多缴
+    没有退给租客，不能算进「退回的多缴」。
     """
     compensation = q2(compensation or 0)
     refund = q2(deposit - unpaid_total - compensation + tenant_overpaid)
@@ -786,8 +802,8 @@ def refund_plan(
     charges = Charges.single("deposit_refund", refund)
     if tenant_overpaid > 0:
         formula += f" + 多缴{tenant_overpaid}"
-        deposit_part = q2(max(deposit - unpaid_total - compensation, Decimal("0")))
-        returned_overpaid = q2(min(max(refund - deposit_part, Decimal("0")), tenant_overpaid))
+        _, used_overpaid = deposit_first(unpaid_total + compensation, deposit)
+        returned_overpaid = q2(tenant_overpaid - used_overpaid)
         if returned_overpaid > 0:
             charges.set_meta(overpaid=returned_overpaid)
     return refund, charges, formula

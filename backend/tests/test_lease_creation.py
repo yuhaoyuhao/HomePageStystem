@@ -405,6 +405,23 @@ def test_cancel_pending_voids_rent_bills(client, admin, base_data):
 
 
 @pytest.mark.usefixtures("frozen_day_0929")
+def test_cancel_pending_splits_refund_over_money_max(client, admin, base_data):
+    """取消合同的应退 = 已收押金 + 已收租金（多缴），超过金额列上限时与退租一样拆单（U-23）。
+    以前取消合同自己开一张退还单，漏了拆单：DataError 500，合同永远取消不了。"""
+    top = "99999999.99"
+    lease = _lease_a2(client, admin, base_data["room2"], base_data["tenant_id"], date(2026, 10, 15), date(2027, 10, 14),
+                      rent=top, deposit=top)
+    assert _gen(client, admin, "2026-10")["created_count"] == 1
+    rent = _rent(client, admin, lease["id"])[0]
+    pay_off(client, admin, rent["id"], str(rent["amount_due"]))
+    r = client.post(f"{API}/leases/{lease['id']}/cancel", headers=admin)
+    assert r.status_code == 200, r.text
+    refund = [b for b in bills_of(client, admin, lease["id"]) if b["type"] == "deposit_refund"]
+    assert sorted(b["amount_due"] for b in refund) == sorted([99999999.99, rent["amount_due"]])
+    _invariants_ok(client, admin)
+
+
+@pytest.mark.usefixtures("frozen_day_0929")
 def test_renew_one_day_after_end_is_400(client, admin, base_data):
     lease = _lease_a2(client, admin, base_data["room1"], base_data["tenant_id"], date(2026, 9, 1), date(2026, 12, 31), deposit="0")
     r = client.post(f"{API}/leases/{lease['id']}/renew", headers=admin, json={"end_date": "2027-01-01"})

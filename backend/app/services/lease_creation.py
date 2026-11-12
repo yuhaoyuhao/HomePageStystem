@@ -61,14 +61,14 @@ from ..domain.enums import LIVE_LEASE_STATUSES, OCCUPYING_LEASE_STATUSES
 from ..domain.succession import successor_start
 from ..models.models import Bill, Lease, Room, Tenant
 from ..utils.seq import next_no
-from ..utils.timez import now as _now
 from ..utils.timez import today as _today
+from . import bill_state
 from . import deposit_settlement
 from . import meter_chain
 from . import locks
 from . import succession
 from .locks import lock_for_signing, lock_lease, lock_leases
-from .bill_service import create_bill, create_deposit_bill, has_payment_history
+from .bill_service import create_deposit_bill
 from .overstay import hand_over_overstay
 from .utility_billing import unit_price
 from .occupancy import checked_out_clause, sync_rooms
@@ -551,13 +551,8 @@ def cancel_pending(db: Session, lease: Lease) -> dict:
             continue
         received = q2(bill.amount_received)
         if received <= 0:
-            if has_payment_history(db, bill.id):
-                Charges.of(bill).adjust_total_to(0).apply_to(bill)
-                bill.status = "paid"
-                bill.remark = append_remark(bill.remark, "合同取消，保留收退款记录")
-            else:
-                bill.status = "voided"
-                bill.remark = append_remark(bill.remark, "合同取消作废")
+            kept = bill_state.cancel_remaining(db, bill)
+            bill.remark = append_remark(bill.remark, "合同取消，保留收退款记录" if kept else "合同取消作废")
             continue
         old_total = q2(bill.amount_due)
         if bill.type == bill_kind.DEPOSIT_CODE:
@@ -567,8 +562,7 @@ def cancel_pending(db: Session, lease: Lease) -> dict:
             overpaid = q2(overpaid + received)
             target = Decimal("0")
         Charges.of(bill).adjust_total_to(target).apply_to(bill)
-        bill.status = "paid"
-        bill.paid_at = bill.paid_at or _now()
+        bill_state.settle(bill)
         if q2(bill.amount_due) != old_total:
             bill.remark = append_remark(bill.remark, f"合同取消：应收{old_total}→{bill.amount_due}")
 
@@ -576,9 +570,8 @@ def cancel_pending(db: Session, lease: Lease) -> dict:
         deposit_received, Decimal("0"), Decimal("0"), overpaid
     )
     if refund > 0:
-        create_bill(
-            db, lease, bill_kind.DEPOSIT_REFUND_CODE, today_.strftime("%Y-%m"),
-            refund_charges, today_, remark=f"合同取消退还：{formula}",
+        deposit_settlement.open_refund_bills(
+            db, lease, today_.strftime("%Y-%m"), refund_charges, today_, remark=f"合同取消退还：{formula}",
         )
     lease.status = "terminated"
     lease.checkout_date = occupancy.never_occupied_checkout(lease.start_date)

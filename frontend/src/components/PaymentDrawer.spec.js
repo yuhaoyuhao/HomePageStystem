@@ -339,7 +339,7 @@ describe('PaymentDrawer（登记收款）', () => {
     await w.vm.submit().catch(() => {})
     const first = apiMocks.payBill.mock.calls[0][1].idempotency_key
 
-    // 失败后抽屉仍开着（未关闭），重试要用同一个 key：后端 register_payment 靠它去重
+    // 失败后抽屉仍开着（未关闭），重试要用同一个 key：后端 payment_service 靠它去重
     apiMocks.payBill.mockResolvedValue({ bill, payment: { id: 9, voucher_no: 'SJ2' } })
     await w.vm.submit()
     await flushPromises()

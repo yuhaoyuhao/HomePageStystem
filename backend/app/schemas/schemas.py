@@ -334,7 +334,7 @@ class BillUpdateIn(BaseModel):
 
 
 class PayIn(BaseModel):
-    # ≤0 由 register_payment 拦成 400（金额语义），le 对齐 DECIMAL(10,2) 列宽防 500
+    # ≤0 由 payment_service 拦成 400（金额语义），le 对齐 DECIMAL(10,2) 列宽防 500
     amount: Decimal = Field(le=limits.MONEY_MAX)
     pay_method: str = Field(pattern=MANUAL_PAY_METHOD_PATTERN)
     paid_at: Optional[datetime] = None

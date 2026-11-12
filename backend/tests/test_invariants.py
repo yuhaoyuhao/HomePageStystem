@@ -56,7 +56,7 @@ def test_check_received_sum_can_actually_fire(client, admin, base_data):
     """检查 2 必须证明自己会响。
 
     一个从没被证明会报红的检查器，和一个永远返回零的检查器看不出区别。这里直连改库
-    把 amount_received 改成与流水不符——绕过 register_payment 的唯一写入口。
+    把 amount_received 改成与流水不符——绕过 payment_service 的唯一写入口。
     """
     _lease_id, bill_id = _lease_with_bill(client, admin, base_data)
     with engine.begin() as conn:

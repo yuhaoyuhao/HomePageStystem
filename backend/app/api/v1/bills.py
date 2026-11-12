@@ -31,7 +31,8 @@ from ...services import bill_service
 from ...services.bill_service import GENERATE_LOG_ACTION, GENERATE_LOG_MODULE, create_bill, generate_bills
 from ...services.settings import overdue_limit
 from ...services.locks import lock_bill, new_round
-from ...services.payment_service import refundable_receipts, register_payment
+from ...services import payment_service
+from ...services.payment_service import refundable_receipts
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
 from ...services.lease_lifecycle import run_lease_write, sync_lease_status
@@ -476,7 +477,7 @@ def bill_detail(bill_id: int, db: Session = Depends(get_db), user=Depends(get_cu
 
 
 def _payment_log(db: Session, user_id: int, action: str, method: str, ip: str | None):
-    """收退款的操作日志：交给 register_payment 在流水提交前写，和流水同一个事务（B-07）。"""
+    """收退款的操作日志：交给 payment_service 在流水提交前写，和流水同一个事务（B-07）。"""
     def write(bill, record):
         detail = {"bill_no": bill.bill_no, "amount": float(record.amount), "method": method, "voucher_no": record.voucher_no}
         if record.refund_of_payment_id is not None:
@@ -488,17 +489,15 @@ def _payment_log(db: Session, user_id: int, action: str, method: str, ip: str | 
 @router.post("/{bill_id}/pay")
 def pay(bill_id: int, body: PayIn, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     """登记收款。账务规则（幂等/行锁/校验/状态推进）单点在 payment_service。"""
-    bill, record, duplicated = register_payment(
+    bill, record, duplicated = payment_service.receive(
         db,
         bill_id=bill_id,
         amount=body.amount,
         pay_method=body.pay_method,
         paid_at=body.paid_at,
         operator_id=user.id,
-        direction="in",
         idempotency_key=body.idempotency_key,
         remark=body.remark,
-        client=True,
         before_commit=_payment_log(db, user.id, "登记收款", body.pay_method, client_ip(request)),
     )
     result = {
@@ -517,17 +516,15 @@ def refund(bill_id: int, body: RefundIn, request: Request, db: Session = Depends
     仅管理员可操作（ADR 0007）：退款是钱出，金额大频率低，错了直接是资金损失；
     房管员日常的收款（钱进）不受影响。amount 缺省按待退金额全额退还。
     """
-    bill, record, duplicated = register_payment(
+    bill, record, duplicated = payment_service.refund(
         db,
         bill_id=bill_id,
         amount=body.amount,
         pay_method=body.pay_method,
         paid_at=body.paid_at,
         operator_id=user.id,
-        direction="out",
         idempotency_key=body.idempotency_key,
         remark=body.remark,
-        client=True,
         before_commit=_payment_log(db, user.id, "登记退款", body.pay_method, client_ip(request)),
     )
     result = {
@@ -542,10 +539,10 @@ def refund(bill_id: int, body: RefundIn, request: Request, db: Session = Depends
 @router.post("/{bill_id}/payments/{payment_id}/refund")
 def ordinary_refund(bill_id: int, payment_id: int, body: OrdinaryRefundIn, request: Request,
                     db: Session = Depends(get_db), user=Depends(require_admin)):
-    bill, record, duplicated = run_lease_write(db, lambda: register_payment(
-        db, bill_id=bill_id, amount=body.amount, pay_method=body.pay_method, paid_at=body.paid_at,
-        operator_id=user.id, direction="out", idempotency_key=body.idempotency_key, remark=body.remark,
-        client=True, refund_of_payment_id=payment_id, refund_effect=body.effect,
+    bill, record, duplicated = run_lease_write(db, lambda: payment_service.refund_receipt(
+        db, bill_id=bill_id, source_payment_id=payment_id, amount=body.amount, effect=body.effect,
+        pay_method=body.pay_method, paid_at=body.paid_at, operator_id=user.id,
+        idempotency_key=body.idempotency_key, remark=body.remark,
         before_commit=_payment_log(db, user.id, "登记普通退款", body.pay_method, client_ip(request)),
     ))
     return ok({

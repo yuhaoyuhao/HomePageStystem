@@ -38,11 +38,11 @@ from sqlalchemy.orm import Session
 from ..domain import bill_kind, limits
 from ..domain import periods
 from ..domain.charges import UTILITY_KEYS, Charges, q2
-from ..models.models import Bill, Lease, OperationLog, PaymentRecord
+from ..models.models import Bill, Lease, OperationLog
 from ..utils.seq import next_no
 from ..utils.text import append_remark
 from ..domain.enums import LIVE_LEASE_STATUSES
-from . import locks, overdue, water_fee
+from . import bill_state, locks, overdue, water_fee
 from .audit import log_op
 from .occupancy import checked_out_clause
 
@@ -75,10 +75,6 @@ def create_bill(
     return bill
 
 
-def has_payment_history(db: Session, bill_id: int) -> bool:
-    return db.query(PaymentRecord.id).filter(PaymentRecord.bill_id == bill_id).first() is not None
-
-
 def void_bill(db: Session, bill_id: int, *, operator_id: int, ip: str | None, reason: str | None = None) -> Bill:
     """人为作废一张账单：唯一实现，护栏只写在这里。
 
@@ -93,7 +89,7 @@ def void_bill(db: Session, bill_id: int, *, operator_id: int, ip: str | None, re
     if bill_kind.is_refund(bill.type):
         # 决定 B：作废会让押金滞留在「在手」、不转收入、没有单据（BUG-NEW-02），一律走改额
         raise AppError(400, "押金退还单不能作废，如需扣下押金请改额（改到 0 即全部扣下）", REFUND_BILL_VOID_FORBIDDEN)
-    if bill.amount_received > 0 or has_payment_history(db, bill.id):
+    if bill.amount_received > 0 or bill_state.has_payment_history(db, bill.id):
         raise AppError(400, "该账单已有收款记录，不能作废", BILL_VOID_HAS_PAYMENTS)
     bill.status = "voided"
     detail = {"bill_no": bill.bill_no, "amount": float(bill.amount_due)}

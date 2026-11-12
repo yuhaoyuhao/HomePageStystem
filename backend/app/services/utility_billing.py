@@ -54,9 +54,7 @@ from ..domain.periods import period_range, rent_for_period
 from ..domain.charges import UTILITY_KEYS, Charges, q2
 from ..models.models import Bill, Lease, MeterReading, Room, WaterCharge
 from ..utils.text import append_remark
-from ..utils.timez import now
-from . import locks, meter_chain, water_fee
-from .bill_service import has_payment_history
+from . import bill_state, locks, meter_chain, water_fee
 
 
 def unit_price(room: Room, meter_type: str) -> Decimal:
@@ -315,18 +313,12 @@ def _sync_carrier(
         # 留一张 0 元「待收」单收不了款也不会消失（U-17 / T1 BUG-08），与「0 元不建单」一致，作废它。
         # 之后再录水电，重新出账会按当时的读数 / 水费重建
         charges.apply_to(bill)
-        history = has_payment_history(db, bill.id)
-        bill.status = "paid" if history else "voided"
-        note = "保留收退款记录" if history else "自动作废"
+        note = "保留收退款记录" if bill_state.cancel_remaining(db, bill) else "自动作废"
         bill.remark = append_remark(bill.remark, f"{subject}删除后应收为 0，{note}")
         return
     charges.apply_to(bill)
     # 应收变了，状态跟着 received/due 重新推进：降到恰好等于已收就是结清
-    if received > 0 and received >= bill.amount_due:
-        bill.status = "paid"
-        bill.paid_at = bill.paid_at or now()
-    elif received > 0:
-        bill.status = "partial"
+    bill_state.settle(bill)
 
 
 def _meter_label(mtype: str) -> str:

@@ -11,9 +11,9 @@ D4（押金退还单改低 → 退租后追加扣款）与押金改额仅管理�
 
 1. 开一张「退租后追加扣款」单（赔偿类，金额 R − R'，账期 = 当月，应缴日 = 今天），
    `refund_source_bill_id` 指回退还单（meta `refund_bill_id` 同值，给接口响应用）；
-2. 立即用押金抵扣结清（`pay_method=deposit` 流水，走 `register_payment`，幂等键用
+2. 立即用押金抵扣结清（`pay_method=deposit` 流水，走 `payment_service.record_offset`，幂等键用
    deposit_settlement 的保留前缀）——押金抵扣计入当天收入、从在手押金扣掉；
-3. 退还单里先扣押金部分、押金部分不够才动多缴（与退租结算 `plan_offsets` 同一顺序）：
+3. 退还单里先扣押金部分、押金部分不够才动多缴（顺序归 `deposit_settlement.deposit_first`）：
    动到多缴的那部分记 `ovp-deduct` 流水，同步调小退还单的 `overpaid` meta。决定 C（G3）：
    整笔扣款都计改单当天的「其他」收入——押金部分是押金转收入，多缴部分是原本要退给租客的钱
    改成留下；退租账期的多缴冲回按结算时的值（`overpaid_settled`）不变，不改写已过去的月份。
@@ -28,7 +28,6 @@ D4（押金退还单改低 → 退租后追加扣款）与押金改额仅管理�
 依赖方向：本模块 import bill_service（建单）与 deposit_settlement（前缀、多缴口径）；
 二者都不 import 本模块。
 """
-from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy.orm import Session
@@ -44,30 +43,13 @@ from ..core.errors import (
 )
 from ..domain import bill_kind, ledger_keys
 from ..domain.charges import Charges, positive_q2, q2
-from ..domain.enums import DEPOSIT_OFFSET_PAY_METHOD
 from ..models.models import Bill, PaymentRecord
 from ..utils.text import append_remark
-from . import deposit_settlement, ledger as flows, payment_service
+from . import bill_state, deposit_settlement, ledger as flows, payment_service
 from .bill_service import create_bill
 
 DEDUCTION_REMARK = "退租后追加扣款"
 UNDO_SUFFIX = "undo"
-
-
-def settle_status(bill: Bill, at: datetime | None = None) -> None:
-    """改额后按已收与新应收重算状态：已收 ≥ 应收即结清（D2「等于已收即结清」）。"""
-    received = q2(bill.amount_received)
-    due = q2(bill.amount_due)
-    # 应收 0 只可能是押金退还单改到 0（全部扣下，决定 B）：没有要退的钱，即结清
-    if received >= due and (received > 0 or due <= 0):
-        bill.status = "paid"
-        bill.paid_at = bill.paid_at or at or payment_service.normalize_paid_at(None)
-    elif received > 0:
-        bill.status = "partial"
-        bill.paid_at = None
-    else:
-        bill.status = "unpaid"
-        bill.paid_at = None
 
 
 def check_not_below_received(bill: Bill, new_amount: Decimal) -> None:
@@ -141,16 +123,14 @@ def _set_refund_amount(refund_bill: Bill, amount: Decimal, overpaid: Decimal) ->
         charges.set_meta(overpaid_settled=float(current_over))
     charges.set_meta(overpaid=float(new_over))
     charges.apply_to(refund_bill)
-    settle_status(refund_bill)
+    bill_state.settle(refund_bill)
 
 
 def _deduct(db: Session, refund_bill: Bill, amount: Decimal, operator_id: int) -> Bill:
     """退还单改低 amount：开追加扣款单并用押金（先）/多缴（后）抵扣结清。不提交。"""
     current = q2(refund_bill.amount_due)
     over = deposit_settlement.overpaid(refund_bill.detail)
-    deposit_part = q2(max(current - over, Decimal("0")))
-    from_deposit = q2(min(amount, deposit_part))
-    from_overpaid = q2(amount - from_deposit)
+    from_deposit, from_overpaid = deposit_settlement.deposit_first(amount, current - over)
     _set_refund_amount(refund_bill, q2(current - amount), q2(over - from_overpaid))
 
     at = payment_service.normalize_paid_at(None)
@@ -170,19 +150,16 @@ def _deduct(db: Session, refund_bill: Bill, amount: Decimal, operator_id: int) -
         if part <= 0:
             continue
         label = "押金" if prefix == ledger_keys.DEPOSIT_OFFSET_PREFIX else "多缴"
-        payment_service.register_payment(
+        payment_service.record_offset(
             db,
             bill_id=deduction.id,
             amount=part,
-            pay_method=DEPOSIT_OFFSET_PAY_METHOD,
-            paid_at=at,
-            operator_id=operator_id,
-            direction="in",
-            idempotency_key=ledger_keys.offset_key(prefix, lease.id, deduction.id),
             flow_kind=flows.kind_for_prefix(prefix),
             settlement_lease_id=lease.id,
+            operator_id=operator_id,
+            paid_at=at,
+            idempotency_key=ledger_keys.offset_key(prefix, lease.id, deduction.id),
             remark=f"{DEDUCTION_REMARK}：{label}抵扣",
-            commit=False,
         )
     refund_bill.remark = append_remark(
         refund_bill.remark, f"应退 {current}→{refund_bill.amount_due}，差额转追加扣款 {deduction.bill_no}"
@@ -196,9 +173,9 @@ def _undo(db: Session, refund_bill: Bill, deduction: Bill, operator_id: int) -> 
     restored_overpaid = Decimal("0")
     records = db.query(PaymentRecord).filter(PaymentRecord.bill_id == deduction.id).all()
     for rec in records:
-        kind = flows.flow_kind(rec)
+        kind = rec.flow_kind
         if (kind not in (flows.DEPOSIT, flows.DEDUCTION)
-                or flows.settlement_lease_id(rec) != lease_id or q2(rec.amount) <= 0):
+                or rec.settlement_lease_id != lease_id or q2(rec.amount) <= 0):
             continue
         payment_service.reverse_offset(
             db,
@@ -300,7 +277,7 @@ def edit_bill(
             check_not_below_received(bill, amount)
             # 调低记 discount、调高记 surcharge：后续抄表只重算水电行，调整不会被冲掉
             Charges.of(bill).adjust_total_to(amount).apply_to(bill)
-            settle_status(bill)
+            bill_state.settle(bill)
     if due_date is not None:
         bill.due_date = due_date
     if remark is not None:

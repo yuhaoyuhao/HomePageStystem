@@ -44,9 +44,10 @@ frontend/src/
 - **押金**：是负债不是收入，`domain/bill_kind.py` 定义收入口径，报表与 KPI 都用它过滤（ADR-0005）；
   退租时押金抵扣欠缴要落成 `pay_method=deposit` 流水，退回的多缴从收入冲回。
   「收了多少」的两种口径（到账月 / 账期）只在 `services/income.py`（`cash_income_by_month` /
-  `period_totals` / `capped_received` / `income_flow_clause`），路由只排版；
+  `period_totals` / `capped_received` / `income_record_clause`），路由只排版；
   押金台账只在 `services/deposit_settlement.py`（`ledger`）
-- **收款/退款**：全部走 `services/payment_service.register_payment`（幂等键 + 行锁 + 方向规则），
+- **收款/退款**：全部走 `services/payment_service` 的入口（`receive` / `refund` / `refund_receipt` /
+  `record_offset`，共用幂等键 + 行锁 + 方向规则），
   不要在路由里直接改 `amount_received`；退款仅管理员（ADR-0007）
 - **删除**：带护栏（有关联数据即拒绝），不要改成级联硬删（ADR-0006）
 - **条款**：只有月付、没有固定费用（决定 D1 / D8）。入口校验在 `schemas` 与
@@ -152,11 +153,12 @@ TEST_DATABASE_URL="mysql+pymysql://user:pass@host:3307/other_test" ../.venv/bin/
 | 账期、按日折算、付款周期、某账期的租金行（含超期占用月整月） | `domain/periods.py` |
 | 费用行项目、`amount_due` 落盘 | `domain/charges.py` |
 | 账单类型的语义（哪些类型算收入） | `domain/bill_kind.py` |
-| **收入怎么算（到账月口径的流水分桶与多缴冲回、账期口径的应收 / 封顶实收）** | `services/income.py` |
+| **收入怎么算（到账月口径的流水分桶与多缴冲回、账期口径的应收 / 封顶实收、哪些流水算收入 `income_record_clause` / 结转类流水 `TRANSFER_FLOWS`）** | `services/income.py` |
+| **账单收款状态与 `paid_at` 推进（`settle`）、改价保留多缴、作废或截断剩余应收（`cancel_remaining`）、有无收款历史** | `services/bill_state.py` |
 | 逾期判定与逾期天数、「已退租不再追缴」（只对出账周期单）、账龄分桶 | `domain/overdue.py` |
 | 房态派生、可出租判定、新合同初始状态 | `domain/occupancy.py` |
 | 金额 / 面积 / 读数的入库上限 | `domain/limits.py` |
-| **实收押金、多缴、押金台账、退租算术、押金抵扣欠缴** | `services/deposit_settlement.py` |
+| **实收押金、多缴、押金台账、退租算术、押金抵扣欠缴（先押金后多缴 `deposit_first`）、开押金退还单（按金额上限拆单 `open_refund_bills`）** | `services/deposit_settlement.py` |
 | 系统流水的幂等键前缀与拼法（押金抵扣 / 多缴挪抵 / 多缴扣款） | `domain/ledger_keys.py` |
 | **退租结算流程（抄表快照、当期折算、作废未来账期、押金收尾、开退还单）** | `services/lease_checkout.py` |
 | **超期占用单：到期月重算、续约承接改挂与拆分到期月** | `services/overstay.py` |
@@ -171,6 +173,7 @@ TEST_DATABASE_URL="mysql+pymysql://user:pass@host:3307/other_test" ../.venv/bin/
 | 人为作废账单（护栏：已作废 / 押金退还单 / 已有收款） | `services/bill_service.void_bill` |
 | 报修工单的维修费账单（何时开单、何时作废、改费用） | `services/repair_billing.py` |
 | 审计来源 IP（只认 nginx 写入的 `X-Real-IP`） | `services/audit.client_ip` |
+| **电子收据（签发 / 撤销 / 重签幂等、公开读取、签发时冻结的脱敏快照）** | `services/receipt_service.py` |
 
 - 页面签约与 Excel 导入走**同一个** `lease_creation.create_lease()`；导入的行级错误靠捕获
   `AppError` 得到，所以错误文案也只有一份
