@@ -240,11 +240,12 @@ def adjust_refund_bill(db: Session, refund_bill: Bill, new_amount: Decimal, oper
             result["undone_bills"].append(deduction.bill_no)
         current = q2(refund_bill.amount_due)
         if current < target:
-            # 撤完了仍不够：剩下的是功能上线前的旧改低（差额一直留在在手押金里，没转过收入），
-            # 退还单直接回调；上限已被结算应退额挡住，不会凭空多退
-            over = deposit_settlement.overpaid(refund_bill.detail)
-            _set_refund_amount(refund_bill, target, over)
-            current = target
+            # 退还单开单时应收 = 结算应退额，之后每次改低都开了追加扣款；撤完仍不够说明数据
+            # 不一致（有改低没留下扣款单），拒绝改额，不凭空回调
+            raise AppError(
+                409, f"撤销全部追加扣款后应退只有 {current}，无法改到 {target}，请核对该退还单的改额记录",
+                REFUND_RAISE_EXCEEDS_SETTLEMENT,
+            )
     if target < current:
         deduction = _deduct(db, refund_bill, q2(current - target), operator_id)
         result["deduction_bill"] = {

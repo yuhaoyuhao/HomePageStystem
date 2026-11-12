@@ -15,6 +15,7 @@ CHECK_KEYS = {
     "deposit_refund",
     "meter_without_bill",
     "terminated_unpaid",
+    "income_allocation",
 }
 
 
@@ -109,6 +110,29 @@ def test_check_terminated_unpaid_can_actually_fire(client, admin, base_data):
     broken = _broken(client, admin)
     assert "terminated_unpaid" in broken, "已退租合同不该有未收残单，检查 7 必须报红"
     assert broken["terminated_unpaid"]["samples"]
+
+
+def test_check_income_allocation_can_actually_fire(client, admin, base_data):
+    """检查 8 必须证明自己会响：计收入的收款流水被抹掉入账分桶就报红；押金单的流水不算收入，不报。"""
+    from conftest import TODAY
+
+    lease_id, deposit_bill_id = _lease_with_bill(client, admin, base_data)
+    other = client.post("/api/v1/bills", headers=admin, json={
+        "lease_id": lease_id, "type": "other", "amount_due": "50", "due_date": TODAY.isoformat(),
+    })
+    assert other.status_code == 200, other.text
+    other_id = other.json()["data"]["id"]
+    for bill_id, amount in ((other_id, "50"), (deposit_bill_id, "100")):
+        r = client.post(f"/api/v1/bills/{bill_id}/pay", headers=admin, json={"amount": amount, "pay_method": "wechat"})
+        assert r.status_code == 200, r.text
+    assert "income_allocation" not in _broken(client, admin)
+
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE payment_record SET income_allocation = NULL WHERE bill_id IN (:a, :b)"),
+                     {"a": other_id, "b": deposit_bill_id})
+    broken = _broken(client, admin)
+    assert "income_allocation" in broken, "计收入的流水缺分桶必须报红"
+    assert broken["income_allocation"]["violations"] == 1, broken["income_allocation"]
 
 
 def test_check_deposit_refund_shares_the_production_deposit_definition(client, admin, base_data):

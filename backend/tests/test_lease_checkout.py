@@ -620,8 +620,11 @@ def test_checkout_waits_for_concurrent_payment_and_keeps_paid_money(client, admi
         bill.amount_received = Decimal("500")
         bill.status = "partial"
         bill.paid_at = datetime(2026, 9, 29, 10, 0)
+        # 收款入口写流水时同时写入账分桶（自检第 8 项），这里模拟收款也要带上
+        from app.services.income import payment_allocation
         payer.add(PaymentRecord(bill_id=bill_id, amount=Decimal("500"), pay_method="cash", direction="in",
-                                paid_at=datetime(2026, 9, 29, 10, 0), operator_id=1))
+                                paid_at=datetime(2026, 9, 29, 10, 0), operator_id=1,
+                                income_allocation=payment_allocation(bill, Decimal("500"))))
         payer.flush()
 
         def checkout():

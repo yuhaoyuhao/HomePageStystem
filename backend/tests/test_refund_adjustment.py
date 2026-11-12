@@ -206,6 +206,22 @@ def test_raise_refund_undoes_deductions_lifo(client, admin, base_data):
     assert r.status_code == 400 and r.json()["error"] == "refund_raise_exceeds_settlement"
 
 
+def test_raise_refund_refuses_when_lowering_left_no_deduction(client, admin, base_data):
+    """绕过入口把退还单改低（没留下追加扣款单）：改高撤无可撤，拒绝而不是凭空回调。"""
+    from app.core.database import SessionLocal
+    from app.domain.charges import Charges
+    from app.models.models import Bill
+
+    _lease, refund = _checkout_with_refund(client, admin, base_data)
+    with SessionLocal() as db:
+        row = db.get(Bill, refund["id"])
+        Charges.of(row).adjust_total_to(Decimal("933.33")).apply_to(row)
+        db.commit()
+    r = client.put(f"{API}/bills/{refund['id']}", headers=admin, json={"amount_due": "1033.33"})
+    assert r.status_code == 409 and r.json()["error"] == "refund_raise_exceeds_settlement", r.text
+    assert d_f2(bill(client, admin, refund["id"])["amount_due"]) == Decimal("933.33")
+
+
 @needs_frozen_today
 def test_lower_refund_rules(client, admin, base_data):
     h = admin

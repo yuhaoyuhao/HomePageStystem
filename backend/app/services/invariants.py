@@ -1,7 +1,7 @@
 """不变量自检：账务与房态的核心不变量，读时校验、只报告不修数。
 
 ADR-0004 把合同状态改成了读时推进，本模块回答另一个问题：数据本身还对不对。
-七条检查全部是聚合查询或只读遍历，不加锁、不改业务数据（除每日最多一条告警日志）。
+八条检查全部是聚合查询或只读遍历，不加锁、不改业务数据（除每日最多一条告警日志）。
 
 检查的都是「多处写入点必须互相咬合」的地方，任何一处绕过单点入口直接改库，
 这些等式就会先断：
@@ -16,6 +16,7 @@ ADR-0004 把合同状态改成了读时推进，本模块回答另一个问题�
 6. 抄表或水费记录有金额但当月没有承载账单（漏收）
 7. 已退租合同：退租账期之后没有完全没收到的周期单；押金够扣（开了退款单）时，
    结算时已存在的欠缴都已核销（含续约链前驱的欠缴，决定 A）
+8. 计收入的流水都带入账时的收入分桶（到账月收入只认它，迁移 0019 起不再回算）
 
 关于「规则由谁拥有」：检查器必须**独立复算**才有意义（自己判自己的卷子等于没判），
 但复算的**输入**应当来自规则的所有者，而不是各处再抄一份。以前这里是 7 份独立推导，
@@ -460,6 +461,32 @@ def _chain_leftover(db) -> list[tuple]:
     return out
 
 
+def _check_income_allocation(db, limit: int, offset: int = 0) -> tuple[int, list[str]]:
+    """8) 计收入的流水都带入账时写下的收入分桶（`income_allocation`）。
+
+    到账月收入只认这份分桶（`income.income_payments`）；缺分桶的流水会按账单当前构成
+    临时折算，后来改单就把过去月份的分类悄悄改了。哪些流水算收入取所有者 `income` 的条件。
+    """
+    from .income import income_flow_clause
+
+    criteria = and_(
+        PaymentRecord.income_allocation.is_(None),
+        or_(PaymentRecord.direction == "in", PaymentRecord.refund_of_payment_id.isnot(None)),
+        Bill.type.notin_(bill_kind.NON_INCOME_CODES),
+        income_flow_clause(),
+    )
+    base = db.query(PaymentRecord).join(Bill, PaymentRecord.bill_id == Bill.id).filter(criteria)
+    total = base.with_entities(func.count(PaymentRecord.id)).scalar() or 0
+    samples = []
+    if total and limit > 0:
+        rows = (
+            base.with_entities(Bill.bill_no, PaymentRecord.voucher_no, PaymentRecord.amount)
+            .order_by(PaymentRecord.id).offset(offset).limit(limit).all()
+        )
+        samples = [f"账单 {r[0]} 流水 {r[1]}（{q2(r[2])} 元）没有收入分桶" for r in rows]
+    return int(total), samples
+
+
 # 顺序即返回顺序；key 稳定不变，前端与告警按它识别
 CHECK_FUNCTIONS = (
     ("bill_due", "应收金额 = 费用行项目之和", _check_bill_due),
@@ -469,6 +496,7 @@ CHECK_FUNCTIONS = (
     ("deposit_refund", "押金退款不超过押金实收", _check_deposit_refund),
     ("meter_without_bill", "抄表水电与水费都有承载账单", _check_meter_without_bill),
     ("terminated_unpaid", "已退租合同无残留未收账单", _check_terminated_with_unpaid),
+    ("income_allocation", "计收入的流水都有收入分桶", _check_income_allocation),
 )
 
 
@@ -480,6 +508,7 @@ CHECK_GUIDANCE = {
     "deposit_refund": ("合同退款超过实收押金与多缴余额", "核对这份合同的押金收取、退款和多缴记录，确认前暂停该合同的退款。"),
     "meter_without_bill": ("抄表或水费已有金额，但未找到对应账单", "核对列出的院落、房间和账期是否已出账；若刚完成抄表或录水费尚未出账，请先确认月度账单生成流程。"),
     "terminated_unpaid": ("退租后仍有本该处理的未收账单", "未来账期的周期单核对是否应作废；押金已退仍未核销的欠缴核对退租结算是否漏记押金抵扣。不要重复出账或直接修改账面金额。"),
+    "income_allocation": ("收入流水缺少入账时的分类", "核对这些流水是否绕过收款入口直接写库；到账月收入会按账单当前构成临时折算，不要直接补写分类，先确认来源。"),
 }
 
 
@@ -492,7 +521,7 @@ def _consistent_snapshot(db):
     """Run read-only checks in a private REPEATABLE READ transaction.
 
     Production write sessions stay READ COMMITTED. A separate connection gives all
-    seven checks one database snapshot, so a checkout committing halfway through a
+    checks one database snapshot, so a checkout committing halfway through a
     multi-query self-check cannot produce a mixed-era false positive.
     """
     bind = db.get_bind()
