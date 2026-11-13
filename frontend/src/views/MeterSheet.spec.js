@@ -144,11 +144,24 @@ describe('MeterSheet 抄表上下文与批量保存', () => {
 
     expect(wrapper.find('.context-status').text()).toContain('1 项未保存')
     expect(wrapper.find('.context-status').text()).toContain('1 项预填待确认')
-    expect(wrapper.find('.context-status').text()).toContain('2 项已锁定')
+    expect(wrapper.find('.context-status').text()).toContain('2 个水电项已锁定')
     expect(wrapper.findAll('.desktop-only .meter-status')[0].text()).toContain('未保存')
     expect(wrapper.findAll('.desktop-only .meter-status')[0].text()).toContain('预填待确认')
     expect(wrapper.findAll('.desktop-only .meter-status')[1].text()).toContain('已锁定')
     expect(wrapper.vm.saveCount).toBe(2)
+    wrapper.unmount()
+  })
+
+  it('没有可保存的项时不显示底部保存条，改了一格才出现', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([{ ...sheet()[0], water: savedWater() }])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    expect(wrapper.vm.saveCount).toBe(0)
+    expect(wrapper.find('.meter-save-bar').exists()).toBe(false)
+
+    wrapper.vm.rows[0].electric.edit = 21
+    await flushPromises()
+    expect(wrapper.find('.meter-save-bar').text()).toContain('已修改 1 项')
     wrapper.unmount()
   })
 

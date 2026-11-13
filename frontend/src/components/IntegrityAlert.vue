@@ -14,15 +14,19 @@
         <span class="issue-count num">{{ formatCount(issue) }}</span>
         <UButton v-if="isAdmin && canInspect(issue)" color="primary" variant="ghost" size="sm" :disabled="checking" @click="openDetails(issue)">查看异常明细</UButton>
       </div>
-      <ul v-if="issue.samples.length" class="integrity-samples">
-        <li v-for="(sample, index) in issue.samples" :key="`${issue.key}-${index}`">{{ sample }}</li>
-      </ul>
-      <div v-if="remainingCount(issue)" class="integrity-more">另外 {{ remainingCount(issue) }} 项异常，{{ isAdmin && canInspect(issue) ? '点击“查看异常明细”查看。' : '请联系管理员查看完整明细。' }}</div>
-      <div class="integrity-advice">建议：{{ issue.advice }}</div>
+      <!-- 样本和建议默认收起：异常多时整块会把工作台的数字挤出首屏，每类的标题和数量已够判断轻重 -->
+      <template v-if="expanded">
+        <ul v-if="issue.samples.length" class="integrity-samples">
+          <li v-for="(sample, index) in issue.samples" :key="`${issue.key}-${index}`">{{ sample }}</li>
+        </ul>
+        <div v-if="remainingCount(issue)" class="integrity-more">另外 {{ remainingCount(issue) }} 项异常，{{ isAdmin && canInspect(issue) ? '点击“查看异常明细”查看。' : '请联系管理员查看完整明细。' }}</div>
+        <div class="integrity-advice">建议：{{ issue.advice }}</div>
+      </template>
     </div>
-    <div v-if="!isAdmin" class="integrity-contact">如需查看完整异常明细，请联系管理员。</div>
+    <div v-if="!isAdmin && expanded" class="integrity-contact">如需查看完整异常明细，请联系管理员。</div>
     <div class="integrity-actions">
       <UButton v-if="isAdmin" color="primary" :loading="checking" @click="recheck">重新检查</UButton>
+      <UButton color="neutral" variant="ghost" :trailing-icon="expanded ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '收起样本与建议' : '展开样本与建议' }}</UButton>
       <span v-if="checkError" class="integrity-error">{{ checkErrorMessage }}</span>
       <UButton v-if="isAdmin && checkError" color="error" variant="ghost" @click="recheck">重试</UButton>
     </div>
@@ -89,6 +93,7 @@ const normalizeIssues = (value) => {
   return []
 }
 const issues = computed(() => normalizeIssues(props.integrity))
+const expanded = ref(false)
 const showAlert = computed(() => Boolean(props.integrity && !props.integrity.ok && issues.value.length))
 const integrityCheckedAt = computed(() => props.integrity?.checked_at || '')
 const totalViolations = computed(() => issues.value.reduce((total, issue) => total + (issue.violations ?? 1), 0))
@@ -177,7 +182,7 @@ const onDrawerClosed = () => { if (!drawerVisible.value) clearDetail() }
 watch(drawerVisible, (visible) => { if (!visible) clearDetail() }, { flush: 'sync' })
 onBeforeUnmount(() => { checkVersion += 1; detailVersion += 1 })
 
-defineExpose({ issues, showAlert, overviewTitle, isAdmin, checking, checkError, recheck, drawerVisible, selectedKey, detailPage, detailLoading, detailError, detailCheck, detailTotal, openDetails, onCategoryChange, onPageChange, retryDetail, onDrawerClosed, normalizeIssues })
+defineExpose({ issues, expanded, showAlert, overviewTitle, isAdmin, checking, checkError, recheck, drawerVisible, selectedKey, detailPage, detailLoading, detailError, detailCheck, detailTotal, openDetails, onCategoryChange, onPageChange, retryDetail, onDrawerClosed, normalizeIssues })
 </script>
 
 <style scoped>

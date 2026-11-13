@@ -22,14 +22,16 @@
     </section>
 
     <!-- 账期月柱：柱高是应收，绿色是已收。点一根就切账期 -->
-    <section v-if="periodSummary.length" class="month-bars" :aria-label="`近 ${periodSummary.length} 个账期应收`">
+    <section v-if="chartPeriods.length" class="month-bars" :class="{ 'is-open': chartOpen }" :aria-label="`近 ${chartPeriods.length} 个账期应收`">
       <div class="month-bars-head">
         <h2>账期应收</h2>
         <p>柱高是应收（对数刻度），绿色是已收 · 点一根切账期</p>
+        <!-- 只在手机上出现：图占半屏会把账单列表挤到很下面，默认收起 -->
+        <UButton class="mb-toggle" color="neutral" variant="ghost" size="sm" :trailing-icon="chartOpen ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" :aria-expanded="chartOpen" @click="chartOpen = !chartOpen">{{ chartOpen ? '收起' : '展开' }}</UButton>
       </div>
-      <div class="mb-row" :style="{ gridTemplateColumns: `repeat(${periodSummary.length}, minmax(0, 1fr))` }">
+      <div class="mb-row" :style="{ gridTemplateColumns: `repeat(${chartPeriods.length}, minmax(0, 1fr))` }">
         <button
-          v-for="item in periodSummary"
+          v-for="item in chartPeriods"
           :key="item.period"
           type="button"
           class="mb-col"
@@ -868,6 +870,19 @@ const exportExcel = async () => {
 
 const periodSummary = ref([])
 const currentPeriod = periodStr()
+const chartOpen = ref(false)
+// 开头那几个还没有任何账的月份不画：一排空位只会把有数的柱子挤窄。
+// 只裁开头——中间断掉的月份照常留空，那是真实的「这个月没出账」。
+// 当前选中的账期即使在裁掉的范围里也保留，免得点过去后柱子消失。
+const chartPeriods = computed(() => {
+  const list = periodSummary.value
+  const hasData = (item) => (Number(item.due) || 0) > 0 || (Number(item.received) || 0) > 0
+  let start = list.findIndex(hasData)
+  if (start === -1) return []
+  const active = list.findIndex((item) => item.period === (query.period || currentPeriod))
+  if (active !== -1) start = Math.min(start, active)
+  return list.slice(start)
+})
 // 柱高用对数刻度，不用绝对值。
 // 真实数据里 9、10 两个账期是 1.5 亿 / 1.0 亿，前面十个月是 0 ~ 4.8 万——
 // 线性刻度下 1.5 亿那根柱占满全高，其余十根全被压成 0.3%，图上只剩两根柱。
@@ -944,6 +959,16 @@ watch(() => route.query, (params) => {
 .mb-col.is-active .mb-stack { box-shadow: inset 0 0 0 2px var(--text-title); }
 .mb-label { margin-top: var(--sp-05); font-size: var(--fs-2xs); color: var(--text-muted); text-align: center; font-variant-numeric: tabular-nums; }
 .mb-col.is-active .mb-label { color: var(--text-title); font-weight: 650; }
+.mb-toggle { display: none; }
+@media (max-width: 767px) {
+  .month-bars-head { align-items: center; }
+  .mb-toggle { display: inline-flex; order: 2; margin-left: auto; }
+  .month-bars-head p { order: 3; flex-basis: 100%; }
+  .month-bars:not(.is-open) .month-bars-head { margin-bottom: var(--sp-0); }
+  .month-bars:not(.is-open) .month-bars-head p,
+  .month-bars:not(.is-open) .mb-row { display: none; }
+  .month-bars { padding: var(--sp-15) var(--sp-2); }
+}
 </style>
 <style scoped>
 .bills-header { flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin-bottom: var(--sp-15); }

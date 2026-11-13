@@ -40,14 +40,30 @@ const mountView = (integrity = brokenIntegrity()) => mount(IntegrityAlert, {
   global: { stubs: nuxtUIStubs() },
 })
 
+const expand = (wrapper) => wrapper.findAll('button').find((b) => /样本与建议/.test(b.text())).trigger('click')
+
 beforeEach(() => {
   vi.clearAllMocks()
   userMock.isAdmin = false
 })
 
 describe('IntegrityAlert', () => {
-  it('概览显示异常数量、位置金额样本和处理建议', () => {
+  it('默认收起样本与建议，只留每类标题和数量', async () => {
     const wrapper = mountView()
+    expect(wrapper.find('[title="发现23项数据异常"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('账单应收金额异常')
+    expect(wrapper.text()).toContain('21 项')
+    expect(wrapper.find('.integrity-samples').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('请重新核对费用行后联系管理员处理')
+    await expand(wrapper)
+    expect(wrapper.find('.integrity-samples').exists()).toBe(true)
+    await expand(wrapper)
+    expect(wrapper.find('.integrity-samples').exists()).toBe(false)
+  })
+
+  it('展开后显示异常数量、位置金额样本和处理建议', async () => {
+    const wrapper = mountView()
+    await expand(wrapper)
     const text = wrapper.text()
     expect(wrapper.find('[title="发现23项数据异常"]').exists()).toBe(true)
     expect(text).toContain('东院 101')
@@ -56,10 +72,11 @@ describe('IntegrityAlert', () => {
     expect(text).toContain('请重新核对费用行后联系管理员处理')
   })
 
-  it('概览每类最多显示3条样本，并提示剩余异常可查看明细', () => {
+  it('概览每类最多显示3条样本，并提示剩余异常可查看明细', async () => {
     userMock.isAdmin = true
     const samples = Array.from({ length: 5 }, (_, index) => `东院 10${index + 1} · 2026-09 · 单据 ZD${index + 1} · 金额 ¥${index + 1}.00`)
     const wrapper = mountView({ ok: false, checked_at: '2026-09-30 10:00:00', issues: [issue('bill_due', '账单应收金额异常', 5, samples)] })
+    await expand(wrapper)
     expect(wrapper.findAll('.integrity-samples li')).toHaveLength(3)
     expect(wrapper.text()).toContain('另外 2 项异常')
     expect(wrapper.text()).toContain('查看异常明细')
@@ -88,8 +105,9 @@ describe('IntegrityAlert', () => {
     expect(apiMocks.getSystemInvariants).toHaveBeenLastCalledWith({ check_key: 'received_sum', page: 1, page_size: 20 })
   })
 
-  it('房管员可阅读概览但没有管理员明细/重检入口', () => {
+  it('房管员可阅读概览但没有管理员明细/重检入口', async () => {
     const wrapper = mountView()
+    await expand(wrapper)
     expect(wrapper.text()).toContain('联系管理员')
     expect(wrapper.text()).not.toContain('查看异常明细')
     expect(wrapper.text()).not.toContain('重新检查')

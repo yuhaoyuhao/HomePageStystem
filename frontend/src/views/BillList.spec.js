@@ -957,6 +957,42 @@ describe('BillList 账期月柱', () => {
     wrapper.unmount()
   })
 
+  it('开头还没有账的月份不画，中间断开的月份照常留位', async () => {
+    apiMocks.getPeriodSummary.mockResolvedValue([
+      { period: '2026-06', due: 0, received: 0 },
+      { period: '2026-07', due: 0, received: 0 },
+      { period: '2026-08', due: 1000, received: 1000 },
+      { period: '2026-09', due: 0, received: 0 },
+      { period: '2026-10', due: 1000, received: 0 },
+    ])
+    const wrapper = mount(BillList, { global: { stubs: uiStubs() } })
+    await flushPromises()
+
+    expect(wrapper.findAll('.mb-label').map((n) => n.text())).toEqual(['08', '09', '10'])
+    expect(wrapper.find('.mb-row').attributes('style')).toContain('repeat(3, minmax(0, 1fr))')
+    wrapper.unmount()
+  })
+
+  it('全是空月时不渲染月柱', async () => {
+    apiMocks.getPeriodSummary.mockResolvedValue([{ period: '2026-09', due: 0, received: 0 }, { period: '2026-10', due: 0, received: 0 }])
+    const wrapper = mount(BillList, { global: { stubs: uiStubs() } })
+    await flushPromises()
+
+    expect(wrapper.find('.month-bars').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('月柱默认收起（手机上生效），点展开切换状态', async () => {
+    apiMocks.getPeriodSummary.mockResolvedValue([{ period: '2026-10', due: 1000, received: 400 }])
+    const wrapper = mount(BillList, { global: { stubs: uiStubs() } })
+    await flushPromises()
+
+    expect(wrapper.find('.month-bars').classes()).not.toContain('is-open')
+    await wrapper.findAll('button').find((b) => b.text() === '展开').trigger('click')
+    expect(wrapper.find('.month-bars').classes()).toContain('is-open')
+    wrapper.unmount()
+  })
+
   it('接口没有账期数据时不渲染月柱，不留一排空柱子', async () => {
     apiMocks.getPeriodSummary.mockResolvedValue([])
     const wrapper = mount(BillList, { global: { stubs: uiStubs() } })

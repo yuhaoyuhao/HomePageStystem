@@ -3,7 +3,7 @@
     <PageHeader title="抄表录入" description="水费按大人、小孩数每月计（单价见系统设置），电费按电表读数计；请先录本月水电再生成账单、收房租，账单结清后本月记录不可修改">
       <template #actions>
         <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="loading" :disabled="saving" @click="load">重新加载</UButton>
-        <UButton color="primary" icon="i-lucide-save" :loading="saving" :disabled="loading || !saveCount || !contextMatchesLoaded" @click="save">保存本页</UButton>
+        <UButton class="meter-header-save" color="primary" icon="i-lucide-save" :loading="saving" :disabled="loading || !saveCount || !contextMatchesLoaded" @click="save">保存本页</UButton>
       </template>
     </PageHeader>
 
@@ -21,7 +21,7 @@
       <div class="context-status" role="status" aria-label="本页抄表状态">
         <span v-if="dirtyCount" class="status-item status-warn"><StateMarker color="var(--warning)" />{{ dirtyCount }} 项未保存</span>
         <span v-if="pendingWaterCount" class="status-item status-info"><StateMarker color="var(--info)" />{{ pendingWaterCount }} 项预填待确认</span>
-        <span v-if="lockedCount" class="status-item status-neutral"><StateMarker color="var(--neutral)" />{{ lockedCount }} 项已锁定</span>
+        <span v-if="lockedCount" class="status-item status-neutral"><StateMarker color="var(--neutral)" />{{ lockedCount }} 个水电项已锁定</span>
         <span v-if="!dirtyCount && !pendingWaterCount && !lockedCount" class="status-item status-ok"><StateMarker color="var(--success)" />无待保存项</span>
       </div>
       <span class="meter-prices">水费 大人 {{ priceSummary.water == null ? '—' : money(priceSummary.water) }} · 小孩 {{ priceSummary.waterChild == null ? '—' : money(priceSummary.waterChild) }}/人·月 · 电价 {{ priceSummary.electric == null ? '—' : money(priceSummary.electric) }}/度</span>
@@ -78,7 +78,8 @@
         <div v-if="!loading && !visibleRows.length" class="empty-state">该账期没有在租房间</div>
       </div>
 
-      <div class="meter-save-bar">
+      <!-- 有东西可保存（含预填待确认）、正在保存、或要给「返回账单」入口时才出现；没改动时不占屏 -->
+      <div v-if="saveCount || saving || showReturn" class="meter-save-bar">
         <span>
           <strong>已修改 {{ dirtyCount }} 项</strong>
           <span v-if="pendingWaterCount" class="pending-note"> · {{ pendingWaterCount }} 项水费预填待确认，确认后随本页一起保存</span>
@@ -87,7 +88,7 @@
         <div class="actions">
           <UButton color="neutral" variant="outline" :disabled="!dirtyCount || saving" @click="discardChanges">取消改动</UButton>
           <UButton color="primary" icon="i-lucide-save" :loading="saving" :disabled="loading || !saveCount || !contextMatchesLoaded" @click="save">保存 {{ saveCount }} 项</UButton>
-          <UButton v-if="returnReady && returnBillId && !allDirtyCount" color="neutral" variant="soft" icon="i-lucide-arrow-left" :to="returnLink">返回账单继续核对</UButton>
+          <UButton v-if="showReturn" color="neutral" variant="soft" icon="i-lucide-arrow-left" :to="returnLink">返回账单继续核对</UButton>
         </div>
       </div>
     </template>
@@ -355,6 +356,7 @@ const hiddenDirtyCount = computed(() => allDirtyCount.value - dirtyCount.value)
 const pendingWaterCount = computed(() => saveRows.value.filter((row) => waterState(row.water) === 'prefill').length)
 const lockedCount = computed(() => saveRows.value.reduce((acc, row) => acc + Number(Boolean(row.water.locked)) + Number(Boolean(row.electric.locked)), 0))
 const saveCount = computed(() => dirtyCount.value + pendingWaterCount.value)
+const showReturn = computed(() => Boolean(returnReady.value && returnBillId.value && !allDirtyCount.value))
 
 // 编辑值与原值对比，标记 changed
 const bindEdit = (cell) => {
@@ -899,6 +901,8 @@ onBeforeUnmount(() => {
   :deep(.meter-row .usage) { grid-column: 1; }
   :deep(.meter-row .amount-value) { grid-column: 2; justify-self: end; }
   .meter-save-bar { position: sticky; bottom: var(--sp-1); flex-wrap: wrap; }
+  /* 手机上保存只走底部吸附条，顶部不再放一个重复的按钮 */
+  .meter-header-save { display: none; }
   .meter-prices, .meter-enter-help { display: none; }
 }
 @media (max-width: 430px) {
