@@ -64,6 +64,7 @@
 </template>
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { generateBills, getMonthlyTasks } from '../api'
 import { periodStr } from '../utils/format'
 import { missingUtilityText } from '../utils/collect'
@@ -79,7 +80,8 @@ import PaymentDrawer from '../components/PaymentDrawer.vue'
 
 const PREVIEW = 5
 const userStore = useUserStore()
-const period = ref(periodStr())
+const route = useRoute()
+const period = ref(/^20\d{2}-(0[1-9]|1[0-2])$/.test(route.query.period || '') ? route.query.period : periodStr())
 const loadedPeriod = ref('')
 const rows = ref([])
 const loaded = ref(false), loading = ref(false), loadError = ref(null), generating = ref(false)

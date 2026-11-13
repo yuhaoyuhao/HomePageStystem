@@ -172,6 +172,94 @@ def test_meter_sheet_marks_partial_month_segments(client, admin, base_data):
     assert rows_oct[ending["id"]]["water"]["partial_month"] is True
 
 
+@needs_frozen_today
+def test_meter_warning_uses_previous_adjacent_period_and_batch_is_non_blocking(client, admin, base_data):
+    """异常核对只参考同合同相邻账期的实际用量，保存仍成功并返回 warnings。"""
+    room = _room(client, admin, base_data, "WARN101")
+    lease = _lease(client, admin, room, base_data["tenant_id"])
+    assert _read(client, admin, room, "2026-07", "90").status_code == 200
+    assert _read(client, admin, room, "2026-08", "100").status_code == 200
+
+    sheet = client.get(f"{API}/meter-readings/sheet", headers=admin, params={"period": "2026-09"})
+    assert sheet.status_code == 200, sheet.text
+    row = next(item for item in sheet.json()["data"] if item["lease_id"] == lease)
+    context = row["electric"]["usage_warning_context"]
+    assert context["previous_period"] == "2026-08"
+    assert context["previous_usage"] == 10
+    assert context["threshold"] == 30
+
+    response = client.post(f"{API}/meter-readings/batch", headers=admin, json={
+        "period": "2026-09",
+        "items": [{"room_id": room, "lease_id": lease, "meter_type": "electric", "reading": "400", "reading_date": "2026-09-28"}],
+    })
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["created"] == 1 and data["errors"] == []
+    assert len(data["warnings"]) == 1
+    warning = data["warnings"][0]
+    assert warning["previous_period"] == "2026-08"
+    assert warning["usage"] == 300
+    assert "请再核对一次表盘" in warning["message"]
+
+    zero_room = _room(client, admin, base_data, "WARN105")
+    zero_lease = _lease(client, admin, zero_room, _tenant(client, admin, "零用量参考"))
+    assert _read(client, admin, zero_room, "2026-07", "100").status_code == 200
+    assert _read(client, admin, zero_room, "2026-08", "100").status_code == 200
+    zero_sheet = client.get(f"{API}/meter-readings/sheet", headers=admin, params={"period": "2026-09"})
+    zero_row = next(item for item in zero_sheet.json()["data"] if item["lease_id"] == zero_lease)
+    zero_context = zero_row["electric"]["usage_warning_context"]
+    assert zero_context["previous_usage"] == 0 and zero_context["threshold"] is None
+    zero_response = client.post(f"{API}/meter-readings/batch", headers=admin, json={
+        "period": "2026-09",
+        "items": [{"room_id": zero_room, "lease_id": zero_lease, "meter_type": "electric", "reading": "101", "reading_date": "2026-09-28"}],
+    })
+    assert zero_response.status_code == 200, zero_response.text
+    zero_warning = zero_response.json()["data"]["warnings"]
+    assert len(zero_warning) == 1 and "上个账期" in zero_warning[0]["message"] and "为 0 度" in zero_warning[0]["message"]
+
+
+@needs_frozen_today
+def test_meter_warning_requires_same_contract_full_month_and_adjacent_usage(client, admin, base_data):
+    """换租和缺抄都会取消参考，不能把别的合同或跨月累计量叫作上个账期。"""
+    # 新合同的 9 月不能拿上一任 8 月的用量作参考。
+    room = _room(client, admin, base_data, "WARN102")
+    first = _sign(client, admin, room, _tenant(client, admin, "上一任"), "2026-07-01", "2026-08-31")
+    second_tenant = _tenant(client, admin, "新租客")
+    assert _read(client, admin, room, "2026-07", "90").status_code == 200
+    assert _read(client, admin, room, "2026-08", "100").status_code == 200
+    checkout = client.post(f"{API}/leases/{first['id']}/checkout", headers=admin, json={
+        "checkout_date": "2026-08-31", "electric_reading": "100",
+    })
+    assert checkout.status_code == 200, checkout.text
+    second = _sign(client, admin, room, second_tenant, "2026-09-01", "2027-08-31")
+    rows = client.get(f"{API}/meter-readings/sheet", headers=admin, params={"period": "2026-09"}).json()["data"]
+    second_row = next(item for item in rows if item["lease_id"] == second["id"])
+    assert second_row["electric"]["usage_warning_context"] is None
+
+    # 同一合同但 8 月为月中入住，9 月也不能拿这个不完整月作参考。
+    room_partial = _room(client, admin, base_data, "WARN103")
+    old = _sign(client, admin, room_partial, _tenant(client, admin, "半月前租客"), "2026-07-01", "2026-08-14")
+    assert _read(client, admin, room_partial, "2026-07", "80").status_code == 200
+    checkout = client.post(f"{API}/leases/{old['id']}/checkout", headers=admin, json={
+        "checkout_date": "2026-08-14", "electric_reading": "80",
+    })
+    assert checkout.status_code == 200, checkout.text
+    partial = _sign(client, admin, room_partial, _tenant(client, admin, "半月租客"), "2026-08-15", "2027-08-14")
+    assert _read(client, admin, room_partial, "2026-08", "100").status_code == 200
+    rows = client.get(f"{API}/meter-readings/sheet", headers=admin, params={"period": "2026-09"}).json()["data"]
+    partial_row = next(item for item in rows if item["lease_id"] == partial["id"])
+    assert partial_row["electric"]["usage_warning_context"] is None
+
+    # 缺抄 8 月：9 月用量从 7 月累计到 9 月，10 月不应把它称作「上个账期用量」。
+    room_gap = _room(client, admin, base_data, "WARN104")
+    gap_lease = _lease(client, admin, room_gap, base_data["tenant_id"])
+    assert _read(client, admin, room_gap, "2026-07", "90").status_code == 200
+    assert _read(client, admin, room_gap, "2026-09", "150").status_code == 200
+    rows = client.get(f"{API}/meter-readings/sheet", headers=admin, params={"period": "2026-10"}).json()["data"]
+    gap_row = next(item for item in rows if item["lease_id"] == gap_lease)
+    assert gap_row["electric"]["usage_warning_context"] is None
+
+
 def test_batch_size_is_capped(client, admin, base_data):
     """B-13：批量抄表没有条数上限时，一个请求能塞几十万条。"""
     items = [{"room_id": base_data["room1"], "meter_type": "electric", "reading": "1"}] * 2001

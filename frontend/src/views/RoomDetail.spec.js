@@ -272,3 +272,142 @@ describe('RoomDetail 租约押金', () => {
     expect(cells[1].text()).not.toContain('电费')
   })
 })
+
+describe('RoomDetail 本户明白账', () => {
+  it('待生效合同显示预订租客和未入住提示，不误称当前租客', async () => {
+    apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A', {
+      status: 'booked',
+      current_lease: {
+        id: 8,
+        tenant_name: '预订租客',
+        status: 'pending',
+        start_date: '2026-12-01',
+        end_date: '2027-11-30',
+        account_summary: {
+          period: '2026-11', period_has_bill: false, period_due: 0, period_received: 0,
+          period_remaining: 0, remaining_total: 0, outstanding_bill_count: 0,
+          deposit_received: 0, house_deposit_received: 0, electric_deposit_received: 0,
+        },
+      },
+    }))
+    const wrapper = mountDetail()
+    await flushPromises()
+    expect(wrapper.find('.room-side-column .panel-header h2').text()).toBe('预订租客')
+    expect(wrapper.find('[data-test="lease-not-yet-live"]').text()).toContain('尚未入住')
+    expect(wrapper.find('[data-test="account-summary"]').text()).toContain('预订租客，尚未入住')
+    expect(wrapper.find('[data-test="account-summary"]').text()).not.toContain('2026-11 · 当前租客')
+    wrapper.unmount()
+  })
+
+  it('显示当前合同全量汇总的本月应交、已交、还差和押金，并提供费用与收款入口', async () => {
+    apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A', {
+      status: 'rented',
+      current_lease: {
+        id: 7,
+        tenant_name: '张三',
+        tenant_phone: '13800000000',
+        start_date: '2026-01-01',
+        end_date: '2026-12-31',
+        status: 'active',
+        account_summary: {
+          period: '2026-11',
+          period_has_bill: true,
+          period_due: 1200,
+          period_received: 800,
+          period_remaining: 400,
+          remaining_total: 900,
+          outstanding_bill_count: 2,
+          deposit_received: 1500,
+          house_deposit_received: 1200,
+          electric_deposit_received: 300,
+        },
+      },
+    }, {
+      // 房间最近账单列表故意只放一张，明白账应显示后端按当前合同全量汇总的 900 元欠款。
+      bills: [{ id: 1, lease_id: 7, type: 'rent', amount_due: 100, amount_received: 0, status: 'unpaid' }],
+    }))
+    const wrapper = mountDetail()
+    await flushPromises()
+    const card = wrapper.find('[data-test="account-summary"]')
+    expect(card.exists()).toBe(true)
+    expect(card.text()).toContain('本月应交')
+    expect(card.text()).toContain('¥1,200.00')
+    expect(card.text()).toContain('本月已交')
+    expect(card.text()).toContain('¥800.00')
+    expect(card.text()).toContain('本月还差')
+    expect(card.text()).toContain('¥400.00')
+    expect(card.text()).toContain('各账期合计未交')
+    expect(card.text()).toContain('¥900.00')
+    expect(card.text()).toContain('实收押金')
+    expect(card.text()).toContain('¥1,500.00')
+    await card.findAll('button').find((button) => button.text() === '查看费用明细').trigger('click')
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/bills', query: { lease_id: '7', status: '' } })
+    await card.findAll('button').find((button) => button.text() === '去登记收款').trigger('click')
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/bills', query: { lease_id: '7', status: 'unpaid' } })
+    wrapper.unmount()
+  })
+
+  it('本月尚未出账时明确提示，不把空值误读成已收齐', async () => {
+    apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A', {
+      status: 'rented',
+      current_lease: {
+        id: 7,
+        tenant_name: '张三',
+        status: 'active',
+        account_summary: {
+          period: '2026-11',
+          period_has_bill: false,
+          period_due: 0,
+          period_received: 0,
+          period_remaining: 0,
+          remaining_total: 0,
+          outstanding_bill_count: 0,
+          deposit_received: 1000,
+          house_deposit_received: 1000,
+          electric_deposit_received: 0,
+        },
+      },
+    }))
+    const wrapper = mountDetail()
+    await flushPromises()
+    const card = wrapper.find('[data-test="account-summary"]')
+    expect(card.text()).toContain('本月未出账')
+    expect(card.text()).toContain('本月账单还没生成')
+    expect(card.find('button').text()).toBe('查看费用明细')
+  })
+
+  it('续约前合同仍有欠款时单独列出，并按前驱合同登记收款', async () => {
+    apiMocks.getRoomDetail.mockResolvedValue(roomDetail('A', {
+      status: 'rented',
+      current_lease: {
+        id: 7,
+        tenant_name: '张三',
+        status: 'active',
+        account_summary: {
+          period: '2026-11',
+          period_has_bill: true,
+          period_due: 1000,
+          period_received: 1000,
+          period_remaining: 0,
+          current_remaining_total: 0,
+          remaining_total: 600,
+          outstanding_bill_count: 0,
+          deposit_received: 1000,
+          house_deposit_received: 1000,
+          electric_deposit_received: 0,
+          predecessor_arrears: [{ lease_id: 4, lease_no: 'HT-004', tenant_name: '张三', remaining: 600 }],
+        },
+      },
+    }))
+    const wrapper = mountDetail()
+    await flushPromises()
+    const card = wrapper.find('[data-test="account-summary"]')
+    const predecessors = card.find('[data-test="predecessor-arrears"]')
+    expect(predecessors.text()).toContain('续约前还有未交')
+    expect(predecessors.text()).toContain('HT-004')
+    expect(predecessors.text()).toContain('¥600.00')
+    expect(card.findAll('button').some((button) => button.text() === '去登记收款')).toBe(false)
+    await predecessors.find('button').trigger('click')
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/bills', query: { lease_id: '4', status: 'unpaid' } })
+  })
+})

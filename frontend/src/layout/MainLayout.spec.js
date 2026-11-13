@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { useUserStore } from '../stores/user'
+import { useAppStore } from '../stores/app'
 import { PAGES } from '../utils/commands'
 import { nuxtUIStubs } from '../test/nuxtUIStubs'
 import MainLayout from './MainLayout.vue'
@@ -112,6 +113,19 @@ afterEach(() => {
 const navLinks = (wrapper) => wrapper.findAll('a.sidebar-item')
 
 describe('MainLayout 侧栏导航与权限', () => {
+  it('任何业务页都能切换简洁模式，常用入口在跳页后保留', async () => {
+    const { wrapper, router } = await mountLayout({ path: '/bills' })
+    const toggle = wrapper.find('[data-test="simple-mode-toggle"]')
+    await toggle.trigger('click')
+    expect(useAppStore().simpleHome).toBe(true)
+    expect(toggle.attributes('aria-pressed')).toBe('true')
+    expect(wrapper.find('.simple-shortcuts').text()).toContain('回首页')
+    await router.push('/leases')
+    expect(wrapper.find('.simple-shortcuts').text()).toContain('抄电表')
+    await toggle.trigger('click')
+    expect(wrapper.find('.simple-shortcuts').exists()).toBe(false)
+    wrapper.unmount()
+  })
   it('侧栏承载全部可见入口，并高亮当前页', async () => {
     const { wrapper } = await mountLayout({ path: '/bills' })
     const active = wrapper.findAll('a.sidebar-item.active')

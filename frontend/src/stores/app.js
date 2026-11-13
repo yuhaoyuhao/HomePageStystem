@@ -18,8 +18,9 @@ export const useAppStore = defineStore('app', {
     const saved = localStorage.getItem('font')
     const font = TIERS.includes(saved) ? saved : 'lg'
     applyClass(font)
-    // 简洁首页（适老）：首页只放几个大按钮。只记在本机浏览器，与字号同一种存法
-    return { font, sidebarCollapsed: localStorage.getItem('sidebar-collapsed') === 'true', simpleHome: localStorage.getItem('simple-home') === 'true' }
+    const simpleHome = localStorage.getItem('simple-home') === 'true'
+    document.documentElement.classList.toggle('simple-mode', simpleHome)
+    return { font, sidebarCollapsed: localStorage.getItem('sidebar-collapsed') === 'true', simpleHome }
   },
   getters: {
     label: (s) => LABELS[s.font],
@@ -41,6 +42,7 @@ export const useAppStore = defineStore('app', {
     setSimpleHome(on) {
       if (this.simpleHome === !!on) return
       this.simpleHome = !!on
+      document.documentElement.classList.toggle('simple-mode', this.simpleHome)
       localStorage.setItem('simple-home', String(this.simpleHome))
       // 打开简洁首页的多是看不清小字的人：顺手调到最大字号；换回完整首页时恢复打开前的字号
       if (this.simpleHome) {

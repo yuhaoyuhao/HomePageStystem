@@ -8,7 +8,7 @@
 第二轮变化：固定费用随 D8 取消，「逐项舍入」改用 租金 + 电费 + 水费 三行验证；周期单「逐月舍入再相加」用例随 D1 删除；
 全库读数扫描去掉了原 BUG-06（三位小数读数）的豁免——U-15 修复后每条读数都必须满足 金额 = 落库用量 × 快照单价。
 """
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from fractions import Fraction
 
@@ -127,7 +127,10 @@ def test_reading_amount_equals_stored_usage_times_snapshot_price_for_every_readi
 # ------------------------------------------------------------------ 列表汇总 = 明细之和
 @pytest.mark.parametrize("period", ["2031-01", "2031-02", "2031-03", "2031-07", "2031-12", "2032-02"])
 def test_list_summary_equals_sum_of_items_for_period(env, period):
-    """T1-02 性质测试生成了一大批这些账期的账单：按账期筛选，汇总字段必须等于逐条累加。"""
+    """每个参数自己造一张目标账单，不能依赖前面性质测试的执行顺序或共享场景数据。"""
+    start = date.fromisoformat(f"{period}-01")
+    env.lease(start, start + timedelta(days=27), "1000")
+    env.generate_ok(period)
     page, items = 1, []
     while True:
         d = env.ok("GET", "/bills", params={"period": period, "page": page, "page_size": 200})
@@ -136,8 +139,7 @@ def test_list_summary_equals_sum_of_items_for_period(env, period):
         if len(items) >= d["total"] or not d["items"]:
             break
         page += 1
-    if not items:
-        pytest.skip("该账期没有账单（性质测试没造出来）")
+    assert items, f"测试本身应为 {period} 造出一张账单"
     live = [b for b in items if b["status"] != "voided"]
     assert len(items) == d["total"]
     due = sum((money(b["amount_due"]) for b in live), Decimal("0"))

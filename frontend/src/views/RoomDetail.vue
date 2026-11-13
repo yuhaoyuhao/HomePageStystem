@@ -99,12 +99,45 @@
 
           <aside class="room-side-column">
             <section class="page-card context-panel" v-if="detail.room.current_lease">
-              <div class="panel-header"><h2>当前租客</h2><UButton color="neutral" variant="outline" icon="i-lucide-pencil" @click="goCurrentLease">编辑</UButton></div>
+              <div class="panel-header"><h2>{{ currentLeaseHeading }}</h2><UButton color="neutral" variant="outline" icon="i-lucide-pencil" @click="goCurrentLease">编辑</UButton></div>
               <div class="tenant-summary"><span class="tenant-avatar"><UIcon name="i-lucide-user-round" /></span><div><strong>{{ detail.room.current_lease.tenant_name || '未命名租客' }}</strong><StatusBadge :map="LEASE_STATUS" :status="detail.room.current_lease.status" /></div></div>
+              <p v-if="currentLeasePending" class="lease-not-yet-live" data-test="lease-not-yet-live">合同待生效，租客尚未入住</p>
               <dl class="detail-list compact">
                 <div class="detail-row"><dt>电话</dt><dd>{{ detail.room.current_lease.tenant_phone || '—' }}</dd></div>
                 <div class="detail-row"><dt>合同期限</dt><dd class="num">{{ detail.room.current_lease.start_date }} 至 {{ detail.room.current_lease.end_date }}</dd></div>
               </dl>
+            </section>
+            <section v-if="accountSummary" class="page-card context-panel account-summary" data-test="account-summary">
+              <div class="panel-header">
+                <div>
+                  <h2>本户明白账</h2>
+                  <p class="text-muted">{{ accountSummary.period }} · {{ currentLeasePending ? '预订租客，尚未入住' : '当前租客' }}</p>
+                </div>
+                <span v-if="!accountSummary.period_has_bill" class="account-status">本月未出账</span>
+              </div>
+              <p v-if="!accountSummary.period_has_bill" class="account-note">本月账单还没生成，生成后这里会显示应交和已交。</p>
+              <div class="account-lines">
+                <div class="account-line"><span>本月应交</span><AmountValue :value="accountSummary.period_due" strong /></div>
+                <div class="account-line"><span>本月已交</span><AmountValue :value="accountSummary.period_received" tone="ok" /></div>
+                <div class="account-line account-line-total"><span>本月还差</span><AmountValue :value="accountSummary.period_remaining" tone="bad" strong /></div>
+                <div class="account-line"><span>各账期合计未交</span><AmountValue :value="accountSummary.remaining_total" tone="bad" /></div>
+              </div>
+              <div v-if="accountSummary.predecessor_arrears?.length" class="account-predecessors" data-test="predecessor-arrears">
+                <p>续约前还有未交</p>
+                <div v-for="item in accountSummary.predecessor_arrears" :key="item.lease_id" class="predecessor-line">
+                  <span><span class="num">{{ item.lease_no }}</span><small>续约前合同</small></span>
+                  <AmountValue :value="item.remaining" tone="bad" />
+                  <UButton color="neutral" variant="outline" size="sm" @click="goAccountBills('unpaid', item.lease_id)">去收这笔</UButton>
+                </div>
+              </div>
+              <div class="account-deposit">
+                <div class="account-line"><span>实收押金</span><AmountValue :value="accountSummary.deposit_received" tone="ok" strong /></div>
+                <small class="text-muted">房屋 {{ money(accountSummary.house_deposit_received) }} + 电费 {{ money(accountSummary.electric_deposit_received) }}，押金单独记账，不计经营收入</small>
+              </div>
+              <div class="account-actions">
+                <UButton color="neutral" variant="outline" @click="goAccountBills()">查看费用明细</UButton>
+                <UButton v-if="currentRemainingTotal > 0" color="primary" @click="goAccountBills('unpaid')">去登记收款</UButton>
+              </div>
             </section>
             <section class="page-card context-panel">
               <div class="panel-header"><h2>房间信息</h2><UButton color="neutral" variant="ghost" icon="i-lucide-house" @click="router.push('/rooms')">返回房源</UButton></div>
@@ -196,6 +229,10 @@ const repairColumns = [
 const payVisible = ref(false)
 const payTarget = ref(null)
 const paymentChooserVisible = ref(false)
+const accountSummary = computed(() => detail.value.room?.current_lease?.account_summary || null)
+const currentLeasePending = computed(() => detail.value.room?.current_lease?.status === 'pending')
+const currentLeaseHeading = computed(() => currentLeasePending.value ? '预订租客' : '当前租客')
+const currentRemainingTotal = computed(() => Number(accountSummary.value?.current_remaining_total ?? accountSummary.value?.remaining_total ?? 0))
 const isPayableBill = (bill) => !bill?.is_refund && !['paid', 'voided'].includes(bill?.status) && Number(bill?.amount_due) > Number(bill?.amount_received)
 // 待收按分计算，见 utils/format.billRemaining
 const unpaidBills = computed(() => (detail.value.bills || []).filter(isPayableBill))
@@ -237,6 +274,10 @@ const canSignLease = computed(() => {
 const goSignLease = () => { if (detail.value.room?.id) router.push({ path: '/leases/create', query: { room_id: String(detail.value.room.id) } }) }
 const goCurrentLease = () => { if (detail.value.room?.current_lease?.id) router.push(`/leases/${detail.value.room.current_lease.id}`) }
 const goBills = () => router.push({ path: '/bills', query: { room_id: String(detail.value.room?.id || ''), status: 'unpaid' } })
+const goAccountBills = (status = '', leaseId = detail.value.room?.current_lease?.id) => {
+  if (!leaseId) return
+  router.push({ path: '/bills', query: { lease_id: String(leaseId), status } })
+}
 const openPayment = (bill) => {
   if (!bill?.id) return
   paymentChooserVisible.value = false
@@ -279,6 +320,24 @@ onBeforeUnmount(() => { ++loadVersion })
 .tenant-summary strong { min-width: 0; color: var(--text-title); font-size: var(--fs-md); overflow-wrap: anywhere; }
 .tenant-avatar { display: inline-flex; width: 42px; height: 42px; align-items: center; justify-content: center; border-radius: 50%; background: var(--primary-light); color: var(--primary-ink); }
 .detail-list.compact { --detail-label-width: 76px; }
+.account-summary { display: grid; gap: var(--sp-15); }
+.lease-not-yet-live { margin: 0; padding: var(--sp-1) var(--sp-15); border: 1px solid var(--info-border); border-radius: var(--radius-control); background: var(--info-soft); color: var(--info); font-size: var(--fs-sm); }
+.account-summary .panel-header { margin-bottom: 0; }
+.account-summary .panel-header p { margin: var(--sp-05) 0 0; }
+.account-status { display: inline-flex; align-items: center; min-height: 2rem; padding: 0 var(--sp-1); border-radius: 999px; background: var(--warning-soft); color: var(--warning); font-size: var(--fs-xs); white-space: nowrap; }
+.account-note { margin: 0; padding: var(--sp-1) var(--sp-15); border: 1px solid var(--warning-border); border-radius: var(--radius-control); background: var(--warning-soft); color: var(--warning); font-size: var(--fs-sm); line-height: 1.5; }
+.account-lines { display: grid; gap: 0; border-top: 1px solid var(--line-soft); }
+.account-line { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-width: 0; padding: var(--sp-1) 0; border-bottom: 1px solid var(--line-soft); }
+.account-line > span { color: var(--text-muted); }
+.account-line-total > span { color: var(--text-title); font-weight: 600; }
+.account-predecessors { display: grid; gap: var(--sp-05); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--warning-border); border-radius: var(--radius-control); background: var(--warning-soft); }
+.account-predecessors > p { margin: 0; color: var(--warning); font-size: var(--fs-sm); }
+.predecessor-line { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-1); padding-top: var(--sp-05); border-top: 1px solid var(--warning-border); }
+.predecessor-line > span { display: grid; min-width: 0; gap: var(--sp-05); }
+.predecessor-line small { color: var(--text-muted); font-size: var(--fs-xs); }
+.account-deposit { display: grid; gap: var(--sp-05); padding: var(--sp-1) var(--sp-15); border-radius: var(--radius-control); background: var(--success-soft); }
+.account-deposit .account-line { padding: 0; border-bottom: 0; }
+.account-actions { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
 .meter-kind { display: inline-flex; align-items: center; border-radius: 999px; background: var(--primary-light); padding: var(--sp-05) var(--sp-1); color: var(--primary-ink); font-size: var(--fs-xs); }
 .meter-kind.electric { background: var(--warning-soft); color: var(--warning); }
 .payment-choices { display: grid; gap: var(--sp-1); }
@@ -293,6 +352,8 @@ onBeforeUnmount(() => { ++loadVersion })
 @media (max-width: 600px) {
   .room-summary-head { align-items: flex-start; flex-direction: column; }
   .room-summary-note { max-width: none; text-align: start; }
+  .predecessor-line { grid-template-columns: minmax(0, 1fr) auto; }
+  .predecessor-line > :last-child { grid-column: 2; }
 }
 /* 日期区间不折行：折开会读成两个日期 */
 .lease-period { white-space: nowrap; }

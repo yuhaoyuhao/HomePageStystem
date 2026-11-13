@@ -138,22 +138,67 @@ describe('CheckoutDialog 结算结果呈现', () => {
     w.unmount()
   })
 
-  it('多缴合计为负时显示成功状态', async () => {
+  it('多缴按后端字段单列并显示成功状态', async () => {
     const w = await open(listRow)
     await settle(w, {
       lease_no: 'HT4',
       deposit: 1000,
-      unpaid_total: -300,
+      unpaid_total: 0,
       compensation: 0,
-      overpaid: 0,
+      overpaid: 300,
       refund: 1300,
       occupied_days: 30,
       prorated_rent: 0,
       bills_created: [],
     })
-    const negative = w.findAll('.settle-row').find((row) => row.text().includes('多缴合计'))
-    expect(negative).toBeTruthy()
-    expect(negative.find('b').classes()).toContain('tone-ok')
+    const overpaid = w.find('[data-test="result-overpaid"]')
+    expect(overpaid).toBeTruthy()
+    expect(overpaid.find('b').classes()).toContain('tone-ok')
+    w.unmount()
+  })
+
+  it('结算明细卡明确展示押金、多缴、欠费、赔偿公式和退款待办', async () => {
+    const w = await open(listRow)
+    await settle(w, {
+      lease_no: 'HT5',
+      deposit: 1500,
+      unpaid_total: 200,
+      compensation: 100,
+      overpaid: 50,
+      refund: 1250,
+      refund_bill_pending: true,
+      occupied_days: 10,
+      prorated_rent: 333.33,
+      bills_created: ['ZD1'],
+    })
+    const formula = w.find('[data-test="settlement-formula"]')
+    expect(formula.text()).toContain('实收押金 ¥1,500.00')
+    expect(formula.text()).toContain('＋多缴 ¥50.00')
+    expect(formula.text()).toContain('−欠费 ¥200.00')
+    expect(formula.text()).toContain('−赔偿 ¥100.00')
+    expect(formula.text()).toContain('＝应退 ¥1,250.00')
+    expect(w.find('[data-test="refund-status"]').text()).toContain('实际退款还需到“账单与收付”登记')
+    w.unmount()
+  })
+
+  it('负差额不伪造等号，预览和结果都说明确认后才抵扣并继续收差额', async () => {
+    const w = await open(listRow)
+    apiMocks.previewCheckout.mockResolvedValue({
+      deposit: 1000, unpaid_total: 1500, compensation: 0, overpaid: 0, refund: -500,
+      offset_bills: [], manual_offset_bills: [],
+    })
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    await flushPromises()
+    expect(w.find('[data-test="settlement-formula"]').text()).toContain('结算差额 −¥500.00；需补缴 ¥500.00')
+    expect(w.text()).toContain('确认退租后将用押金抵扣，差额仍需收取')
+    apiMocks.checkoutLease.mockResolvedValue({
+      lease_no: 'HT6', deposit: 1000, unpaid_total: 1500, compensation: 0, overpaid: 0, refund: -500,
+      occupied_days: 10, prorated_rent: 333.33, bills_created: [],
+    })
+    await w.find('[data-test="checkout-submit"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-test="settlement-formula"]').text()).toContain('结算差额 −¥500.00；需补缴 ¥500.00')
+    expect(w.find('[data-test="refund-status"]').text()).toContain('押金已优先抵扣欠费')
     w.unmount()
   })
 })

@@ -26,6 +26,7 @@ from ...services import occupancy as occupancy_service
 from ...services import room_status_history
 from ...services.utility_billing import unit_price
 from ...services import overdue as overdue_service
+from ...services import income as income_service
 from ...services.settings import grace_days, overdue_limit
 from ...utils.text import LIKE_ESCAPE, like_contains
 from ...utils.timez import today
@@ -365,12 +366,19 @@ def room_detail(room_id: int, db: Session = Depends(get_db), user=Depends(get_cu
         .limit(24)
         .all()
     )
+    current_lease = lease_map.get(room.id)
+    room_data = _serialize_room(
+        room, current_lease,
+        lease_count=_lease_counts(db, [room.id]).get(room.id, 0),
+        last_electric_reading=_last_electric(db, [room.id]).get(room.id),
+    )
+    if current_lease is not None:
+        room_data["current_lease"]["account_summary"] = income_service.household_account(
+            db, current_lease, today().strftime("%Y-%m")
+        )
     return ok(
         {
-            "room": _serialize_room(
-                room, lease_map.get(room.id), lease_count=_lease_counts(db, [room.id]).get(room.id, 0),
-                last_electric_reading=_last_electric(db, [room.id]).get(room.id),
-            ),
+            "room": room_data,
             "rentable": occupancy.is_rentable(room.status),
             "leases": [
                 {

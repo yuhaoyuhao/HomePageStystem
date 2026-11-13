@@ -492,20 +492,28 @@ def test_staff_cannot_refund_void_or_edit_deposit_amounts(sapi, api, sc):
     SC-48 的退款单是部分已退（1000/1125）：D2 后部分已收的单可以改额，所以这里必须被「仅管理员」挡下（403）。"""
     lease = sc.lease("SC-48")
     refund_bill = [b for b in api.bills(lease["id"]) if b["type"] == "deposit_refund"][0]
-    before_recv = d2(refund_bill["amount_received"])
-    r = sapi.refund(refund_bill["id"], "100.00")
-    assert r.status_code == 403 and r.json()["error"] == "admin_required", r.text
-    assert sapi.post(f"/bills/{refund_bill['id']}/void").status_code == 403
-    r = sapi.put(f"/bills/{refund_bill['id']}", {"amount_due": "1100.00"})
-    assert r.status_code == 403 and r.json()["error"] == "admin_required", r.text
-    after = api.bill(refund_bill["id"])
-    assert d2(after["amount_received"]) == before_recv and d2(after["amount_due"]) == D("1125.00")
+    before = api.bill(refund_bill["id"])
+    for operation in (
+        lambda: sapi.refund(refund_bill["id"], "100.00"),
+        lambda: sapi.post(f"/bills/{refund_bill['id']}/void"),
+        lambda: sapi.put(f"/bills/{refund_bill['id']}", {"amount_due": "1100.00"}),
+    ):
+        r = operation()
+        assert r.status_code == 403 and r.json()["error"] == "admin_required", r.text
+        after = api.bill(refund_bill["id"])
+        for key in ("amount_due", "amount_received", "status", "payments"):
+            assert after[key] == before[key], (key, before[key], after[key])
     lease27 = sc.lease("SC-27")
     dep = [b for b in api.bills(lease27["id"]) if b["type"] == "deposit"][0]
     assert dep["status"] == "unpaid"
+    dep_before = api.bill(dep["id"])
     r = sapi.put(f"/bills/{dep['id']}", {"amount_due": "1.00"})
     assert r.status_code == 403
-    assert d2(api.bill(dep["id"])["amount_due"]) in (D("1000.00"), D("300.00"))
+    dep_after = api.bill(dep["id"])
+    assert dep_after["amount_due"] == dep_before["amount_due"]
+    assert dep_after["amount_received"] == dep_before["amount_received"]
+    assert dep_after["status"] == dep_before["status"]
+    assert dep_after["payments"] == dep_before["payments"]
 
 
 def test_staff_can_pay_but_rejected_cases_leave_no_trace(sapi, api, sc):

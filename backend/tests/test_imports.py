@@ -1,6 +1,7 @@
 """Excel 批量导入：模板下载、房源/租客/合同导入、dry_run 预览、部分导入与幂等保护。"""
 import io
 from datetime import timedelta
+from decimal import Decimal
 
 import pytest
 from conftest import TODAY
@@ -92,9 +93,11 @@ def test_rooms_import_with_preview_and_partial(client, admin, base_data):
     assert any("文件内重复出现" in m for m in reasons), "对文件内查重"
 
     rooms = client.get("/api/v1/rooms", headers=admin, params={"page_size": 50}).json()["data"]["items"]
-    imported = [r for r in rooms if r["room_no"] in ("201", "202")]
-    assert len(imported) == 2 and all(r["status"] == "vacant" for r in imported)
-    assert imported[0]["rent_price"] in (2150.5, 2150.0)
+    imported = {r["room_no"]: r for r in rooms if r["room_no"] in ("201", "202")}
+    assert set(imported) == {"201", "202"}
+    assert all(r["status"] == "vacant" for r in imported.values())
+    assert Decimal(str(imported["201"]["rent_price"])) == Decimal("2150.50")
+    assert Decimal(str(imported["202"]["rent_price"])) == Decimal("1800.00")
 
     # 幂等：同一文件再传，全部变成「已存在」错误
     again = _upload(client, admin, "rooms", _xlsx({"房源": rows[:2]}), dry_run=False).json()["data"]

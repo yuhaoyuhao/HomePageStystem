@@ -65,6 +65,9 @@ const deferred = () => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  localStorage.removeItem('meter-entry-mode')
+  localStorage.removeItem('meter-room-order:v1')
+  document.documentElement.classList.remove('simple-mode')
   routeHolder.value = reactive({ query: {} })
   meta.ensure.mockResolvedValue()
   feedback.confirmAction.mockResolvedValue(true)
@@ -257,6 +260,76 @@ describe('MeterSheet 抄表上下文与批量保存', () => {
   })
 })
 
+describe('MeterSheet 逐户抄表模式（适老）', () => {
+  it('简洁模式优先进入逐户抄表，即使之前记住了整页录入', async () => {
+    localStorage.setItem('meter-entry-mode', 'table')
+    document.documentElement.classList.add('simple-mode')
+    apiMocks.getMeterSheet.mockResolvedValue(sheet())
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    expect(wrapper.vm.entryMode).toBe('guided')
+    expect(wrapper.find('.guided-card').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('逐户模式只显示当前户，保存成功后进入下一户', async () => {
+    localStorage.setItem('meter-entry-mode', 'guided')
+    apiMocks.getMeterSheet.mockResolvedValue([
+      sheet()[0],
+      { ...sheet()[0], room_id: 2, lease_id: 12, room_no: '102', tenant_name: '李四' },
+    ])
+    apiMocks.batchMeter.mockResolvedValue({ created: 0, updated: 1, errors: [] })
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+
+    expect(wrapper.vm.entryMode).toBe('guided')
+    expect(wrapper.vm.guidedRow.room_no).toBe('101')
+    expect(wrapper.vm.guidedRow.room_no).not.toBe('102')
+    wrapper.vm.guidedRow.electric.edit = 21
+    await wrapper.vm.save()
+    await flushPromises()
+
+    expect(apiMocks.batchMeter).toHaveBeenCalledWith(expect.objectContaining({
+      items: [expect.objectContaining({ room_id: 1, lease_id: 11, reading: 21 })],
+    }))
+    expect(wrapper.vm.guidedIndex).toBe(1)
+    expect(wrapper.vm.guidedRow.room_no).toBe('102')
+    wrapper.unmount()
+  })
+
+  it('逐户模式的走访顺序只保存在本机，并支持合同深链定位', async () => {
+    localStorage.setItem('meter-entry-mode', 'guided')
+    routeHolder.value = reactive({ query: { lease_id: '12' } })
+    apiMocks.getMeterSheet.mockResolvedValue([
+      sheet()[0],
+      { ...sheet()[0], room_id: 2, lease_id: 12, room_no: '102', tenant_name: '李四' },
+    ])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+
+    expect(wrapper.vm.visibleRows.map((row) => row.lease_id)).toEqual([12])
+    expect(wrapper.vm.guidedRow.room_no).toBe('102')
+    await wrapper.findAll('button').find((button) => button.text() === '显示全部房间').trigger('click')
+    expect(wrapper.vm.visibleRows).toHaveLength(2)
+    wrapper.vm.moveRowOrder(1)
+    expect(wrapper.vm.guidedRow.room_no).toBe('101')
+    expect(JSON.parse(localStorage.getItem('meter-room-order:v1'))).toEqual(['2:12', '1:11'])
+    wrapper.unmount()
+
+    routeHolder.value = reactive({ query: {} })
+    apiMocks.getMeterSheet.mockResolvedValue([
+      sheet()[0],
+      { ...sheet()[0], room_id: 2, lease_id: 12, room_no: '102', tenant_name: '李四' },
+    ])
+    const second = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    expect(second.vm.entryMode).toBe('guided')
+    expect(second.vm.guidedRow.room_no).toBe('102')
+    expect(localStorage.getItem('meter-entry-mode')).toBe('guided')
+    second.unmount()
+  })
+})
+
 describe('MeterSheet 电表读数低于上次（C-01）', () => {
   it('输入框下限不是上次读数（否则失焦被夹成上次读数、按 0 用量入库）；低于上次读数在状态列标红', async () => {
     apiMocks.getMeterSheet.mockResolvedValue(sheet())
@@ -268,6 +341,26 @@ describe('MeterSheet 电表读数低于上次（C-01）', () => {
     await flushPromises()
     expect(wrapper.vm.rows[0].electric.edit).toBe(5)
     expect(wrapper.find('.desktop-only .meter-status').text()).toContain('低于上次读数')
+    wrapper.unmount()
+  })
+})
+
+describe('MeterSheet 读数异常提醒', () => {
+  it('用电量很大时只提示再次核对，不阻止保存', async () => {
+    localStorage.setItem('meter-entry-mode', 'guided')
+    apiMocks.getMeterSheet.mockResolvedValue(sheet())
+    apiMocks.batchMeter.mockResolvedValue({ created: 0, updated: 1, errors: [] })
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    wrapper.vm.guidedRow.electric.usage_warning_context = { previous_usage: 100, threshold: 300, multiplier: 3 }
+    wrapper.vm.guidedRow.electric.edit = 320
+    await flushPromises()
+
+    expect(wrapper.find('.guided-alert.warning').text()).toContain('请再核对一次表盘')
+    expect(wrapper.find('.meter-status').text()).toContain('请核对用量')
+    await wrapper.vm.save()
+    await flushPromises()
+    expect(apiMocks.batchMeter).toHaveBeenCalled()
     wrapper.unmount()
   })
 })
@@ -669,6 +762,26 @@ describe('MeterSheet 水费按大人、小孩计', () => {
     expect(wrapper.vm.rows[1].water.editMode).toBe('persons')
     expect(wrapper.vm.dirtyCount).toBe(0)
     expect(wrapper.vm.pendingWaterCount).toBe(1)
+  })
+
+  it('逐户模式取消当前户时保留隐藏户的未保存读数', async () => {
+    localStorage.setItem('meter-entry-mode', 'table')
+    document.documentElement.classList.add('simple-mode')
+    apiMocks.getMeterSheet.mockResolvedValue([
+      freshRow(),
+      freshRow({ room_id: 2, lease_id: 12, room_no: '102', water: savedWater() }),
+    ])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    expect(wrapper.vm.entryMode).toBe('guided')
+    wrapper.vm.rows[0].electric.edit = 21
+    wrapper.vm.rows[1].electric.edit = 22
+    expect(wrapper.vm.allDirtyCount).toBe(2)
+    wrapper.vm.discardChanges()
+    expect(wrapper.vm.rows[0].electric.edit).toBe(wrapper.vm.rows[0].electric.__original)
+    expect(wrapper.vm.rows[1].electric.edit).toBe(22)
+    expect(wrapper.vm.allDirtyCount).toBe(1)
+    wrapper.unmount()
   })
 
   it('未锁定的水费记录可删除，删除后留空不再自动预填', async () => {

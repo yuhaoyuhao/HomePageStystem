@@ -72,6 +72,7 @@
 html.font-sm { --fs-2xs: 11.5px; --fs-xs: 12px; --fs-sm: 12.5px; --fs-md: 13px; --fs-lg: 14px; --fs-section: 16px; --fs-title: 29px; --fs-kpi: 20px; --fs-hero: 29px; --fs-display: 78px; --fs-icon: 15px; --fs-input-mobile: 16px; --fs-chart: 12px; --control-height: 30px; --sp-15: 10px; --sp-2: 14px; --sp-25: 18px; --sp-3: 20px; }
 html.font-xl { --fs-2xs: 12.5px; --fs-xs: 13px; --fs-sm: 13.5px; --fs-md: 14.5px; --fs-lg: 15.5px; --fs-section: 19px; --fs-title: 36px; --fs-kpi: 25px; --fs-hero: 35px; --fs-display: 100px; --fs-icon: 17px; --fs-input-mobile: 17px; --fs-chart: 13px; --control-height: 36px; --sp-1: 9px; --sp-15: 14px; --sp-2: 18px; --sp-25: 22px; --sp-3: 28px; }
 html.font-max { --fs-2xs: 14.5px; --fs-xs: 15px; --fs-sm: 15.5px; --fs-md: 16.5px; --fs-lg: 18px; --fs-section: 21px; --fs-title: 40px; --fs-kpi: 28px; --fs-hero: 38px; --fs-display: 108px; --fs-icon: 19px; --fs-input-mobile: 18px; --fs-chart: 15px; --control-height: 40px; --sp-1: 10px; --sp-15: 16px; --sp-2: 20px; --sp-25: 26px; --sp-3: 32px; --sp-4: 40px; }
+html.simple-mode { --control-height: 48px; --input-stepper-width: 48px; }
 /* 暗色是独立配色，不是把浅色反过来：面板靠「更亮」浮起（#100e0c → #1b1815 → #232019），
    阴影几乎不起作用。实测 --primary-ink #7cc9b0 在卡片 #1b1a16 上 8.99:1，过 4.5:1。 */
 html.dark {
@@ -374,4 +375,17 @@ body > [role="region"] > ol { z-index: var(--z-toast) !important; }
 @media (max-width: 374px) {
   .stat { flex: 1 1 100%; }
 }
+/* 简洁模式延伸到列表与弹层，复用同一份移动卡片与业务操作。 */
+html.simple-mode .desktop-only { display: none !important; }
+html.simple-mode .mobile-only { display: block !important; }
+html.simple-mode .mobile-only.stack-cards { display: grid !important; }
+html.simple-mode .app-button,
+html.simple-mode .business-td .app-button,
+html.simple-mode .app-input,
+html.simple-mode .app-select,
+html.simple-mode .native-select,
+html.simple-mode .filter-tabs button,
+html.simple-mode .section-tabs button { min-height: var(--control-height); font-size: var(--fs-md); }
+html.simple-mode .filter-tabs, html.simple-mode .section-tabs { flex-wrap: wrap; }
+html.simple-mode .form-grid { grid-template-columns: minmax(0, 1fr); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }

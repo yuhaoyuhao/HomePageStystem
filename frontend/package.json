@@ -13,6 +13,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "e2e:senior": "node scripts/e2e-senior.mjs",
     "check:contrast": "node scripts/check-contrast.mjs",
     "walk": "node scripts/walk.mjs"
   },

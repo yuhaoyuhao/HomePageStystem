@@ -89,6 +89,10 @@
       </div>
     </div>
 
+    <div v-if="query.lease_id" class="active-filter" role="status" data-test="lease-filter">
+      <span>仅显示当前合同 {{ items.find(row => row.lease_id === query.lease_id)?.lease_no || `编号 ${query.lease_id}` }} 的账单</span>
+      <UButton color="neutral" variant="ghost" @click="clearMobileFilter('lease_id')">显示全部合同</UButton>
+    </div>
     <LoadState v-if="error" :error="error" error-description="账单加载失败，请检查网络后重试" @retry="load" />
 
     <template v-else>
@@ -353,10 +357,11 @@ const { items, total, summary, loading, loaded, error, appliedQuery, query, load
   period: route.query.period || '',
   courtyard_id: queryId(route.query.courtyard_id),
   room_id: queryId(route.query.room_id),
+  lease_id: queryId(route.query.lease_id),
   keyword: route.query.keyword || '',
 })
 function resetFilters() {
-  Object.assign(query, { status: '', period: '', courtyard_id: null, room_id: null, keyword: '' })
+  Object.assign(query, { status: '', period: '', courtyard_id: null, room_id: null, lease_id: null, keyword: '' })
   mobileFiltersOpen.value = false
   reload()
 }
@@ -938,6 +943,7 @@ watch(() => route.query, (params) => {
   query.period = params.period || ''
   query.courtyard_id = queryId(params.courtyard_id)
   query.room_id = queryId(params.room_id)
+  query.lease_id = queryId(params.lease_id)
   query.keyword = params.keyword || ''
   reload()
 })

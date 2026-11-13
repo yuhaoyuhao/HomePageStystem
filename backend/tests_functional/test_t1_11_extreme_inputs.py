@@ -67,10 +67,16 @@ def test_config_water_price_exotic_decimals_are_client_errors(env, value):
 
 
 def test_filters_with_period_year_0000_are_harmless(env):
-    """只是筛选条件的 period（账单/读数/水费列表）传 0000-01：返回空或 422，不 500。"""
+    """账期筛选传 0000-01：接口只能返回空结果或固定的 422，不能把非法条件当成正常查询。"""
     for path in ("/bills", "/meter-readings", "/water-charges"):
         r = env.get(path, params={"period": "0000-01"})
         assert r.status in (200, 422), (path, r.status)
+        if r.status == 200:
+            payload = r.data
+            if isinstance(payload, dict):
+                assert payload["items"] == [] and payload["total"] == 0, (path, payload)
+            else:
+                assert payload == [], (path, payload)
 
 
 # ------------------------------------------------------------------ 账期范围（抄表 / 水费入口）

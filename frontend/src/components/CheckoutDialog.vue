@@ -70,18 +70,28 @@
           <div class="settle-card preview-card" :class="{ stale: previewLoading }">
             <div class="settle-row"><span>实收押金合计</span><b class="num">{{ money(preview.deposit) }}</b></div>
             <div class="settle-row">
-              <span>{{ preview.unpaid_total >= 0 ? '欠缴账单合计' : '多缴合计' }}</span>
-              <b class="num">{{ preview.unpaid_total >= 0 ? money(-Number(preview.unpaid_total)) : money(Math.abs(preview.unpaid_total)) }}</b>
+              <span>欠缴账单合计</span>
+              <b class="num">−{{ money(settlementArrears(preview)) }}</b>
             </div>
             <div class="settle-row"><span>赔偿扣款</span><b class="num">{{ money(-Number(preview.compensation)) }}</b></div>
-            <div v-if="Number(preview.overpaid) > 0" class="settle-row" data-test="preview-overpaid"><span>{{ preview.refund > 0 ? '多缴（并入退还）' : '多缴（抵扣欠款）' }}</span><b class="num tone-ok">+{{ money(preview.overpaid) }}</b></div>
+            <div v-if="settlementOverpaid(preview) > 0" class="settle-row" data-test="preview-overpaid"><span>{{ preview.refund > 0 ? '多缴（并入退还）' : '多缴（抵扣欠款）' }}</span><b class="num tone-ok">+{{ money(settlementOverpaid(preview)) }}</b></div>
             <div class="settle-divider"></div>
             <div class="settle-row total" data-test="preview-refund">
               <span>{{ preview.refund >= 0 ? '应退租客' : '租客需补缴' }}</span>
               <b class="num" :class="preview.refund >= 0 ? 'tone-ok' : 'tone-danger'">{{ money(Math.abs(preview.refund)) }}</b>
             </div>
+            <div class="settlement-formula" data-test="settlement-formula">
+              <span>实收押金 {{ money(preview.deposit) }}</span>
+              <span>＋多缴 {{ money(settlementOverpaid(preview)) }}</span>
+              <span>−欠费 {{ money(settlementArrears(preview)) }}</span>
+              <span>−赔偿 {{ money(preview.compensation) }}</span>
+              <strong v-if="preview.refund >= 0">＝应退 {{ money(preview.refund) }}</strong>
+              <strong v-else>结算差额 −{{ money(Math.abs(preview.refund)) }}；需补缴 {{ money(Math.abs(preview.refund)) }}</strong>
+            </div>
             <div v-if="preview.water !== undefined && preview.water !== null" class="text-muted result-note" data-test="preview-water">本月水费 {{ money(preview.water) }} · {{ WATER_SOURCE_LABELS[preview.water_source] || '' }}</div>
             <div v-if="preview.occupied_days !== undefined && preview.occupied_days !== null" class="text-muted result-note">当期租金按日折算：{{ preview.occupied_days }} 天 = {{ money(preview.prorated_rent) }}</div>
+            <div v-if="preview.refund > 0" class="result-note result-action">确认后会开押金退还单，实际退款还需到“账单与收付”登记。</div>
+            <div v-else-if="preview.refund < 0" class="result-note result-action">确认退租后将用押金抵扣，差额仍需收取。</div>
             <div v-if="preview.note" class="result-warning">{{ preview.note }}</div>
           </div>
           <CheckoutOffsetBills :offset-bills="preview.offset_bills || []" :manual-bills="previewManualBills" />
@@ -98,23 +108,33 @@
         <div class="settle-row sub"><span>其中房屋押金</span><span class="num">{{ money(resultHouseDeposit) }}</span></div>
         <div class="settle-row sub"><span>其中电费押金</span><span class="num">{{ money(result.electric_deposit ?? 0) }}</span></div>
         <div class="settle-row">
-          <span>{{ result.unpaid_total >= 0 ? '欠缴账单合计' : '多缴合计' }}</span>
-          <b class="num" :class="{ 'tone-ok': result.unpaid_total < 0 }">
-            {{ result.unpaid_total >= 0 ? money(-Number(result.unpaid_total)) : money(Math.abs(result.unpaid_total)) }}
-          </b>
+          <span>欠缴账单合计</span>
+          <b class="num">−{{ money(settlementArrears(result)) }}</b>
         </div>
         <div class="settle-row"><span>赔偿扣款</span><b class="num">{{ money(-Number(result.compensation)) }}</b></div>
-        <div v-if="Number(result.overpaid) > 0" class="settle-row" data-test="result-overpaid"><span>{{ result.refund > 0 ? '多缴（并入退还）' : '多缴（抵扣欠款）' }}</span><b class="num tone-ok">+{{ money(result.overpaid) }}</b></div>
+        <div v-if="settlementOverpaid(result) > 0" class="settle-row" data-test="result-overpaid"><span>{{ result.refund > 0 ? '多缴（并入退还）' : '多缴（抵扣欠款）' }}</span><b class="num tone-ok">+{{ money(settlementOverpaid(result)) }}</b></div>
         <div class="settle-divider"></div>
         <div class="settle-row total">
           <span>{{ result.refund >= 0 ? '应退租客' : '租客需补缴' }}</span>
           <b class="num" :class="result.refund >= 0 ? 'tone-ok' : 'tone-danger'">{{ money(Math.abs(result.refund)) }}</b>
+        </div>
+        <div class="settlement-formula" data-test="settlement-formula">
+          <span>实收押金 {{ money(result.deposit) }}</span>
+          <span>＋多缴 {{ money(settlementOverpaid(result)) }}</span>
+          <span>−欠费 {{ money(settlementArrears(result)) }}</span>
+          <span>−赔偿 {{ money(result.compensation) }}</span>
+          <strong v-if="result.refund >= 0">＝应退 {{ money(result.refund) }}</strong>
+          <strong v-else>结算差额 −{{ money(Math.abs(result.refund)) }}；需补缴 {{ money(Math.abs(result.refund)) }}</strong>
         </div>
         <div class="text-muted result-note">
           当期租金按日折算：{{ result.occupied_days }} 天 = {{ money(result.prorated_rent) }}
           <template v-if="result.bills_created?.length">，已生成账单 {{ result.bills_created.length }} 笔</template>
         </div>
         <div class="text-muted result-note">电费押金与房屋押金一并抵扣欠款后退还</div>
+        <div v-if="result.refund_bill_pending !== false && result.refund > 0" class="result-note result-action" data-test="refund-status">已开押金退还单，实际退款还需到“账单与收付”登记。</div>
+        <div v-else-if="result.refund > 0" class="result-note result-action" data-test="refund-status">押金退还单已处理。</div>
+        <div v-else-if="result.refund < 0" class="result-note result-action" data-test="refund-status">押金已优先抵扣欠费，仍需向租客收取差额。</div>
+        <div v-else class="text-muted result-note">押金与多缴已抵扣欠费，当前无需退款。</div>
         <div v-if="result.note" class="result-warning">{{ result.note }}</div>
       </div>
       <div class="result-offsets">
@@ -155,6 +175,10 @@ const result = ref(null)
 const meta = useMetaStore()
 const limits = computed(() => meta.limits || {})
 const form = reactive({ checkout_date: todayStr(), compensation: 0, electric_reading: null, remark: '' })
+
+// 预览与结果都沿用后端退租公式：实收押金 − 欠缴 − 赔偿 + 多缴。
+const settlementArrears = (settlement) => Math.max(Number(settlement?.unpaid_total) || 0, 0)
+const settlementOverpaid = (settlement) => Math.max(Number(settlement?.overpaid) || 0, 0)
 
 // 押金两笔：deposit_paid 房屋押金实收、electric_deposit_paid 电费押金实收、deposit_total_paid 合计
 const houseDepositPaid = computed(() => props.lease?.deposit_paid ?? props.lease?.deposit ?? 0)
@@ -370,7 +394,10 @@ defineExpose({ visible, saving, result, form, submit, preview, previewLoading, p
 :where(.settle-row b) { color: var(--text-title); }
 .settle-row.total { color: var(--text-title); font-size: var(--fs-md); font-weight: 600; }
 .settle-divider { margin: var(--sp-1) 0; border-top: 1px dashed var(--border); }
+.settlement-formula { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-05) var(--sp-1); margin-top: var(--sp-1); padding-top: var(--sp-1); border-top: 1px solid var(--line-soft); color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.5; }
+.settlement-formula strong { color: var(--text-title); font-size: var(--fs-sm); }
 .result-note, .result-warning { margin-top: var(--sp-1); font-size: var(--fs-xs); line-height: 1.6; }
+.result-action { color: var(--primary-ink); }
 .checkout-preview { display: flex; flex-direction: column; gap: var(--sp-1); margin-top: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--line-soft); }
 .preview-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-1); }
 .preview-heading h3 { margin: 0; color: var(--text-title); font-size: var(--fs-md); }

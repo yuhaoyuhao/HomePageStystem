@@ -184,12 +184,17 @@ def run_seed(api: Api, seed: int):
                 body = {"checkout_date": str(d), **({"compensation": "88.88"} if rnd.random() < 0.3 else {})}
                 before = [(b["id"], b["status"], b["amount_due"], b["amount_received"]) for b in api.bills(lid)]
                 led0 = api.ledger()
+                lease_before = {key: l[key] for key in ("status", "checkout_date", "start_date", "end_date")}
+                room_before = api.data(api.get(f"/rooms/{l['room_id']}/detail"))["room"]["status"]
                 r = api.post(f"/leases/{lid}/checkout", body, dry_run="true")
                 trail.append(f"预览 {body} -> {r.status_code}")
                 assert r.status_code in (200, 400), f"预览异常 {r.status_code} {r.text[:300]}"
                 after = [(b["id"], b["status"], b["amount_due"], b["amount_received"]) for b in api.bills(lid)]
                 assert before == after and led0 == api.ledger(), f"预览有副作用 {trail}"
-                assert api.lease(lid)["status"] == l["status"] or l["status"] in ("active", "expiring")
+                lease_after = api.lease(lid)
+                room_after = api.data(api.get(f"/rooms/{l['room_id']}/detail"))["room"]["status"]
+                assert {key: lease_after[key] for key in lease_before} == lease_before, f"预览改变合同 {trail}"
+                assert room_after == room_before, f"预览改变房态 {trail}"
             elif op == "adjust_refund":
                 bs = [b for b in api.bills(lid) if b["type"] == "deposit_refund" and b["status"] in ("unpaid", "partial")]
                 if bs:

@@ -57,6 +57,36 @@ from ..utils.text import append_remark
 from . import bill_state, locks, meter_chain, water_fee
 
 
+# 只用于抄表页的人工核对提示，不参与账务金额。阈值由水电服务统一给出，
+# 前端只展示提示，避免各页面各自发明「异常用量」口径。
+READING_WARNING_MULTIPLIER = Decimal("3")
+
+
+def _previous_period(period: str) -> str:
+    year, month = (int(part) for part in period.split("-"))
+    if month == 1:
+        return f"{year - 1:04d}-12"
+    return f"{year:04d}-{month - 1:02d}"
+
+
+def _warning_context(period: str, previous_usage: Decimal) -> dict:
+    if previous_usage <= 0:
+        return {
+            "previous_usage": float(previous_usage),
+            "previous_period": period,
+            "threshold": None,
+            "multiplier": None,
+            "zero_reference": True,
+        }
+    return {
+        "previous_usage": float(previous_usage),
+        "previous_period": period,
+        "threshold": float(q2(previous_usage * READING_WARNING_MULTIPLIER)),
+        "multiplier": float(READING_WARNING_MULTIPLIER),
+        "zero_reference": False,
+    }
+
+
 def unit_price(room: Room, meter_type: str) -> Decimal:
     """房间单价优先，否则用院落默认价。
 
@@ -67,6 +97,89 @@ def unit_price(room: Room, meter_type: str) -> Decimal:
     if price is not None:
         return price
     return room.courtyard.water_price if meter_type == "water" else room.courtyard.electric_price
+
+
+def _full_comparable_month(lease: Lease, period: str) -> bool:
+    """当前账期是否由同一合同完整覆盖，可作为上次账期的资格条件。
+
+    起租月、合同结束月按实际天数计，不作同比参考；到期后的超期占用月按整月计。
+    """
+    start, end = period_range(period)
+    if lease.start_date > start:
+        return False
+    if lease.end_date < end and period <= lease.end_date.strftime("%Y-%m"):
+        return False
+    return True
+
+
+def reading_warning_contexts(db: Session, leases: Iterable[Lease], meter_type: str, period: str) -> dict[int, dict]:
+    """批量返回抄表页的同比参考，避免整页逐合同查询。"""
+    eligible = {
+        lease.id: lease
+        for lease in leases
+        if _full_comparable_month(lease, period)
+    }
+    if not eligible or meter_type != "electric":
+        return {}
+    previous_period = _previous_period(period)
+    room_ids = list({lease.room_id for lease in eligible.values()})
+    rows = (
+        db.query(MeterReading)
+        .filter(
+            MeterReading.room_id.in_(room_ids),
+            MeterReading.meter_type == meter_type,
+            MeterReading.billing_month <= previous_period,
+        )
+        .order_by(MeterReading.room_id, MeterReading.billing_month, MeterReading.reading_date, MeterReading.id)
+        .all()
+    )
+    by_room: dict[int, list[MeterReading]] = {}
+    for row in rows:
+        by_room.setdefault(row.room_id, []).append(row)
+    result: dict[int, dict] = {}
+    for lease_id, lease in eligible.items():
+        candidates = [
+            row for row in by_room.get(lease.room_id, [])
+            if row.lease_id == lease_id and row.billing_month == previous_period and row.usage_amount is not None
+        ]
+        if not candidates:
+            continue
+        row = candidates[-1]
+        chain = by_room.get(lease.room_id, [])
+        try:
+            row_index = next(index for index, candidate in enumerate(chain) if candidate.id == row.id)
+        except StopIteration:
+            continue
+        previous_chain_row = chain[row_index - 1] if row_index else None
+        if previous_chain_row is None or previous_chain_row.billing_month != _previous_period(row.billing_month):
+            continue
+        if not _full_comparable_month(lease, row.billing_month):
+            continue
+        previous_usage = Decimal(row.usage_amount)
+        result[row.lease_id] = _warning_context(row.billing_month, previous_usage)
+    return result
+
+
+def reading_warning_for_context(record: MeterReading | None, context: dict | None) -> dict | None:
+    """用已批量取出的参考生成提示，供抄表页序列化。"""
+    if record is None or record.usage_amount is None or context is None:
+        return None
+    usage = Decimal(record.usage_amount)
+    if context.get("zero_reference"):
+        if usage <= 0:
+            return None
+        return {
+            **context,
+            "usage": float(usage),
+            "message": f"上个账期 {context['previous_period']} 的用电量为 0 度，本次为 {usage} 度，请再核对一次表盘。",
+        }
+    if context.get("threshold") is None or usage <= Decimal(str(context["threshold"])):
+        return None
+    return {
+        **context,
+        "usage": float(usage),
+        "message": f"本次用电 {usage} 度，超过上个账期 {context['previous_period']} 的 {context['previous_usage']} 度的 {context['multiplier']} 倍，请再核对一次表盘。",
+    }
 
 
 def utility_carrier_bills(

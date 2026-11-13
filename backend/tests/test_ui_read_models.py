@@ -27,6 +27,296 @@ def test_room_detail_exposes_effective_prices_without_changing_overrides(client,
     assert free["effective_electric_price"] == 0.0
 
 
+def test_room_detail_current_lease_account_summary_ignores_room_history_and_deposit_is_separate(client, admin, base_data):
+    """房间详情的一户明白账按当前合同全量汇总，不被房间历史账单截断；押金单独统计。"""
+    lease = _create_lease(
+        client,
+        admin,
+        room_id=base_data["room1"],
+        tenant_id=base_data["tenant_id"],
+        start_date=TODAY.replace(day=1),
+        end_date=TODAY + timedelta(days=300),
+        rent_price="1000",
+        deposit="500",
+    )
+    generated = client.post("/api/v1/bills/generate", headers=admin, json={"period": CUR_MONTH_STR})
+    assert generated.status_code == 200, generated.text
+    deposit = deposit_bill_of(client, admin, lease["id"])
+    rent = next(
+        bill for bill in bills_of(client, admin, lease["id"])
+        if bill["type"] == "rent" and bill["period"] == CUR_MONTH_STR
+    )
+    pay_off(client, admin, deposit["id"], "500")
+    pay_off(client, admin, rent["id"], "400")
+    old_bill = client.post(
+        "/api/v1/bills",
+        headers=admin,
+        json={
+            "lease_id": lease["id"],
+            "type": "other",
+            "period": "2026-08",
+            "amount_due": "700",
+            "due_date": "2026-08-01",
+        },
+    )
+    assert old_bill.status_code == 200, old_bill.text
+
+    response = client.get(f"/api/v1/rooms/{base_data['room1']}/detail", headers=admin)
+    assert response.status_code == 200, response.text
+    summary = response.json()["data"]["room"]["current_lease"]["account_summary"]
+    assert summary["period"] == CUR_MONTH_STR
+    assert summary["period_has_bill"] is True
+    assert summary["period_due"] == pytest.approx(1000.0)
+    assert summary["period_received"] == pytest.approx(400.0)
+    assert summary["period_remaining"] == pytest.approx(600.0)
+    assert summary["remaining_total"] == pytest.approx(1300.0)
+    assert summary["outstanding_bill_count"] == 2
+    assert summary["deposit_received"] == pytest.approx(500.0)
+    assert summary["house_deposit_received"] == pytest.approx(500.0)
+    assert summary["electric_deposit_received"] == pytest.approx(0.0)
+
+
+def test_room_detail_account_summary_separates_checked_out_tenant_from_new_occupant(client, admin, base_data):
+    """同房旧租客退租后仍欠费，新租客入住时，明白账只算新合同。"""
+    old = _create_lease(
+        client, admin, room_id=base_data["room1"], tenant_id=base_data["tenant_id"],
+        start_date=TODAY - timedelta(days=90), end_date=TODAY - timedelta(days=10), rent_price="1000",
+    )
+    old_bill = client.post("/api/v1/bills", headers=admin, json={
+        "lease_id": old["id"], "type": "other", "period": "2026-08", "amount_due": "600", "due_date": "2026-08-01",
+    })
+    assert old_bill.status_code == 200, old_bill.text
+    checkout = client.post(f"/api/v1/leases/{old['id']}/checkout", headers=admin, json={"checkout_date": str(TODAY - timedelta(days=10))})
+    assert checkout.status_code == 200, checkout.text
+
+    new_tenant = _create_tenant(client, admin, name="新租客", phone="13800000009", id_card_no="110101199001011239")
+    new = _create_lease(
+        client, admin, room_id=base_data["room1"], tenant_id=new_tenant,
+        start_date=TODAY - timedelta(days=9), end_date=TODAY + timedelta(days=300), rent_price="1000",
+    )
+    new_bill = client.post("/api/v1/bills", headers=admin, json={
+        "lease_id": new["id"], "type": "other", "period": CUR_MONTH_STR, "amount_due": "300", "due_date": TODAY.isoformat(),
+    })
+    assert new_bill.status_code == 200, new_bill.text
+
+    response = client.get(f"/api/v1/rooms/{base_data['room1']}/detail", headers=admin)
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["room"]["current_lease"]["id"] == new["id"]
+    assert data["room"]["current_lease"]["tenant_id"] == new_tenant
+    summary = data["room"]["current_lease"]["account_summary"]
+    assert summary["remaining_total"] == pytest.approx(300.0)
+    assert summary["outstanding_bill_count"] == 1
+    assert all(bill["lease_id"] == new["id"] for bill in data["bills"] if bill["id"] == new_bill.json()["data"]["id"])
+    assert any(bill["id"] == old_bill.json()["data"]["id"] for bill in data["bills"])
+
+
+def test_room_detail_account_summary_reads_more_than_recent_bill_page(client, admin, base_data):
+    """房间详情只展示最近 30 张账单，但明白账必须汇总当前合同全部 35 张。"""
+    lease = _create_lease(
+        client, admin, room_id=base_data["room1"], tenant_id=base_data["tenant_id"],
+        start_date=TODAY.replace(day=1), end_date=TODAY + timedelta(days=300), rent_price="1000",
+    )
+    created = []
+    for index in range(35):
+        response = client.post("/api/v1/bills", headers=admin, json={
+            "lease_id": lease["id"], "type": "other", "period": "2026-08", "amount_due": "1", "due_date": "2026-08-01",
+            "remark": f"明白账长列表 {index:02d}",
+        })
+        assert response.status_code == 200, response.text
+        created.append(response.json()["data"]["id"])
+    response = client.get(f"/api/v1/rooms/{base_data['room1']}/detail", headers=admin)
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert len(data["bills"]) == 30
+    summary = data["room"]["current_lease"]["account_summary"]
+    assert summary["remaining_total"] == pytest.approx(35.0)
+    assert summary["outstanding_bill_count"] == 35
+    assert len({bill["id"] for bill in data["bills"]}) == 30
+    assert set(bill["id"] for bill in data["bills"]) != set(created)
+
+
+def test_room_detail_does_not_inherit_non_contiguous_same_tenant_history(client, admin, base_data):
+    """同租客但中间有空档的历史合同不属于续约链，不应出现在当前户明白账。"""
+    old = _create_lease(
+        client, admin, room_id=base_data["room1"], tenant_id=base_data["tenant_id"],
+        start_date=TODAY - timedelta(days=90), end_date=TODAY - timedelta(days=30), rent_price="1000",
+    )
+    old_bill = client.post("/api/v1/bills", headers=admin, json={
+        "lease_id": old["id"], "type": "other", "period": "2026-07", "amount_due": "600", "due_date": "2026-07-01",
+    })
+    assert old_bill.status_code == 200, old_bill.text
+    checkout = client.post(f"/api/v1/leases/{old['id']}/checkout", headers=admin, json={"checkout_date": str(TODAY - timedelta(days=30))})
+    assert checkout.status_code == 200, checkout.text
+    current = _create_lease(
+        client, admin, room_id=base_data["room1"], tenant_id=base_data["tenant_id"],
+        start_date=TODAY - timedelta(days=10), end_date=TODAY + timedelta(days=300), rent_price="1000",
+    )
+    current_bill = client.post("/api/v1/bills", headers=admin, json={
+        "lease_id": current["id"], "type": "other", "period": CUR_MONTH_STR, "amount_due": "300", "due_date": TODAY.isoformat(),
+    })
+    assert current_bill.status_code == 200, current_bill.text
+    summary = client.get(f"/api/v1/rooms/{base_data['room1']}/detail", headers=admin).json()["data"]["room"]["current_lease"]["account_summary"]
+    assert summary["remaining_total"] == pytest.approx(300.0)
+    assert summary["predecessor_arrears"] == []
+
+
+def test_room_detail_pending_contract_is_reserved_until_move_in(client, admin, base_data):
+    """没有在住合同、只有未来合同的房间应明确返回待生效预订合同。"""
+    tenant = _create_tenant(client, admin, name="预订租客", phone="13800000010", id_card_no="110101199001011240")
+    pending = _create_lease(
+        client, admin, room_id=base_data["room1"], tenant_id=tenant,
+        start_date=TODAY + timedelta(days=30), end_date=TODAY + timedelta(days=330), rent_price="1000",
+    )
+    data = client.get(f"/api/v1/rooms/{base_data['room1']}/detail", headers=admin).json()["data"]
+    assert data["room"]["status"] == "booked"
+    assert data["room"]["current_lease"]["id"] == pending["id"]
+    assert data["room"]["current_lease"]["status"] == "pending"
+    assert data["room"]["current_lease"]["tenant_id"] == tenant
+
+
+def test_room_detail_prefers_live_contract_over_future_reservation(client, admin, base_data):
+    """同一房间已有在住合同和未来待生效预订时，当前合同仍是实际在住合同。"""
+    live_tenant = base_data["tenant_id"]
+    pending_tenant = _create_tenant(client, admin, name="未来租客", phone="13800000011", id_card_no="110101199001011241")
+    pending = _create_lease(
+        client, admin, room_id=base_data["room1"], tenant_id=pending_tenant,
+        start_date=TODAY + timedelta(days=21), end_date=TODAY + timedelta(days=321), rent_price="1000",
+    )
+    live = _create_lease(
+        client, admin, room_id=base_data["room1"], tenant_id=live_tenant,
+        start_date=TODAY - timedelta(days=10), end_date=TODAY + timedelta(days=20), rent_price="1000",
+    )
+    data = client.get(f"/api/v1/rooms/{base_data['room1']}/detail", headers=admin).json()["data"]
+    assert data["room"]["current_lease"]["id"] == live["id"]
+    assert data["room"]["current_lease"]["status"] in {"active", "expiring"}
+    assert data["room"]["current_lease"]["id"] != pending["id"]
+
+
+def test_room_detail_account_summary_caps_one_overpaid_bill_without_hiding_another_current_debt(client, admin, base_data):
+    """同一账期一张多缴单和另一张欠费单并存时，实收按单封顶、还差按单相加。"""
+    old = _create_lease(
+        client,
+        admin,
+        room_id=base_data["room1"],
+        tenant_id=base_data["tenant_id"],
+        start_date=TODAY.replace(month=8, day=1),
+        end_date=TODAY.replace(month=8, day=31),
+        rent_price="1000",
+    )
+    generated = client.post("/api/v1/bills/generate", headers=admin, json={"period": CUR_MONTH_STR})
+    assert generated.status_code == 200, generated.text
+    rent = next(
+        bill for bill in bills_of(client, admin, old["id"])
+        if bill["type"] == "rent" and bill["period"] == CUR_MONTH_STR
+    )
+    pay_off(client, admin, rent["id"], "950")
+    renewed = client.post(
+        f"/api/v1/leases/{old['id']}/renew",
+        headers=admin,
+        json={"end_date": "2027-08-31", "rent_price": "900"},
+    )
+    assert renewed.status_code == 200, renewed.text
+    current = renewed.json()["data"]
+    other = client.post(
+        "/api/v1/bills",
+        headers=admin,
+        json={
+            "lease_id": current["id"],
+            "type": "other",
+            "period": CUR_MONTH_STR,
+            "amount_due": "300",
+            "due_date": TODAY.isoformat(),
+        },
+    )
+    assert other.status_code == 200, other.text
+
+    response = client.get(f"/api/v1/rooms/{base_data['room1']}/detail", headers=admin)
+    assert response.status_code == 200, response.text
+    summary = response.json()["data"]["room"]["current_lease"]["account_summary"]
+    assert summary["period_due"] == pytest.approx(1200.0)
+    assert summary["period_received"] == pytest.approx(900.0)
+    assert summary["period_remaining"] == pytest.approx(300.0)
+    assert summary["remaining_total"] == pytest.approx(300.0)
+    assert summary["outstanding_bill_count"] == 1
+
+
+def test_room_detail_account_summary_keeps_predecessor_arrears_after_renewal(client, admin, base_data):
+    """续约后新合同已结清时，明白账仍列出续约前合同的有效欠款并可按旧合同收款。"""
+    old = _create_lease(
+        client,
+        admin,
+        room_id=base_data["room1"],
+        tenant_id=base_data["tenant_id"],
+        start_date=TODAY.replace(month=8, day=1),
+        end_date=TODAY.replace(month=8, day=31),
+        rent_price="1000",
+    )
+    generated_old = client.post("/api/v1/bills/generate", headers=admin, json={"period": "2026-08"})
+    assert generated_old.status_code == 200, generated_old.text
+    old_rent = next(
+        bill for bill in bills_of(client, admin, old["id"])
+        if bill["type"] == "rent" and bill["period"] == "2026-08"
+    )
+    pay_off(client, admin, old_rent["id"], "400")
+    renewed = client.post(
+        f"/api/v1/leases/{old['id']}/renew",
+        headers=admin,
+        json={"end_date": "2027-08-31", "rent_price": "1000"},
+    )
+    assert renewed.status_code == 200, renewed.text
+    current = renewed.json()["data"]
+    generated_current = client.post("/api/v1/bills/generate", headers=admin, json={"period": CUR_MONTH_STR})
+    assert generated_current.status_code == 200, generated_current.text
+    current_rent = next(
+        bill for bill in bills_of(client, admin, current["id"])
+        if bill["type"] == "rent" and bill["period"] == CUR_MONTH_STR
+    )
+    pay_off(client, admin, current_rent["id"], str(current_rent["amount_due"]))
+
+    response = client.get(f"/api/v1/rooms/{base_data['room1']}/detail", headers=admin)
+    assert response.status_code == 200, response.text
+    summary = response.json()["data"]["room"]["current_lease"]["account_summary"]
+    assert summary["current_remaining_total"] == pytest.approx(0.0)
+    assert summary["period_remaining"] == pytest.approx(0.0)
+    assert summary["remaining_total"] == pytest.approx(600.0)
+    assert summary["predecessor_arrears"] == [{
+        "lease_id": old["id"],
+        "lease_no": old["lease_no"],
+        "remaining": pytest.approx(600.0),
+    }]
+
+
+def test_room_detail_month_totals_include_both_parts_of_same_month_renewal(client, admin, base_data):
+    """同月续约的两段都计入本月应交/已交，前驱结清后仍保留其已收历史。"""
+    old = _create_lease(
+        client, admin, room_id=base_data["room1"], tenant_id=base_data["tenant_id"],
+        start_date=TODAY.replace(day=1), end_date=TODAY.replace(day=15), rent_price="1000",
+    )
+    renewed = client.post(
+        f"/api/v1/leases/{old['id']}/renew", headers=admin,
+        json={"end_date": str(TODAY + timedelta(days=365)), "rent_price": "1000"},
+    )
+    assert renewed.status_code == 200, renewed.text
+    current = renewed.json()["data"]
+    generated = client.post("/api/v1/bills/generate", headers=admin, json={"period": CUR_MONTH_STR})
+    assert generated.status_code == 200, generated.text
+    old_rent = next(b for b in bills_of(client, admin, old["id"]) if b["type"] == "rent" and b["period"] == CUR_MONTH_STR)
+    current_rent = next(b for b in bills_of(client, admin, current["id"]) if b["type"] == "rent" and b["period"] == CUR_MONTH_STR)
+    pay_off(client, admin, old_rent["id"], "400")
+    pay_off(client, admin, current_rent["id"], str(current_rent["amount_due"]))
+    summary = client.get(f"/api/v1/rooms/{base_data['room1']}/detail", headers=admin).json()["data"]["room"]["current_lease"]["account_summary"]
+    assert summary["period_due"] == 1000
+    assert summary["period_received"] == 900
+    assert summary["period_remaining"] == 100
+    pay_off(client, admin, old_rent["id"], "100")
+    summary = client.get(f"/api/v1/rooms/{base_data['room1']}/detail", headers=admin).json()["data"]["room"]["current_lease"]["account_summary"]
+    assert summary["period_due"] == 1000
+    assert summary["period_received"] == 1000
+    assert summary["period_remaining"] == 0
+    assert summary["predecessor_arrears"] == []
+
+
 def test_tenant_detail_retains_current_lease_without_revealing_identity(client, admin, base_data):
     lease = _create_lease(client, admin, room_id=base_data["room1"], tenant_id=base_data["tenant_id"],
                           start_date=TODAY, end_date=TODAY + timedelta(days=300), rent_price="1000")

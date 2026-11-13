@@ -92,6 +92,7 @@ def meter_sheet(
         for c in db.query(WaterCharge).filter(WaterCharge.lease_id.in_(lease_ids), WaterCharge.billing_month == period)
     }
     water_prices = water_fee.prices(db)
+    warning_contexts = utility_billing.reading_warning_contexts(db, leases, "electric", period)
 
     rows = []
     for lease in leases:
@@ -113,7 +114,7 @@ def meter_sheet(
             "segment_start": seg_start.isoformat(),
             "water": _water_cell(lease, water_map.get(lease.id), current_map.get((lease.id, "water")),
                                  water_prices, paid_set, partial_month),
-            "electric": _cell(room, lease, "electric", period, seg_start, current_map, chain_map, paid_set),
+            "electric": _cell(room, lease, "electric", period, seg_start, current_map, chain_map, paid_set, warning_contexts.get(lease.id)),
         }
         rows.append(row)
     rows.sort(key=lambda r: (r["courtyard_name"] or "", r["room_no"], r["segment_start"]))
@@ -148,7 +149,7 @@ def _water_cell(lease: Lease, charge: WaterCharge | None, legacy: MeterReading |
 
 
 def _cell(room: Room, lease: Lease, mtype: str, period: str, seg_start: date,
-          current_map: dict, chain_map: dict, paid_set: set) -> dict:
+          current_map: dict, chain_map: dict, paid_set: set, warning_context: dict | None) -> dict:
     current = current_map.get((lease.id, mtype))
     if current is not None:
         prev_value = current.previous_reading
@@ -169,6 +170,9 @@ def _cell(room: Room, lease: Lease, mtype: str, period: str, seg_start: date,
         "unit_price": float(current.unit_price) if current else float(utility_billing.unit_price(room, mtype)),
         "reading_id": current.id if current else None,
         "locked": lease.id in paid_set,
+        # 仅用于抄表页的非阻断核对提示；阈值由 utility_billing 统一计算，前端不重推口径。
+        "usage_warning_context": warning_context,
+        "usage_warning": utility_billing.reading_warning_for_context(current, warning_context),
     }
 
 
@@ -213,7 +217,21 @@ def _batch_create(body: MeterBatchIn, request: Request, db: Session, user):
                 seg_lease = item.lease_id
             seg = meter_chain.segment(db, room.id, "water", body.period, seg_lease)
         utility_billing.reject_new_water_reading(seg)
-    created, updated, errors = 0, 0, []
+    # 批量保存的核对参考一次性取出；不要在每条读数成功后各查一次合同与历史链。
+    resolved_lease_ids = set()
+    for item in body.items:
+        room = db.get(Room, item.room_id)
+        if room is None:
+            continue
+        try:
+            resolved = utility_billing.resolve_lease(db, room, body.period, item.reading_date or today(), item.lease_id)
+        except HTTPException:
+            resolved = item.lease_id
+        if resolved is not None:
+            resolved_lease_ids.add(resolved)
+    warning_leases = db.query(Lease).filter(Lease.id.in_(resolved_lease_ids)).all() if resolved_lease_ids else []
+    warning_contexts = utility_billing.reading_warning_contexts(db, warning_leases, "electric", body.period)
+    created, updated, errors, warnings = 0, 0, [], []
     for item in body.items:
         room = db.get(Room, item.room_id)
         if room is None:
@@ -230,13 +248,22 @@ def _batch_create(body: MeterBatchIn, request: Request, db: Session, user):
             # 每行一个 savepoint：某行在改完读数之后才被拒（如下月已结清、应收低于已收），
             # 不回滚的话下面的 commit 会把这行改了一半的读数一起提交
             with db.begin_nested():
-                _, action = utility_billing.record_reading(
+                record, action = utility_billing.record_reading(
                     db, room, item.meter_type, body.period, item.reading, reading_date, user.id, seg_lease
                 )
             if action == "created":
                 created += 1
             else:
                 updated += 1
+            warning = utility_billing.reading_warning_for_context(record, warning_contexts.get(seg_lease))
+            if warning:
+                warnings.append({
+                    "room_id": item.room_id,
+                    "room_no": room.room_no,
+                    "lease_id": seg_lease,
+                    "meter_type": item.meter_type,
+                    **warning,
+                })
         except HTTPException as e:
             errors.append({
                 "room_id": item.room_id, "room_no": room.room_no, "lease_id": seg_lease,
@@ -244,7 +271,7 @@ def _batch_create(body: MeterBatchIn, request: Request, db: Session, user):
             })
     log_op(db, user.id, "抄表", "批量录入", {"period": body.period, "created": created, "updated": updated, "errors": len(errors)}, ip=client_ip(request))
     db.commit()
-    return ok({"period": body.period, "created": created, "updated": updated, "errors": errors})
+    return ok({"period": body.period, "created": created, "updated": updated, "errors": errors, "warnings": warnings})
 
 
 @router.post("")

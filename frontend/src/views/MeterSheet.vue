@@ -1,15 +1,22 @@
 <template>
   <div class="page-card meter-page">
-    <PageHeader title="抄表录入" description="水费按大人、小孩数每月计（单价见系统设置），电费按电表读数计；请先录本月水电再生成账单、收房租，账单结清后本月记录不可修改">
+    <PageHeader title="抄表录入" :description="entryMode === 'guided' ? '核对房号和上次读数，录完这一户再保存。' : '水费按大人、小孩数每月计（单价见系统设置），电费按电表读数计；请先录本月水电再生成账单、收房租，账单结清后本月记录不可修改'">
       <template #actions>
         <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="loading" :disabled="saving" @click="load">重新加载</UButton>
         <UButton class="meter-header-save" color="primary" icon="i-lucide-save" :loading="saving" :disabled="loading || !saveCount || !contextMatchesLoaded" @click="save">保存本页</UButton>
       </template>
     </PageHeader>
 
+    <details class="meter-options" :open="entryMode !== 'guided'">
+    <summary v-if="entryMode === 'guided'">{{ period }} · {{ courtyardItems.find(item => item.value === courtyardId)?.label || '全部院落' }} · 切换账期或抄表方式</summary>
     <div class="context-panel" role="group" aria-label="抄表筛选与状态">
       <USelect v-model="courtyardId" :items="courtyardItems" value-key="value" placeholder="全部院落" aria-label="院落" :disabled="saving" @update:model-value="onContextChange" />
       <PeriodInput v-model="period" aria-label="账期" :disabled="saving" @change="onContextChange" />
+      <div class="meter-entry-mode" role="group" aria-label="抄表方式">
+        <span class="mode-label">抄表方式</span>
+        <button type="button" class="mode-button" :class="{ active: entryMode === 'guided' }" :aria-pressed="entryMode === 'guided'" :disabled="saving" @click="setEntryMode('guided')">逐户抄表</button>
+        <button type="button" class="mode-button" :class="{ active: entryMode === 'table' }" :aria-pressed="entryMode === 'table'" :disabled="saving" @click="setEntryMode('table')">整页录入</button>
+      </div>
       <!-- 四色计数条：2px 间隙露出底色当分隔线，每格左侧一道语义色标 -->
       <div class="counters" aria-label="本页房间状态">
         <div class="ct done"><span>已录入</span><b class="num">{{ roomTally.done }}</b><i>间</i></div>
@@ -27,7 +34,8 @@
       <span class="meter-prices">水费 大人 {{ priceSummary.water == null ? '—' : money(priceSummary.water) }} · 小孩 {{ priceSummary.waterChild == null ? '—' : money(priceSummary.waterChild) }}/人·月 · 电价 {{ priceSummary.electric == null ? '—' : money(priceSummary.electric) }}/度</span>
       <span class="text-muted meter-enter-help">Enter 跳到下一格</span>
     </div>
-    <div v-if="roomFilter" class="active-filter" role="status">
+    </details>
+    <div v-if="roomFilter || leaseFilter" class="active-filter" role="status">
       <span>仅显示房间 <strong class="num">{{ roomFilterLabel }}</strong><template v-if="!loading && !visibleRows.length">：该房间本账期没有在租合同，无需抄表</template><template v-if="hiddenDirtyCount">；其他房间还有 {{ hiddenDirtyCount }} 项未保存</template></span>
       <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-x" @click="clearRoomFilter">显示全部房间</UButton>
     </div>
@@ -38,7 +46,54 @@
     <LoadState v-if="loadError" :error="loadError" error-description="抄表数据加载失败，请检查网络后重试" @retry="load" />
 
     <template v-else>
-      <div class="desktop-only meter-table-wrap">
+      <section v-if="entryMode === 'guided'" class="guided-meter" aria-label="逐户抄表">
+        <div class="guided-nav">
+          <div class="guided-progress">
+            <strong>逐户抄表</strong>
+            <span v-if="guidedRow">第 <span class="num">{{ guidedIndex + 1 }}</span> / <span class="num">{{ orderedRows.length }}</span> 户</span>
+            <span v-else>当前账期没有在租房间</span>
+          </div>
+          <div class="guided-nav-actions">
+            <UButton color="neutral" variant="outline" size="sm" icon="i-lucide-chevron-left" :disabled="saving || dirtyCount > 0 || guidedIndex <= 0" @click="moveGuided(-1)">上一户</UButton>
+            <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-forward" :disabled="saving || dirtyCount > 0 || !guidedRow || guidedIndex >= orderedRows.length - 1" @click="skipGuided">跳过</UButton>
+            <UButton color="neutral" variant="outline" size="sm" trailing-icon="i-lucide-chevron-right" :disabled="saving || !guidedRow || dirtyCount > 0 || guidedIndex >= orderedRows.length - 1" @click="moveGuided(1)">下一户</UButton>
+          </div>
+        </div>
+        <article v-if="guidedRow" class="guided-card">
+          <header class="guided-card-head">
+            <div class="meter-room-cell"><RoomCode :code="guidedRow.room_no" /><strong>{{ guidedRow.tenant_name || '空置' }}</strong><span v-if="segmentLabel(guidedRow)" class="segment-tag num" :title="segmentHint(guidedRow)">{{ segmentLabel(guidedRow) }}</span></div>
+            <MeterStatus :row="guidedRow" />
+          </header>
+          <div class="guided-last-reading" role="status">
+            <span>上次电表读数</span>
+            <strong class="num">{{ guidedRow.electric.previous_reading ?? '—' }} 度</strong>
+            <span class="text-muted">本次读数只能填不小于上次的数字</span>
+          </div>
+          <section class="guided-section" :aria-label="`${guidedRow.room_no}水费录入`">
+            <div class="utility-heading"><h3><UIcon name="i-lucide-droplets" aria-hidden="true" />水费</h3><span>按人数或金额</span></div>
+            <WaterInput :row="guidedRow" />
+            <div class="guided-amount"><span>本月水费</span><AmountValue :value="waterPreview(guidedRow.water)" tone="ok" /></div>
+          </section>
+          <section class="guided-section" :aria-label="`${guidedRow.room_no}电费录入`">
+            <div class="utility-heading"><h3><UIcon name="i-lucide-zap" aria-hidden="true" />电费</h3><span>按电表读数</span></div>
+            <div class="guided-electric-line"><MeterInput :cell="guidedRow.electric" unit="度" :row="guidedRow" @change="updateCell(guidedRow.electric, $event)" /><span class="guided-usage"><span>用电量</span><strong class="num">{{ calcUsage(guidedRow.electric) ?? '—' }} 度</strong></span><AmountValue :value="calcAmount(guidedRow.electric)" tone="ok" /></div>
+            <p v-if="guidedRow.electric.error" class="guided-alert danger" role="alert">{{ guidedRow.electric.error }}</p>
+            <p v-else-if="electricCheckHint(guidedRow.electric)" class="guided-alert warning" role="status"><UIcon name="i-lucide-triangle-alert" aria-hidden="true" />{{ electricCheckHint(guidedRow.electric) }}</p>
+          </section>
+          <div class="guided-card-actions">
+            <div class="guided-order-actions" aria-label="调整走访顺序">
+              <span class="text-muted">走访顺序</span>
+              <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-arrow-up" :disabled="saving || dirtyCount > 0 || guidedIndex <= 0" @click="moveRowOrder(-1)">上移</UButton>
+              <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-arrow-down" :disabled="saving || dirtyCount > 0 || guidedIndex >= orderedRows.length - 1" @click="moveRowOrder(1)">下移</UButton>
+            </div>
+            <UButton color="primary" icon="i-lucide-save" :loading="saving" :disabled="loading || !saveCount || !contextMatchesLoaded" @click="save">保存并下一户</UButton>
+          </div>
+        </article>
+        <div v-else-if="!loading" class="empty-state">该账期没有在租房间</div>
+      </section>
+
+      <template v-else-if="entryMode === 'table'">
+      <div v-if="!simpleMode" class="desktop-only meter-table-wrap">
         <DataTable :rows="visibleRows" :columns="meterColumns" :column-groups="meterColumnGroups" :loading="loading" empty-label="该账期没有在租房间">
           <template #room="{ row }">
             <div class="meter-room-cell"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.tenant_name || '空置' }}</span><span v-if="segmentLabel(row)" class="segment-tag num" :title="segmentHint(row)">{{ segmentLabel(row) }}</span></div>
@@ -77,6 +132,7 @@
         </div>
         <div v-if="!loading && !visibleRows.length" class="empty-state">该账期没有在租房间</div>
       </div>
+      </template>
 
       <!-- 有东西可保存（含预填待确认）、正在保存、或要给「返回账单」入口时才出现；没改动时不占屏 -->
       <div v-if="saveCount || saving || showReturn" class="meter-save-bar">
@@ -136,17 +192,104 @@ const period = ref(normalizePeriod(Array.isArray(route?.query?.period) ? route.q
 const rows = ref([])
 // 抄表接口按院落取整页，没有房间参数；筛选房间后只保存可见项目，避免写入隐藏房间的预填水费。
 const roomFilter = ref(queryId(route?.query?.room_id))
-const visibleRows = computed(() => (roomFilter.value ? rows.value.filter((row) => row.room_id === roomFilter.value) : rows.value))
-const roomFilterLabel = computed(() => rows.value.find((row) => row.room_id === roomFilter.value)?.room_no || `编号 ${roomFilter.value}`)
-const clearRoomFilter = () => { roomFilter.value = null; returnReady.value = false; saveResult.value = null }
+const leaseFilter = ref(queryId(route?.query?.lease_id))
+const simpleMode = ref(document.documentElement.classList.contains('simple-mode'))
+const readLocal = (key) => {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+const entryMode = ref(simpleMode.value || readLocal('simple-home') === 'true' ? 'guided' : (readLocal('meter-entry-mode') || 'table'))
+if (!['guided', 'table'].includes(entryMode.value)) entryMode.value = 'table'
+const setEntryMode = (mode) => {
+  if (!['guided', 'table'].includes(mode)) return
+  entryMode.value = mode
+  try { localStorage.setItem('meter-entry-mode', mode) } catch { /* 本机存储不可用时仍可使用当前页 */ }
+}
+const orderKey = 'meter-room-order:v1'
+const readOrder = () => {
+  try {
+    const value = JSON.parse(localStorage.getItem(orderKey) || '[]')
+    return Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []
+  } catch { return [] }
+}
+const roomOrder = ref(readOrder())
+const rowOrderValue = (row) => `${row.room_id}:${row.lease_id ?? 'none'}`
+const visibleRows = computed(() => {
+  let list = rows.value
+  if (roomFilter.value) list = list.filter((row) => row.room_id === roomFilter.value)
+  if (leaseFilter.value) list = list.filter((row) => row.lease_id === leaseFilter.value)
+  if (!roomOrder.value.length) return list
+  const positions = new Map(roomOrder.value.map((key, index) => [key, index]))
+  return [...list].sort((a, b) => (positions.get(rowOrderValue(a)) ?? Number.MAX_SAFE_INTEGER) - (positions.get(rowOrderValue(b)) ?? Number.MAX_SAFE_INTEGER))
+})
+const roomFilterLabel = computed(() => {
+  const match = rows.value.find((row) => (!roomFilter.value || row.room_id === roomFilter.value) && (!leaseFilter.value || row.lease_id === leaseFilter.value))
+  return match?.room_no || `编号 ${roomFilter.value || leaseFilter.value}`
+})
+const clearRoomFilter = () => { roomFilter.value = null; leaseFilter.value = null; returnReady.value = false; saveResult.value = null }
 const returnBillId = computed(() => queryId(route?.query?.return_bill_id))
 const returnReady = ref(false)
-const returnLink = computed(() => ({ path: '/bills', query: { period: loadedPeriod.value, room_id: roomFilter.value, pay_bill_id: returnBillId.value } }))
+const returnLink = computed(() => ({ path: '/bills', query: { period: loadedPeriod.value, room_id: roomFilter.value || guidedRow.value?.room_id, pay_bill_id: returnBillId.value } }))
 
 // 每行是一份合同在本月的「段」：月中换租时同一房间同月有两行。区间规则在 utils/meterWater（D-24）
 const rowKey = (row) => `${row.room_id}:${row.lease_id ?? 'none'}`
 const segmentLabel = (row) => segmentLabelIn(rows.value, row)
 const segmentHint = (row) => segmentHintIn(rows.value, row)
+const guidedIndex = ref(0)
+const orderedRows = computed(() => visibleRows.value)
+const guidedRow = computed(() => orderedRows.value[guidedIndex.value] || null)
+const persistRoomOrder = () => {
+  try { localStorage.setItem(orderKey, JSON.stringify(roomOrder.value)) } catch { /* 本机存储不可用时顺序只在本次页面有效 */ }
+}
+const moveRowOrder = (delta) => {
+  if (dirtyCount.value > 0) return
+  const current = guidedRow.value
+  if (!current) return
+  const currentIndex = guidedIndex.value
+  const targetIndex = currentIndex + delta
+  if (targetIndex < 0 || targetIndex >= orderedRows.value.length) return
+  const keys = orderedRows.value.map(rowOrderValue)
+  const currentKey = keys[currentIndex], targetKey = keys[targetIndex]
+  // 先用当前可见列表补齐所有房间，再交换相邻项；不能只把当前/目标两项
+  // 追加到空数组，否则第一户下移会跳到整张表最前面。
+  const next = [...keys]
+  ;[next[currentIndex], next[targetIndex]] = [next[targetIndex], next[currentIndex]]
+  const hidden = roomOrder.value.filter((key) => !keys.includes(key))
+  roomOrder.value = [...next, ...hidden]
+  persistRoomOrder()
+  // 顺序变更后仍停在刚才那一户，不把当前内容悄悄换成邻户。
+  guidedIndex.value = targetIndex
+}
+const moveGuided = (delta) => {
+  if (dirtyCount.value > 0) {
+    notify.warning('请先保存当前这户，再切换到下一户')
+    return
+  }
+  const next = guidedIndex.value + delta
+  if (next >= 0 && next < orderedRows.value.length) guidedIndex.value = next
+}
+const skipGuided = () => moveGuided(1)
+const electricCheckHint = (cell) => {
+  if (!cell || cell.error || isBlankValue(cell.edit) || cell.previous_reading == null) return ''
+  const usage = calcUsage(cell)
+  const context = cell.usage_warning_context
+  if (usage != null && usage > 0 && context) {
+    if (context.zero_reference) {
+      return `上个账期 ${context.previous_period} 的用电量为 0 度，本次为 ${usage} 度，请再核对一次表盘。`
+    }
+    if (context.threshold != null && usage > Number(context.threshold)) {
+      return `本次用电 ${usage} 度，超过上个账期 ${context.previous_period} 的 ${context.previous_usage} 度的 ${context.multiplier} 倍，请再核对一次表盘。`
+    }
+    return ''
+  }
+  // 没有可比较的上下文时，已保存的服务端提示仍可回显；一旦用户改动读数，
+  // 上面的当前 edit 值优先，避免旧 warning 粘在新输入上。
+  if (!isCellChanged(cell) && cell.usage_warning?.message) return cell.usage_warning.message
+  return ''
+}
+watch(orderedRows, (list) => {
+  if (!list.length) guidedIndex.value = 0
+  else if (guidedIndex.value >= list.length) guidedIndex.value = list.length - 1
+}, { immediate: true })
 const loading = ref(false)
 const loadError = ref(null)
 const saving = ref(false)
@@ -326,7 +469,9 @@ const contextMatchesLoaded = computed(() =>
   loadedPeriod.value === period.value && loadedCourtyardId.value === (courtyardId.value || null)
 )
 
-const saveRows = visibleRows
+// 逐户模式只提交当前这户，保存成功后自动进入下一户；整页模式沿用原来的批量提交。
+const saveRows = computed(() => entryMode.value === 'guided' ? (guidedRow.value ? [guidedRow.value] : []) : visibleRows.value)
+const discardRows = computed(() => entryMode.value === 'guided' ? saveRows.value : rows.value)
 const allDirtyCount = computed(() =>
   rows.value.reduce((acc, row) => acc + (waterState(row.water) === 'dirty' ? 1 : 0) + (isCellChanged(row.electric) ? 1 : 0), 0)
 )
@@ -362,6 +507,7 @@ const showReturn = computed(() => Boolean(returnReady.value && returnBillId.valu
 const bindEdit = (cell) => {
   cell.edit = cell.reading
   cell.__original = cell.reading
+  cell.warning = cell.usage_warning || null
   cell.error = null
 }
 
@@ -418,9 +564,11 @@ const MeterStatus = defineComponent({
       const hasLocked = cells.some((cell) => cell.locked)
       const firstReading = electric.previous_reading === null || electric.previous_reading === undefined
       const belowLast = isCellChanged(electric) && !firstReading && !isBlankValue(electric.edit) && calcUsage(electric) === null
+      const hasUsageWarning = Boolean(electricCheckHint(electric))
       const waterUnset = waterSt === 'empty'
       const statuses = []
       if (hasError || belowLast) statuses.push({ label: belowLast ? '低于上次读数' : '有错误', color: 'var(--danger)' })
+      if (hasUsageWarning) statuses.push({ label: '请核对用量', color: 'var(--warning)' })
       if (hasDirty) statuses.push({ label: '未保存', color: 'var(--warning)' })
       if (hasPrefill) statuses.push({ label: '预填待确认', color: 'var(--info)' })
       if (hasLocked) statuses.push({ label: '已锁定', color: 'var(--neutral)' })
@@ -509,6 +657,7 @@ const errorMessage = (error) => {
 
 const applyElectric = (items, result) => {
   const errors = new Map((result?.errors || []).map((error) => [errorKey(error), errorMessage(error)]))
+  const warnings = new Map((result?.warnings || []).map((warning) => [errorKey(warning), warning]))
   const reportedSaved = Number(result?.created || 0) + Number(result?.updated || 0)
   const complete = reportedSaved === items.length - errors.size
   let failed = 0
@@ -530,6 +679,7 @@ const applyElectric = (items, result) => {
     } else {
       cell.reading = item.reading
       cell.__original = item.reading
+      cell.warning = warnings.get(errorKey({ ...item, lease_id: item.lease_id })) || null
       cell.error = null
     }
   }
@@ -654,8 +804,9 @@ const save = async () => {
       const issues = [failedCount ? `${failedCount} 项失败` : null, uncertainCount ? `${uncertainCount} 项结果未确认` : null].filter(Boolean).join('，')
       notify.warning(`已保存 ${savedCount} 项，${issues}，请按提示${uncertainCount ? '核对' : '修正'}后重试`)
     } else {
-      if (returnBillId.value && roomFilter.value && (electricItems.length || waterItems.length)) returnReady.value = true
+      if (returnBillId.value && (roomFilter.value || leaseFilter.value) && (electricItems.length || waterItems.length)) returnReady.value = true
       notify.success(`抄表完成：已保存 ${savedCount} 项`)
+      if (entryMode.value === 'guided' && guidedIndex.value < orderedRows.value.length - 1) moveGuided(1)
     }
   } finally {
     saving.value = false
@@ -674,7 +825,8 @@ const confirmDiscard = async () => {
 
 const discardChanges = () => {
   saveResult.value = null
-  rows.value.forEach((row) => {
+  // 逐户模式只撤销当前提交范围；整页模式恢复整页，包含房间筛选时暂时隐藏的输入。
+  discardRows.value.forEach((row) => {
     row.electric.edit = row.electric.__original
     row.electric.error = null
     const base = row.water.__baseline || {}
@@ -702,8 +854,9 @@ onBeforeRouteLeave(async () => {
   return confirmDiscard()
 })
 
-watch(() => [route?.query?.room_id, route?.query?.courtyard_id, route?.query?.return_bill_id], async ([roomId, nextCourtyard]) => {
+watch(() => [route?.query?.room_id, route?.query?.lease_id, route?.query?.courtyard_id, route?.query?.return_bill_id], async ([roomId, leaseId, nextCourtyard]) => {
   roomFilter.value = queryId(roomId)
+  leaseFilter.value = queryId(leaseId)
   returnReady.value = false
   saveResult.value = null
   const target = queryId(nextCourtyard)
@@ -713,8 +866,17 @@ watch(() => [route?.query?.room_id, route?.query?.courtyard_id, route?.query?.re
   }
 })
 
+let simpleModeObserver
 onMounted(async () => {
   mounted = true
+  if (typeof MutationObserver === 'function') {
+    simpleModeObserver = new MutationObserver(() => {
+      const next = document.documentElement.classList.contains('simple-mode')
+      simpleMode.value = next
+      if (next && entryMode.value !== 'guided') setEntryMode('guided')
+    })
+    simpleModeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+  }
   await meta.ensure()
   if (mounted) await load()
 })
@@ -731,6 +893,7 @@ const unregisterUnsaved = registerUnsaved(hasUnsaved)
 
 onBeforeUnmount(() => {
   mounted = false
+  simpleModeObserver?.disconnect()
   loadVersion += 1
   window.removeEventListener('beforeunload', beforeUnload)
   unregisterUnsaved()
@@ -885,6 +1048,41 @@ onBeforeUnmount(() => {
 .meter-save-result.has-issues { color: var(--warning); background: var(--warning-soft); }
 .meter-prices { margin-inline-start: auto; color: var(--text-secondary); font-size: var(--fs-xs); white-space: nowrap; }
 .meter-enter-help { white-space: nowrap; }
+.meter-entry-mode { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--sp-05); min-height: 2.5rem; }
+.mode-label { color: var(--text-secondary); font-size: var(--fs-sm); }
+.mode-button { min-height: 2.5rem; padding: 0 var(--sp-1); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--card); color: var(--text-body); font-size: var(--fs-sm); cursor: pointer; }
+.mode-button:hover { border-color: var(--primary); color: var(--text-title); }
+.mode-button.active { border-color: var(--primary); background: var(--primary-light); color: var(--primary-ink); font-weight: 650; }
+.mode-button:focus-visible { outline: 2px solid var(--primary-ink); outline-offset: -2px; }
+.guided-meter { display: grid; gap: var(--sp-2); min-width: 0; }
+.meter-options { margin-bottom: var(--sp-2); }
+.meter-options > summary { padding-block: var(--sp-15); color: var(--primary-ink); font-size: var(--fs-md); cursor: pointer; }
+.guided-nav { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-15) var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--fill); }
+.guided-progress { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1); min-width: 0; font-size: var(--fs-md); }
+.guided-progress strong { font-size: var(--fs-section); }
+.guided-progress > span { color: var(--text-secondary); }
+.guided-nav-actions { display: flex; flex-wrap: wrap; gap: var(--sp-05); }
+.guided-card { display: grid; gap: var(--sp-2); padding: var(--sp-25); border: 2px solid var(--primary); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); }
+.guided-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-width: 0; }
+.guided-card-head .meter-room-cell { font-size: var(--fs-section); }
+.guided-last-reading { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); padding: var(--sp-15) var(--sp-2); border-radius: var(--radius-control); background: var(--fill); }
+.guided-last-reading > span:first-child { color: var(--text-secondary); font-size: var(--fs-sm); }
+.guided-last-reading strong { font-size: var(--fs-hero); line-height: 1.1; }
+.guided-last-reading > span:last-child { flex: 1 1 100%; font-size: var(--fs-sm); }
+.guided-section { display: grid; gap: var(--sp-1); padding-top: var(--sp-15); border-top: 1px solid var(--line-soft); }
+.guided-section :deep(.water-cell) { align-items: flex-start; }
+.guided-amount, .guided-electric-line { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-width: 0; }
+.guided-amount { padding-top: var(--sp-1); color: var(--text-secondary); }
+.guided-electric-line :deep(.meter-input-wrap) { flex: 1 1 15rem; max-width: 22rem; }
+.guided-electric-line :deep(.amount-value) { margin-inline-start: auto; }
+.guided-usage { display: grid; gap: var(--sp-05); color: var(--text-secondary); font-size: var(--fs-sm); }
+.guided-usage strong { color: var(--success); font-size: var(--fs-md); }
+.guided-alert { display: flex; align-items: flex-start; gap: var(--sp-05); margin: 0; padding: var(--sp-1) var(--sp-15); border-radius: var(--radius-control); font-size: var(--fs-sm); line-height: 1.5; }
+.guided-alert.danger { border: 1px solid var(--danger-border); background: var(--danger-soft); color: var(--danger); }
+.guided-alert.warning { border: 1px solid var(--warning-border); background: var(--warning-soft); color: var(--warning); }
+.guided-card-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding-top: var(--sp-1); border-top: 1px solid var(--line-soft); }
+.guided-order-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-05); }
+.guided-order-actions > span { margin-inline-end: var(--sp-05); font-size: var(--fs-sm); }
 .context-panel { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-15); background: var(--fill); border: 1px solid var(--border); border-radius: var(--radius-control); }
 .context-panel > * { min-width: 0; }
 .context-panel > :nth-child(1) { flex: 0 0 13rem; }
@@ -904,6 +1102,14 @@ onBeforeUnmount(() => {
   /* 手机上保存只走底部吸附条，顶部不再放一个重复的按钮 */
   .meter-header-save { display: none; }
   .meter-prices, .meter-enter-help { display: none; }
+  .meter-entry-mode { flex: 1 1 100%; }
+  .guided-nav, .guided-card-head, .guided-card-actions { align-items: stretch; flex-direction: column; }
+  .guided-nav-actions { justify-content: stretch; }
+  .guided-nav-actions :deep(button) { flex: 1 1 0; }
+  .guided-card { padding: var(--sp-2); }
+  .guided-electric-line { align-items: stretch; flex-wrap: wrap; }
+  .guided-electric-line :deep(.meter-input-wrap) { flex-basis: 100%; max-width: none; }
+  .guided-electric-line :deep(.amount-value) { margin-inline-start: 0; }
 }
 @media (max-width: 430px) {
   .context-panel > :nth-child(1), .context-panel > :nth-child(2) { flex: 1 1 100%; }

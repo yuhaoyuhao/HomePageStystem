@@ -342,6 +342,27 @@ describe('BillList 导出截断提示', () => {
 })
 
 describe('BillList 筛选回归', () => {
+  it('本户明白账按合同查询和导出，跳到其他住户后更新范围，筛选可清除', async () => {
+    routeMock.query = { lease_id: '7', status: 'unpaid' }
+    apiMocks.listBills.mockResolvedValue({ items: [{ ...rent, lease_id: 7, lease_no: 'HT-当前户' }], total: 1, summary: { status_counts: {} } })
+    const wrapper = mountList()
+    await flushPromises()
+    expect(apiMocks.listBills).toHaveBeenCalledWith(expect.objectContaining({ lease_id: 7, status: 'unpaid' }))
+    expect(wrapper.find('[data-test="lease-filter"]').text()).toContain('HT-当前户')
+    apiMocks.exportBills.mockResolvedValue({ blob: new Blob(), totalCount: 1, exportedCount: 1 })
+    await wrapper.findAll('button').find((button) => button.text().includes('导出')).trigger('click')
+    await flushPromises()
+    expect(apiMocks.exportBills).toHaveBeenCalledWith(expect.objectContaining({ lease_id: 7 }))
+    routeMock.query = { lease_id: '8' }
+    await flushPromises()
+    expect(apiMocks.listBills).toHaveBeenLastCalledWith(expect.objectContaining({ lease_id: 8 }))
+    await wrapper.find('[data-test="lease-filter"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="lease-filter"]').exists()).toBe(false)
+    expect(apiMocks.listBills).toHaveBeenLastCalledWith(expect.not.objectContaining({ lease_id: expect.anything() }))
+    wrapper.unmount()
+  })
+
   it('从房间详情带来的 room_id 可见、导出时带上、可以清除', async () => {
     routeMock.query = { room_id: '42', status: 'unpaid' }
     apiMocks.listBills.mockResolvedValue({ items: [{ ...rent, room_id: 42 }], total: 1, summary: { status_counts: {} } })

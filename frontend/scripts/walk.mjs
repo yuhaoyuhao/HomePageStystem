@@ -51,14 +51,15 @@ const CLICK = flag('click', '')
 const KEYS = has('keys')
 // 表单校验态：错误提示可见性、是否被裁、焦点有没有归到出错字段
 const VALIDATE = has('validate')
+const SIMPLE = has('simple')
 // 读页面实际渲染出来的文字：验证「数字怎么显示」这类问题——
 // 盒子和截图只能看出大小位置，看不出这个百分比到底写的是 0.00% 还是 <0.01%
 const TEXT = flag('text', '')
 const TEXT_PAGE = flag('text-page', '')
 
 const ALL_PAGES = ['login', 'dashboard', 'monthly', 'board', 'rooms', 'room-detail', 'tenants', 'leases', 'lease-create', 'lease-detail', 'repairs', 'meters', 'bills', 'reports', 'system', 'receipt']
-const ROOM_ID = 1
-const LEASE_ID = 68
+const ROOM_ID = Number(flag('room-id', '1'))
+const LEASE_ID = Number(flag('lease-id', '68'))
 
 // ---------------------------------------------------------------- Chrome
 function findChrome() {
@@ -227,6 +228,7 @@ async function main() {
       await evaluate(`(() => { localStorage.removeItem('token'); localStorage.removeItem('refresh_token'); localStorage.removeItem('user'); return true })()`)
       console.log('匿名模式（只看公开页）')
     }
+    if (SIMPLE) await evaluate(`(() => { localStorage.setItem('simple-home', 'true'); localStorage.setItem('font', 'max'); return true })()`)
 
     // ---- 打印视图（收据要能打印：操作栏要隐藏）
     if (PRINT_PATH) {

@@ -69,10 +69,18 @@
           <button type="button" class="topbar-search-trigger" aria-label="搜索页面与命令" @click="palette?.open()">
             <UIcon name="i-lucide-search" />
           </button>
-          <UButton color="neutral" variant="ghost" :icon="isDark ? 'i-lucide-sun' : 'i-lucide-moon'" :aria-label="isDark ? '切换浅色模式' : '切换暗色模式'" @click="toggleTheme" />
+          <UButton color="neutral" variant="ghost" :icon="isDark ? 'i-lucide-sun' : 'i-lucide-moon'" :aria-label="isDark ? '切换浅色模式' : '切换暗色模式'" @click="toggleTheme"><template v-if="appStore.simpleHome">{{ isDark ? '浅色' : '暗色' }}</template></UButton>
           <UButton color="neutral" variant="ghost" :aria-label="'切换字号，当前' + appStore.label" @click="appStore.cycle()">{{ appStore.label }}</UButton>
+          <UButton color="neutral" variant="outline" :aria-pressed="appStore.simpleHome" data-test="simple-mode-toggle" @click="appStore.setSimpleHome(!appStore.simpleHome)">{{ appStore.simpleHome ? '完整模式' : '简洁模式' }}</UButton>
         </div>
       </header>
+
+      <nav v-if="appStore.simpleHome && !userStore.mustChangePassword" class="simple-shortcuts" aria-label="常用操作">
+        <RouterLink to="/dashboard">回首页</RouterLink>
+        <RouterLink to="/monthly">本月待办</RouterLink>
+        <RouterLink to="/meters">抄电表</RouterLink>
+        <RouterLink to="/board">收房租 / 找房间</RouterLink>
+      </nav>
 
       <main id="main-content" class="application-content" tabindex="-1">
         <div v-if="forcePwd || userStore.mustChangePassword" class="application-header">
@@ -296,6 +304,13 @@ onBeforeUnmount(() => { disposed = true; ++badgeVersion; window.removeEventListe
 .topbar-menu-trigger { display: none; align-items: center; justify-content: center; width: var(--control-height); height: var(--control-height); border-radius: var(--radius-control); color: var(--text-secondary); }
 .topbar-menu-trigger:hover { background: var(--fill-hover); color: var(--text-title); }
 
+.simple-shortcuts { display: flex; flex-wrap: wrap; gap: var(--sp-1); padding: var(--sp-15) var(--sp-4); border-bottom: 1px solid var(--line); background: var(--card); }
+.simple-shortcuts a { display: flex; align-items: center; justify-content: center; min-height: var(--control-height); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--border); border-radius: var(--radius-control); font-weight: 600; }
+:global(html.simple-mode .app-topbar) { height: auto; min-height: 56px; flex-wrap: wrap; padding-block: var(--sp-1); }
+:global(html.simple-mode .breadcrumbs) { flex: 1; }
+:global(html.simple-mode .sidebar-item) { height: auto; min-height: var(--control-height); }
+:global(html.simple-mode .sidebar-search) { height: auto; min-height: var(--control-height); }
+
 @media (max-width: 1180px) {
   .app-sidebar { width: 248px; }
 }
@@ -310,6 +325,10 @@ onBeforeUnmount(() => { disposed = true; ++badgeVersion; window.removeEventListe
 }
 @media (max-width: 767px) {
   .app-topbar { padding: var(--sp-0) var(--sp-2); }
+  .app-topbar .breadcrumbs > :not(:last-child) { display: none; }
   .application-content { padding: var(--sp-2) var(--sp-2) var(--sp-5); }
+  .simple-shortcuts { padding-inline: var(--sp-2); }
+  :global(html.simple-mode .topbar-tools) { flex-wrap: wrap; flex: 1 1 100%; min-width: 0; justify-content: flex-end; }
+  :global(html.simple-mode .simple-shortcuts a) { flex: 1 1 auto; }
 }
 </style>

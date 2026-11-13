@@ -411,6 +411,15 @@ ARREARS_EXCLUDED_CODES: list[str] = [bill_kind.DEPOSIT_CODE, *bill_kind.REFUND_C
 COMPENSATION_REMARK = "退租赔偿"
 
 
+def settlement_bill_scope(up_to_period):
+    """结算可追缴的账期范围，不限定收款状态，供住户明白账保留已收历史。"""
+    return or_(
+        Bill.period.is_(None),
+        Bill.period <= up_to_period,
+        Bill.type.notin_(bill_kind.BILLING_CYCLE_CODES),
+    )
+
+
 def arrears_clause(up_to_period) -> list:
     """退租结算从押金里扣的欠缴：未结清、不是押金/退款单、退租时仍可追缴。
 
@@ -423,11 +432,7 @@ def arrears_clause(up_to_period) -> list:
     return [
         Bill.status.in_(("unpaid", "partial")),
         Bill.type.notin_(ARREARS_EXCLUDED_CODES),
-        or_(
-            Bill.period.is_(None),
-            Bill.period <= up_to_period,
-            Bill.type.notin_(bill_kind.BILLING_CYCLE_CODES),
-        ),
+        settlement_bill_scope(up_to_period),
     ]
 
 

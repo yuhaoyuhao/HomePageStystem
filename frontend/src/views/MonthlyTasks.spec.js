@@ -7,6 +7,8 @@ const apiMocks = vi.hoisted(() => ({ getMonthlyTasks: vi.fn(), generateBills: vi
 const messages = vi.hoisted(() => ({ success: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() }))
 const confirmMock = vi.hoisted(() => vi.fn())
 const userMock = vi.hoisted(() => ({ isAdmin: true }))
+const routeMock = vi.hoisted(() => ({ query: {} }))
+vi.mock('vue-router', () => ({ useRoute: () => routeMock }))
 vi.mock('../api', () => apiMocks)
 vi.mock('../services/feedback', () => ({ notify: messages, confirmAction: confirmMock }))
 vi.mock('../stores/user', () => ({ useUserStore: () => userMock }))
@@ -33,9 +35,16 @@ const mountPage = async (data = rows()) => {
 beforeEach(() => {
   vi.clearAllMocks()
   userMock.isAdmin = true
+  routeMock.query = {}
 })
 
 describe('MonthlyTasks 本月要做的事', () => {
+  it('从首页待办进入时沿用指定账期', async () => {
+    routeMock.query = { period: '2026-08' }
+    const wrapper = await mountPage()
+    expect(apiMocks.getMonthlyTasks).toHaveBeenCalledWith({ period: '2026-08' })
+    wrapper.unmount()
+  })
   it('三步各列还没做的户，第一个没做完的步骤是当前步骤', async () => {
     const wrapper = await mountPage()
     expect(apiMocks.getMonthlyTasks).toHaveBeenCalledWith({ period: expect.stringMatching(/^\d{4}-\d{2}$/) })
