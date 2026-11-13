@@ -632,7 +632,11 @@ defineExpose({ courtyards, filterStatus, selectedCourtyard, keyword, view, heatO
 
 /* 平面图本体：格子之间露出的深色底就是墙线 */
 .floor { --floor-row: 118px; display: grid; gap: 2px; /* token-ok: 墙线宽度，图形不是间距 */ padding: 2px; /* token-ok: 外墙线宽度 */ background: var(--text-title); border-radius: var(--radius-xs); }
-.floor.is-loose { grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); grid-auto-rows: minmax(var(--floor-row), auto); }
+/* 没摆布局时房间只是按号排开，不画墙：每间自带边框，空出来的格子就是空白，不露深色底 */
+.floor.is-loose { grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); grid-auto-rows: minmax(var(--floor-row), auto); gap: var(--sp-1); padding: var(--sp-0); background: transparent; }
+.floor.is-loose .floor-room { border: 1px solid var(--border); border-radius: var(--radius-xs); }
+.floor.is-loose .floor-room.is-vacant { border: 1.5px dashed var(--text-muted); outline: 0; }
+.floor.is-loose .floor-room.is-vacant.is-selected { outline: 2px solid var(--text-title); outline-offset: -2px; }
 .floor-room { position: relative; display: flex; flex-direction: column; gap: 1px; /* token-ok: 行距微调 */ min-width: 0; padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-15); border: 0; border-radius: 0; background: var(--card); color: var(--text-title); text-align: left; font: inherit; cursor: pointer; overflow: hidden;
   transition: transform .15s cubic-bezier(.2, .8, .2, 1), box-shadow .15s ease, background .26s ease; }
 @media (prefers-reduced-motion: no-preference) {
