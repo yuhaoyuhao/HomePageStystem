@@ -108,3 +108,20 @@ describe('Receipt 月中退租多缴', () => {
     expect(text).not.toContain('−')
   })
 })
+
+describe('Receipt 押金块', () => {
+  it('押金单部分收款时押金块标明是应收，不把应收写成实收', async () => {
+    const data = refundReceipt('partial', 500, 1000)
+    Object.assign(data.bill, {
+      bill_no: 'YJ1', type_label: '押金', direction: 'in', is_refund: false, amount_due: 1500, status: '部分已收',
+      charge_lines: [{ code: 'deposit', label: '押金', amount: 1500 }],
+    })
+    apiMocks.getPublicReceipt.mockResolvedValue(data)
+    const wrapper = mount(Receipt, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    const block = wrapper.find('.receipt-deposit').text()
+    expect(block).toContain('本期押金（应收）')
+    expect(block).toContain('¥1,500.00')
+    expect(block).not.toContain('实收')
+  })
+})

@@ -81,7 +81,7 @@
           </section>
 
           <section class="page-card reveal">
-            <div class="panel-header"><div><h2>房态分布</h2><p>共 {{ roomTotal }} 间可租</p></div></div>
+            <div class="panel-header"><div><h2>房态分布</h2><p>共 {{ roomTotal }} 间，{{ kpi.rentable_rooms ?? '—' }} 间可租</p></div></div>
             <div class="room-stats">
               <div v-for="row in roomRows" :key="row.key" class="room-stat">
                 <b class="num">{{ row.count }}</b><span>{{ row.label }}</span><i :class="'room-dot-' + row.key" />

@@ -22,7 +22,7 @@ down_revision = "0018"
 branch_labels = None
 depends_on = None
 
-# 不计收入的系统流水类型（与 services/income.income_flow_clause 一致）
+# 不计收入的系统流水类型（与 services/income.income_record_clause 一致）
 _NON_INCOME_FLOWS = ("overpaid_offset", "overpaid_carry", "settlement_release")
 
 

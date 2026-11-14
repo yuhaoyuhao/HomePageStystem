@@ -151,6 +151,9 @@ describe('Dashboard KPI 口径', () => {
     // 分母必须是 9（10 间停用 1 间），写 10 会算出 60%，与主数字矛盾
     expect(card.text()).toContain('在租 6 / 9 间可租')
     expect(card.text()).not.toContain('6 / 10 间')
+    // 房态面板与入住率同一分母：停用房算进总数，不算进可租
+    const panel = wrapper.findAll('.panel-header').find((p) => p.text().includes('房态分布'))
+    expect(panel.text()).toContain('共 10 间，9 间可租')
   })
 
   it('已收与回收率跳到该账期的全部账单，不只跳已结清（C-13）', async () => {

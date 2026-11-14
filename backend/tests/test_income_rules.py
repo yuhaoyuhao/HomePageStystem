@@ -2,7 +2,7 @@
 
 按所有者模块归组（原先按修复轮次分散在 test_fix_round_* / test_review_fix_* / test_p*_fixes）。
 """
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 from conftest import bills_of, deposit_bill_of, pay_off, TODAY
@@ -255,6 +255,32 @@ def test_later_bill_adjustment_does_not_reallocate_existing_income(client, admin
     after = income_row(client, admin, "2026-09")
     assert (after["rent_received"], after["utility_received"]) == (50.0, 50.0)
     assert after["received"] == before["received"]
+
+
+@needs_frozen_today
+def test_d04_received_before_counts_flows_outside_the_window(client, admin, base_data):
+    """窗口起点之前已有收款：窗口内流水的分桶仍按这张单全部此前流水累计（逐笔取累计差分），
+    所以全部流水三桶之和恰好等于账单构成（租金 1、水 2）。
+    若每笔都从 0 起算，三笔 0.01 会全进水电 (0, 0.03)，租金桶少 1 分。"""
+    lease_id = sign(client, admin, base_data["room1"], base_data["tenant_id"], rent="100")
+    generate(client, admin, "2026-09")
+    bill = rent_bill(client, admin, lease_id, "2026-09")
+    with SessionLocal() as db:
+        stored = db.get(Bill, bill["id"])
+        Charges({"rent": 1, "water": 2}).apply_to(stored)
+        db.commit()
+    for day in ("02", "12", "22"):
+        result = pay(client, admin, bill["id"], "0.01", paid_at=f"2026-09-{day}T10:00:00")
+        assert result.status_code == 200, result.text
+
+    with SessionLocal() as db:
+        full = sorted(income.income_payments(db, date(2026, 9, 1)))
+        window = sorted(income.income_payments(db, date(2026, 9, 10)))
+    buckets = [tuple(row[1:]) for row in full]
+    assert buckets == [(0.0, 0.01, 0.0), (0.01, 0.0, 0.0), (0.0, 0.01, 0.0)]
+    assert tuple(round(sum(col), 2) for col in zip(*buckets)) == (0.01, 0.02, 0.0)
+    # 窗口从 9/10 开始：9/2 那笔不在结果里，后两笔的分桶与全窗口一致
+    assert [tuple(row[1:]) for row in window] == buckets[1:]
 
 
 @needs_frozen_today

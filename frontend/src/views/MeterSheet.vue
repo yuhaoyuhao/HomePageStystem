@@ -483,7 +483,7 @@ const roomTally = computed(() => {
   const list = rows.value || []
   const tally = { total: list.length, done: 0, prefill: 0, locked: 0, blank: 0 }
   for (const row of list) {
-    if ((row.cells || []).some((cell) => cell.locked)) { tally.locked++; continue }
+    if ([row.water, row.electric].some((cell) => cell?.locked)) { tally.locked++; continue }
     if (waterState(row.water) === 'prefill') { tally.prefill++; continue }
     const electric = row.electric || {}
     const firstReading = electric.previous_reading == null

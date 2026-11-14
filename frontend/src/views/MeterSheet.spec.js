@@ -152,6 +152,10 @@ describe('MeterSheet 抄表上下文与批量保存', () => {
     expect(wrapper.findAll('.desktop-only .meter-status')[0].text()).toContain('预填待确认')
     expect(wrapper.findAll('.desktop-only .meter-status')[1].text()).toContain('已锁定')
     expect(wrapper.vm.saveCount).toBe(2)
+    // 顶部四格与表格同一优先级：锁定的房间只计「已结算锁定」，不再落进已录入
+    expect(wrapper.find('.ct.locked .num').text()).toBe('1')
+    expect(wrapper.find('.ct.prefill .num').text()).toBe('1')
+    expect(wrapper.find('.ct.done .num').text()).toBe('0')
     wrapper.unmount()
   })
 

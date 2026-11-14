@@ -70,14 +70,13 @@ def _available_intervals(room: Room, start: date, end: date, histories: dict[int
     events = histories.get(room.id, [])
     changes = sorted({row.effective_from for row in events if start < row.effective_from <= end})
     cursor = start
-    current_status = room_status_history.status_on(events, start)
     intervals: list[tuple[date, date]] = []
+    # 两次状态变更之间状态不变，取区间首日判一次即可；「可用」的口径只认所有者 is_available_on
     for change in changes:
-        if current_status != "disabled" and cursor <= change - timedelta(days=1):
+        if room_status_history.is_available_on(events, cursor) and cursor <= change - timedelta(days=1):
             intervals.append((cursor, change - timedelta(days=1)))
         cursor = change
-        current_status = room_status_history.status_on(events, change)
-    if current_status != "disabled" and cursor <= end:
+    if room_status_history.is_available_on(events, cursor) and cursor <= end:
         intervals.append((cursor, end))
     return intervals
 

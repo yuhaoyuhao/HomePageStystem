@@ -54,7 +54,7 @@
       <!-- 押金单列一块：它是负债不是收入，混在费用明细里会被当成当期收入读 -->
       <section class="receipt-block receipt-deposit">
         <h2>押金</h2>
-        <div class="receipt-line"><span>本期实收押金</span><b class="num">{{ money(depositAmount) }}</b></div>
+        <div class="receipt-line"><span>本期押金（应收）</span><b class="num">{{ money(depositAmount) }}</b></div>
         <p class="receipt-tip">押金为负债，不计入经营收入。退租时按未发生费用据实结算，多缴部分原路退回。</p>
       </section>
 
@@ -123,7 +123,8 @@ const paidAmount = () => {
   return data.value.is_payment_receipt && pays.length === 1 ? Math.abs(pays[0].amount) : data.value.bill.amount_received
 }
 
-/** 实收押金：押金与电费押金两个行项目相加。押金退还是退出去的钱，不算实收。 */
+/** 本期押金：押金与电费押金两个行项目相加。行项目是应收口径（部分收款时不等于实收），
+ *  所以标签写「应收」；实收看上面的收款记录与收讫章。押金退还是退出去的钱，不算在内。 */
 const DEPOSIT_CODES = ['deposit', 'electric_deposit']
 const depositAmount = computed(() => (data.value?.bill.charge_lines || [])
   .filter((line) => DEPOSIT_CODES.includes(line.code))

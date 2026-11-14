@@ -376,7 +376,7 @@ def create_renewal(
 
     # 续约幂等：同房同客已存在「起租日 = 原合同结束次日」的接续合同时拒绝，
     # 否则连点两次续约会出两份并行新约，到期日双双转 active 后同账期双份租金
-    # 「接续」口径与 domain/succession.has_successor_clause 相同（同房同客、起租日 = 结束日
+    # 「接续」口径与 services/succession.has_successor_clause 相同（同房同客、起租日 = 结束日
     # 次日、状态在 OCCUPYING 内），但这里要的是那份合同本身（报错要给出单号）且必须是
     # 加锁读，EXISTS 子句给不了，所以就地查。
     # 加锁读：理由见 find_overlaps——普通读看的是拿锁之前的快照，并发续约的后到者

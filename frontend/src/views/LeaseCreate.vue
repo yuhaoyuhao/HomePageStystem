@@ -186,7 +186,6 @@
               <div v-if="derivedTerm.endDate" class="derived">
                 <span class="dv"><i>到期日</i><b class="num">{{ derivedTerm.endDate }}</b></span>
                 <span class="dv" v-if="derivedTerm.periods"><i>期数</i><b class="num">{{ derivedTerm.periods }}</b></span>
-                <span class="dv" v-if="derivedTerm.firstDue"><i>首期应收</i><b class="num">{{ derivedTerm.firstDue }}</b></span>
               </div>
               <UFormField label="月租（元）" name="rent_price" data-field="rent_price" :error="fieldError('rent_price')" required>
                 <UInputNumber v-model="form.rent_price" :min="0" :max="limits.moneyMax" :step="50" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" @update:model-value="markDraftEdited" />
@@ -489,13 +488,14 @@ function onEndDateChange(value) {
   if (value !== computeEndDate(form.start_date, form.term_months)) termManual.value = true
   markDraftEdited()
 }
-// 起租日 + 租期 → 期数与首期应收日，写给人看而不是写进后端
+// 起租日 + 租期 → 到期日与期数，写给人看而不是写进后端。
+// 不在这里推「首期应缴日」：它归 domain/periods.due_date（缴费日、短月取月末、不早于起租日），
+// 前端再算一份就是第二份规则（ADR-0008）。
 const derivedTerm = computed(() => {
   const months = Number(form.term_months || 0)
   return {
     endDate: form.end_date || computeEndDate(form.start_date, months),
     periods: months || null,
-    firstDue: form.start_date || '',
   }
 })
 

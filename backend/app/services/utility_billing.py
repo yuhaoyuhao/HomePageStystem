@@ -123,11 +123,13 @@ def reading_warning_contexts(db: Session, leases: Iterable[Lease], meter_type: s
         return {}
     previous_period = _previous_period(period)
     room_ids = list({lease.room_id for lease in eligible.values()})
+    # 只用到「上账期」与链上紧挨的前一期：更早的读数即使取出来，也会因账期不相邻被跳过
     rows = (
         db.query(MeterReading)
         .filter(
             MeterReading.room_id.in_(room_ids),
             MeterReading.meter_type == meter_type,
+            MeterReading.billing_month >= _previous_period(previous_period),
             MeterReading.billing_month <= previous_period,
         )
         .order_by(MeterReading.room_id, MeterReading.billing_month, MeterReading.reading_date, MeterReading.id)

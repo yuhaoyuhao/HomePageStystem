@@ -706,3 +706,33 @@ describe('LeaseCreate 入住电表读数', () => {
     expect(wrapper.vm.form.initial_electric_reading).toBe(100)
   })
 })
+
+describe('LeaseCreate 租期推导到期日', () => {
+  // 到期日会提交给后端并决定每一期账期，月末、短月、跨年、闰年都要钉住
+  it.each([
+    ['2026-03-01', 12, '2027-02-28'],
+    ['2026-11-15', 3, '2027-02-14'],
+    ['2026-08-30', 6, '2027-02-27'],
+    ['2026-01-31', 1, '2026-02-28'],
+    ['2026-04-30', 1, '2026-05-31'],
+    ['2027-12-31', 2, '2028-02-29'],
+  ])('起租 %s 租 %i 个月到期 %s', async (start, months, expected) => {
+    const wrapper = mountView()
+    await flushPromises()
+    wrapper.vm.form.start_date = start
+    wrapper.vm.applyTermMonths(months)
+    expect(wrapper.vm.form.end_date).toBe(expected)
+  })
+
+  it('手动改过到期日后，改起租日不再覆盖到期日', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    wrapper.vm.form.start_date = '2026-03-01'
+    wrapper.vm.applyTermMonths(12)
+    wrapper.vm.form.end_date = '2027-06-30'
+    wrapper.vm.onEndDateChange('2027-06-30')
+    wrapper.vm.form.start_date = '2026-04-01'
+    wrapper.vm.onStartDateChange('2026-04-01')
+    expect(wrapper.vm.form.end_date).toBe('2027-06-30')
+  })
+})
