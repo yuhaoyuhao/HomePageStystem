@@ -74,41 +74,43 @@ frontend/src/
 
 | | **真实库（业务数据）** | **测试库（每次重建）** |
 |---|---|---|
-| 地址 | `127.0.0.1:3306`（本机 MySQL） | `127.0.0.1:3307`（容器 `rental-mysql-dev`） |
-| 库名 | `rental_system` | `rental_test` |
-| 账号 | `rental`（`.env` 的 `DATABASE_URL`） | `root`（`TEST_DATABASE_URL`） |
+| 地址 | `127.0.0.1:3306`（本机 MySQL） | `127.0.0.1:3306`（同一个本机 MySQL，靠库名和账号隔离） |
+| 库名 | `rental_system` | `rental_test`（迁移类测试另建 `rental_test_*` 附属库） |
+| 账号 | `rental`（`.env` 的 `DATABASE_URL`） | `rental_test`（只有 `rental_test` 与 `rental_test%` 库的权限，碰不到 `rental_system`） |
+| 连接串 | `backend/.env` | `backend/.env.test` 的 `TEST_DATABASE_URL`（含密码，不进版本库） |
 | 生命周期 | 永久，靠迁移管理 | 每次 pytest 会话开始 `DROP DATABASE` 整库重建；每个用例前 `TRUNCATE` 清空所有表（表结构整个会话只建一次） |
 
-- 应用只读 `.env` 的 `DATABASE_URL`，连的永远是真实库；pytest 在 `conftest.py` 里
-  把它覆盖成 `TEST_DATABASE_URL`（没设就用内置默认）。
+- 应用只读 `.env` 的 `DATABASE_URL`，连的永远是真实库；pytest 在 `conftest.py` 里把它覆盖掉，
+  取值顺序：环境变量 `TEST_DATABASE_URL`（CI 用）→ `backend/.env.test` → 内置默认。
 - **库名是唯一可靠的辨别依据**：测试会整库 DROP，指错就是删数据。
   `conftest._assert_test_database` 会拒绝库名不含 `test` 的连接，别绕过它。
-- 测试库容器随手会停，报「连不上 MySQL」时 `podman start rental-mysql-dev` 恢复，
-  `podman ps -a` 看状态。
+- 测试账号的建法见 README「测试」一节；不要把 `root` 或业务账号 `rental` 写进 `.env.test`。
+- 容器是可选方式（`./scripts/dev.sh --mysql`，需要 Docker 或 Podman）；这台机器不用容器，
+  报「连不上 MySQL」时先看本机 MySQL 是否在跑、`backend/.env.test` 是否还在。
 
 ## 常用命令
 
 ```bash
 # 后端（在 backend/ 目录）
-# 跑测试前先导出测试库变量：每次会话都会 DROP DATABASE 整库重建，
-# 指到真实库(rental_system)等于删业务数据（conftest 护栏会拦，但别依赖它）
-export TEST_DATABASE_URL="mysql+pymysql://root:root@127.0.0.1:3307/rental_test?charset=utf8mb4"
-# TEST_TODAY 同样必导：test_money_cases*.py 的算例冻结在 2026-09-29（见该文件
+# 测试库连接串从 backend/.env.test 自动读取，本机不用再 export TEST_DATABASE_URL。
+# 每次会话都会 DROP DATABASE 整库重建：临时用环境变量换库时，指到真实库(rental_system)
+# 等于删业务数据（conftest 护栏会拦，但别依赖它）
+# TEST_TODAY 必须导出：test_money_cases*.py 的算例冻结在 2026-09-29（见该文件
 # docstring 与 docs/testing/金额逻辑黑盒测试用例.md）。不设就用系统当天日期，
 # 账期整体偏移一天，折算/周期/押金那 20 条会集体误报失败——看着像代码坏了，
 # 其实是没给日期。CI 与本地都用这个值。
 export TEST_TODAY=2026-09-29
-../.venv/bin/python -m pytest tests/ -v            # 全量测试（约 835 个，约 4 分钟）
+../.venv/bin/python -m pytest tests/ -v            # 全量测试（约 886 个，约 4 分钟）
 ../.venv/bin/python -m pytest tests/test_billing_rules.py -v   # 不碰数据库的规则单测
 ../.venv/bin/python -m alembic upgrade head        # 迁移（对真实库，慎用）
 ../.venv/bin/python -m alembic check               # 校验模型与迁移一致
 
 # 前端（在 frontend/ 目录）
 npm run dev                                        # 本地开发 5175（vite.config.js strictPort；5173 常被别的项目占用）
-npm run build                                      # 构建（内含 lint + 约 580 个前端测试）
+npm run build                                      # 构建（内含 lint + 约 716 个前端测试）
 
-# 换测试库实例（库名仍须含 test）
-TEST_DATABASE_URL="mysql+pymysql://user:pass@host:3307/other_test" ../.venv/bin/python -m pytest tests/
+# 临时换测试库实例（环境变量优先于 .env.test；库名仍须含 test）
+TEST_DATABASE_URL="mysql+pymysql://user:pass@host:3306/other_test" ../.venv/bin/python -m pytest tests/
 ```
 
 ## 工作流路由（mcode-stack）

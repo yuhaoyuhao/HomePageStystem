@@ -19,6 +19,8 @@ docs/design/dashboard-replica/_v1/
 # 运行数据与敏感配置
 .env
 backend/.env
+# 本机测试库连接串（含测试账号密码），只给 pytest 用
+backend/.env.test
 backend/uploads/
 uploads/
 .db/

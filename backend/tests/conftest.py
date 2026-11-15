@@ -9,8 +9,10 @@
 这些行为两者并不一致，用 SQLite 测出来的绿灯说明不了生产没问题。
 
 测试库（默认 rental_test）不存在时会自动创建，不需要手工 CREATE DATABASE。
-换实例用 TEST_DATABASE_URL 指定：
-    TEST_DATABASE_URL=mysql+pymysql://root:pass@127.0.0.1:3306/rental_test ../.venv/bin/python -m pytest tests/
+连接串的取值顺序：环境变量 TEST_DATABASE_URL（CI 用这个）→ backend/.env.test 里的
+TEST_DATABASE_URL（本机的固定存放处，不进版本库，建法见 README「测试」一节）→ 内置默认。
+临时换实例用环境变量：
+    TEST_DATABASE_URL=mysql+pymysql://user:pass@127.0.0.1:3306/rental_test ../.venv/bin/python -m pytest tests/
 
 指定业务日期跑全量，用来揪日期脆弱的用例（金额折算/账期边界类）：
     TEST_TODAY=2026-09-30 ../.venv/bin/python -m pytest tests/
@@ -28,12 +30,20 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
+from dotenv import dotenv_values
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 # 用 root：测试要建库/删表，业务账号 rental 只有单库权限
 DEFAULT_TEST_DB_URL = "mysql+pymysql://root@127.0.0.1:3306/rental_test?charset=utf8mb4"
-os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL", DEFAULT_TEST_DB_URL)
+# 本机测试账号的连接串放这里（含密码，.gitignore 已忽略）。只取 TEST_DATABASE_URL 一个键，
+# 文件里写别的配置不会生效；文件不存在时 dotenv_values 返回空字典
+LOCAL_TEST_ENV_FILE = Path(__file__).resolve().parents[1] / ".env.test"
+os.environ["DATABASE_URL"] = (
+    os.getenv("TEST_DATABASE_URL")
+    or dotenv_values(LOCAL_TEST_ENV_FILE).get("TEST_DATABASE_URL")
+    or DEFAULT_TEST_DB_URL
+)
 os.environ.setdefault("JWT_SECRET", "test-secret-only-for-pytest-0123456789")
 os.environ.setdefault("AES_KEY", "test-aes-key-only-for-pytest-0123456789")
 os.environ.setdefault("TIMEZONE", "Asia/Shanghai")
@@ -102,10 +112,10 @@ def _ensure_database() -> None:
     except SQLAlchemyError as exc:
         raise RuntimeError(
             f"连不上 MySQL 或建不了测试库 `{name}`（{url.host}:{url.port}，用户 {url.username}）。\n"
-            f"测试按生产同款数据库跑，需要先起一个：\n"
-            f"    ./scripts/dev.sh --mysql        # 用 Docker 起一个开发库\n"
-            f"    或启动本机 MySQL，见 README「测试」一节\n"
-            f"账号需要有建库权限；换实例用：\n"
+            f"测试按生产同款数据库跑，账号需要有建库权限。两种办法：\n"
+            f"    本机 MySQL：建测试账号，把连接串写进 backend/.env.test（见 README「测试」一节）\n"
+            f"    或 ./scripts/dev.sh --mysql        # 用 Docker / Podman 起一个开发库\n"
+            f"临时换实例用环境变量（优先于 .env.test）：\n"
             f"    TEST_DATABASE_URL=mysql+pymysql://user:pass@host:port/rental_test\n"
             f"（不碰数据库的规则单测可以直接跑：pytest tests/test_billing_rules.py）\n"
             f"原始错误：{getattr(exc, 'orig', exc)}"

@@ -206,12 +206,13 @@ BACKUP_REMOTE=rclone:my-oss:rental-backups
 
 ```bash
 cd backend
-export TEST_DATABASE_URL="mysql+pymysql://root:root@127.0.0.1:3307/rental_test?charset=utf8mb4"
+# 测试库连接串从 backend/.env.test 自动读取（建法见下面「本机建测试账号」）
 export TEST_TODAY=2026-09-29
 ../.venv/bin/python -m pytest tests/ -v
 ../.venv/bin/python -m pytest tests/test_billing_rules.py -q  # 纯规则，不需要 MySQL
-# 功能套件用独立库，不能与上面的重建夹具共用一个库
-FUNC_TEST_DATABASE_URL="mysql+pymysql://root:root@127.0.0.1:3307/rental_functional_test?charset=utf8mb4" \
+# 功能套件用独立库，不能与上面的重建夹具共用一个库；它只认环境变量，不读 .env.test。
+# 库名取 rental_test_ 开头，测试账号才有权限
+FUNC_TEST_DATABASE_URL="mysql+pymysql://rental_test:<密码>@127.0.0.1:3306/rental_test_func?charset=utf8mb4" \
   ../.venv/bin/python -m pytest tests_functional/ -q
 cd ../frontend
 npm run build  # 检查、全部前端测试、打包
@@ -234,21 +235,41 @@ CI 同样固定金额算例的业务日期，常规与功能套件在独立 job�
 **后端测试按生产同款的 MySQL 跑**，不用 SQLite——DECIMAL 精度、ENUM、`FOR UPDATE`
 这些行为两者并不一致，拿 SQLite 测出来的绿灯说明不了生产没问题。
 
-- 测试库 `rental_test`（`127.0.0.1:3307`，容器 `rental-mysql-dev`）**会自动创建**，
-  不需要手工 `CREATE DATABASE`；每次会话开始整库重建，每个用例前后再清空所有表。
+- 测试库 `rental_test` 与真实库在同一个本机 MySQL（`127.0.0.1:3306`），靠库名和账号隔离。
+  它**会自动创建**，不需要手工 `CREATE DATABASE`；每次会话开始整库重建，每个用例前后再清空所有表。
+- 连接串的取值顺序：环境变量 `TEST_DATABASE_URL`（CI 用这个）→ `backend/.env.test` 里的
+  `TEST_DATABASE_URL` → `conftest.py` 的内置默认。`.env.test` 只有这一个键会被读取。
 - **库名是唯一可靠的辨别依据**：测试会对库执行 `DROP DATABASE` 再重建，指到真实库
-  （`127.0.0.1:3306/rental_system`，即 `.env` 的 `DATABASE_URL`）等于删业务数据。
-  `conftest._assert_test_database` 会拒绝库名不含 `test` 的连接。换实例：
+  （`rental_system`，即 `.env` 的 `DATABASE_URL`）等于删业务数据。
+  `conftest._assert_test_database` 会拒绝库名不含 `test` 的连接。临时换实例：
   ```bash
-  TEST_DATABASE_URL="mysql+pymysql://user:pass@host:3307/rental_test" ../.venv/bin/python -m pytest tests/
+  TEST_DATABASE_URL="mysql+pymysql://user:pass@host:3306/rental_test" ../.venv/bin/python -m pytest tests/
   ```
-- 没有 MySQL 时，**规则单测仍可单独跑**（它们不碰数据库），连不上会给出带启动命令的提示而不是一串连接错误。
+- 没有 MySQL 时，**规则单测仍可单独跑**（它们不碰数据库），连不上会给出带处理办法的提示而不是一串连接错误。
 
-起一个开发用 MySQL：
+本机建测试账号（只做一次，用 MySQL 的 root 执行）：
+
+```sql
+CREATE USER 'rental_test'@'127.0.0.1' IDENTIFIED BY '<自定密码>';
+GRANT ALL PRIVILEGES ON `rental_test`.* TO 'rental_test'@'127.0.0.1';
+GRANT ALL PRIVILEGES ON `rental\_test%`.* TO 'rental_test'@'127.0.0.1';
+```
+
+第二条授权不能省：迁移类测试会另建 `rental_test_collation`、`rental_test_m0013`、
+`rental_test_parity_mig`、`rental_test_parity_all` 四个库，没有它会报 1044 Access denied。
+这个账号碰不到 `rental_system`，即使连接串写错库名，也删不到业务数据。
+
+然后把连接串写进 `backend/.env.test`（已在 `.gitignore` 里，含密码，不要提交）：
+
+```bash
+TEST_DATABASE_URL=mysql+pymysql://rental_test:<自定密码>@127.0.0.1:3306/rental_test?charset=utf8mb4
+```
+
+不想动本机 MySQL 时，可以改用容器（需要 Docker 或 Podman）。容器里的账号与端口以
+`scripts/dev.sh` 为准，连接串同样写进 `backend/.env.test` 或用环境变量给：
 
 ```bash
 ./scripts/dev.sh --mysql       # 起 rental-mysql-dev 容器
-podman start rental-mysql-dev  # 容器被停过时的恢复方式（podman ps -a 看状态）
 ```
 
 测试分两层：**规则层**直接调纯函数（不起服务、不连库、不建夹具，毫秒级，金额断言精确到分）；**HTTP 层**只测串接、权限与状态流转。
