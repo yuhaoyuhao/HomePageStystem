@@ -163,6 +163,20 @@ describe('MainLayout 侧栏导航与权限', () => {
     wrapper.unmount()
   })
 
+  it('换页时主区重放入场；首次进入和只改查询参数时不放', async () => {
+    const { wrapper, router } = await mountLayout({ path: '/bills' })
+    const main = wrapper.get('#main-content')
+    expect(main.classes()).not.toContain('route-enter')
+    // 筛选、翻页只改查询参数，页面没换，不该闪一下
+    await router.push('/bills?status=overdue')
+    await flushPromises()
+    expect(main.classes()).not.toContain('route-enter')
+    await router.push('/leases')
+    await flushPromises()
+    expect(main.classes()).toContain('route-enter')
+    wrapper.unmount()
+  })
+
   it('报修角标读取接口结果，命令面板入口只承诺搜页面与命令', async () => {
     apiMocks.listRepairs.mockResolvedValue({ total: 3 })
     const { wrapper } = await mountLayout()

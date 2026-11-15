@@ -16,6 +16,8 @@ function publish(color, message) {
   // 错误提示常驻不消失：同一句话用同一个 id，Nuxt UI 会合并成一条，网络抖动时不叠出一列（D-03）
   const id = color === 'error' ? `error:${title}` : String(++sequence)
   const entry = { id, color, title, duration: color === 'error' ? 0 : 5000 }
+  // 成功提示带一个画出来的勾（index.css 的 .toast-check）：操作成了，要有一个看得见的回应
+  if (color === 'success') Object.assign(entry, { icon: 'i-lucide-check', ui: { icon: 'toast-check' } })
   if (toastSink) toastSink(entry)
   else {
     pendingToasts.push(entry)

@@ -8,7 +8,7 @@
       <span class="app-chip app-chip-accent num">{{ displayPeriod }} 账期</span>
       <span class="text-muted text-12">押金不计入经营收入</span>
     </div>
-    <LoadState v-if="!ready" :error="loadError" :loading="loading" error-description="工作台数据加载失败，请检查网络后重试" @retry="retryLoad()" />
+    <LoadState v-if="!ready" :error="loadError" :loading="loading" shape="stats" error-description="工作台数据加载失败，请检查网络后重试" @retry="retryLoad()" />
     <template v-else>
       <div v-if="refreshing || refreshError" class="dashboard-refresh-status" :class="{ 'is-error': refreshError }" :role="refreshError ? 'alert' : 'status'" data-test="dashboard-refresh-status">
         <UIcon :name="refreshError ? 'i-lucide-circle-alert' : 'i-lucide-refresh-cw'" />
@@ -24,7 +24,7 @@
       <!-- 数据条：退居次要，四格平铺，不与待办争主位。数字在上、标签在下 -->
       <div class="stat-strip reveal">
         <RouterLink v-for="card in primaryCards" :key="card.label" :to="card.to" class="stat stat-link">
-          <span class="stat-value num" :class="{ 'is-long': isLongKpiText(card.value) }" data-test="kpi-value">{{ card.value }}</span>
+          <span class="stat-value num" :class="{ 'is-long': isLongKpiText(card.value) }" data-test="kpi-value"><RollingNumber :text="card.value" /></span>
           <span class="stat-label">{{ card.label }}<template v-if="card.sub"> · {{ card.sub }}</template><span v-if="card.delta != null" class="stat-delta"> · {{ card.delta > 0 ? '+' : '' }}{{ card.delta }}% 较上期</span></span>
         </RouterLink>
       </div>
@@ -34,7 +34,7 @@
       <section class="key-panel reveal">
         <div class="kc-main">
           <div class="kc-head"><span>{{ displayPeriod === periodStr() ? '本月还差' : '账期还差' }}</span><span class="app-chip num">{{ displayPeriod }}</span></div>
-          <div class="kc-big num">{{ money(unpaidAmount) }}</div>
+          <div class="kc-big num"><RollingNumber :text="money(unpaidAmount)" /></div>
           <div class="kc-bar"><i :style="{ width: recoveryWidth }" /></div>
           <div class="kc-foot">
             <span>已收 <b class="num">{{ money(kpi.month_received) }}</b> · 应收 <b class="num">{{ money(kpi.month_due) }}</b></span>
@@ -57,12 +57,14 @@
           </div>
           <div v-for="group in taskGroups" :key="group.key" class="todo-group">
             <div class="todo-group-label" :class="'todo-group-' + group.key"><i />{{ group.label }}</div>
-            <RouterLink v-for="task in group.tasks" :key="task.label" :to="task.to" class="task-row">
-              <span class="row-icon" :class="task.tone"><UIcon :name="task.icon" /></span>
-              <span class="task-description"><strong>{{ task.label }}</strong><small>{{ task.sub }}</small></span>
-              <span class="task-value num">{{ task.value }}</span>
-              <span class="app-chip app-chip-accent task-action">去处理</span>
-            </RouterLink>
+            <TransitionGroup tag="div" name="list" class="list-host" @before-leave="pinLeaving">
+              <RouterLink v-for="task in group.tasks" :key="task.label" :to="task.to" class="task-row">
+                <span class="row-icon" :class="task.tone"><UIcon :name="task.icon" /></span>
+                <span class="task-description"><strong>{{ task.label }}</strong><small>{{ task.sub }}</small></span>
+                <span class="task-value num">{{ task.value }}</span>
+                <span class="app-chip app-chip-accent task-action">去处理</span>
+              </RouterLink>
+            </TransitionGroup>
           </div>
         </section>
 
@@ -105,11 +107,13 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { getDashboardStats } from '../api'
 import { isLongKpiText, money, percentText, periodStr, rateText, PAY_METHOD, ROOM_STATUS } from '../utils/format'
-import echarts, { chartTokens, baseTooltip, axisX, axisY, legend, emptyChartOption, bindThemeChange, withAlpha } from '../utils/echarts'
+import echarts, { chartTokens, baseTooltip, axisX, axisY, legend, emptyChartOption, bindThemeChange, entryAnimation, withAlpha } from '../utils/echarts'
 import PageHeader from '../components/ui/PageHeader.vue'
 import FilterTabs from '../components/ui/FilterTabs.vue'
 import LoadState from '../components/ui/LoadState.vue'
 import PeriodInput from '../components/ui/PeriodInput.vue'
+import RollingNumber from '../components/ui/RollingNumber.vue'
+import { pinLeaving } from '../utils/motion'
 import IntegrityAlert from '../components/IntegrityAlert.vue'
 import { useAppStore } from '../stores/app'
 const appStore = useAppStore()
@@ -199,7 +203,7 @@ function renderCharts() {
   const chart = charts[0]
   if (!trend.months.length || ![...trend.rent, ...trend.utility, ...trend.other].some(Number)) chart.setOption(emptyChartOption(t), { notMerge: true })
   else chart.setOption({
-    animation: false, tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: money }, legend: legend(t),
+    ...entryAnimation(chart), tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: money }, legend: legend(t),
     grid: { left: 16, right: 16, top: 26, bottom: t.font + 20, containLabel: true }, xAxis: axisX(t, trend.months), yAxis: axisY(t, { formatter: money }),
     series: trendMode.value === 'total'
       ? [{ name: '总收入', type: 'line', smooth: true, data: trend.months.map((_, i) => Number(trend.rent[i]) + Number(trend.utility[i]) + Number(trend.other[i])), itemStyle: { color: t.series[0] }, areaStyle: { color: withAlpha(t.series[0], .1) } }]
@@ -271,8 +275,8 @@ onBeforeUnmount(() => { disposed = true; ++loadVersion; disposeCharts(); window.
 .row-icon.is-warn { color: var(--warning); }
 .row-icon.is-info { color: var(--info); }
 .row-icon.is-up { color: var(--success); }
-.task-row { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-15) var(--sp-2); border-top: 1px solid var(--line-soft); color: var(--text-body); position: relative; transition: background .15s; }
-.task-row::before { content: ''; position: absolute; inset-inline-start: 0; inset-block: 26%; width: 3px; border-radius: var(--radius-xs); background: transparent; transition: background .15s; }
+.task-row { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-15) var(--sp-2); border-top: 1px solid var(--line-soft); color: var(--text-body); position: relative; transition: background var(--dur-fast) var(--ease-out); }
+.task-row::before { content: ''; position: absolute; inset-inline-start: 0; inset-block: 26%; width: 3px; border-radius: var(--radius-xs); background: transparent; transition: background var(--dur-fast) var(--ease-out); }
 .task-row:hover { text-decoration: none; color: var(--text-title); background: var(--fill); }
 .task-row:hover::before { background: var(--primary); }
 .task-description { flex: 1; min-width: 0; }
@@ -291,7 +295,7 @@ onBeforeUnmount(() => { disposed = true; ++loadVersion; disposeCharts(); window.
 .stat-link:hover { text-decoration: none; }
 /* 数据条的格子在这页是链接：整格可点，悬停换底色。数字沿用全局的标题色——
    四个同色的品牌绿数字是「颜色当纹理用」，这屏的色相留给「本月还差」的进度。 */
-.stat-strip .stat-link { padding: var(--sp-15) var(--sp-25); transition: background .15s; overflow: hidden; }
+.stat-strip .stat-link { padding: var(--sp-15) var(--sp-25); transition: background var(--dur-fast) var(--ease-out); overflow: hidden; }
 .stat-strip .stat-link:hover { background: var(--fill); }
 .stat-strip .stat-value.is-long { font-size: clamp(var(--fs-md), 7cqi, var(--fs-kpi)); letter-spacing: -.02em; }
 
@@ -309,7 +313,7 @@ onBeforeUnmount(() => { disposed = true; ++loadVersion; disposeCharts(); window.
    cqi 保证它缩得下，白纸黑字一个数整行读完。 */
 .kc-big { font-size: clamp(var(--fs-kpi), 12cqi, var(--fs-display)); font-weight: 650; letter-spacing: -.045em; line-height: 1; margin: var(--sp-1) 0 var(--sp-15); color: var(--text-title); white-space: nowrap; }
 .kc-bar { height: var(--sp-1); border-radius: 999px; background: var(--fill); overflow: hidden; }
-.kc-bar i { display: block; height: 100%; border-radius: 999px; background: var(--primary); transform-origin: left; animation: app-draw 1s .25s cubic-bezier(.2, .7, .3, 1) both; }
+.kc-bar i { display: block; height: 100%; border-radius: 999px; background: var(--primary); transform-origin: left; animation: app-draw var(--dur-draw) .25s var(--ease-out) both; transition: width var(--dur-draw) var(--ease-out); }
 .kc-foot { display: flex; justify-content: space-between; gap: var(--sp-1); font-size: var(--fs-xs); color: var(--text-muted); margin-top: var(--sp-1); }
 .kc-foot b { color: var(--text-title); }
 /* 各院回收进度：主数字下方一行，横向排开。院落少时各占一格，多时自动换行。
@@ -319,7 +323,7 @@ onBeforeUnmount(() => { disposed = true; ++loadVersion; disposeCharts(); window.
 .kc-court { display: grid; grid-template-columns: 64px minmax(0, 1fr) 56px; gap: var(--sp-1); align-items: center; font-size: var(--fs-xs); }
 .kc-court > span { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kc-court i { display: block; height: 5px; border-radius: 999px; background: var(--fill); overflow: hidden; }
-.kc-court em { display: block; height: 100%; border-radius: 999px; background: var(--primary-mid); transform-origin: left; animation: app-draw .8s cubic-bezier(.2, .7, .3, 1) both; }
+.kc-court em { display: block; height: 100%; border-radius: 999px; background: var(--primary-mid); transform-origin: left; animation: app-draw var(--dur-draw) var(--ease-out) both; transition: width var(--dur-draw) var(--ease-out); }
 .kc-court b { text-align: right; color: var(--text-title); }
 @media (prefers-reduced-motion: reduce) { .kc-bar i, .kc-court em { animation: none; transform: none; } }
 

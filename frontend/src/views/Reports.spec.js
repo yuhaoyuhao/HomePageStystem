@@ -36,6 +36,7 @@ vi.mock('../utils/echarts', () => ({
   legend: () => ({}),
   emptyChartOption: (tokens, message) => ({ graphic: [{ type: 'text', left: 'center', top: 'middle', style: { text: message, fill: tokens.muted, fontSize: tokens.font } }] }),
   bindThemeChange: () => vi.fn(),
+  entryAnimation: () => ({ animation: false }),
   withAlpha: () => 'rgba(0,0,0,0)',
 }))
 
@@ -127,7 +128,9 @@ describe('Reports 独立缓存与异步状态', () => {
       wrapper = mount(Reports, mountOptions)
       await flushPromises()
 
-      const observer = resizeObserverMocks.instances[0]
+      // 页面上不止图表在用 ResizeObserver（FilterTabs 的选中底块也量容器宽度），
+      // 按「观察了三个图表节点」认出图表的那一个，不靠创建顺序
+      const observer = resizeObserverMocks.instances.find((item) => item.observed.size === 3)
       expect(observer).toBeTruthy()
       expect(observer.observed.size).toBe(3)
       expect(chartMocks.init).toHaveBeenCalledTimes(1)

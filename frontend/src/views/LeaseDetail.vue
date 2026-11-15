@@ -1,6 +1,6 @@
 <template>
   <section class="lease-detail page-stack" :style="{ '--lease-context-height': `${contextHeight}px` }">
-    <LoadState v-if="error || (loading && !lease.id)" :error="error" :loading="loading && !lease.id" error-description="合同详情加载失败，请检查网络后重试" empty-description="暂无合同详情" @retry="load" />
+    <LoadState v-if="error || (loading && !lease.id)" :error="error" :loading="loading && !lease.id" shape="stats" error-description="合同详情加载失败，请检查网络后重试" empty-description="暂无合同详情" @retry="load" />
     <template v-else-if="lease.id">
         <PageHeader ref="contextHeader" class="lease-context-bar" role="region" aria-label="合同对象摘要与操作" :title="`${lease.courtyard_name || '—'} · ${lease.room_no || '—'}`">
           <template #description>
@@ -568,7 +568,7 @@ defineExpose({ lease, loading, error, occupantsVisible, occupantsDraft, canEditO
 .term { margin-top: var(--sp-05); min-width: 0; }
 .term-track { position: relative; height: 6px; border-radius: var(--radius-xs); background: var(--fill); overflow: visible; }
 .term-track i { display: block; height: 100%; border-radius: var(--radius-xs); background: var(--primary-mid);
-  transform-origin: left; animation: draw .8s cubic-bezier(.2,.7,.3,1) both; }
+  transform-origin: left; animation: draw var(--dur-draw) var(--ease-out) both; }
 .term-track i.expired { background: var(--danger); }
 .term-now { position: absolute; top: calc(var(--sp-05) * -1); width: 2px; height: calc(var(--sp-5) + var(--sp-05));
   background: var(--text-title); border-radius: var(--radius-xs); transform: translateX(-1px); }

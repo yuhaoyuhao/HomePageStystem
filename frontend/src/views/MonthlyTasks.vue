@@ -40,7 +40,7 @@
           </template>
         </div>
 
-        <ul v-if="step.pending.length" class="pending-list" :aria-label="step.title + '还没做的房间'">
+        <TransitionGroup v-if="step.pending.length" tag="ul" name="list" class="pending-list list-host" :aria-label="step.title + '还没做的房间'" @before-leave="pinLeaving">
           <li v-for="row in visiblePending(step)" :key="row.lease_id" class="pending-row">
             <div class="pending-room"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.courtyard_name }}</span></div>
             <div class="pending-tenant">{{ row.tenant_name || '未填租客' }}</div>
@@ -54,7 +54,7 @@
             </div>
             <UButton v-if="step.key === 'rent'" size="lg" class="pending-action" icon="i-lucide-circle-dollar-sign" @click="paymentBill = row.bill.id">收款</UButton>
           </li>
-        </ul>
+        </TransitionGroup>
         <UButton v-if="step.pending.length > PREVIEW" color="neutral" variant="ghost" class="pending-more" @click="expanded[step.key] = !expanded[step.key]">{{ expanded[step.key] ? '收起' : `显示全部 ${step.pending.length} 户` }}</UButton>
       </li>
     </ol>
@@ -69,6 +69,7 @@ import { generateBills, getMonthlyTasks } from '../api'
 import { periodStr } from '../utils/format'
 import { missingUtilityText } from '../utils/collect'
 import { currentStep, monthlySteps } from '../utils/monthlyTasks'
+import { pinLeaving } from '../utils/motion'
 import { useUserStore } from '../stores/user'
 import { confirmAction, notify } from '../services/feedback'
 import PageHeader from '../components/ui/PageHeader.vue'

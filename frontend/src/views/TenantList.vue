@@ -17,7 +17,7 @@
           </div>
         </div>
 
-        <LoadState :error="error" :loading="loading" :empty="!items.length" error-description="租客加载失败，请重试" :empty-description="query.keyword || tenantFilter ? '没有符合条件的租客' : '暂无租客'" @retry="load" />
+        <LoadState :error="error" :loading="loading" shape="table" :empty="!items.length" error-description="租客加载失败，请重试" :empty-description="query.keyword || tenantFilter ? '没有符合条件的租客' : '暂无租客'" @retry="load" />
         <template v-if="!loading && !error && items.length">
           <!-- 卡片视图不受 .desktop-only 约束：窄屏表格读不了，卡片才是窄屏该看的样子。
                原来卡片被包在 .desktop-only 里，窄屏切到「卡片」会一屏空白。 -->
@@ -289,7 +289,7 @@ const remove = async (row) => {
 .view-switch button.active { background: var(--card); color: var(--text-title); font-weight: 650; box-shadow: var(--shadow-hover); }
 
 .people { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-15); padding: var(--sp-2); }
-.person { display: flex; flex-direction: column; gap: var(--sp-15); padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--card); text-align: start; cursor: pointer; transition: border-color .14s ease, box-shadow .14s ease, transform .14s ease; }
+.person { display: flex; flex-direction: column; gap: var(--sp-15); padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--card); text-align: start; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 .person:hover { border-color: var(--border); box-shadow: var(--shadow-hover); transform: translateY(-1px); }
 .person-top { display: flex; align-items: center; gap: var(--sp-1); }
 .person-avatar { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border-radius: 50%; background: var(--success-soft); color: var(--primary-ink); font-size: var(--fs-md); font-weight: 650; }

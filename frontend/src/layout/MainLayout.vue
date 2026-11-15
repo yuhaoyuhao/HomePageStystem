@@ -82,7 +82,7 @@
         <RouterLink to="/board">收房租 / 找房间</RouterLink>
       </nav>
 
-      <main id="main-content" class="application-content" tabindex="-1">
+      <main id="main-content" ref="mainEl" class="application-content" tabindex="-1">
         <div v-if="forcePwd || userStore.mustChangePassword" class="application-header">
           <nav class="breadcrumbs" aria-label="当前位置"><span class="breadcrumb-group">{{ currentGroup }}</span><UIcon name="i-lucide-chevron-right" /><span>{{ route.meta.title }}</span></nav>
         </div>
@@ -135,7 +135,7 @@
   </div>
 </template>
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../stores/user'
 import { useAppStore } from '../stores/app'
@@ -149,6 +149,17 @@ import DialogPanel from '../components/ui/DialogPanel.vue'
 import CommandPalette from '../components/CommandPalette.vue'
 const route = useRoute(), router = useRouter(), userStore = useUserStore(), appStore = useAppStore(), meta = useMetaStore()
 const palette = ref(null)
+// 换页时主区重放一次入场（样式在 index.css 的 .route-enter）。只看命中的路由记录：
+// 筛选、翻页改的是查询参数，同一页换一条记录改的是路径参数（记录仍是 /rooms/:id），
+// 都不算换页，不该闪一下。首次进入不放——首屏有自己的入场节奏。
+const mainEl = ref(null)
+watch(() => route.matched[route.matched.length - 1]?.path, () => {
+  const el = mainEl.value
+  if (!el) return
+  el.classList.remove('route-enter')
+  void el.offsetWidth // 读一次布局，浏览器才会把「移除再加回」当成两次变化，动画才会重放
+  el.classList.add('route-enter')
+}, { flush: 'post' })
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 const visiblePages = computed(() => PAGES.filter(page => !page.adminOnly || userStore.isAdmin))
 const activeMenu = computed(() => '/' + route.path.split('/')[1])

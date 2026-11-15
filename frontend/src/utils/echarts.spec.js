@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SVGRenderer } from 'echarts/renderers'
-import echarts, { emptyChartOption, withAlpha, canvasColor } from './echarts'
+import echarts, { emptyChartOption, entryAnimation, withAlpha, canvasColor } from './echarts'
 
 // 生产代码只注册 CanvasRenderer；测试额外注册 SVGRenderer，便于在 jsdom 中走真实
 // ECharts model，不依赖浏览器 canvas。这里验证的是 GraphicComponent 的真实注册结果。
@@ -17,6 +17,37 @@ afterEach(() => {
   chart?.dispose()
   chart = null
   vi.restoreAllMocks()
+})
+
+describe('entryAnimation 图表只在第一次画出数据时生长', () => {
+  afterEach(() => document.documentElement.classList.remove('simple-mode'))
+
+  it('同一张图第一次给生长动画，之后的更新（换账期、换主题、切换显示方式）一律静态', () => {
+    const chartA = {}
+    expect(entryAnimation(chartA)).toEqual({ animation: true, animationDuration: 800, animationEasing: 'cubicOut' })
+    expect(entryAnimation(chartA)).toEqual({ animation: false })
+    expect(entryAnimation(chartA)).toEqual({ animation: false })
+    // 另一张图（或释放后重建的实例）各算各的
+    expect(entryAnimation({}).animation).toBe(true)
+  })
+
+  it('时长取 --dur-draw：和进度条的生长同一档，不另写一个数', () => {
+    document.documentElement.style.setProperty('--dur-draw', '640ms')
+    try { expect(entryAnimation({}).animationDuration).toBe(640) }
+    finally { document.documentElement.style.removeProperty('--dur-draw') }
+  })
+
+  it('简洁模式不生长，而且这张图之后也不会补放一次', () => {
+    const chartB = {}
+    document.documentElement.classList.add('simple-mode')
+    expect(entryAnimation(chartB)).toEqual({ animation: false })
+    document.documentElement.classList.remove('simple-mode')
+    expect(entryAnimation(chartB)).toEqual({ animation: false })
+  })
+
+  it('没有图表实例时不动：拿不到实例就记不住它画过没有', () => {
+    expect(entryAnimation(null)).toEqual({ animation: false })
+  })
 })
 
 describe('ECharts 空态', () => {

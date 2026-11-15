@@ -47,6 +47,13 @@
   --shadow-panel: none;
   /* 主按钮不发光：这套设计里唯一的强调是墨绿本身 */
   --glow: transparent;
+  /* 动效令牌：时长四档、曲线一条。页面里不手写毫秒数和 cubic-bezier——
+     同一个「悬停」在五个页面是 .14s / .15s / .16s 三种手感，就是这么来的（DESIGN.md「动效」）。
+     fast 悬停与按下；base 淡入与换页；slow 入场与落位；draw 只给进度条 / 轨道的生长。 */
+  --dur-fast: 120ms; --dur-base: 200ms; --dur-slow: 320ms; --dur-draw: 800ms;
+  --ease-out: cubic-bezier(.2, .7, .3, 1);
+  /* 弹簧：只给「落位」用（标签底块滑到新的一格），过冲约 4%。悬停、淡入不用它 */
+  --ease-spring: linear(0, .19 6%, .52 13%, .8 20%, .96 27%, 1.03 34%, 1.045 41%, 1.03 50%, 1.008 62%, .998 75%, 1);
   /* 表面靠色阶与留白分层，渐变会读成「发光的卡片」，与这套纸墨语言不符 */
   --control-height: 32px; --input-stepper-width: min(var(--control-height), 32px);
   /* 字号阶梯按「一行能读几个字」定的：表格 13.5、正文 14.5、卡标题 17、页标题 32。
@@ -142,10 +149,51 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
    全部写死在终态（both），reduced-motion 下直接落终态而不是空白。 */
 @keyframes app-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 @keyframes app-draw { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-.reveal { animation: app-rise .5s cubic-bezier(.2, .7, .3, 1) both; }
+.reveal { animation: app-rise var(--dur-slow) var(--ease-out) both; }
 @media (prefers-reduced-motion: reduce) {
   .reveal { animation: none !important; opacity: 1 !important; transform: none !important; }
 }
+/* 换页：主区淡入并上移 8px（MainLayout 在路由记录变化时重放）。不带 fill——
+   播完即撤，主区不留 transform，页面里的 sticky / 浮层定位不受影响。
+   简洁模式只淡入，不位移。 */
+@keyframes app-fade { from { opacity: 0; } }
+@keyframes app-route-in { from { opacity: 0; transform: translateY(8px); } }
+.route-enter { animation: app-route-in var(--dur-base) var(--ease-out); }
+html.simple-mode .route-enter { animation-name: app-fade; }
+/* 逐位滚动（components/ui/RollingNumber）：格子里真实的那一位透明占位，看得见的是 ::before 的 0–9 竖排。
+   竖排高 10 行，上移 --d 个十分之一就停在那一位。content 的「/ ""」让读屏跳过竖排；
+   不认这个写法的浏览器整段不生效，照常显示真实文字。简洁模式与减少动态效果下同样不滚。 */
+@supports (content: "x" / "") {
+  @media (prefers-reduced-motion: no-preference) {
+    html:not(.simple-mode) .rolling-digit { position: relative; display: inline-block; overflow: clip; }
+    html:not(.simple-mode) .rolling-digit > span { opacity: 0; }
+    html:not(.simple-mode) .rolling-digit::before { content: "0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9" / ""; position: absolute; inset-block-start: 0; inset-inline: 0; white-space: pre; text-align: center; transform: translateY(calc(var(--d, 0) * -10%)); transition: transform var(--dur-draw) var(--ease-out); transition-delay: calc(var(--i, 0) * 30ms); }
+  }
+}
+/* 列表补位（TransitionGroup name="list"，容器加 .list-host）：做完的那一行滑出，下面的行补上来。
+   选择器把 .list-host 写两遍是为了压过各页 scoped 里行自己的 transition 简写。
+   离场行脱流前由 utils/motion 的 pinLeaving 钉在原位。简洁模式只淡出，不位移、不补位动画。 */
+.list-host { position: relative; }
+.list-host.list-host > .list-move, .list-host.list-host > .list-enter-active, .list-host.list-host > .list-leave-active { transition: transform var(--dur-slow) var(--ease-out), opacity var(--dur-base) var(--ease-out); }
+.list-host > .list-enter-from, .list-host > .list-leave-to { opacity: 0; transform: translateX(var(--sp-3)); }
+.list-host.list-host > .list-leave-active { position: absolute; }
+html.simple-mode .list-host.list-host > .list-move { transition: none; }
+html.simple-mode .list-host > .list-enter-from, html.simple-mode .list-host > .list-leave-to { transform: none; }
+/* 行到抽屉（utils/motion 的 sharedElementTransition）：点行开抽屉时，房号和金额从行里移到抽屉里。
+   起名与收尾都在脚本里，这里只定节奏。过渡期间页面照常可点（默认会被过渡层挡住）。
+   被移动的元素要是一个完整的盒子——行内元素折行后浏览器不给它拍快照。 */
+::view-transition { pointer-events: none; }
+::view-transition-group(*) { animation-duration: var(--dur-slow); animation-timing-function: var(--ease-out); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--dur-base); }
+[data-shared], [data-shared-target] { display: inline-block; }
+/* 校验失败：出错的输入框轻抖一下。Nuxt UI 在字段有错时给控件挂 aria-invalid，这里只认它 */
+@keyframes app-shake { 20% { transform: translateX(-4px); } 40% { transform: translateX(4px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.simple-mode) .app-input[aria-invalid="true"], html:not(.simple-mode) .app-select[aria-invalid="true"] { animation: app-shake var(--dur-slow) var(--ease-out); }
+}
+/* 成功提示的勾从左到右画出来（services/feedback 给成功提示挂这个类） */
+@keyframes app-wipe { from { clip-path: inset(0 100% 0 0); } }
+.toast-check { animation: app-wipe var(--dur-slow) var(--dur-fast) var(--ease-out) both; }
 /* chip：语义标签的统一形态。soft 底 + 同色字，不靠色块糊脸 */
 .app-chip { display: inline-flex; align-items: center; gap: var(--sp-05); padding: var(--sp-05) var(--sp-1); border-radius: 999px; background: var(--fill); color: var(--text-secondary); font-size: var(--fs-xs); font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-chip-accent { background: var(--primary-light); color: var(--primary-ink); }
@@ -212,6 +260,10 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 /* 数据条里的格子贴着容器边缘，焦点环画在外侧会被裁掉半截（键盘用户只看到两条短线）。
    改成向内画：负 outline-offset 是 WCAG 认可的做法，环完整落在格子里。 */
 .stat-strip :focus-visible { outline-offset: -3px; }
+/* 内容到达：卡片与数据条插入文档时淡入，骨架换成内容不再是硬切。只动 opacity，不触发重排。
+   写在各自的基础规则之后——这条规则以选择器列表开头，放前面会被当成那几个类的「第一条规则」。 */
+.page-card, .panel-card, .key-panel, .stat-strip { transition: opacity var(--dur-base) var(--ease-out); }
+@starting-style { .page-card, .panel-card, .key-panel, .stat-strip { opacity: 0; } }
 /* 13cqi：等宽数字约 0.6em 宽，「¥100,000.00」12 个字符正好排满一格；
    原来的 10cqi 留了三成余量，六格的数据条（房态看板）数字只有 14px，跟标签差不多大 */
 .stat-value { display: block; color: var(--text-title); font-size: clamp(var(--fs-md), 13cqi, var(--fs-kpi)); font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.15; letter-spacing: -.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -219,7 +271,7 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 /* 标签与补充说明写在同一行（「未收 · 12 户」）：三行一格会把数据条撑成四张矮卡 */
 .stat-label { color: var(--text-muted); font-size: var(--fs-2xs); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stat.is-good .stat-value { color: var(--success); } .stat.is-warn .stat-value { color: var(--warning); } .stat.is-alert .stat-value { color: var(--danger); }
-.app-button { min-height: var(--control-height); border-radius: var(--radius-control); font-size: var(--fs-sm); font-weight: 550; transition: background-color 150ms, box-shadow 150ms, transform 150ms, scale 150ms ease-out; }
+.app-button { min-height: var(--control-height); border-radius: var(--radius-control); font-size: var(--fs-sm); font-weight: 550; transition: background-color var(--dur-fast), box-shadow var(--dur-fast), transform var(--dur-fast), scale var(--dur-fast) var(--ease-out); }
 .app-button > [data-slot="leadingIcon"], .app-button > [data-slot="trailingIcon"] { font-size: var(--fs-icon); }
 /* 主 CTA 是全屏唯一发光的按钮：每屏有几十个控件，发光给多了就等于没给。
    泛红/error 按钮不给 glow —— 发光是品牌的语气，不是危险的语气。 */
@@ -262,6 +314,7 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
    数字列保持 nowrap：金额折行会读成两行数。 */
 .business-td:not(.is-numeric) { white-space: normal; }
 .business-td.is-numeric { white-space: nowrap; }
+.business-table tbody tr { transition: background-color var(--dur-fast) var(--ease-out); }
 .business-table tbody tr:hover { background: var(--fill); } .business-table tbody tr:last-child td { border-bottom: 0; }
 .business-td .app-button { min-height: 26px; padding: var(--sp-0) var(--sp-1); font-size: var(--fs-xs); }
 /* 触屏（含平板横屏的宽表格）点击目标至少 44px（DESIGN）；鼠标操作的桌面密集表格才允许 34px 紧凑按钮（D-18） */
@@ -279,6 +332,13 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 .section-tabs.is-pill button { min-height: calc(var(--control-height) - 6px); padding: var(--sp-0) var(--sp-15); border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--text-secondary); font-size: var(--fs-sm); white-space: nowrap; }
 .section-tabs.is-pill button:hover { border-color: transparent; color: var(--text-title); }
 .section-tabs.is-pill button.active { background: var(--card); border-color: var(--border); color: var(--text-title); font-weight: 600; }
+/* 选中底块（utils/motion 的 useSlidingThumb 量位置，这里画）：底块是容器的 ::before，
+   换选中项时滑过去并带一点回弹。量不到位置时不加 .has-thumb，选中项沿用上面自己的底色。 */
+.filter-tabs, .section-tabs.is-pill { position: relative; }
+.has-thumb::before { content: ''; position: absolute; inset-block-start: 0; inset-inline-start: 0; width: var(--thumb-w); height: var(--thumb-h); transform: translate(var(--thumb-x), var(--thumb-y)); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); transition: transform var(--dur-slow) var(--ease-spring), width var(--dur-slow) var(--ease-spring); pointer-events: none; }
+.has-thumb button { position: relative; }
+.filter-tabs.has-thumb button.active, .section-tabs.is-pill.has-thumb button.active { background: transparent; border-color: transparent; }
+html.simple-mode .has-thumb::before { transition: none; }
 /* 胶囊按钮的高度规则写在上面那条触屏规则之后，特异性又更高，触屏上要在这里再抬回 44px */
 @media (pointer: coarse) { .section-tabs.is-pill button { min-height: 44px; } }
 .segmented-control { display: inline-flex; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-control); }
@@ -336,6 +396,15 @@ body > [role="region"] > ol { z-index: var(--z-toast) !important; }
 .load-state { display: grid; justify-items: center; gap: var(--sp-15); color: var(--text-muted); text-align: center; padding: var(--sp-5) var(--sp-3); }
 .load-state > [class*="iconify"] { font-size: var(--fs-kpi); }
 .loading-skeleton { display: grid; gap: var(--sp-2); padding: var(--sp-3); } .skeleton-line { height: 30px; }
+/* 同形骨架：加载时占的位置就是内容到达后的位置，数据来了页面不跳。
+   stats = 数据条 + 几行；table = 只有行。骨架自己不画卡片边框（它常常已经在卡片里）。 */
+.loading-skeleton.is-stats, .loading-skeleton.is-table { gap: var(--sp-0); padding: var(--sp-0); }
+.skeleton-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); gap: 1px; /* token-ok: 1px 发丝线，与 .stat-strip 同一画法 */ margin-bottom: var(--sp-25); background: var(--line); border: 1px solid var(--border); border-radius: var(--radius); overflow: clip; }
+.skeleton-strip > div { display: grid; gap: var(--sp-1); padding: var(--sp-15) var(--sp-2); background: var(--card); }
+.skeleton-value { width: 60%; height: 26px; } .skeleton-label { width: 40%; height: 12px; }
+.skeleton-row { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) 6rem 5rem; gap: var(--sp-2); padding: var(--sp-15) var(--sp-2); border-bottom: 1px solid var(--line-soft); }
+.skeleton-row:last-child { border-bottom: 0; } .skeleton-cell { height: 18px; }
+@media (max-width: 767px) { .skeleton-row { grid-template-columns: 4.5rem minmax(0, 1fr) 5rem; } .skeleton-row .skeleton-cell:last-child { display: none; } }
 .mobile-only { display: none !important; }
 @media (max-width: 1100px) {
   .detail-grid { grid-template-columns: minmax(0, 1fr); }

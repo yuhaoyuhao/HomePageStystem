@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -260,5 +260,34 @@ describe('全局样式契约', () => {
     const html = readFileSync(resolve(root, 'index.html'), 'utf8')
     expect(html).toMatch(/name="theme-color" content="#ffffff"/)
     expect(html).toMatch(/'#1b1a16'/)
+  })
+
+  it('动效只用令牌：同一个悬停曾在五个页面写成 .14s / .15s / .16s 三种时长、两条曲线', () => {
+    // 只查 <style> 与 .css：脚本里 ECharts 的 `animation: false` 不是 CSS 声明
+    const sources = readdirSync(resolve(root, 'src'), { recursive: true })
+      .filter((name) => /\.(vue|css)$/.test(name))
+      .map((name) => {
+        const text = readFileSync(resolve(root, 'src', name), 'utf8')
+        const styles = name.endsWith('.css') ? text : [...text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n')
+        return { name, styles }
+      })
+    const offenders = []
+    for (const { name, styles } of sources) {
+      // 曲线只在令牌定义处出现一次
+      const curves = styles.replace(/--ease-[a-z-]+:\s*cubic-bezier\([^)]*\)/g, '')
+      if (/cubic-bezier\(/.test(curves)) offenders.push(`${name}: 手写 cubic-bezier`)
+      // 简写里的时长必须走 --dur-*；none 放行
+      for (const [, prop, value] of styles.matchAll(/(?:^|[\s;{])(transition|animation):\s*([^;}]+)/g)) {
+        if (!/^none\b/.test(value.trim()) && !value.includes('var(--dur-')) offenders.push(`${name}: ${prop}: ${value.trim()}`)
+      }
+    }
+    expect(offenders).toEqual([])
+    expect(css).toMatch(/--dur-fast:\s*120ms;\s*--dur-base:\s*200ms;\s*--dur-slow:\s*320ms/)
+  })
+
+  it('换页入场不带 fill：播完后主区不能留 transform，否则页面里的 sticky 与浮层定位会跟着变', () => {
+    expect(rule('.route-enter')).toMatch(/animation:\s*app-route-in var\(--dur-base\) var\(--ease-out\)\s*;?\s*$/)
+    // 简洁模式只淡入，不位移
+    expect(css).toMatch(/html\.simple-mode \.route-enter \{ animation-name: app-fade; \}/)
   })
 })

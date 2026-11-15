@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="zh-CN" data-motion="on" data-simple="off">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>动效演示 · 院落经营台</title>
+<style>
+/* 颜色、圆角、字号取自 frontend/src/styles/index.css；动效令牌是本方案新增的部分。
+   全页不用渐变，静止态不用投影（只有抽屉一档浮层投影），与 DESIGN.md 一致。 */
+:root {
+  --font-sans: "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --primary: #2f7d4f; --primary-soft: #cfe3d4; --primary-ink: #266b2c;
+  --bg: #f7f7f5; --card: #ffffff; --fill: #f2f2ef; --fill-hover: #ecece9;
+  --text-title: #111110; --text-body: #3d3d3a; --text-muted: #6b6b66;
+  --line: #efefec; --border: #e7e7e3; --table-header: #fbfbf9;
+  --warning: #8a5f14; --danger: #a8432c; --info: #47698c;
+  --success-soft: #eaf7ec; --warning-soft: #fef6e0; --danger-soft: #fdecea;
+  --amber: #e9b949;
+  --radius: 16px; --radius-control: 10px; --radius-sm: 8px; --radius-xs: 6px;
+  --shadow-overlay: 0 16px 40px -16px rgba(17, 17, 16, .22), 0 2px 8px rgba(17, 17, 16, .06);
+
+  /* ---- 动效令牌（方案）---- */
+  --k: 1;                                   /* 全局倍率：0 = 关闭，4 = 慢放 */
+  --dur-fast: calc(120ms * var(--k));       /* 悬停、按下、焦点 */
+  --dur-base: calc(200ms * var(--k));       /* 淡入、标签切换、行的进出 */
+  --dur-slow: calc(320ms * var(--k));       /* 抽屉、布局移动 */
+  --dur-count: calc(640ms * var(--k));      /* 数字滚动、进度条 */
+  --ease-out: cubic-bezier(.2, .7, .3, 1);
+  --ease-spring: linear(0, .19 6%, .52 13%, .8 20%, .96 27%, 1.03 34%, 1.045 41%, 1.03 50%, 1.008 62%, .998 75%, 1);
+}
+html[data-motion="off"] { --k: 0; }
+html[data-slow="on"][data-motion="on"] { --k: 4; }
+@media (prefers-reduced-motion: reduce) { :root { --k: 0 !important; } }
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text-body); font: 14.5px/1.6 var(--font-sans); -webkit-font-smoothing: antialiased; }
+.num { font-variant-numeric: tabular-nums; }
+h1 { margin: 0; font-size: 32px; line-height: 1.2; color: var(--text-title); font-weight: 650; letter-spacing: -.02em; }
+h2 { margin: 0; font-size: 17px; color: var(--text-title); font-weight: 650; }
+h3 { margin: 0 0 10px; font-size: 13px; color: var(--text-muted); font-weight: 500; }
+p { margin: 0; }
+
+/* ---- 顶部控制条 ---- */
+.bar { position: sticky; top: 0; z-index: 20; background: var(--card); border-bottom: 1px solid var(--line); }
+.bar-in { max-width: 1120px; margin: 0 auto; padding: 10px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.bar-title { margin-right: auto; font-weight: 650; color: var(--text-title); }
+.toggle { min-height: 36px; padding: 0 14px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--card); color: var(--text-body); font: inherit; font-size: 13px; cursor: pointer; transition: background-color var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast); }
+.toggle:hover { background: var(--fill); }
+.toggle[aria-pressed="true"] { background: var(--text-title); border-color: var(--text-title); color: #fff; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.wrap { max-width: 1120px; margin: 0 auto; padding: 32px 24px 80px; display: grid; gap: 24px; }
+.lead { color: var(--text-muted); margin-top: 8px; max-width: 62ch; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; min-width: 0; }
+.sec-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+.sec-no { color: var(--text-muted); font-size: 13px; }
+.badge { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; font-size: 12px; background: var(--fill); color: var(--text-body); }
+.badge.b1 { background: var(--success-soft); color: var(--primary-ink); }
+.badge.b2 { background: #eaf0f8; color: var(--info); }
+.badge.b3 { background: var(--warning-soft); color: var(--warning); }
+.sec-note { color: var(--text-muted); font-size: 13px; margin-bottom: 18px; }
+.cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.cols > * { min-width: 0; }
+@media (max-width: 767px) { .cols { grid-template-columns: 1fr; } .wrap { padding: 24px 16px 64px; } .card { padding: 18px; } }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--card); color: var(--text-title); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; white-space: nowrap; transition: background-color var(--dur-fast), scale var(--dur-fast); }
+.btn:hover { background: var(--fill); }
+.btn:active:not(:disabled) { scale: .96; }
+.btn.primary { background: var(--text-title); border-color: var(--text-title); color: #fff; }
+.btn.primary:hover { background: #2a2a28; }
+.btn:disabled { opacity: .6; cursor: default; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+html[data-simple="on"] .btn, html[data-simple="on"] .toggle { min-height: 48px; font-size: 16px; padding: 0 18px; }
+
+/* ---- 1 令牌 ---- */
+.tok { display: grid; gap: 14px; }
+.tok-row { display: grid; grid-template-columns: 150px 1fr; gap: 16px; align-items: center; }
+.tok-name { font-size: 13px; color: var(--text-title); }
+.tok-name small { display: block; color: var(--text-muted); font-size: 12px; }
+.track { position: relative; height: 28px; border-radius: 999px; background: var(--fill); }
+.dot { position: absolute; top: 4px; left: 4px; width: 20px; height: 20px; border-radius: 50%; background: var(--primary); }
+.tok.go .dot { left: calc(100% - 24px); }
+.tok-row:nth-child(1) .dot { transition: left var(--dur-fast) var(--ease-out); }
+.tok-row:nth-child(2) .dot { transition: left var(--dur-base) var(--ease-out); }
+.tok-row:nth-child(3) .dot { transition: left var(--dur-slow) var(--ease-out); }
+.tok-row:nth-child(4) .dot { transition: left var(--dur-slow) var(--ease-spring); }
+@media (max-width: 767px) { .tok-row { grid-template-columns: 1fr; gap: 6px; } }
+
+/* ---- 标签（滑动底块）---- */
+.pill { position: relative; display: inline-flex; padding: 4px; border-radius: var(--radius-control); background: var(--fill); }
+.pill .thumb { position: absolute; top: 4px; left: 0; height: calc(100% - 8px); border-radius: var(--radius-sm); background: var(--card); border: 1px solid var(--border); }
+.pill.ready .thumb { transition: transform var(--dur-slow) var(--ease-spring), width var(--dur-slow) var(--ease-spring); }
+html[data-simple="on"] .pill .thumb { transition: none; }
+.pill button { position: relative; z-index: 1; min-height: 32px; padding: 0 16px; border: 0; background: none; font: inherit; font-size: 13px; color: var(--text-muted); cursor: pointer; border-radius: var(--radius-sm); transition: color var(--dur-fast); }
+.pill button[aria-selected="true"] { color: var(--text-title); font-weight: 600; }
+html[data-simple="on"] .pill button { min-height: 44px; font-size: 16px; }
+
+/* ---- 2 连续性 ---- */
+.page-panel { margin-top: 14px; padding: 18px; border: 1px solid var(--line); border-radius: var(--radius-control); min-height: 96px; }
+.page-panel b { display: block; font-size: 22px; color: var(--text-title); }
+.page-panel.enter { animation: rise var(--dur-base) var(--ease-out) both; }
+html[data-simple="on"] .page-panel.enter { animation-name: fade; }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes fade { from { opacity: 0; } }
+
+.stage { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-control); min-height: 292px; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th { text-align: left; font-weight: 500; font-size: 12px; color: var(--text-muted); background: var(--table-header); padding: 10px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 12px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+tbody tr { cursor: pointer; transition: background-color var(--dur-fast); }
+tbody tr:hover, tbody tr.sel { background: var(--fill); }
+tbody tr:last-child td { border-bottom: 0; }
+.r { text-align: right; }
+.code { font-weight: 650; color: var(--text-title); }
+.st { display: inline-flex; height: 22px; align-items: center; padding: 0 8px; border-radius: 999px; font-size: 12px; }
+.st.due { background: var(--warning-soft); color: var(--warning); }
+.st.late { background: var(--danger-soft); color: var(--danger); }
+.st.paid { background: var(--success-soft); color: var(--primary-ink); }
+.drawer { position: absolute; top: 0; right: 0; bottom: 0; width: min(300px, 86%); padding: 18px; background: var(--card); border-left: 1px solid var(--line); box-shadow: var(--shadow-overlay); display: flex; flex-direction: column; gap: 14px; view-transition-name: vt-drawer; }
+.d-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.d-code { font-size: 22px; font-weight: 650; color: var(--text-title); view-transition-name: vt-code; }
+.d-amt { font-size: 22px; font-weight: 650; color: var(--text-title); view-transition-name: vt-amt; }
+.d-group { font-size: 12px; color: var(--text-muted); }
+.d-list { display: grid; gap: 8px; margin: 0; font-size: 13.5px; }
+.d-list div { display: flex; justify-content: space-between; }
+.d-list dt { color: var(--text-muted); } .d-list dd { margin: 0; color: var(--text-title); }
+.drawer .btn-row { margin-top: auto; }
+::view-transition-group(*) { animation-duration: var(--dur-slow); animation-timing-function: var(--ease-out); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--dur-base); }
+::view-transition-new(vt-drawer):only-child { animation: vt-in var(--dur-slow) var(--ease-out) both; }
+::view-transition-old(vt-drawer):only-child { animation: vt-out var(--dur-base) var(--ease-out) both; }
+@keyframes vt-in { from { transform: translateX(100%); } }
+@keyframes vt-out { to { transform: translateX(100%); } }
+
+/* ---- 3 数字 ---- */
+.kc-label { font-size: 13px; color: var(--text-muted); }
+.roll { display: flex; align-items: flex-start; font-size: clamp(44px, 9vw, 76px); font-weight: 700; letter-spacing: -.03em; color: var(--text-title); line-height: 1.15; margin: 4px 0 6px; }
+.roll.sm { font-size: 22px; font-weight: 650; margin: 0; }
+.slot { display: block; height: 1.15em; }
+.slot.d { overflow: hidden; }
+.slot.d .col { display: block; white-space: pre; transition: transform var(--dur-count) var(--ease-out); transition-delay: calc(var(--i, 0) * 30ms * var(--k)); }
+html[data-simple="on"] .slot.d .col { transition: none; }
+.kc-sub { color: var(--text-body); margin-bottom: 16px; }
+.kc-bar { height: 8px; border-radius: 999px; background: var(--fill); overflow: hidden; }
+.kc-bar i { display: block; height: 100%; width: 0; border-radius: 999px; background: var(--primary); transition: width var(--dur-count) var(--ease-out); }
+.strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin-top: 18px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius-control); overflow: hidden; }
+.strip > div { background: var(--card); padding: 14px 16px; min-width: 0; }
+.strip small { display: block; color: var(--text-muted); font-size: 12px; }
+.strip .v { font-size: 22px; font-weight: 650; color: var(--text-title); line-height: 1.15; }
+
+/* ---- 4 列表 ---- */
+.todo { border: 1px solid var(--line); border-radius: var(--radius-control); overflow: hidden; }
+.todo-row { display: flex; align-items: center; gap: 14px; padding: 14px 16px 14px 18px; border-bottom: 1px solid var(--line); background: var(--card); position: relative; }
+.todo-row:last-child { border-bottom: 0; }
+.todo-row::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; border-radius: 0 3px 3px 0; background: var(--tone, var(--border)); }
+.todo-main { flex: 1; min-width: 0; }
+.todo-main b { display: block; color: var(--text-title); font-weight: 600; }
+.todo-main span { color: var(--text-muted); font-size: 12.5px; }
+.todo-amt { font-weight: 650; color: var(--text-title); white-space: nowrap; }
+.todo-empty { padding: 28px 16px; text-align: center; color: var(--text-muted); animation: fade var(--dur-base) var(--ease-out) both; }
+.list-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; gap: 12px; }
+
+/* ---- 5 微交互 ---- */
+.micro { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+@media (max-width: 900px) { .micro { grid-template-columns: 1fr; } }
+.check { width: 16px; height: 16px; }
+.check path { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 20; stroke-dashoffset: 20; animation: draw var(--dur-slow) var(--ease-out) both; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+.field { display: grid; gap: 6px; }
+.field label { font-size: 13px; color: var(--text-body); }
+.field-line { display: flex; gap: 8px; }
+.input { flex: 1; min-width: 0; min-height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius-control); font: inherit; font-size: 16px; color: var(--text-title); background: var(--card); transition: border-color var(--dur-fast); }
+.input.bad { border-color: var(--danger); }
+.input.shake { animation: shake calc(280ms * var(--k)) var(--ease-out); }
+html[data-simple="on"] .input.shake { animation: none; }
+html[data-simple="on"] .input { min-height: 48px; }
+@keyframes shake { 20% { transform: translateX(-4px); } 40% { transform: translateX(4px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+.msg { min-height: 20px; font-size: 12.5px; }
+.msg.err { color: var(--danger); } .msg.ok { color: var(--primary-ink); }
+
+/* ---- 6 加载 ---- */
+.load-box { position: relative; min-height: 212px; }
+.sk { border-radius: var(--radius-xs); background: var(--fill-hover); animation: pulse calc(1.2s * max(var(--k), 1)) ease-in-out infinite; }
+html[data-motion="off"] .sk { animation: none; }
+@keyframes pulse { 50% { opacity: .45; } }
+.sk-lines { display: grid; gap: 12px; padding-top: 4px; }
+.sk-lines .sk { height: 16px; }
+.sk-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; border: 1px solid var(--line); border-radius: var(--radius-control); overflow: hidden; background: var(--line); }
+.sk-strip > div { background: var(--card); padding: 14px 16px; display: grid; gap: 8px; }
+.sk-rows { margin-top: 14px; display: grid; }
+.sk-rows > div { display: grid; grid-template-columns: 56px 1fr 72px; gap: 14px; padding: 13px 4px; border-bottom: 1px solid var(--line); }
+.sk-rows > div:last-child { border-bottom: 0; }
+.content.fade-in { animation: fade var(--dur-base) var(--ease-out) both; }
+.mini-rows { margin-top: 14px; display: grid; font-size: 13.5px; }
+.mini-rows > div { display: grid; grid-template-columns: 56px 1fr 72px; gap: 14px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+.mini-rows > div:last-child { border-bottom: 0; }
+
+/* ---- 7 图表与平面图 ---- */
+.chart { display: flex; align-items: flex-end; gap: 6px; height: 170px; padding-top: 10px; border-bottom: 1px solid var(--border); }
+.bar-col { flex: 1; display: flex; flex-direction: column-reverse; min-width: 0; transform-origin: bottom; }
+.chart.grow .bar-col { animation: grow calc(520ms * var(--k)) var(--ease-out) both; animation-delay: calc(var(--i) * 24ms * var(--k)); }
+@keyframes grow { from { transform: scaleY(0); } }
+.seg-rent { background: var(--primary); } .seg-util { background: var(--amber); border-radius: 3px 3px 0 0; }
+.legend { display: flex; gap: 14px; margin-top: 10px; font-size: 12.5px; color: var(--text-muted); }
+.legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.floor { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-areas: "a b c d" "l y y e" "k j i f"; gap: 2px; padding: 2px; background: var(--text-title); border-radius: var(--radius-sm); }
+.room { position: relative; min-height: 76px; padding: 10px 10px 10px 14px; background: color-mix(in srgb, var(--danger) var(--heat, 0%), var(--card)); font-size: 12.5px; transition: background-color var(--dur-slow) var(--ease-out); animation: room-in calc(420ms * var(--k)) var(--ease-out) backwards; animation-delay: calc(var(--i) * 18ms * var(--k)); }
+html[data-simple="on"] .room { animation-name: fade; }
+@keyframes room-in { from { opacity: 0; transform: scale(.94); } }
+.room::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--primary); }
+.room.vacant { background: var(--table-header); } .room.vacant::before { background: transparent; }
+.room b { display: block; color: var(--text-title); font-size: 13.5px; }
+.room .debt { position: absolute; top: 8px; right: 8px; color: var(--danger); font-size: 12px; opacity: 0; transition: opacity var(--dur-base); }
+.floor.heat .room .debt { opacity: 1; }
+.yard { grid-area: y; display: grid; place-items: center; background: #f3f1ea; color: var(--text-muted); font-size: 12.5px; }
+.foot { color: var(--text-muted); font-size: 12.5px; }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <div class="bar-in">
+    <span class="bar-title">动效演示 · 院落经营台</span>
+    <button class="toggle" id="tMotion" aria-pressed="true">动效：开</button>
+    <button class="toggle" id="tSlow" aria-pressed="false">慢放 4 倍</button>
+    <button class="toggle" id="tSimple" aria-pressed="false">简洁模式</button>
+  </div>
+</div>
+
+<main class="wrap">
+  <header>
+    <h1>六类动效，逐项可以点</h1>
+    <p class="lead">把「动效」关掉就是现在的样子，打开就是方案。「慢放」用来看清每个动效的走法。「简洁模式」只保留淡入和状态反馈，不做大位移。数据都是假数据。</p>
+  </header>
+
+  <!-- 1 -->
+  <section class="card">
+    <div class="sec-head"><span class="sec-no">1</span><h2>动效令牌</h2><span class="badge b1">第一批</span></div>
+    <p class="sec-note">全站只用这三档时长和两条曲线。现在的 7 处手写曲线都换成令牌。</p>
+    <div class="tok" id="tok">
+      <div class="tok-row"><div class="tok-name">快 120ms<small>悬停、按下、焦点</small></div><div class="track"><span class="dot"></span></div></div>
+      <div class="tok-row"><div class="tok-name">中 200ms<small>淡入、标签、行的进出</small></div><div class="track"><span class="dot"></span></div></div>
+      <div class="tok-row"><div class="tok-name">慢 320ms<small>抽屉、布局移动</small></div><div class="track"><span class="dot"></span></div></div>
+      <div class="tok-row"><div class="tok-name">慢 320ms + 弹簧<small>标签底块、落位</small></div><div class="track"><span class="dot"></span></div></div>
+    </div>
+    <div class="btn-row" style="margin-top:18px"><button class="btn" id="tokPlay">播放</button></div>
+  </section>
+
+  <!-- 2 -->
+  <section class="card">
+    <div class="sec-head"><span class="sec-no">2</span><h2>连续性</h2><span class="badge b1">第一批：页面切换</span><span class="badge b2">第二批：行到抽屉</span></div>
+    <p class="sec-note">页面切换时内容淡入并上移 8px。点表格行时，房号和金额从行里移到抽屉头。</p>
+    <div class="cols">
+      <div>
+        <h3>页面切换</h3>
+        <div class="pill" id="pagePill" role="tablist">
+          <span class="thumb"></span>
+          <button role="tab" aria-selected="true" data-p="0">工作台</button>
+          <button role="tab" aria-selected="false" data-p="1">账单</button>
+          <button role="tab" aria-selected="false" data-p="2">合同</button>
+        </div>
+        <div class="page-panel" id="pagePanel"></div>
+      </div>
+      <div>
+        <h3>点一行，开抽屉（再点同一行关闭）</h3>
+        <div class="stage">
+          <table>
+            <thead><tr><th>房号</th><th>租客</th><th class="r">应收</th><th>状态</th></tr></thead>
+            <tbody id="bills"></tbody>
+          </table>
+          <aside class="drawer" id="drawer" hidden>
+            <div class="d-head"><span class="d-code" id="dCode"></span><span class="d-amt num" id="dAmt"></span></div>
+            <div class="d-group" id="dWho"></div>
+            <dl class="d-list num" id="dList"></dl>
+            <div class="btn-row"><button class="btn primary">收款</button><button class="btn" id="dClose">关闭</button></div>
+          </aside>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 -->
+  <section class="card">
+    <div class="sec-head"><span class="sec-no">3</span><h2>数字</h2><span class="badge b2">第二批</span></div>
+    <p class="sec-note">收款后，主数字逐位滚动到新值。进度条从旧值长到新值，不从 0 重画。</p>
+    <div class="kc-label">本月还差</div>
+    <div class="roll num" id="gap" aria-live="polite"></div>
+    <p class="kc-sub" id="gapSub"></p>
+    <div class="kc-bar"><i id="gapBar"></i></div>
+    <div class="strip num">
+      <div><div class="v">¥128,600</div><small>本月应收</small></div>
+      <div><div class="roll sm v" id="got"></div><small>已收</small></div>
+      <div><div class="roll sm v" id="rate"></div><small>回收率</small></div>
+    </div>
+    <div class="btn-row" style="margin-top:18px"><button class="btn primary" id="payBtn">收一笔</button><button class="btn" id="payReset">重置</button></div>
+  </section>
+
+  <!-- 4 -->
+  <section class="card">
+    <div class="sec-head"><span class="sec-no">4</span><h2>列表变化</h2><span class="badge b2">第二批</span></div>
+    <p class="sec-note">做完的那一行滑出，下面的行补上来。现在的做法是整张列表直接重画。</p>
+    <div class="list-head"><span id="todoCount"></span><button class="btn" id="todoReset">重置</button></div>
+    <div class="todo" id="todo"></div>
+  </section>
+
+  <!-- 5 -->
+  <section class="card">
+    <div class="sec-head"><span class="sec-no">5</span><h2>微交互</h2><span class="badge b1">第一批：悬停与焦点</span><span class="badge b2">第二批：其余</span></div>
+    <p class="sec-note">每个操作都有一个看得见的回应。表格行的悬停过渡在第 2 节的表格里。</p>
+    <div class="micro">
+      <div>
+        <h3>标签的底块滑动</h3>
+        <div class="pill" id="yardPill" role="tablist">
+          <span class="thumb"></span>
+          <button role="tab" aria-selected="true">一院</button>
+          <button role="tab" aria-selected="false">二院</button>
+          <button role="tab" aria-selected="false">三院</button>
+        </div>
+      </div>
+      <div>
+        <h3>保存成功</h3>
+        <button class="btn primary" id="saveBtn">保存本页</button>
+      </div>
+      <div>
+        <h3>校验失败（留空直接点校验）</h3>
+        <div class="field">
+          <label for="phone">手机号</label>
+          <div class="field-line"><input class="input num" id="phone" inputmode="numeric" placeholder="11 位数字"><button class="btn" id="phoneBtn">校验</button></div>
+          <div class="msg" id="phoneMsg" role="alert"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6 -->
+  <section class="card">
+    <div class="sec-head"><span class="sec-no">6</span><h2>加载</h2><span class="badge b1">第一批</span></div>
+    <p class="sec-note">左边是现在的做法：4 条通用骨架线，数据到了内容直接跳出来。右边的骨架和真实布局同形，数据到了交叉淡入。</p>
+    <div class="btn-row" style="margin-bottom:18px"><button class="btn" id="reload">重新加载</button></div>
+    <div class="cols">
+      <div><h3>现在</h3><div class="load-box" id="loadOld"></div></div>
+      <div><h3>方案</h3><div class="load-box" id="loadNew"></div></div>
+    </div>
+  </section>
+
+  <!-- 7 -->
+  <section class="card">
+    <div class="sec-head"><span class="sec-no">7</span><h2>图表与平面图</h2><span class="badge b3">第三批：要先改 DESIGN.md</span></div>
+    <p class="sec-note">图表只在第一次进入时生长；换账期时保持静态更新，和现行规定一致。平面图的欠费热力用颜色过渡，不闪切。</p>
+    <div class="cols">
+      <div>
+        <h3>回款（近 12 个月）</h3>
+        <div class="chart grow" id="chart"></div>
+        <div class="legend"><span><i style="background:var(--primary)"></i>租金</span><span><i style="background:var(--amber)"></i>水电</span></div>
+        <div class="btn-row" style="margin-top:14px"><button class="btn" id="chartEnter">重新进入</button><button class="btn" id="chartSwap">换账期（静态更新）</button></div>
+      </div>
+      <div>
+        <h3>一院 · 平面图</h3>
+        <div class="floor" id="floor"></div>
+        <div class="btn-row" style="margin-top:14px"><button class="toggle" id="heat" aria-pressed="false">欠费热力</button><button class="btn" id="floorEnter">重新进入</button></div>
+      </div>
+    </div>
+  </section>
+
+  <p class="foot">这一页用原生 CSS 和 JavaScript 模拟效果。正式实现时，第二批的数字滚动和列表补位改用 motion-v 与 NumberFlow。行到抽屉的共享元素用 View Transitions；浏览器不支持时抽屉直接淡入。</p>
+</main>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s)
+const $$ = (s, r = document) => [...r.querySelectorAll(s)]
+const root = document.documentElement
+const EASE = 'cubic-bezier(.2,.7,.3,1)'
+const reduce = matchMedia('(prefers-reduced-motion: reduce)')
+const M = { on: true, slow: false, simple: false }
+const k = () => (!M.on || reduce.matches ? 0 : M.slow ? 4 : 1)
+const yuan = (n) => '¥' + Math.round(n).toLocaleString('en-US')
+const restart = (el, cls) => { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls) }
+
+/* ---- 顶部开关 ---- */
+function bindToggle(id, key, attr, labels) {
+  const b = $(id)
+  b.onclick = () => {
+    M[key] = !M[key]
+    root.dataset[attr] = M[key] ? 'on' : 'off'
+    b.setAttribute('aria-pressed', M[key])
+    if (labels) b.textContent = labels[M[key] ? 1 : 0]
+    placeAllThumbs()
+  }
+}
+bindToggle('#tMotion', 'on', 'motion', ['动效：关', '动效：开'])
+bindToggle('#tSlow', 'slow', 'slow')
+bindToggle('#tSimple', 'simple', 'simple')
+
+/* ---- 1 令牌 ---- */
+$('#tokPlay').onclick = () => $('#tok').classList.toggle('go')
+
+/* ---- 标签底块 ---- */
+const pills = []
+function setupPill(el, onSelect) {
+  const thumb = $('.thumb', el), tabs = $$('button', el)
+  const place = () => {
+    const cur = tabs.find((t) => t.getAttribute('aria-selected') === 'true')
+    thumb.style.width = cur.offsetWidth + 'px'
+    thumb.style.transform = `translateX(${cur.offsetLeft}px)`
+  }
+  tabs.forEach((t, i) => (t.onclick = () => {
+    if (t.getAttribute('aria-selected') === 'true') return
+    tabs.forEach((x) => x.setAttribute('aria-selected', x === t))
+    place()
+    onSelect && onSelect(i)
+  }))
+  place()
+  requestAnimationFrame(() => el.classList.add('ready'))
+  pills.push(place)
+}
+const placeAllThumbs = () => requestAnimationFrame(() => pills.forEach((p) => p()))
+addEventListener('resize', placeAllThumbs)
+
+/* ---- 2 页面切换 ---- */
+const PAGES = [
+  ['¥32,200', '本月还差 · 12 户没交齐，其中 3 笔已逾期'],
+  ['43 张', '本账期账单 · 已收 31 张，待收 9 张，逾期 3 张'],
+  ['37 份', '在租合同 · 30 天内到期 4 份'],
+]
+const panel = $('#pagePanel')
+function showPage(i) {
+  panel.innerHTML = `<b class="num">${PAGES[i][0]}</b>${PAGES[i][1]}`
+  restart(panel, 'enter')
+}
+setupPill($('#pagePill'), showPage)
+showPage(0)
+
+/* ---- 2 行到抽屉 ---- */
+const BILLS = [
+  { code: 'A-106', who: '刘志强', amt: 3450, st: ['late', '逾期 18 天'], lines: [['租金', 2900], ['水费', 150], ['电费', 400]] },
+  { code: 'A-101', who: '王建国', amt: 3200, st: ['due', '待收'], lines: [['租金', 2880], ['水费', 100], ['电费', 220]] },
+  { code: 'A-104', who: '张德福', amt: 2100, st: ['due', '待收'], lines: [['租金', 1800], ['水费', 100], ['电费', 200]] },
+  { code: 'A-109', who: '周桂芳', amt: 3050, st: ['paid', '已收'], lines: [['租金', 2750], ['水费', 100], ['电费', 200]] },
+]
+const tbody = $('#bills'), drawer = $('#drawer')
+tbody.innerHTML = BILLS.map((b, i) => `<tr data-i="${i}" tabindex="0"><td><span class="code">${b.code}</span></td><td>${b.who}</td><td class="r num"><span class="amt">${yuan(b.amt)}</span></td><td><span class="st ${b.st[0]}">${b.st[1]}</span></td></tr>`).join('')
+const rows = $$('tr', tbody)
+let cur = null, vtSeq = 0
+const nameRow = (row, on) => {
+  $('.code', row).style.viewTransitionName = on ? 'vt-code' : ''
+  $('.amt', row).style.viewTransitionName = on ? 'vt-amt' : ''
+}
+function showDrawer(row) {
+  const prev = cur
+  const apply = () => {
+    rows.forEach((r) => { nameRow(r, false); r.classList.toggle('sel', r === row) })
+    if (row) {
+      const b = BILLS[row.dataset.i]
+      $('#dCode').textContent = b.code
+      $('#dAmt').textContent = yuan(b.amt)
+      $('#dWho').textContent = `${b.who} · ${b.st[1]}`
+      $('#dList').innerHTML = b.lines.map(([n, v]) => `<div><dt>${n}</dt><dd>${yuan(v)}</dd></div>`).join('')
+    }
+    drawer.hidden = !row
+    cur = row
+  }
+  const useVT = document.startViewTransition && k() > 0 && !M.simple
+  if (!useVT) {
+    apply()
+    if (row && k() > 0) drawer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 * k(), easing: EASE })
+    return
+  }
+  if (!prev && row) nameRow(row, true)
+  const mine = ++vtSeq
+  const t = document.startViewTransition(() => { apply(); if (prev && !row) nameRow(prev, true) })
+  // 连点时上一次过渡会被跳过（finished 以 AbortError 拒绝）；只让最后一次过渡收尾
+  t.ready.catch(() => {})
+  t.finished.catch(() => {}).finally(() => { if (mine === vtSeq) rows.forEach((r) => nameRow(r, false)) })
+}
+rows.forEach((r) => {
+  r.onclick = () => showDrawer(cur === r ? null : r)
+  r.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); r.click() } }
+})
+$('#dClose').onclick = () => showDrawer(null)
+
+/* ---- 3 数字滚动 ---- */
+const COL = '0\n1\n2\n3\n4\n5\n6\n7\n8\n9'
+function roll(el, text) {
+  const chars = [...text]
+  let slots = [...el.children]
+  while (slots.length < chars.length) { const s = document.createElement('span'); s.className = 'slot'; el.prepend(s); slots.unshift(s) }
+  while (slots.length > chars.length) slots.shift().remove()
+  chars.forEach((c, i) => {
+    const s = slots[i]
+    s.style.setProperty('--i', chars.length - 1 - i)
+    if (/\d/.test(c)) {
+      if (!s.classList.contains('d')) { s.className = 'slot d'; s.innerHTML = `<span class="col">${COL}</span>`; void s.offsetWidth }
+      s.firstChild.style.transform = `translateY(${-c * 10}%)`
+    } else { s.className = 'slot'; s.textContent = c }
+  })
+  el.setAttribute('aria-label', text)
+  if (M.simple && k() > 0) el.animate([{ opacity: .35 }, { opacity: 1 }], { duration: 200 * k(), easing: EASE })
+}
+const DUE = 128600, START = 96400, PAYS = [3450, 2800, 12800, 3050, 2100, 3200, 4800]
+let got = START, payIdx = 0, unpaid = 12
+function renderMoney() {
+  const gap = DUE - got, pct = got / DUE * 100
+  roll($('#gap'), yuan(gap))
+  roll($('#got'), yuan(got))
+  roll($('#rate'), (Math.floor(pct * 10) / 10).toFixed(1) + '%')
+  $('#gapBar').style.width = pct + '%'
+  $('#gapSub').textContent = gap > 0 ? `${unpaid} 户没交齐。下一笔收 ${yuan(PAYS[payIdx % PAYS.length])}。` : '本月全部收齐。'
+  $('#payBtn').disabled = gap <= 0
+  $('#payBtn').textContent = gap > 0 ? `收一笔 ${yuan(Math.min(PAYS[payIdx % PAYS.length], gap))}` : '已收齐'
+}
+$('#payBtn').onclick = () => {
+  const pay = Math.min(PAYS[payIdx % PAYS.length], DUE - got)
+  got += pay; payIdx++; unpaid = Math.max(got >= DUE ? 0 : 1, unpaid - 1)
+  renderMoney()
+}
+$('#payReset').onclick = () => { got = START; payIdx = 0; unpaid = 12; renderMoney() }
+renderMoney()
+
+/* ---- 4 列表补位（FLIP）---- */
+const TODOS = [
+  ['var(--danger)', '催缴 A-106 刘志强', '逾期 18 天 · 上月也未按时', '¥3,450', '去催缴'],
+  ['var(--amber)', '给 A-103 挂出租', '空置 46 天 · 月租 ¥2,800 可谈', '¥2,800', '立即出租'],
+  ['var(--border)', 'A-111 维修超期', '下水堵塞 · 已 12 天，约定 10-28 完工', '12 天', '看工单'],
+  ['var(--info)', 'A-109 合同 24 天后到期', '周桂芳 · 2026-11-08 到期', '续约', '去续约'],
+]
+const todo = $('#todo')
+function todoCount() {
+  const n = $$('.todo-row', todo).length
+  $('#todoCount').textContent = n ? `${n} 项待处理` : '没有待处理的事'
+  if (!n) todo.innerHTML = '<div class="todo-empty">今天的事都做完了。</div>'
+}
+function renderTodo() {
+  todo.innerHTML = TODOS.map(([tone, t, d, a, act]) => `<div class="todo-row" style="--tone:${tone}"><div class="todo-main"><b>${t}</b><span>${d}</span></div><span class="todo-amt num">${a}</span><button class="btn">${act}</button></div>`).join('')
+  $$('.todo-row .btn', todo).forEach((b) => (b.onclick = () => removeRow(b.closest('.todo-row'))))
+  todoCount()
+}
+function removeRow(row) {
+  if (row.dataset.leaving) return
+  row.dataset.leaving = '1'
+  const others = $$('.todo-row', todo).filter((r) => r !== row)
+  const first = new Map(others.map((o) => [o, o.getBoundingClientRect().top]))
+  let finished = false
+  const done = () => {
+    if (finished) return
+    finished = true
+    row.remove()
+    if (k() > 0 && !M.simple) others.forEach((o) => {
+      const dy = first.get(o) - o.getBoundingClientRect().top
+      if (dy) o.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 320 * k(), easing: EASE })
+    })
+    todoCount()
+  }
+  if (k() === 0) return done()
+  const frames = M.simple ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(24px)' }]
+  row.animate(frames, { duration: 200 * k(), easing: EASE, fill: 'forwards' }).onfinish = done
+  // 页面在后台时浏览器会挂起动画，finish 事件不来；用定时器兜底，行一定会被移走
+  setTimeout(done, 200 * k() + 120)
+}
+$('#todoReset').onclick = renderTodo
+renderTodo()
+
+/* ---- 5 微交互 ---- */
+setupPill($('#yardPill'))
+const saveBtn = $('#saveBtn')
+saveBtn.onclick = () => {
+  saveBtn.disabled = true; saveBtn.textContent = '保存中…'
+  setTimeout(() => {
+    saveBtn.innerHTML = '<svg class="check" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 5"/></svg>已保存'
+    setTimeout(() => { saveBtn.disabled = false; saveBtn.textContent = '保存本页' }, 1600)
+  }, 500)
+}
+const phone = $('#phone'), phoneMsg = $('#phoneMsg')
+$('#phoneBtn').onclick = () => {
+  const ok = /^1\d{10}$/.test(phone.value.trim())
+  phone.classList.toggle('bad', !ok)
+  phoneMsg.className = 'msg ' + (ok ? 'ok' : 'err')
+  phoneMsg.textContent = ok ? '格式正确。' : '请输入 11 位手机号。'
+  if (!ok) { restart(phone, 'shake'); phone.focus() }
+}
+phone.oninput = () => { phone.classList.remove('bad'); phoneMsg.textContent = '' }
+
+/* ---- 6 加载 ---- */
+const CONTENT = `<div class="strip num" style="margin-top:0"><div><div class="v">43</div><small>账单</small></div><div><div class="v">¥96,400</div><small>已收</small></div><div><div class="v">3</div><small>逾期</small></div></div>
+<div class="mini-rows num"><div><b class="code">A-106</b><span>刘志强</span><span class="r">¥3,450</span></div><div><b class="code">A-101</b><span>王建国</span><span class="r">¥3,200</span></div><div><b class="code">A-104</b><span>张德福</span><span class="r">¥2,100</span></div></div>`
+const SK_OLD = '<div class="sk-lines">' + ['92%', '78%', '85%', '60%'].map((w) => `<div class="sk" style="width:${w}"></div>`).join('') + '</div>'
+const SK_NEW = '<div class="sk-strip">' + '<div><div class="sk" style="height:24px;width:60%"></div><div class="sk" style="height:12px;width:40%"></div></div>'.repeat(3) + '</div><div class="sk-rows">' + '<div><div class="sk" style="height:16px"></div><div class="sk" style="height:16px;width:50%"></div><div class="sk" style="height:16px"></div></div>'.repeat(3) + '</div>'
+let loadTimer
+function reload() {
+  clearTimeout(loadTimer)
+  $('#loadOld').innerHTML = SK_OLD
+  $('#loadNew').innerHTML = SK_NEW
+  loadTimer = setTimeout(() => {
+    $('#loadOld').innerHTML = `<div class="content">${CONTENT}</div>`
+    $('#loadNew').innerHTML = `<div class="content fade-in">${CONTENT}</div>`
+  }, 1100)
+}
+$('#reload').onclick = reload
+reload()
+
+/* ---- 7 图表 ---- */
+const SETS = [
+  [[62, 14], [64, 15], [63, 13], [66, 16], [70, 18], [74, 19], [73, 17], [78, 20], [80, 21], [79, 19], [83, 22], [86, 23]],
+  [[58, 12], [61, 16], [67, 15], [65, 14], [69, 20], [72, 17], [77, 18], [75, 22], [82, 19], [84, 21], [81, 24], [88, 22]],
+]
+let setIdx = 0
+const chart = $('#chart')
+function drawChart() {
+  chart.innerHTML = SETS[setIdx].map(([r, u], i) => `<div class="bar-col" style="--i:${i}"><div class="seg-rent" style="height:${r * 1.4}px"></div><div class="seg-util" style="height:${u * 1.4}px"></div></div>`).join('')
+}
+drawChart()
+$('#chartEnter').onclick = () => restart(chart, 'grow')
+$('#chartSwap').onclick = () => { setIdx = 1 - setIdx; chart.classList.remove('grow'); drawChart() }
+
+/* ---- 7 平面图 ---- */
+const ROOMS = [
+  ['a', 'A-101', '王建国', 3200], ['b', 'A-102', '李秀兰', 0], ['c', 'A-103', null, 0], ['d', 'A-104', '张德福', 2100],
+  ['e', 'A-105', '陈美玲', 0], ['f', 'A-106', '刘志强', 3450], ['i', 'A-107', '赵春梅', 0], ['j', 'A-108', '孙立军', 2980],
+  ['k', 'A-109', '周桂芳', 0], ['l', 'A-112', '郑秀英', 3300],
+]
+const floor = $('#floor')
+function drawFloor() {
+  const heat = floor.classList.contains('heat')
+  floor.innerHTML = ROOMS.map(([area, code, who, debt], i) => `<div class="room${who ? '' : ' vacant'}" style="grid-area:${area};--i:${i};--heat:${heat && debt ? Math.round(debt / 3500 * 30) : 0}%" data-debt="${debt}"><b>${code}</b>${who || '空置'}${debt ? `<span class="debt num">欠 ${debt.toLocaleString('en-US')}</span>` : ''}</div>`).join('') + '<div class="yard">天井</div>'
+}
+drawFloor()
+$('#heat').onclick = (e) => {
+  const on = floor.classList.toggle('heat')
+  e.currentTarget.setAttribute('aria-pressed', on)
+  $$('.room', floor).forEach((r) => r.style.setProperty('--heat', (on && +r.dataset.debt ? Math.round(r.dataset.debt / 3500 * 30) : 0) + '%'))
+}
+$('#floorEnter').onclick = drawFloor
+</script>
+</body>
+</html>

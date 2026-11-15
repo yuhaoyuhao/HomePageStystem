@@ -1,6 +1,6 @@
 <template>
   <div class="room-detail-page">
-    <LoadState :error="error" :loading="loading" :empty="!detail.room" error-description="房间详情加载失败，请检查网络后重试" empty-description="暂无房间详情" @retry="load" />
+    <LoadState :error="error" :loading="loading" shape="stats" :empty="!detail.room" error-description="房间详情加载失败，请检查网络后重试" empty-description="暂无房间详情" @retry="load" />
     <template v-if="!loading && !error && detail.room">
         <div class="detail-back"><UButton color="neutral" variant="ghost" icon="i-lucide-arrow-left" @click="router.push('/rooms')">返回房间列表</UButton></div>
         <PageHeader :title="detail.room.room_no" :description="detail.room.courtyard_name || '房间详情'">

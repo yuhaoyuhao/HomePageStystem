@@ -16,7 +16,7 @@
           <div><h2>用户列表</h2><p class="text-muted">共 {{ users.length }} 个用户</p></div>
           <span class="section-hint">管理员拥有全部权限；房管员可记账收款</span>
         </div>
-        <LoadState :error="usersError" :loading="usersLoading" :empty="!users.length" error-description="用户加载失败，请重试" empty-description="暂无用户" @retry="loadUsers" />
+        <LoadState :error="usersError" :loading="usersLoading" shape="table" :empty="!users.length" error-description="用户加载失败，请重试" empty-description="暂无用户" @retry="loadUsers" />
         <template v-if="!usersLoading && !usersError && users.length">
           <DataTable :rows="users" :columns="userColumns" :loading="usersLoading" empty-label="暂无用户">
             <template #username="{ row }"><span class="num fw-600">{{ row.username }}</span></template>
@@ -149,7 +149,7 @@
           <UFormField label="日志模块"><USelect v-model="logModuleFilter" :items="logModuleOptions" value-key="value" @update:model-value="onLogModuleChange" /></UFormField>
           <div class="date-range"><UFormField label="开始日期"><UInput v-model="logDateStart" type="date" @change="onLogDateChange" /></UFormField><UFormField label="结束日期"><UInput v-model="logDateEnd" type="date" @change="onLogDateChange" /></UFormField></div>
         </div>
-        <LoadState :error="logError" :loading="logLoading" :empty="!logs.length" error-description="日志加载失败，请检查网络后重试" empty-description="暂无日志" @retry="loadLogs" />
+        <LoadState :error="logError" :loading="logLoading" shape="table" :empty="!logs.length" error-description="日志加载失败，请检查网络后重试" empty-description="暂无日志" @retry="loadLogs" />
         <template v-if="!logLoading && !logError && logs.length">
           <DataTable :rows="logs" :columns="logColumns" :loading="logLoading" empty-label="暂无日志">
             <template #created_at="{ row }"><span class="num">{{ formatDateTime(row.created_at, true) }}</span></template>

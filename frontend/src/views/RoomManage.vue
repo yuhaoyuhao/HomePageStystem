@@ -79,7 +79,7 @@
           >
             <template #room_no="{ row }"><RoomCode :code="row.room_no" :title="`查看 ${row.room_no}`" /></template>
             <template #status="{ row }"><StatusBadge :map="ROOM_STATUS" :status="row.status" /></template>
-            <template #rent_price="{ row }"><AmountValue :value="row.rent_price" strong /></template>
+            <template #rent_price="{ row }"><AmountValue :value="row.rent_price" strong data-shared="amount" /></template>
             <template #area="{ row }"><span class="num">{{ row.area ? `${row.area} m²` : '—' }}</span></template>
             <template #tenant="{ row }">
               <template v-if="row.current_lease">
@@ -130,7 +130,7 @@
       <template v-if="roomDrawer">
         <div class="drawer-head" data-test="room-drawer">
           <StatusBadge :map="ROOM_STATUS" :status="roomDrawer.status" />
-          <AmountValue :value="roomDrawer.rent_price" strong /><span class="text-muted">/ 月</span>
+          <AmountValue :value="roomDrawer.rent_price" strong data-shared-target="amount" /><span class="text-muted">/ 月</span>
         </div>
         <h3 class="drawer-group">档案</h3>
         <dl class="detail-list compact">
@@ -205,6 +205,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { createCourtyard, updateCourtyard, updateCourtyardLayout, deleteCourtyard, getRoomBoard, createRoom, updateRoom, deleteRoom, setRoomStatus } from '../api'
 import FloorLayoutEditor from '../components/FloorLayoutEditor.vue'
 import { money, ROOM_STATUS } from '../utils/format'
+import { sharedElementTransition } from '../utils/motion'
 import { useUserStore } from '../stores/user'
 import { useMetaStore } from '../stores/meta'
 import { notify, confirmAction } from '../services/feedback'
@@ -330,7 +331,8 @@ const roomDrawerVisible = computed({
   get: () => roomDrawer.value !== null,
   set: (open) => { if (!open) roomDrawerId.value = null },
 })
-const openRoomDrawer = (room) => { roomDrawerId.value = room.id }
+// source 是被点的那一行：月租从行里移到抽屉头
+const openRoomDrawer = (room, source) => sharedElementTransition(source, () => { roomDrawerId.value = room.id })
 const editFromDrawer = () => {
   const room = roomDrawer.value
   roomDrawerId.value = null
@@ -457,7 +459,7 @@ watch(() => route.query?.courtyard_id, () => {
 .courtyard-grid { display: flex; gap: var(--sp-2); margin-bottom: var(--sp-3); overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; padding-bottom: var(--sp-1); }
 .courtyard-grid > .courtyard-card { flex: 0 0 22rem; scroll-snap-align: start; }
 .courtyard-grid > .courtyard-add { flex-basis: 11rem; }
-.courtyard-card { display: flex; min-width: 0; min-height: 164px; flex-direction: column; gap: var(--sp-1); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); padding: var(--sp-2); color: var(--text-body); text-align: left; transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease; }
+.courtyard-card { display: flex; min-width: 0; min-height: 164px; flex-direction: column; gap: var(--sp-1); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); padding: var(--sp-2); color: var(--text-body); text-align: left; transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 .courtyard-card:hover { border-color: var(--primary-ink); box-shadow: var(--shadow-hover); transform: translateY(-1px); }
 .courtyard-card.active { border-color: var(--primary-ink); background: var(--primary-light); }
 .courtyard-card-header { display: flex; min-width: 0; align-items: flex-start; justify-content: space-between; gap: var(--sp-1); }

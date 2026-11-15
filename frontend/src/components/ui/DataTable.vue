@@ -107,7 +107,8 @@ const tableColumns = computed(() => {
 })
 function selectRow(event, row) {
   if (event.target.closest('button,a,input,select,textarea')) return
-  emit('select', row.original)
+  // 第二个参数是被点的那一行：行到抽屉的过渡要从它身上取房号和金额的位置
+  emit('select', row.original, event.target.closest('tr'))
 }
 </script>
 <style scoped>
@@ -117,7 +118,8 @@ function selectRow(event, row) {
 .table-sticky-header.active { visibility: visible; }
 .table-sticky-viewport { overflow: hidden; background: var(--table-header); box-shadow: 0 1px 0 var(--line); }
 .table-scroll-hint { display: flex; align-items: center; gap: var(--sp-1); margin-bottom: var(--sp-1); font-size: var(--fs-xs); color: var(--text-muted); }
-:deep(.table-pinned-start), :deep(.table-pinned-end) { background: var(--card); }
+/* 钉住的格子自己有底色，要和所在行的悬停底色同步过渡，否则整行渐变、它硬切 */
+:deep(.table-pinned-start), :deep(.table-pinned-end) { background: var(--card); transition: background-color var(--dur-fast) var(--ease-out); }
 :deep(th.table-pinned-start), :deep(th.table-pinned-end) { background: var(--table-header); }
 :deep(.business-table tbody tr:hover .table-pinned-start), :deep(.business-table tbody tr:hover .table-pinned-end) { background: var(--fill); }
 :deep(.table-pinned-end) { position: sticky; inset-inline-end: 0; z-index: 2; box-shadow: -1px 0 0 var(--line); }

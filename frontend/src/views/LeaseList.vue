@@ -95,6 +95,7 @@
       v-if="error || !items.length"
       :error="error"
       :loading="loading"
+      shape="table"
       :empty="loaded && !loading && !items.length"
       error-description="合同加载失败，请重试"
       :empty-description="query.status ? '该状态下暂无合同' : '暂无合同，先签一份新合同吧'"
@@ -115,7 +116,7 @@
         </template>
         <template #room="{ row }">
           <div class="room-cell">
-            <RoomCode :code="row.room_no" />
+            <RoomCode :code="row.room_no" data-shared="code" />
             <span class="text-muted">{{ row.courtyard_name || '—' }}</span>
           </div>
         </template>
@@ -129,7 +130,7 @@
           <span class="num">{{ row.start_date }} <span class="text-muted">→</span> {{ row.end_date }}</span>
         </template>
         <template #rent="{ row }">
-          <AmountValue :value="row.rent_price" strong />
+          <AmountValue :value="row.rent_price" strong data-shared="amount" />
         </template>
         <template #unpaid="{ row }">
           <AmountValue v-if="Number(row.unpaid_amount) > 0" :value="row.unpaid_amount" tone="bad" strong />
@@ -208,13 +209,13 @@
         <div class="drawer-head" data-test="lease-drawer">
           <StatusBadge :map="LEASE_STATUS" :status="leaseDrawer.status" />
           <span v-if="leaseDrawer.status === 'expired'" class="text-danger">仍占用</span>
-          <AmountValue :value="leaseDrawer.rent_price" strong /><span class="text-muted">/ 月</span>
+          <AmountValue :value="leaseDrawer.rent_price" strong data-shared-target="amount" /><span class="text-muted">/ 月</span>
         </div>
         <h3 class="drawer-group">租客与房间</h3>
         <dl class="detail-list compact">
           <div class="detail-row"><dt>租客</dt><dd>{{ leaseDrawer.tenant_name || '—' }}</dd></div>
           <div class="detail-row"><dt>电话</dt><dd class="num">{{ leaseDrawer.tenant_phone || '—' }}</dd></div>
-          <div class="detail-row"><dt>房间</dt><dd><RoomCode :code="leaseDrawer.room_no" /> {{ leaseDrawer.courtyard_name || '' }}</dd></div>
+          <div class="detail-row"><dt>房间</dt><dd><RoomCode :code="leaseDrawer.room_no" data-shared-target="code" /> {{ leaseDrawer.courtyard_name || '' }}</dd></div>
         </dl>
         <h3 class="drawer-group">租期与欠款</h3>
         <dl class="detail-list compact">
@@ -240,6 +241,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listLeases } from '../api'
 import { LEASE_STATUS, PAY_CYCLE, daysBetween, todayStr } from '../utils/format'
+import { sharedElementTransition } from '../utils/motion'
 import { onPlainEnter } from '../utils/keyboard'
 import { useListPage } from '../composables/useListPage'
 import { useMetaStore } from '../stores/meta'
@@ -387,7 +389,8 @@ const leaseDrawerVisible = computed({
   get: () => leaseDrawer.value !== null,
   set: (open) => { if (!open) leaseDrawerId.value = null },
 })
-const openLeaseDrawer = (row) => { leaseDrawerId.value = row.id }
+// source 是被点的那一行（表格才有）：房号和月租从行里移到抽屉里
+const openLeaseDrawer = (row, source) => sharedElementTransition(source, () => { leaseDrawerId.value = row.id })
 // 从抽屉里办续约 / 退租：先收起抽屉再开弹窗，两个浮层不叠在一起
 const fromDrawer = (action) => {
   const row = leaseDrawer.value

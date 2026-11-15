@@ -39,6 +39,7 @@
       v-if="viewMode === 'list' && (error || !items.length)"
       :error="error"
       :loading="loading"
+      shape="table"
       :empty="loaded && !loading && !items.length"
       error-description="报修工单加载失败，请检查网络后重试"
       empty-description="暂无报修工单"

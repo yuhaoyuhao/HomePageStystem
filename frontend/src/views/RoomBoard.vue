@@ -14,6 +14,7 @@
     <LoadState
       :error="loadError"
       :loading="loading"
+      shape="stats"
       :empty="!courtyards.length"
       error-description="房态数据加载失败，请检查网络后重试"
       empty-description="暂无院落，请先新增院落"
@@ -612,8 +613,8 @@ defineExpose({ courtyards, filterStatus, selectedCourtyard, keyword, view, heatO
 .floor-courts { min-width: 0; }
 .floor-tools { display: flex; align-items: center; gap: var(--sp-1); margin-left: auto; }
 .floor-heat { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--control-height); padding: var(--sp-0) var(--sp-15); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--card); color: var(--text-secondary); font-size: var(--fs-sm); cursor: pointer; }
-.floor-switch { position: relative; width: 30px; height: 18px; border-radius: 999px; background: var(--line); transition: background .16s ease; }
-.floor-switch::after { content: ''; position: absolute; top: 2px; /* token-ok: 开关滑块的内缩，图形不是间距 */ left: 2px; /* token-ok: 同上 */ width: 14px; height: 14px; border-radius: 50%; background: var(--card); transition: transform .16s ease; }
+.floor-switch { position: relative; width: 30px; height: 18px; border-radius: 999px; background: var(--line); transition: background var(--dur-fast) var(--ease-out); }
+.floor-switch::after { content: ''; position: absolute; top: 2px; /* token-ok: 开关滑块的内缩，图形不是间距 */ left: 2px; /* token-ok: 同上 */ width: 14px; height: 14px; border-radius: 50%; background: var(--card); transition: transform var(--dur-fast) var(--ease-out); }
 .floor-switch.is-on { background: var(--danger); }
 .floor-switch.is-on::after { transform: translateX(12px); }
 
@@ -638,9 +639,9 @@ defineExpose({ courtyards, filterStatus, selectedCourtyard, keyword, view, heatO
 .floor.is-loose .floor-room.is-vacant { border: 1.5px dashed var(--text-muted); outline: 0; }
 .floor.is-loose .floor-room.is-vacant.is-selected { outline: 2px solid var(--text-title); outline-offset: -2px; }
 .floor-room { position: relative; display: flex; flex-direction: column; gap: 1px; /* token-ok: 行距微调 */ min-width: 0; padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-15); border: 0; border-radius: 0; background: var(--card); color: var(--text-title); text-align: left; font: inherit; cursor: pointer; overflow: hidden;
-  transition: transform .15s cubic-bezier(.2, .8, .2, 1), box-shadow .15s ease, background .26s ease; }
+  transition: transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), background var(--dur-base) var(--ease-out); }
 @media (prefers-reduced-motion: no-preference) {
-  .floor-room { animation: floor-room-in .42s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--i, 0) * 14ms); }
+  .floor-room { animation: floor-room-in var(--dur-slow) var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 14ms); }
 }
 @keyframes floor-room-in { from { opacity: 0; transform: translateY(6px); } }
 .floor-room > * { position: relative; }
@@ -675,7 +676,9 @@ defineExpose({ courtyards, filterStatus, selectedCourtyard, keyword, view, heatO
 .floor-room.is-disabled::before { background: var(--border); }
 .floor-room.is-disabled .floor-room-no { color: var(--text-muted); }
 
-/* 欠费热力：在租房的底色按欠费额加深，字压回标题色才读得清 */
+/* 欠费热力：在租房的底色按欠费额加深，字压回标题色才读得清。
+   底色的过渡在 .floor-room 上；这四处文字跟着底色一起变，不然底色还在渐变、字已经跳了 */
+.floor-room-who, .floor-room-end, .floor-room-rent small, .floor-room-owed { transition: color var(--dur-base) var(--ease-out); }
 .floor-wrap.is-heat .floor-room.is-rented { background: color-mix(in srgb, var(--danger) var(--heat, 0%), var(--card)); }
 .floor-wrap.is-heat .floor-room[data-arrears] .floor-room-who,
 .floor-wrap.is-heat .floor-room[data-arrears] .floor-room-end,
@@ -712,7 +715,7 @@ defineExpose({ courtyards, filterStatus, selectedCourtyard, keyword, view, heatO
 .floor-inspector-head h2 { margin-top: var(--sp-05); font-size: clamp(var(--fs-section), 2vw, var(--fs-kpi)); font-weight: 650; letter-spacing: -.025em; color: var(--text-title); font-variant-numeric: tabular-nums; }
 .floor-sub { margin-top: var(--sp-05); font-size: var(--fs-xs); color: var(--text-muted); }
 .floor-inspector-body { padding: var(--sp-2) var(--sp-25) var(--sp-25); }
-@media (prefers-reduced-motion: no-preference) { .floor-inspector-body { animation: floor-inspect-in .24s ease; } }
+@media (prefers-reduced-motion: no-preference) { .floor-inspector-body { animation: floor-inspect-in var(--dur-base) var(--ease-out); } }
 @keyframes floor-inspect-in { from { opacity: 0; transform: translateY(5px); } }
 
 .floor-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; /* token-ok: 发丝线 */ margin-bottom: var(--sp-15); background: var(--line-soft); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); overflow: hidden; }
@@ -750,7 +753,7 @@ defineExpose({ courtyards, filterStatus, selectedCourtyard, keyword, view, heatO
 .plan-room { position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: var(--sp-05); container-type: inline-size;
   min-height: 92px; padding: var(--sp-15) var(--sp-15) var(--sp-15) var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius-control);
   background: var(--card); text-align: left; cursor: pointer;
-  transition: border-color .14s ease, box-shadow .14s ease, transform .14s ease; }
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 /* 状态色条贴在左墙：比整块上色安静，一屏十几个方块时才读得出「谁在租」 */
 .plan-room::before { content: ''; position: absolute; inset-block: 0; inset-inline-start: 0; width: 3px; /* token-ok: 状态色条宽度，图形不是间距 */ border-radius: var(--radius-control) 0 0 var(--radius-control); background: var(--text-muted); }
 .plan-room-no { font-size: clamp(var(--fs-sm), 9cqi, var(--fs-lg)); font-weight: 700; letter-spacing: -.02em; line-height: 1; white-space: nowrap; }

@@ -874,7 +874,7 @@ onBeforeUnmount(() => {
 .wizard-steps button { display: flex; align-items: center; gap: var(--sp-15); flex: 0 0 auto; padding: 0; border: 0; background: transparent; color: var(--text-muted); text-align: left; }
 .wizard-steps button:not(:disabled) { cursor: pointer; }
 .wizard-steps button:focus-visible { outline: 2px solid var(--primary-ink); outline-offset: 4px; border-radius: var(--radius-control); }
-.step-index { display: grid; place-items: center; flex: 0 0 calc(var(--sp-3) + var(--sp-05)); width: calc(var(--sp-3) + var(--sp-05)); height: calc(var(--sp-3) + var(--sp-05)); border: 2px solid var(--border); border-radius: 50%; background: var(--card); color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; transition: background-color .15s, border-color .15s, box-shadow .15s; }
+.step-index { display: grid; place-items: center; flex: 0 0 calc(var(--sp-3) + var(--sp-05)); width: calc(var(--sp-3) + var(--sp-05)); height: calc(var(--sp-3) + var(--sp-05)); border: 2px solid var(--border); border-radius: 50%; background: var(--card); color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; transition: background-color var(--dur-fast), border-color var(--dur-fast), box-shadow var(--dur-fast) var(--ease-out); }
 .wizard-steps .done .step-index { border-color: var(--primary-ink); background: var(--primary); color: var(--on-primary); }
 .wizard-steps .active .step-index { border-color: var(--primary-ink); background: var(--primary); color: var(--on-primary); box-shadow: 0 0 0 4px var(--primary-light); }
 .wizard-steps .active .step-copy strong, .wizard-steps .done .step-copy strong { color: var(--text-title); }
@@ -886,7 +886,7 @@ onBeforeUnmount(() => {
 .pick-room { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline;
   column-gap: var(--sp-2); row-gap: var(--sp-05); padding: var(--sp-15); border: 1px solid var(--border);
   border-radius: var(--radius-control); background: var(--card); color: var(--text-body); text-align: left;
-  cursor: pointer; transition: border-color .16s ease, background .16s ease; }
+  cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
 .pick-room .room-meta { grid-column: 1 / -1; }
 .pick-room:hover, .pick-room.selected { border-color: var(--primary-ink); background: var(--primary-light); }
 .room-no { color: var(--text-title); font-size: var(--fs-md); font-weight: 600; }

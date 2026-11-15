@@ -102,7 +102,7 @@
             <div class="bill-identity">
               <div class="bill-location">
                 <span class="bill-courtyard text-muted">{{ row.courtyard_name || '—' }}</span>
-                <RoomCode :code="row.room_no" />
+                <RoomCode :code="row.room_no" data-shared="code" />
                 <span class="text-muted bill-tenant">{{ row.tenant_name || '—' }}</span>
               </div>
               <div v-if="row.bill_no" class="bill-number">
@@ -119,7 +119,7 @@
             <!-- 桌面上费用明细进抽屉：在行里展开会把这一行撑成三四行高，表格的行就对不齐了 -->
             <UButton color="neutral" variant="ghost" size="sm" @click="openBillDrawer(row)">费用明细</UButton>
           </template>
-          <template #due="{ row }"><AmountValue :value="row.amount_due" strong /></template>
+          <template #due="{ row }"><AmountValue :value="row.amount_due" strong data-shared="amount" /></template>
           <template #received="{ row }">
             <div class="received-cell">
               <AmountValue :value="row.amount_received" :tone="row.amount_received > 0 ? 'default' : 'muted'" />
@@ -201,11 +201,11 @@
         <div class="drawer-head" data-test="bill-drawer">
           <StatusBadge :map="BILL_STATUS" :status="billDrawer.effective_status" :label="billDrawer.effective_status_label" :strong="billDrawer.effective_status === 'overdue'" />
           <span class="bill-type-badge" :class="{ refund: billDrawer.is_refund }">{{ billDrawer.type_label }}</span>
-          <AmountValue :value="billDrawer.amount_due" strong />
+          <AmountValue :value="billDrawer.amount_due" strong data-shared-target="amount" />
         </div>
         <h3 class="drawer-group">归属</h3>
         <dl class="detail-list compact">
-          <div class="detail-row"><dt>房间</dt><dd><RoomCode :code="billDrawer.room_no" /> {{ billDrawer.courtyard_name || '' }}</dd></div>
+          <div class="detail-row"><dt>房间</dt><dd><RoomCode :code="billDrawer.room_no" data-shared-target="code" /> {{ billDrawer.courtyard_name || '' }}</dd></div>
           <div class="detail-row"><dt>租客</dt><dd>{{ billDrawer.tenant_name || '—' }}</dd></div>
           <div class="detail-row"><dt>账期</dt><dd class="num">{{ billDrawer.period || '—' }}</dd></div>
           <div class="detail-row"><dt>应缴日</dt><dd class="num">{{ billDrawer.due_date || '—' }}</dd></div>
@@ -313,6 +313,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { listBills, getPeriodSummary, generateBills, updateBill, voidBill, exportBills, getBill, refundBill, refundPayment, createReceipt, listReceiptStatus, revokeReceipt, reissueReceipt } from '../api'
 import { money, normalizePeriod, periodStr, billOverpaid, billRemaining, overpaidNote, BILL_STATUS, BILL_TYPE, SEMANTIC, manualPayMethodItems } from '../utils/format'
+import { sharedElementTransition } from '../utils/motion'
 import { saveBlob } from '../utils/download'
 import { newIdempotencyKey } from '../utils/idempotency'
 import { useListPage } from '../composables/useListPage'
@@ -440,7 +441,8 @@ const billDrawerVisible = computed({
   get: () => billDrawer.value !== null,
   set: (open) => { if (!open) billDrawerId.value = null },
 })
-const openBillDrawer = (row) => { billDrawerId.value = row.id }
+// source 是被点的那一行（表格才有）：房号和金额从行里移到抽屉里
+const openBillDrawer = (row, source) => sharedElementTransition(source, () => { billDrawerId.value = row.id })
 // 从抽屉里收款 / 调整：先收起抽屉再开下一个浮层，两个浮层不叠在一起
 const fromBillDrawer = (action) => {
   const row = billDrawer.value

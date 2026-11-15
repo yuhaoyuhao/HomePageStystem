@@ -23,4 +23,22 @@ describe('LoadState 请求结果文案', () => {
     expect(wrapper.get('[role="status"]').attributes('aria-label')).toBe('正在加载')
     expect(wrapper.text()).not.toContain('暂无记录')
   })
+
+  it('骨架形状跟着内容走：stats 带数据条，table 只有行，默认仍是通用四行', () => {
+    const skeleton = (props) => mount(LoadState, { props: { loading: true, ...props }, global: { stubs: nuxtUIStubs() } })
+    // USkeleton 在测试里是空桩，这里只断言骨架的结构（数据条、行），不数骨架块
+    const lines = skeleton({})
+    expect(lines.get('.loading-skeleton').classes()).toContain('is-lines')
+    expect(lines.find('.skeleton-strip').exists()).toBe(false)
+    expect(lines.find('.skeleton-row').exists()).toBe(false)
+    const stats = skeleton({ shape: 'stats' })
+    expect(stats.get('.loading-skeleton').classes()).toContain('is-stats')
+    expect(stats.find('.skeleton-strip').exists()).toBe(true)
+    expect(stats.findAll('.skeleton-row')).toHaveLength(5)
+    const table = skeleton({ shape: 'table' })
+    expect(table.find('.skeleton-strip').exists()).toBe(false)
+    expect(table.findAll('.skeleton-row')).toHaveLength(5)
+    // 形状只换占位，读屏听到的仍是同一句「正在加载」
+    expect(table.get('[role="status"]').attributes('aria-label')).toBe('正在加载')
+  })
 })

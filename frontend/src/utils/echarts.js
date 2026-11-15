@@ -142,6 +142,22 @@ export function withAlpha(hex, alpha, cssVar = null) {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`
 }
 
+// ---------- 入场动画：图表只在第一次画出数据时生长，之后的更新一律静态 ----------
+// 换账期、换主题、切换显示方式都会重新 setOption；每次都重放，读的人就得重新找刚才看的那根柱子。
+// 所以「该不该动」只在这里判一次，页面把返回值展开进 option，不自己写 animation（DESIGN.md「动效」）。
+// 按图表实例记：实例被释放重建（错误态恢复）算一张新图，会再生长一次。
+const entered = new WeakSet()
+export function entryAnimation(chart) {
+  const first = Boolean(chart) && !entered.has(chart)
+  if (chart) entered.add(chart)
+  const quiet = document.documentElement.classList.contains('simple-mode')
+    || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  if (!first || quiet) return { animation: false }
+  // 时长跟进度条的生长同一档；取不到令牌（单测）时用同值兜底
+  const duration = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dur-draw')) || 800
+  return { animation: true, animationDuration: duration, animationEasing: 'cubicOut' }
+}
+
 // 主题切换联动：监听 app:theme 事件后重绘图表；返回解绑函数
 export function bindThemeChange(cb) {
   const handler = () => cb()

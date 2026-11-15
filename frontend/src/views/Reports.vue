@@ -11,7 +11,7 @@
     <FilterTabs v-model="tab" :items="reportTabs" label="报表类型" class="report-tabs" />
 
     <LoadState v-if="loadError" :error="loadError" error-description="报表数据加载失败，请检查网络后重试" @retry="loadAll" />
-    <LoadState v-else-if="loading && !activeState.loaded" :loading="true" />
+    <LoadState v-else-if="loading && !activeState.loaded" :loading="true" shape="stats" />
 
     <template v-else>
       <section v-show="tab === 'income'" class="report-section">
@@ -141,7 +141,7 @@ import LoadState from '../components/ui/LoadState.vue'
 import AmountValue from '../components/ui/AmountValue.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import RoomCode from '../components/ui/RoomCode.vue'
-import { chartTokens, baseTooltip, axisX, axisY, legend, emptyChartOption, bindThemeChange, withAlpha } from '../utils/echarts'
+import { chartTokens, baseTooltip, axisX, axisY, legend, emptyChartOption, bindThemeChange, entryAnimation, withAlpha } from '../utils/echarts'
 
 const tab = ref('income')
 const months = ref(12)
@@ -334,7 +334,7 @@ const renderIncome = () => {
     return
   }
   chart1.setOption({
-    animation: false, tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: money },
+    ...entryAnimation(chart1), tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: money },
     legend: legend(t),
     grid: { left: 16, right: 16, top: 24, bottom: 46, containLabel: true },
     xAxis: axisX(t, rows.map((r) => r.month)),
@@ -365,7 +365,7 @@ const renderOccupancy = () => {
     return
   }
   chart2.setOption({
-    animation: false, tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: (v) => v + '%' },
+    ...entryAnimation(chart2), tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: (v) => v + '%' },
     grid: { left: 60, right: 24, top: 24, bottom: 40 },
     xAxis: axisX(t, rows.map((r) => r.month)),
     yAxis: { ...axisY(t), max: 100, axisLabel: { color: t.muted, fontSize: t.font, formatter: '{value}%' } },
@@ -394,7 +394,7 @@ const renderCost = () => {
     return
   }
   chart3.setOption({
-    animation: false, tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: money },
+    ...entryAnimation(chart3), tooltip: { trigger: 'axis', ...baseTooltip(t), valueFormatter: money },
     grid: { left: 16, right: 16, top: 24, bottom: 40, containLabel: true },
     xAxis: axisX(t, months),
     yAxis: axisY(t, { formatter: money }),
@@ -568,7 +568,7 @@ onBeforeUnmount(() => {
    所以不再单画一根「合计」线（原型的做法就是不用它）。零值段自动消失。 */
 .composition-bar { display: flex; height: 30px; gap: var(--sp-05); margin: var(--sp-2) 0 var(--sp-15); }
 .composition-bar i { display: block; border-radius: var(--radius-xs); min-width: 4px;
-  transform-origin: left; animation: draw .8s cubic-bezier(.2,.7,.3,1) both; }
+  transform-origin: left; animation: draw var(--dur-draw) var(--ease-out) both; }
 .seg-rent { background: var(--primary); }
 .seg-utility { background: var(--success); }
 .seg-other { background: var(--neutral); }
