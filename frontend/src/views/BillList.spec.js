@@ -31,6 +31,8 @@ vi.mock('../api', () => apiMocks)
 vi.mock('vue-router', () => ({ useRoute: () => routeHolder.value }))
 vi.mock('../stores/user', () => ({ useUserStore: () => userMock }))
 vi.mock('../stores/meta', () => ({ useMetaStore: () => metaMock }))
+// 没有桩掉 PaymentDrawer 的用例会挂上真的收款弹窗，它要读「是否简洁模式」
+vi.mock('../stores/app', () => ({ useAppStore: () => ({ simpleHome: false }) }))
 vi.mock('../services/feedback', () => ({ notify: messages, confirmAction: vi.fn().mockResolvedValue(true) }))
 
 const uiStubs = () => ({

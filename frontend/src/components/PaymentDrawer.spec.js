@@ -32,10 +32,18 @@ const apiMocks = vi.hoisted(() => ({
   getBill: vi.fn(),
   payBill: vi.fn(),
   createReceipt: vi.fn(),
+  refundPayment: vi.fn(),
+  revokeReceipt: vi.fn(),
   checkoutLease: vi.fn(),
 }))
 
 vi.mock('../api', () => apiMocks)
+vi.mock('../api/request', () => ({ handledByRequestLayer: () => false }))
+// 复述只在简洁模式出现；撤销只给管理员。两个开关都由用例自己拨
+const appMock = vi.hoisted(() => ({ simpleHome: false }))
+vi.mock('../stores/app', () => ({ useAppStore: () => appMock }))
+const userMock = vi.hoisted(() => ({ isAdmin: true }))
+vi.mock('../stores/user', () => ({ useUserStore: () => userMock }))
 const confirmMock = vi.hoisted(() => vi.fn())
 vi.mock('../services/feedback', () => ({ notify: messages, confirmAction: confirmMock }))
 // CheckoutDialog 从 meta 取金额上限
@@ -78,6 +86,8 @@ const bill = {
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
+  appMock.simpleHome = false
+  userMock.isAdmin = true
 })
 
 describe('PaymentDrawer（登记收款）', () => {
@@ -409,6 +419,182 @@ describe('PaymentDrawer（登记收款）', () => {
     await w.setProps({ modelValue: true })
     await flushPromises()
     expect(w.find('select').element.value).toBe('wechat')
+    w.unmount()
+  })
+})
+
+const openDrawer = async () => {
+  apiMocks.getBill.mockResolvedValue(bill)
+  const w = mount(PaymentDrawer, { ...mountOptions, props: { billId: 5, modelValue: false } })
+  await w.setProps({ modelValue: true })
+  await flushPromises()
+  return w
+}
+const clickButton = (w, text) => w.findAll('button').find((b) => b.text() === text).trigger('click')
+
+describe('PaymentDrawer 简洁模式的收款复述', () => {
+  it('第一次点确认只进入复述，不入账；复述里说清向谁收、收多少、怎么收', async () => {
+    appMock.simpleHome = true
+    const w = await openDrawer()
+    apiMocks.payBill.mockResolvedValue({ bill, payment: { id: 9, voucher_no: 'SJ20260901001' } })
+    apiMocks.createReceipt.mockResolvedValue({ code: 'rcpt-abc' })
+
+    await clickButton(w, '确认收款')
+    await flushPromises()
+    expect(apiMocks.payBill).not.toHaveBeenCalled()
+    const review = w.get('[data-test="payment-review"]')
+    expect(review.text()).toContain('张三')
+    expect(review.get('[data-test="review-amount"]').text()).toBe(money(500))
+    expect(review.get('[data-test="review-method"]').text()).toBe('现金')
+    expect(review.text()).toContain('东院 · 101')
+    // 表单收起，这一屏只剩要核对的那一件事
+    expect(w.find('input.payment-amount').exists()).toBe(false)
+
+    await w.get('[data-test="review-confirm"]').trigger('click')
+    await flushPromises()
+    expect(apiMocks.payBill).toHaveBeenCalledTimes(1)
+    expect(apiMocks.payBill.mock.calls[0][1]).toMatchObject({ amount: 500, pay_method: 'cash' })
+    w.unmount()
+  })
+
+  it('分次收款时复述里写明收完还差多少；返回修改后复述跟着新金额变', async () => {
+    appMock.simpleHome = true
+    const w = await openDrawer()
+    w.vm.form.amount = 200
+    await clickButton(w, '确认收款')
+    await flushPromises()
+    expect(w.get('[data-test="payment-review"]').text()).toContain(`收完还差${money(300)}`)
+
+    await w.get('[data-test="review-back"]').trigger('click')
+    expect(w.find('[data-test="payment-review"]').exists()).toBe(false)
+    expect(w.find('input.payment-amount').exists()).toBe(true)
+    w.vm.form.amount = 500
+    await clickButton(w, '确认收款')
+    await flushPromises()
+    expect(w.get('[data-test="review-amount"]').text()).toBe(money(500))
+    expect(w.get('[data-test="payment-review"]').text()).not.toContain('收完还差')
+    expect(apiMocks.payBill).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('金额不合规时停在表单上报错，不进复述', async () => {
+    appMock.simpleHome = true
+    const w = await openDrawer()
+    w.vm.form.amount = 5000
+    await clickButton(w, '确认收款')
+    await flushPromises()
+    expect(w.find('[data-test="payment-review"]').exists()).toBe(false)
+    expect(w.vm.amountError).toContain('不能超过本次待收')
+    w.unmount()
+  })
+
+  it('完整模式不多这一步：连着收多笔时一步一停太慢', async () => {
+    const w = await openDrawer()
+    apiMocks.payBill.mockResolvedValue({ bill, payment: { id: 9, voucher_no: 'SJ20260901001' } })
+    apiMocks.createReceipt.mockResolvedValue({ code: 'rcpt-abc' })
+    await clickButton(w, '确认收款')
+    await flushPromises()
+    expect(apiMocks.payBill).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+})
+
+describe('PaymentDrawer 收错了，撤销', () => {
+  const receiptDialog = (w) => w.findComponent({ name: 'ReceiptShareDialog' })
+  // 收一笔 500 的现金，停在收据弹窗上
+  const payOnce = async () => {
+    const w = await openDrawer()
+    apiMocks.payBill.mockResolvedValue({ bill, payment: { id: 9, amount: 500, voucher_no: 'SJ20260901001' } })
+    apiMocks.createReceipt.mockResolvedValue({ code: 'rcpt-abc' })
+    await clickButton(w, '确认收款')
+    await flushPromises()
+    return w
+  }
+  const refundable = (amount) => apiMocks.getBill.mockResolvedValue({ ...bill, payments: [{ id: 9, amount: 500, refundable_amount: amount }] })
+
+  it('管理员：按后端给的可退余额，原样退回、恢复待收，并作废这张收据', async () => {
+    const w = await payOnce()
+    expect(receiptDialog(w).props('undoable')).toBe(true)
+    refundable(500)
+    confirmMock.mockResolvedValue(true)
+    apiMocks.refundPayment.mockResolvedValue({})
+    apiMocks.revokeReceipt.mockResolvedValue({})
+
+    receiptDialog(w).vm.$emit('undo')
+    await flushPromises()
+
+    expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining(money(500)), expect.objectContaining({ tone: 'danger' }))
+    expect(apiMocks.refundPayment).toHaveBeenCalledTimes(1)
+    expect(apiMocks.refundPayment).toHaveBeenCalledWith(5, 9, expect.objectContaining({
+      amount: 500, pay_method: 'cash', effect: 'restore_due', idempotency_key: expect.stringContaining('undo-5-9'),
+    }))
+    expect(apiMocks.revokeReceipt).toHaveBeenCalledWith('rcpt-abc', expect.objectContaining({ reason: expect.any(String) }))
+    expect(messages.success).toHaveBeenCalledWith(expect.stringContaining('已撤销'))
+    // 列表要再刷新一次；撤过的这一笔不能再撤
+    expect(w.emitted('success')).toHaveLength(2)
+    expect(receiptDialog(w).props('undoable')).toBe(false)
+    w.unmount()
+  })
+
+  it('后端说这笔不可退（押金单、已被结算占用）时不问也不退，指给账单管理', async () => {
+    const w = await payOnce()
+    refundable(null)
+    receiptDialog(w).vm.$emit('undo')
+    await flushPromises()
+    expect(confirmMock).not.toHaveBeenCalled()
+    expect(apiMocks.refundPayment).not.toHaveBeenCalled()
+    expect(messages.warning).toHaveBeenCalledWith(expect.stringContaining('账单管理'))
+    w.unmount()
+  })
+
+  it('确认框里选「不撤销」就什么都不动', async () => {
+    const w = await payOnce()
+    refundable(500)
+    confirmMock.mockResolvedValue(false)
+    receiptDialog(w).vm.$emit('undo')
+    await flushPromises()
+    expect(apiMocks.refundPayment).not.toHaveBeenCalled()
+    expect(apiMocks.revokeReceipt).not.toHaveBeenCalled()
+    expect(receiptDialog(w).props('undoable')).toBe(true)
+    w.unmount()
+  })
+
+  it('连点撤销只退一次', async () => {
+    const w = await payOnce()
+    refundable(500)
+    confirmMock.mockResolvedValue(true)
+    apiMocks.refundPayment.mockResolvedValue({})
+    apiMocks.revokeReceipt.mockResolvedValue({})
+    receiptDialog(w).vm.$emit('undo')
+    receiptDialog(w).vm.$emit('undo')
+    await flushPromises()
+    expect(apiMocks.refundPayment).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('钱退回了但收据没作废成：说清还剩哪一步，不报成功', async () => {
+    const w = await payOnce()
+    refundable(500)
+    confirmMock.mockResolvedValue(true)
+    apiMocks.refundPayment.mockResolvedValue({})
+    apiMocks.revokeReceipt.mockRejectedValue(new Error('network'))
+    receiptDialog(w).vm.$emit('undo')
+    await flushPromises()
+    expect(messages.warning).toHaveBeenCalledWith(expect.stringContaining('收据链接没有作废'))
+    expect(messages.success).not.toHaveBeenCalledWith(expect.stringContaining('已撤销'))
+    w.unmount()
+  })
+
+  it('房管员没有撤销入口，只有一句该找谁；硬触发也不发请求（退款仅管理员，ADR-0007）', async () => {
+    userMock.isAdmin = false
+    const w = await payOnce()
+    expect(receiptDialog(w).props('undoable')).toBe(false)
+    expect(receiptDialog(w).props('undoHint')).toContain('管理员')
+    const loads = apiMocks.getBill.mock.calls.length
+    receiptDialog(w).vm.$emit('undo')
+    await flushPromises()
+    expect(apiMocks.getBill.mock.calls.length).toBe(loads)
+    expect(apiMocks.refundPayment).not.toHaveBeenCalled()
     w.unmount()
   })
 })
