@@ -17,7 +17,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.orm import foreign, relationship
+from sqlalchemy.orm import relationship
 
 from ..core.database import Base
 from ..domain.limits import ADULTS_MAX, ADULTS_MIN, CHILDREN_MAX, CHILDREN_MIN

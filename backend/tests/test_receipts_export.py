@@ -167,10 +167,10 @@ class TestReceipt:
         code = client.post(
             f"/api/v1/bills/{bill['id']}/receipt", headers=admin, json={}
         ).json()["data"]["code"]
-        staff = client.post(
+        client.post(
             "/api/v1/users", headers=admin,
             json={"username": "receipt_staff", "real_name": "房管员", "password": "Staff#Test2026", "role": "staff"},
-        ).json()["data"]
+        )
         token = client.post(
             "/api/v1/auth/login", json={"username": "receipt_staff", "password": "Staff#Test2026"}
         ).json()["data"]["access_token"]

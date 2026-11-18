@@ -30,7 +30,7 @@
 事务约定：**本函数不 commit、不 rollback**。是否提交、失败要不要回滚，由调用方决定——
 页面签约要在同一个事务里建租客，导入要逐行收集错误后整批提交。
 """
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy.orm import Session
