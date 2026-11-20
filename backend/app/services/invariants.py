@@ -56,6 +56,27 @@ INTEGRITY_CACHE_VERSION_KEY = "invariants_cache_version"
 OVER_LIMIT_SKIP_HINT = "该合同本账期因应收超过单张账单上限被出账跳过，请核对租金与读数"
 
 
+class Sample(str):
+    """一条异常说明，外加「去哪儿处理」的目标。
+
+    它就是那句说明文字（`str` 的子类），所以只认文字的地方——告警日志、工作台摘要、
+    断言文案的测试——都不用改；自检接口另把 `target` 排成与 `samples` 平行的 `targets`，
+    页面据此给每一条放一个跳转按钮。目标只说「是哪张单 / 哪间房 / 哪份合同 / 哪个账期的抄表」，
+    怎么拼成页面地址是前端的事。
+    """
+
+    target: dict | None
+
+    def __new__(cls, text_: str, target: dict | None = None):
+        sample = super().__new__(cls, text_)
+        sample.target = target
+        return sample
+
+
+def _bill(bill_no) -> dict:
+    return {"type": "bill", "bill_no": bill_no}
+
+
 def _check_bill_due(db, limit: int, offset: int = 0) -> tuple[int, list[str]]:
     """1) amount_due 必须等于明细行项目之和——求和在数据库里做，只把违规行带回。
 
@@ -75,7 +96,7 @@ def _check_bill_due(db, limit: int, offset: int = 0) -> tuple[int, list[str]]:
     samples = []
     if total and limit > 0:
         rows = db.query(Bill.bill_no, Bill.amount_due, detail_sum).filter(criteria).order_by(Bill.id).offset(offset).limit(limit).all()
-        samples = [f"{r[0]} 应收 {q2(r[1])} ≠ 明细合计 {q2(r[2])}" for r in rows]
+        samples = [Sample(f"{r[0]} 应收 {q2(r[1])} ≠ 明细合计 {q2(r[2])}", _bill(r[0])) for r in rows]
     return int(total), samples
 
 
@@ -94,7 +115,7 @@ def _check_received_sum(db, limit: int, offset: int = 0) -> tuple[int, list[str]
     total = db.query(func.count()).select_from(grouped.subquery()).scalar() or 0
     samples = []
     if total and limit > 0:
-        samples = [f"账单 {r[1]} 账面已收/已退 {q2(r[2])} 元 ≠ 收退款流水合计 {q2(r[3])} 元" for r in grouped.order_by(Bill.id).offset(offset).limit(limit).all()]
+        samples = [Sample(f"账单 {r[1]} 账面已收/已退 {q2(r[2])} 元 ≠ 收退款流水合计 {q2(r[3])} 元", _bill(r[1])) for r in grouped.order_by(Bill.id).offset(offset).limit(limit).all()]
     return int(total), samples
 
 
@@ -133,8 +154,11 @@ def _check_amount_bounds(db, limit: int, offset: int = 0) -> tuple[int, list[str
         .order_by(Bill.id).all()
     )
     samples = [
-        f"账单 {r[1]} 已作废，但仍有 {q2(r[3])} 元收退款"
-        if r[4] == "voided" else f"账单 {r[1]} 已登记 {q2(r[3])} 元，超过应收 {q2(r[2])} 元"
+        Sample(
+            f"账单 {r[1]} 已作废，但仍有 {q2(r[3])} 元收退款"
+            if r[4] == "voided" else f"账单 {r[1]} 已登记 {q2(r[3])} 元，超过应收 {q2(r[2])} 元",
+            _bill(r[1]),
+        )
         for r in rows[offset:offset + limit]
     ]
     return len(rows), samples
@@ -158,7 +182,10 @@ def _check_room_status(db, limit: int, offset: int = 0) -> tuple[int, list[str]]
             continue
         violations += 1
         if offset < violations <= offset + limit:
-            samples.append(f"{courtyard or '未命名院落'} · 房间 {room_no} 当前为「{enums.label(enums.ROOM_STATUS, status)}」，合同记录对应「{enums.label(enums.ROOM_STATUS, wanted)}」")
+            samples.append(Sample(
+                f"{courtyard or '未命名院落'} · 房间 {room_no} 当前为「{enums.label(enums.ROOM_STATUS, status)}」，合同记录对应「{enums.label(enums.ROOM_STATUS, wanted)}」",
+                {"type": "room", "room_id": room_id},
+            ))
     return violations, samples
 
 
@@ -205,10 +232,13 @@ def _check_deposit_refund(db, limit: int, offset: int = 0) -> tuple[int, list[st
         held = dep_index.held(lease)
         ceiling = q2(held + overpaid_by_lease.get(lease_id, Decimal("0")))
         if q2(refunded) > ceiling:
-            bad.append((lease_no, q2(refunded), held, overpaid_by_lease.get(lease_id, q2(0))))
+            bad.append((lease_no, q2(refunded), held, overpaid_by_lease.get(lease_id, q2(0)), lease_id))
     return len(bad), [
-        f"合同 {lease_no} 退款实收 {refunded} 超过押金实收 {held} + 多缴 {over}"
-        for lease_no, refunded, held, over in bad[offset:offset + limit]
+        Sample(
+            f"合同 {lease_no} 退款实收 {refunded} 超过押金实收 {held} + 多缴 {over}",
+            {"type": "lease", "lease_id": lease_id},
+        )
+        for lease_no, refunded, held, over, lease_id in bad[offset:offset + limit]
     ]
 
 
@@ -303,7 +333,7 @@ def _check_meter_without_bill(db, limit: int, offset: int = 0) -> tuple[int, lis
         text_ = f"{g['courtyard'] or '未命名院落'} · 房间 {g['room_no']} · 账期 {month}：{parts}，未找到有效的月付综合账单"
         if any((lease_id, month) in skipped for lease_id in g["leases"]):
             text_ += f"；{OVER_LIMIT_SKIP_HINT}"
-        samples.append(text_)
+        samples.append(Sample(text_, {"type": "meter", "period": month}))
     return len(ordered), samples
 
 
@@ -334,7 +364,7 @@ def _check_terminated_with_unpaid(db, limit: int, offset: int = 0) -> tuple[int,
         )
         .order_by(Bill.id).all()
     )
-    samples = [f"合同 {r[0]}（退租 {str(r[1])[:10]}）账期 {r[3]} 的 {r[2]} 仍未收" for r in rows]
+    samples = [Sample(f"合同 {r[0]}（退租 {str(r[1])[:10]}）账期 {r[3]} 的 {r[2]} 仍未收", _bill(r[2])) for r in rows]
 
     refund_bill = aliased(Bill)
     settled_by_deposit = exists().where(
@@ -368,15 +398,21 @@ def _check_terminated_with_unpaid(db, limit: int, offset: int = 0) -> tuple[int,
         .order_by(Bill.id).all()
     )
     samples += [
-        f"合同 {r[0]}（退租 {str(r[1])[:10]}）押金已结算退还，但 {r[2]}（账期 {r[3] or '—'}）仍有 {q2(r[4])} 元未核销"
+        Sample(
+            f"合同 {r[0]}（退租 {str(r[1])[:10]}）押金已结算退还，但 {r[2]}（账期 {r[3] or '—'}）仍有 {q2(r[4])} 元未核销",
+            _bill(r[2]),
+        )
         for r in leftover
     ]
     # 续约链前驱的欠缴同样从押金扣（决定 A）：接续合同退租开了退款单，前驱在那之前已有的未结清
     # 应付单也必须已核销。范围（前驱链、各自的欠缴上限账期）取所有者 deposit_settlement
     chain_left = _chain_leftover(db)
     samples += [
-        f"合同 {lease_no}（退租 {str(checkout)[:10]}）押金已结算退还，但续约前驱 {prev_no} 的 {bill_no}"
-        f"（账期 {period or '—'}）仍有 {q2(amount)} 元未核销"
+        Sample(
+            f"合同 {lease_no}（退租 {str(checkout)[:10]}）押金已结算退还，但续约前驱 {prev_no} 的 {bill_no}"
+            f"（账期 {period or '—'}）仍有 {q2(amount)} 元未核销",
+            _bill(bill_no),
+        )
         for lease_no, checkout, prev_no, bill_no, period, amount in chain_left
     ]
     total = len(rows) + len(leftover) + len(chain_left)
@@ -477,7 +513,7 @@ def _check_income_allocation(db, limit: int, offset: int = 0) -> tuple[int, list
             base.with_entities(Bill.bill_no, PaymentRecord.voucher_no, PaymentRecord.amount)
             .order_by(PaymentRecord.id).offset(offset).limit(limit).all()
         )
-        samples = [f"账单 {r[0]} 流水 {r[1]}（{q2(r[2])} 元）没有收入分桶" for r in rows]
+        samples = [Sample(f"账单 {r[0]} 流水 {r[1]}（{q2(r[2])} 元）没有收入分桶", _bill(r[0])) for r in rows]
     return int(total), samples
 
 
@@ -613,6 +649,8 @@ def _run_checks(db, sample_limit: int = 5, sample_offset: int = 0, check_key: st
         checks.append({
             "key": key, "label": label, "title": title, "advice": advice,
             "ok": count == 0, "violations": count, "samples": samples,
+            # 与 samples 一一对应：这一条去哪儿处理（没有目标的是 None）
+            "targets": [getattr(sample, "target", None) for sample in samples],
             "has_more": sample_offset + len(samples) < count,
         })
     return {"ok": all(c["ok"] for c in checks), "checks": checks, "checked_at": str(now())}

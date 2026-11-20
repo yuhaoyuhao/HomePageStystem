@@ -176,6 +176,9 @@ def test_invariants_detects_broken_status_and_alerts_once(client, admin, base_da
     assert "room_status" in broken
     assert broken["room_status"]["violations"] >= 1
     assert broken["room_status"]["samples"], "给出可读样本，人才知道去修哪间房"
+    # 每条样本带一个「去哪儿处理」的目标，与样本一一对应；页面据此放跳转按钮
+    assert broken["room_status"]["targets"] == [{"type": "room", "room_id": base_data["room1"]}]
+    assert all(len(c["targets"]) == len(c["samples"]) for c in data["checks"])
 
     # 告警一天只写一条：再刷一次端点，操作日志里「系统自检」仍只有一条
     client.get("/api/v1/system/invariants", headers=admin)
@@ -193,6 +196,25 @@ def test_invariants_detects_broken_status_and_alerts_once(client, admin, base_da
     assert "当前为「在租」" in issue["samples"][0]
     assert "合同记录对应「空置」" in issue["samples"][0]
     assert stats["integrity"]["checked_at"]
+
+    # 直接处理：管理员点「按合同重算房态」，这间房回到合同派生的状态，留操作日志；
+    # 自检与工作台摘要都立刻转绿（不等缓存过期）
+    fix_url = "/api/v1/system/invariants/room-status/fix"
+    fixed = client.post(fix_url, headers=admin, params={"room_id": base_data["room1"]})
+    assert fixed.status_code == 200, fixed.text
+    assert fixed.json()["data"] == {
+        "room_id": base_data["room1"], "room_no": "101", "from": "rented", "to": "vacant", "changed": True,
+    }
+    again = client.get("/api/v1/system/invariants", headers=admin).json()["data"]
+    assert next(c for c in again["checks"] if c["key"] == "room_status")["ok"] is True
+    assert client.get("/api/v1/dashboard/stats", headers=admin).json()["data"]["integrity"]["ok"] is True
+    with engine.begin() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM operation_log WHERE action = '按合同重算房态'")).scalar() == 1
+    # 已经一致的房间再点一次：不改、不记日志
+    assert client.post(fix_url, headers=admin, params={"room_id": base_data["room1"]}).json()["data"]["changed"] is False
+    with engine.begin() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM operation_log WHERE action = '按合同重算房态'")).scalar() == 1
+    assert client.post(fix_url, headers=admin, params={"room_id": 999999}).status_code == 404
 
 
 def test_invariants_single_check_query_does_not_alert(client, admin, base_data):

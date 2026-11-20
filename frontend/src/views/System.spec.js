@@ -17,6 +17,7 @@ const apiMocks = vi.hoisted(() => ({
   importPreview: vi.fn(),
   importCommit: vi.fn(),
   getSystemInvariants: vi.fn(),
+  fixRoomStatus: vi.fn(),
   backfillElectricDeposit: vi.fn(),
 }))
 
@@ -193,6 +194,106 @@ describe('System 用户、参数与日志', () => {
     expect(wrapper.vm.integrityIssueCount).toBe(2)
     expect(apiMocks.updateConfig).not.toHaveBeenCalled()
     expect(apiMocks.importCommit).not.toHaveBeenCalled()
+  })
+
+  it('有异常时概览卡给出进明细的按钮；每条异常按后端给的目标放跳转按钮', async () => {
+    apiMocks.getSystemInvariants.mockResolvedValue({ ok: false, checked_at: '2026-10-02 09:10:00', checks: [
+      { key: 'bill_due', title: '账单应收', ok: false, violations: 2, samples: ['ZD1 应收不一致', '没有目标的一条'], targets: [{ type: 'bill', bill_no: 'ZD1' }, null] },
+      { key: 'room_status', title: '房态', ok: false, violations: 1, samples: ['房间 101'], targets: [{ type: 'room', room_id: 7 }] },
+    ] })
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.find('[data-test="integrity-detail"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.tab).toBe('integrity')
+    const rows = wrapper.findAll('.integrity-issue li')
+    expect(rows.map((row) => row.findAll('button').map((button) => button.text().trim()))).toEqual([
+      ['查看账单'], [], ['按合同重算房态', '查看房间'],
+    ])
+    expect(wrapper.vm.issueLink({ type: 'bill', bill_no: 'ZD1' }).to).toEqual({ path: '/bills', query: { keyword: 'ZD1' } })
+    expect(wrapper.vm.issueLink({ type: 'room', room_id: 7 }).to).toBe('/rooms/7')
+    expect(wrapper.vm.issueLink({ type: 'lease', lease_id: 9 }).to).toBe('/leases/9')
+    expect(wrapper.vm.issueLink({ type: 'meter', period: '2026-09' }).to).toEqual({ path: '/meters', query: { period: '2026-09' } })
+    expect(wrapper.vm.issueLink({ type: 'unknown' })).toBeNull()
+  })
+
+  it('明细列全：总览只带前几条的项按 check_key 逐页取完', async () => {
+    const sample = (n) => `账单 ZD${n} 没有收入分桶`
+    const target = (n) => ({ type: 'bill', bill_no: `ZD${n}` })
+    const range = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => from + index)
+    apiMocks.getSystemInvariants.mockImplementation(async (params) => {
+      if (!params) {
+        return { ok: false, checked_at: '2026-10-02 09:10:00', checks: [
+          { key: 'income_allocation', title: '缺分类', ok: false, violations: 130, has_more: true, samples: range(1, 20).map(sample), targets: range(1, 20).map(target) },
+          { key: 'room_status', title: '房态', ok: false, violations: 1, has_more: false, samples: ['房间 101'], targets: [{ type: 'room', room_id: 7 }] },
+        ] }
+      }
+      const [from, to] = params.page === 1 ? [1, 100] : [101, 130]
+      return { checks: [{ key: params.check_key, violations: 130, has_more: params.page === 1, samples: range(from, to).map(sample), targets: range(from, to).map(target) }] }
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    // 只为没列全的那一项翻页；已经列全的房态不再请求
+    expect(apiMocks.getSystemInvariants.mock.calls.map(([params]) => params)).toEqual([
+      undefined,
+      { check_key: 'income_allocation', page: 1, page_size: 100 },
+      { check_key: 'income_allocation', page: 2, page_size: 100 },
+    ])
+    wrapper.vm.tab = 'integrity'
+    await flushPromises()
+    const rows = wrapper.findAll('.integrity-issue')[0].findAll('li')
+    expect(rows).toHaveLength(130)
+    expect(rows[129].text()).toContain('ZD130')
+    expect(wrapper.text()).not.toContain('条数太多')
+  })
+
+  it('房态不一致可以直接处理：确认后按合同重算，然后重新自检', async () => {
+    apiMocks.getSystemInvariants.mockResolvedValue({ ok: false, checked_at: '2026-10-02 09:10:00', checks: [
+      { key: 'room_status', title: '房态', ok: false, violations: 1, samples: ['房间 101'], targets: [{ type: 'room', room_id: 7 }] },
+    ] })
+    apiMocks.fixRoomStatus.mockResolvedValue({ room_id: 7, room_no: '101', from: 'rented', to: 'vacant', changed: true })
+    const wrapper = mountView()
+    await flushPromises()
+
+    feedback.confirmAction.mockResolvedValueOnce(false)
+    await wrapper.vm.fixRoom({ type: 'room', room_id: 7 })
+    expect(apiMocks.fixRoomStatus).not.toHaveBeenCalled()
+
+    feedback.confirmAction.mockResolvedValueOnce(true)
+    await wrapper.vm.fixRoom({ type: 'room', room_id: 7 })
+    expect(apiMocks.fixRoomStatus).toHaveBeenCalledWith(7)
+    expect(feedback.notify.success).toHaveBeenLastCalledWith('房间 101 的状态已按合同重算')
+    expect(apiMocks.getSystemInvariants).toHaveBeenCalledTimes(2)
+    // 账单类异常没有直接处理，只有跳转
+    expect(wrapper.vm.canFixRoom({ key: 'bill_due' }, { type: 'bill', bill_no: 'ZD1' })).toBe(false)
+  })
+
+  it('数据正常时概览卡不出现「查看异常并处理」', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.find('[data-test="integrity-detail"]').exists()).toBe(false)
+  })
+
+  it('手动重新自检后说出结论；进页面自动跑的那一次不提示', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    expect(feedback.notify.success).not.toHaveBeenCalledWith('自检完成，未发现异常数据')
+
+    await wrapper.vm.recheckIntegrity()
+    expect(apiMocks.getSystemInvariants).toHaveBeenCalledTimes(2)
+    expect(feedback.notify.success).toHaveBeenLastCalledWith('自检完成，未发现异常数据')
+
+    apiMocks.getSystemInvariants.mockResolvedValue({ ok: false, checked_at: '2026-10-02 09:10:00', issues: [{ key: 'bill_due', violations: 2 }] })
+    await wrapper.vm.recheckIntegrity()
+    expect(feedback.notify.warning).toHaveBeenLastCalledWith('自检完成，发现 2 项异常')
+
+    // 接口失败时页面已经显示错误与重试，不再报「完成」
+    feedback.notify.success.mockClear()
+    feedback.notify.warning.mockClear()
+    apiMocks.getSystemInvariants.mockRejectedValue(new Error('boom'))
+    await wrapper.vm.recheckIntegrity()
+    expect(feedback.notify.success).not.toHaveBeenCalled()
+    expect(feedback.notify.warning).not.toHaveBeenCalled()
   })
 })
 

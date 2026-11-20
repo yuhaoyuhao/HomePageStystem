@@ -66,7 +66,7 @@
             <div><strong>{{ integrity.ok ? '数据状态正常' : `发现 ${integrityIssueCount} 项异常` }}</strong><span>上次自检：{{ formatDateTime(integrity.checked_at, true) }}</span><span>{{ integrity.ok ? '未发现异常数据' : '请先核对异常明细' }}</span></div>
           </div>
           <div v-else class="integrity-summary empty-copy">尚未运行自检</div>
-          <div class="summary-actions"><UButton color="primary" :loading="integrityLoading" @click="runIntegrity">{{ integrity ? '重新自检' : '运行自检' }}</UButton><span class="text-muted">自检只报告，不自动修改数据。</span></div>
+          <div class="summary-actions"><UButton color="primary" :loading="integrityLoading" @click="recheckIntegrity">{{ integrity ? '重新自检' : '运行自检' }}</UButton><UButton v-if="integrity && !integrity.ok" color="neutral" variant="outline" trailing-icon="i-lucide-arrow-right" data-test="integrity-detail" @click="tab = 'integrity'">查看异常并处理</UButton><span class="text-muted">自检只报告，不自动修改数据。</span></div>
         </section>
         <section class="page-card summary-card">
           <div class="panel-header"><div><h2>账号与安全说明</h2><p class="text-muted">权限边界和操作留痕</p></div></div>
@@ -194,7 +194,7 @@
     <!-- 数据自检 -->
     <template v-else>
       <section class="page-card section-card">
-        <div class="panel-header"><div><h2>数据自检</h2><p class="text-muted">检查账务、房态等核心数据的一致性，只报告不自动修改数据</p></div><UButton color="primary" icon="i-lucide-refresh-cw" :loading="integrityLoading" @click="runIntegrity">重新检查</UButton></div>
+        <div class="panel-header"><div><h2>数据自检</h2><p class="text-muted">检查账务、房态等核心数据的一致性，只报告不自动修改数据</p></div><UButton color="primary" icon="i-lucide-refresh-cw" :loading="integrityLoading" @click="recheckIntegrity">重新检查</UButton></div>
         <LoadState :error="integrityError" :loading="integrityLoading" :empty="false" error-description="数据自检失败，请重试" @retry="runIntegrity" />
         <template v-if="!integrityLoading && !integrityError && integrity">
           <div class="integrity-banner" :class="integrity.ok ? 'healthy' : 'broken'"><UIcon :name="integrity.ok ? 'i-lucide-circle-check' : 'i-lucide-circle-alert'" /><div><strong>{{ integrity.ok ? '数据状态正常' : `发现 ${integrityIssueCount} 项异常` }}</strong><span>检查时间：{{ formatDateTime(integrity.checked_at, true) }}</span></div></div>
@@ -202,7 +202,15 @@
             <article v-for="issue in integrityIssues" :key="issue.key" class="integrity-issue">
               <div class="panel-header"><h3>{{ issue.title || issue.label || issue.key }}</h3><StatusBadge :map="INTEGRITY_STATUS" status="error" :label="`${issue.violations ?? issue.samples?.length ?? 0} 项`" strong /></div>
               <p v-if="issue.advice" class="text-muted">建议：{{ issue.advice }}</p>
-              <ul v-if="issue.samples?.length"><li v-for="(sample, index) in issue.samples" :key="index">{{ sample }}</li></ul>
+              <ul v-if="issue.samples?.length"><li v-for="(sample, index) in issue.samples" :key="index">
+                <span>{{ sample }}</span>
+                <!-- 去哪儿处理由后端按条给（targets 与 samples 一一对应）；自检只报告，改数据在对应页面做 -->
+                <span class="integrity-actions">
+                  <UButton v-if="canFixRoom(issue, issue.targets?.[index])" size="xs" color="primary" variant="soft" :loading="fixingRoomId === issue.targets[index].room_id" @click="fixRoom(issue.targets[index])">按合同重算房态</UButton>
+                  <UButton v-if="issueLink(issue.targets?.[index])" size="xs" color="neutral" variant="outline" trailing-icon="i-lucide-arrow-right" @click="router.push(issueLink(issue.targets[index]).to)">{{ issueLink(issue.targets[index]).label }}</UButton>
+                </span>
+              </li></ul>
+              <p v-if="issue.has_more" class="text-muted integrity-more">条数太多，这里列出前 {{ issue.samples.length }} 条，共 {{ issue.violations }} 条。</p>
             </article>
           </div>
           <div v-else class="empty-copy">未发现异常数据，可以继续正常操作。</div>
@@ -228,7 +236,9 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { listUsers, createUser, updateUser, resetUserPassword, unlockUser, deleteUser, listLogs, listLogModules, getConfig, updateConfig, downloadImportTemplate, importPreview, importCommit, getSystemInvariants, backfillElectricDeposit } from '../api'
+import { useRouter } from 'vue-router'
+import { listUsers, createUser, updateUser, resetUserPassword, unlockUser, deleteUser, listLogs, listLogModules, getConfig, updateConfig, downloadImportTemplate, importPreview, importCommit, getSystemInvariants, fixRoomStatus, backfillElectricDeposit } from '../api'
+import { handledByRequestLayer } from '../api/request'
 import { useListPage } from '../composables/useListPage'
 import { useMetaStore } from '../stores/meta'
 import { useUserStore } from '../stores/user'
@@ -524,8 +534,67 @@ const integrityIssueCount = computed(() => integrityIssues.value.reduce((sum, is
 const runIntegrity = async () => {
   if (integrityLoading.value) return
   integrityLoading.value = true; integrityError.value = null
-  try { integrity.value = await getSystemInvariants() } catch (error) { integrityError.value = error }
+  try {
+    const data = await getSystemInvariants()
+    await loadAllSamples(data)
+    integrity.value = data
+  } catch (error) { integrityError.value = error }
   finally { integrityLoading.value = false }
+}
+// 明细要列全：总览接口每项只带前 20 条，还有更多的那几项按 check_key 逐页取完再显示。
+// 单项查询不写告警、不动工作台缓存（后端只认全量那一次）。封顶 5000 条，真到这个量先处理根因
+const SAMPLE_PAGE_SIZE = 100
+const SAMPLE_PAGE_LIMIT = 50
+const loadAllSamples = async (data) => {
+  for (const check of data?.checks || []) {
+    if (!check.has_more) continue
+    const samples = []
+    const targets = []
+    for (let page = 1; page <= SAMPLE_PAGE_LIMIT; page += 1) {
+      const part = (await getSystemInvariants({ check_key: check.key, page, page_size: SAMPLE_PAGE_SIZE }))?.checks?.[0]
+      if (!part?.samples?.length) break
+      samples.push(...part.samples)
+      targets.push(...(part.targets || part.samples.map(() => null)))
+      if (!part.has_more) break
+    }
+    if (samples.length <= check.samples.length) continue
+    Object.assign(check, { samples, targets, has_more: samples.length < Number(check.violations) })
+  }
+}
+// 直接处理：只有房态这一项可以——房态本来就由合同派生，重算没有要人判断的地方。
+// 其余各项都涉及钱和收退款流水，只给跳转，由人到对应页面核对后处理
+const fixingRoomId = ref(null)
+const canFixRoom = (issue, target) => issue.key === 'room_status' && target?.type === 'room' && Boolean(target.room_id)
+const fixRoom = async (target) => {
+  if (fixingRoomId.value !== null) return
+  const confirmed = await confirmAction('按这间房的合同记录重算房间状态（维修中、停用不会被覆盖）。确定吗？', { title: '按合同重算房态', confirmLabel: '重算', cancelLabel: '取消' })
+  if (!confirmed) return
+  fixingRoomId.value = target.room_id
+  try {
+    const result = await fixRoomStatus(target.room_id)
+    notify.success(result?.changed ? `房间 ${result.room_no} 的状态已按合同重算` : `房间 ${result?.room_no || ''} 的状态已与合同一致，没有改动`)
+    await runIntegrity()
+  } catch (error) {
+    if (!handledByRequestLayer(error)) notify.error(error?.message || '重算失败，请重试')
+  } finally { fixingRoomId.value = null }
+}
+// 一条异常去哪儿处理：后端说是哪张单 / 哪间房 / 哪份合同 / 哪个账期的抄表，这里只负责拼成页面地址
+const router = useRouter()
+const issueLink = (target) => {
+  if (target?.type === 'bill' && target.bill_no) return { label: '查看账单', to: { path: '/bills', query: { keyword: target.bill_no } } }
+  if (target?.type === 'room' && target.room_id) return { label: '查看房间', to: `/rooms/${target.room_id}` }
+  if (target?.type === 'lease' && target.lease_id) return { label: '查看合同', to: `/leases/${target.lease_id}` }
+  if (target?.type === 'meter' && target.period) return { label: '去抄表页', to: { path: '/meters', query: { period: target.period } } }
+  return null
+}
+// 手动点「重新自检 / 重新检查」：自检通常几十毫秒就回来，数据正常时前后两次的结论一字不差，
+// 页面看起来像没点着。跑完说一声结论；进页面时自动跑的那一次不提示
+const recheckIntegrity = async () => {
+  if (integrityLoading.value) return
+  await runIntegrity()
+  if (integrityError.value || !integrity.value) return
+  if (integrity.value.ok) notify.success('自检完成，未发现异常数据')
+  else notify.warning(`自检完成，发现 ${integrityIssueCount.value} 项异常`)
 }
 watch(tab, (value) => { if (value === 'integrity' && !integrity.value && !integrityLoading.value) runIntegrity() })
 
@@ -615,7 +684,13 @@ onMounted(async () => {
 .integrity-issues { display: grid; gap: var(--sp-1); margin-top: var(--sp-2); }
 .integrity-issue { border: 1px solid var(--danger-border); border-radius: var(--radius-control); padding: var(--sp-15); }
 .integrity-issue p { margin: 0 0 var(--sp-1); }
-.integrity-issue ul { margin: 0; padding-left: var(--sp-2); color: var(--text-secondary); font-size: var(--fs-sm); }
+.integrity-issue ul { display: grid; gap: var(--sp-05); margin: 0; padding: 0; list-style: none; color: var(--text-secondary); font-size: var(--fs-sm); }
+/* 一行一条：说明在左、去处理的按钮在右；说明太长时换行，按钮不被挤走 */
+.integrity-issue li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-15); padding: var(--sp-05) 0; border-top: 1px solid var(--line); }
+.integrity-issue li > span { min-width: 0; overflow-wrap: anywhere; }
+.integrity-actions { display: flex; flex-shrink: 0; gap: var(--sp-1); }
+.integrity-more { margin: var(--sp-1) 0 0; font-size: var(--fs-xs); }
+.summary-actions { flex-wrap: wrap; }
 
 @media (max-width: 1100px) { .system-bottom-grid { grid-template-columns: 1fr; } .import-grid { grid-template-columns: 1fr; } .config-grid { grid-template-columns: 1fr; } }
 @media (max-width: 767px) { .system-head-note { display: none; } .panel-header { flex-direction: column; } .log-filters, .date-range { align-items: stretch; flex-direction: column; } .date-range { width: 100%; } .date-range :deep(input) { width: 100%; } }

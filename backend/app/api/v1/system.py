@@ -21,6 +21,7 @@ from ...core.errors import (
     FILE_LINK_EXPIRED,
     FILE_NOT_FOUND,
     LAST_ADMIN,
+    ROOM_NOT_FOUND,
     SELF_DELETION_FORBIDDEN,
     SELF_MANAGE_FORBIDDEN,
     UPLOAD_CONTENT_MISMATCH,
@@ -36,6 +37,7 @@ from ...schemas.schemas import ConfigUpdateIn, ResetPasswordIn, SignFileIn, User
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
 from ...services import locks
+from ...services import occupancy as occupancy_sync
 from ...services.invariants import CHECK_GUIDANCE, alert_once, forget_summary, run_checks
 from ...services.lease_lifecycle import sync_lease_status
 from ...services.lease_write_lock import run_lease_write
@@ -330,6 +332,42 @@ def check_invariants(
     if check_key is None and not result["ok"]:
         alert_once(db, user.id, result, ip=client_ip(request))
     return ok(result)
+
+
+@check_router.post("/invariants/room-status/fix")
+def fix_room_status(
+    request: Request,
+    room_id: int = Query(ge=1),
+    db: Session = Depends(get_db),
+    user=Depends(require_admin),
+):
+    """自检「房态与合同记录不一致」的直接处理：把这间房的状态按它的合同重算一遍。
+
+    自检本身仍然只报告、不修数；这是管理员看过那一条之后自己点的。能直接处理的只有这一项：
+    房态本来就是从合同派生的（ADR-0003），重算没有需要人判断的地方。其余各项都涉及钱或
+    收退款流水，只给跳转，不在这里改。重算走所有者 `occupancy.sync_rooms`
+    （维修中 / 停用是人工意图，不覆盖），不在路由里推导房态。
+    """
+    return ok(run_lease_write(db, lambda: _fix_room_status(request, room_id, db, user)))
+
+
+def _fix_room_status(request: Request, room_id: int, db: Session, user) -> dict:
+    # 系统路由不挂 sync_state：先把合同状态推进到今天，再按它派生房态
+    sync_lease_status(db)
+    room = locks.lock_room(db, room_id)
+    if room is None:
+        raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
+    before = room.status
+    occupancy_sync.sync_rooms(db, [room_id])
+    changed = room.status != before
+    if changed:
+        # 模块记「房间」而不是「系统自检」：后者是自检告警的每日限额标记（alert_once），占了就不再告警
+        log_op(db, user.id, "房间", "按合同重算房态",
+               {"room_id": room.id, "room_no": room.room_no, "from": before, "to": room.status},
+               ip=client_ip(request))
+    db.commit()
+    forget_summary(db)  # 工作台的自检摘要跟着刷新
+    return {"room_id": room.id, "room_no": room.room_no, "from": before, "to": room.status, "changed": changed}
 
 
 # ---------------- 补开电费押金（ADR-0010）----------------
