@@ -24,15 +24,15 @@
 口径又要押金口径的读模型在 `services/household_account`。
 """
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..domain import bill_kind
 from ..domain.charges import Charges, q2
 from ..domain.overpaid import settled_overpaid
-from ..models.models import Bill, IncomeAdjustment, PaymentRecord
+from ..models.models import Bill, IncomeAdjustment, PaymentRecord, Room
 from . import ledger
 
 BUCKETS = ("rent", "utility", "other")
@@ -62,13 +62,50 @@ def capped_received():
     return func.least(Bill.amount_received, Bill.amount_due)
 
 
-def period_totals(db: Session, months: list[str]) -> dict[str, tuple[Decimal, Decimal]]:
+def in_courtyard(courtyard_id: int | None) -> tuple:
+    """「这张单属于这个院落」的过滤条件（Bill-rooted 查询用）；不限院落时是空元组。
+
+    报表按院落看收入时，两种口径的每一步取数都要带上它——漏一步，各列就对不上。
+    """
+    if not courtyard_id:
+        return ()
+    return (Bill.room_id.in_(select(Room.id).where(Room.courtyard_id == courtyard_id)),)
+
+
+def recovery_rate(received, due) -> float | None:
+    """回收率（%）= 账期实收 ÷ 应收，**向下取**，量化到六位小数（U-29）。工作台与收入报表共用。
+
+    四舍五入会把 99.995% 以上的回收率显示成 100%——差 1 分没收齐，看起来却像收齐了。
+    向下取保证「显示 100」当且仅当真的收齐。应收为 0 时无意义，返回 None（前端显示 —）。
+    实收按 least(已收, 应收) 计（`capped_received`），所以不会超过 100。
+
+    为什么是六位而不是两位：量化到两位会把很小的正数抹成 0。「已收 3,244 元 / 应收 1 亿」
+    的真实回收率是 0.0032%，传到前端是 0.00%——读起来像一分钱没收到。传输精度留够，
+    由前端显示层决定怎么写（rateText：小正数写 <0.01%，真的是零才写 0.00%）。
+
+    六位能接住「应收 10 万、实收 1 元」（0.001%）这类现实场景的极小值。更极端的
+    「应收 1 亿、实收 1 分」（约 1e-8%）仍会被抹成 0——那个组合本身不合理（实收 1 分钱），
+    不值得为它把传输值拉成 1e-8 这种长度。
+
+    向下取是幂等的：先取六位再取两位，与直接取两位结果相同，所以显示层仍可安全地
+    再截断一次（前端 rateText 就是这么做的），不会把 99.995 抬回 99.99。
+    """
+    due = q2(due or 0)
+    if due <= 0:
+        return None
+    rate = (q2(received or 0) * 100 / due).quantize(Decimal("0.000001"), rounding=ROUND_DOWN)
+    return float(rate)
+
+
+def period_totals(
+    db: Session, months: list[str], courtyard_id: int | None = None,
+) -> dict[str, tuple[Decimal, Decimal]]:
     """{账期: (应收, 实收)}，账期口径。没有账单的账期不在结果里。"""
     if not months:
         return {}
     rows = (
         db.query(Bill.period, func.sum(Bill.amount_due), func.sum(capped_received()))
-        .filter(Bill.period.in_(months), *income_bill_clause())
+        .filter(Bill.period.in_(months), *income_bill_clause(), *in_courtyard(courtyard_id))
         .group_by(Bill.period)
         .all()
     )
@@ -271,7 +308,7 @@ def record_checkout_adjustment(db: Session, bill: Bill, charges: Charges, on: da
         db.add(IncomeAdjustment(bill_id=bill.id, recognized_on=on, **deltas))
 
 
-def income_payments(db: Session, start: date, end: date | None = None):
+def income_payments(db: Session, start: date, end: date | None = None, courtyard_id: int | None = None):
     """到账月收入口径的收款流水：[(paid_at, 租金, 水电, 其他), ...]，取每笔入账时写下的分桶。
 
     - 哪些流水算收入只认 `income_record_clause`（现金方向、计收入的账单类型、非转账流水）；
@@ -292,6 +329,7 @@ def income_payments(db: Session, start: date, end: date | None = None):
             # 已记过的到账及撤销必须保留；作废不能抹掉历史月份。
             or_(Bill.status != "voided", PaymentRecord.income_allocation.isnot(None)),
             income_record_clause(),
+            *in_courtyard(courtyard_id),
         )
     )
     return [
@@ -300,7 +338,9 @@ def income_payments(db: Session, start: date, end: date | None = None):
     ]
 
 
-def overpaid_returned_by_period(db: Session, periods: list[str]) -> dict[str, Decimal]:
+def overpaid_returned_by_period(
+    db: Session, periods: list[str], courtyard_id: int | None = None,
+) -> dict[str, Decimal]:
     """各账期（= 退租账期）随押金退还单退给租客的多缴合计。
 
     收付实现制的收入（按到账月）在退租当月把它扣回：钱进来时计过收入，退回去要冲掉。
@@ -310,7 +350,10 @@ def overpaid_returned_by_period(db: Session, periods: list[str]) -> dict[str, De
         return {}
     rows = (
         db.query(Bill.period, Bill.detail)
-        .filter(Bill.type.in_(bill_kind.REFUND_CODES), Bill.status != "voided", Bill.period.in_(periods))
+        .filter(
+            Bill.type.in_(bill_kind.REFUND_CODES), Bill.status != "voided", Bill.period.in_(periods),
+            *in_courtyard(courtyard_id),
+        )
         .all()
     )
     result: dict[str, Decimal] = {}
@@ -323,16 +366,18 @@ def overpaid_returned_by_period(db: Session, periods: list[str]) -> dict[str, De
 
 def cash_income_by_month(
     db: Session, months: list[str], start: date, end: date | None = None,
+    courtyard_id: int | None = None,
 ) -> dict[str, dict[str, Decimal]]:
     """到账月口径的按月收入：{月份: {rent, utility, other, overpaid_returned}}，Decimal。
 
     `rent` 已经扣掉当月退回的多缴（多缴几乎都是预收租金，冲在租金桶里）；
     `overpaid_returned` 单列冲回额，便于对账。三桶之和 = 当月净收入。
     窗口外的流水忽略；`months` 里没有收款的月份照样给出全 0。
+    给了 `courtyard_id` 时，流水、分类调整、多缴冲回三步都只取这个院落的账单。
     """
     zero = Decimal("0")
     result = {m: {"rent": zero, "utility": zero, "other": zero, "overpaid_returned": zero} for m in months}
-    for paid_at, rent, utility, other in income_payments(db, start, end):
+    for paid_at, rent, utility, other in income_payments(db, start, end, courtyard_id):
         row = result.get(paid_at.strftime("%Y-%m"))
         if row is None:
             continue
@@ -342,12 +387,16 @@ def cash_income_by_month(
     adjustments = db.query(IncomeAdjustment).filter(IncomeAdjustment.recognized_on >= start)
     if end is not None:
         adjustments = adjustments.filter(IncomeAdjustment.recognized_on <= end)
+    if courtyard_id:
+        adjustments = adjustments.filter(
+            IncomeAdjustment.bill_id.in_(select(Bill.id).where(*in_courtyard(courtyard_id)))
+        )
     for adjustment in adjustments:
         row = result.get(adjustment.recognized_on.strftime("%Y-%m"))
         if row is not None:
             for bucket in BUCKETS:
                 row[bucket] += getattr(adjustment, bucket)
-    for month, amount in overpaid_returned_by_period(db, months).items():
+    for month, amount in overpaid_returned_by_period(db, months, courtyard_id).items():
         row = result.get(month)
         if row is None:
             continue

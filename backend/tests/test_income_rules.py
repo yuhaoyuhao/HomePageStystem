@@ -8,7 +8,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from conftest import bills_of, deposit_bill_of, pay_off, TODAY
 from tests.lease_helpers import needs_frozen_today
 
-from app.api.v1.dashboard import recovery_rate
+from app.services.income import recovery_rate
 from app.core.database import SessionLocal
 from app.domain.charges import Charges
 from app.models.models import Bill

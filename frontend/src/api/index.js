@@ -117,7 +117,7 @@ export const deleteRepair = (id) => request.delete(`/repairs/${id}`)
 export const getDashboardStats = (params = {}) => request.get('/dashboard/stats', { params })
 // 「本月要做的事」：{ period, rows: [{ room_id, room_no, tenant_name, missing:['electric'|'water'], locked, bill:{id,status,remaining,...}|null }] }
 export const getMonthlyTasks = (params = {}, config) => request.get('/dashboard/monthly-tasks', { ...config, params })
-export const exportIncomeReport = (months) => request.get('/reports/income/export', { params: { months, _t: Date.now() }, responseType: 'blob' })
+export const exportIncomeReport = (params) => request.get('/reports/income/export', { params: { ...params, _t: Date.now() }, responseType: 'blob' })
 export const getIncomeReport = (params) => request.get('/reports/income', { params })
 export const getOccupancyReport = (params) => request.get('/reports/occupancy', { params })
 export const getVacancyReport = (params) => request.get('/reports/vacancy', { params })
@@ -138,7 +138,8 @@ export const updateConfig = (data) => request.put('/config', data)
 export const uploadFile = (formData) => request.post('/uploads', formData)
 export const getSystemInvariants = (params) => request.get('/system/invariants', { params })
 // 为在租合同补开电费押金：dryRun=true 只预览，false 实际开单（幂等，不重复开）
-export const backfillElectricDeposit = (dryRun) => request.post('/system/electric-deposit-backfill', null, { params: { dry_run: dryRun } })
+export const fixRoomStatus = (roomId) => request.post('/system/invariants/room-status/fix', null, { params: { room_id: roomId } })
+export const backfillElectricDeposit =(dryRun) => request.post('/system/electric-deposit-backfill', null, { params: { dry_run: dryRun } })
 
 // ---------- 数据导入（仅管理员） ----------
 export const downloadImportTemplate = () => request.get('/imports/template', { responseType: 'blob' })

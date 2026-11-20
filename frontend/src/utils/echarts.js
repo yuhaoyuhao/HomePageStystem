@@ -1,8 +1,9 @@
 // 按需注册 ECharts（整包引入约 1MB，按需后仅打包用到的图表与组件）
 import * as echarts from 'echarts/core'
-import { BarChart, LineChart, PieChart } from 'echarts/charts'
+import { BarChart, HeatmapChart, LineChart, PieChart } from 'echarts/charts'
 import {
   GridComponent,
+  VisualMapComponent,
   GraphicComponent,
   LegendComponent,
   MarkLineComponent,
@@ -15,6 +16,8 @@ echarts.use([
   BarChart,
   LineChart,
   PieChart,
+  HeatmapChart,
+  VisualMapComponent,
   GridComponent,
   GraphicComponent,
   TooltipComponent,

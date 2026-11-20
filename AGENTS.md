@@ -69,6 +69,10 @@ frontend/src/
 `GET /api/v1/system/invariants`（管理员）跑账务与房态的不变量校验，
 工作台 `/api/v1/dashboard/stats` 的 `integrity` 字段是它的轻量版。
 发现违规只报告、不自动修数据；告警写操作日志每天最多一条。
+每条异常带一个处理目标（`targets`，与 `samples` 一一对应），页面据此给跳转按钮。
+唯一能在自检页直接处理的是「房态与合同不一致」：管理员逐条点
+`POST /api/v1/system/invariants/room-status/fix`，走 `occupancy.sync_rooms` 按合同重算这间房。
+涉及钱和收退款流水的各项只给跳转，**不要在自检页加改账的入口**。
 
 ## 测试库与真实库
 
@@ -155,7 +159,7 @@ TEST_DATABASE_URL="mysql+pymysql://user:pass@host:3306/other_test" ../.venv/bin/
 | 账期、按日折算、付款周期、某账期的租金行（含超期占用月整月） | `domain/periods.py` |
 | 费用行项目、`amount_due` 落盘 | `domain/charges.py` |
 | 账单类型的语义（哪些类型算收入） | `domain/bill_kind.py` |
-| **收入怎么算（到账月口径的流水分桶与多缴冲回、账期口径的应收 / 封顶实收、哪些流水算收入 `income_record_clause` / 结转类流水 `TRANSFER_FLOWS`）** | `services/income.py` |
+| **收入怎么算（到账月口径的流水分桶与多缴冲回、账期口径的应收 / 封顶实收、哪些流水算收入 `income_record_clause` / 结转类流水 `TRANSFER_FLOWS`、回收率 `recovery_rate`、按院落看收入的过滤条件 `in_courtyard`）** | `services/income.py` |
 | **账单收款状态与 `paid_at` 推进（`settle`）、改价保留多缴、作废或截断剩余应收（`cancel_remaining`）、有无收款历史** | `services/bill_state.py` |
 | 逾期判定与逾期天数、「已退租不再追缴」（只对出账周期单）、账龄分桶 | `domain/overdue.py` |
 | 房态派生、可出租判定、新合同初始状态 | `domain/occupancy.py` |

@@ -13,14 +13,17 @@ const apiMocks = vi.hoisted(() => ({
   exportIncomeReport: vi.fn(),
 }))
 const chartMocks = vi.hoisted(() => ({
-  init: vi.fn(() => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() })),
+  init: vi.fn(() => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn(), on: vi.fn() })),
 }))
+const routerMock = vi.hoisted(() => ({ push: vi.fn() }))
 const resizeObserverMocks = vi.hoisted(() => ({ instances: [] }))
 // isAdmin 必须是响应式的：页面用 computed 派生 tab 可见性并 watch 它，
 // 纯对象 mock 不会触发更新，测试就变成假通过。
 const userStoreRef = vi.hoisted(() => ({ store: null }))
 
 vi.mock('../api', () => apiMocks)
+vi.mock('vue-router', () => ({ useRouter: () => routerMock }))
+vi.mock('../stores/meta', () => ({ useMetaStore: () => ({ courtyards: [{ id: 3, name: '东院' }, { id: 4, name: '西院' }] }) }))
 vi.mock('../stores/user', async () => {
   const { reactive } = await import('vue')
   const store = reactive({ isAdmin: true })
@@ -29,7 +32,7 @@ vi.mock('../stores/user', async () => {
 })
 vi.mock('../utils/echarts', () => ({
   default: chartMocks,
-  chartTokens: () => ({ primary: '#111', primarySoft: '#222', success: '#333', warning: '#444', danger: '#555', muted: '#666', secondary: '#777', font: 13, axisLine: '#888', splitLine: '#999', tooltipBg: '#fff', tooltipBorder: '#ddd' }),
+  chartTokens: () => ({ primary: '#111', primarySoft: '#222', success: '#333', warning: '#444', danger: '#555', info: '#abc', muted: '#666', secondary: '#777', title: '#000', series: ['#111', '#abc', '#666'], font: 13, axisLine: '#888', splitLine: '#999', tooltipBg: '#fff', tooltipBorder: '#ddd' }),
   baseTooltip: () => ({}),
   axisX: () => ({}),
   axisY: () => ({}),
@@ -129,10 +132,11 @@ describe('Reports 独立缓存与异步状态', () => {
       await flushPromises()
 
       // 页面上不止图表在用 ResizeObserver（FilterTabs 的选中底块也量容器宽度），
-      // 按「观察了三个图表节点」认出图表的那一个，不靠创建顺序
-      const observer = resizeObserverMocks.instances.find((item) => item.observed.size === 3)
+      // 按「观察了五个图表节点」认出图表的那一个，不靠创建顺序
+      // （收入、入住率、空置、维修成本、押金各一张）
+      const observer = resizeObserverMocks.instances.find((item) => item.observed.size === 5)
       expect(observer).toBeTruthy()
-      expect(observer.observed.size).toBe(3)
+      expect(observer.observed.size).toBe(5)
       expect(chartMocks.init).toHaveBeenCalledTimes(1)
       const firstChart = chartMocks.init.mock.results[0].value
 
@@ -145,7 +149,7 @@ describe('Reports 独立缓存与异步状态', () => {
       apiMocks.getIncomeReport.mockResolvedValueOnce({ rows: [{ month: '2026-09', due: 12, received: 9 }], total: {} })
       await wrapper.vm.loadAll()
       await flushPromises()
-      expect(observer.observed.size).toBe(3)
+      expect(observer.observed.size).toBe(5)
       expect(chartMocks.init).toHaveBeenCalledTimes(2)
     } finally {
       wrapper?.unmount()
@@ -479,5 +483,193 @@ describe('Reports 本轮修复（E3 / U-30 / U-31）', () => {
     await flushPromises()
     const footer = wrapper.find('tfoot').findAll('th').map((cell) => cell.text())
     expect(footer[8]).toBe('−¥300.30')
+  })
+})
+
+describe('Reports 筛选、比上期与下钻', () => {
+  const total = { due: 2000, period_received: 1999.99, recovery_rate: 99.9995, received: 1900, rent: 1200, utility: 300, other: 400, cost: 100, net: 1800 }
+  const incomeData = (over = {}) => ({
+    rows: [{ month: '2026-09', due: 2000, period_received: 1999.99, received: 1900, rent_received: 1200, utility_received: 300, other_received: 400, cost: 100, net: 1800 }],
+    total,
+    previous: { from: '2026-04', to: '2026-06', has_data: true, received: 1500, net: 2000 },
+    change: { received: 400, net: -200 },
+    ...over,
+  })
+
+  it('按年、按院落取数：参数换成 year 与 courtyard_id，导出带同一组参数', async () => {
+    apiMocks.getIncomeReport.mockResolvedValue(incomeData())
+    apiMocks.exportIncomeReport.mockResolvedValue(new Blob(['x']))
+    wrapper = mount(Reports, mountOptions)
+    await flushPromises()
+    expect(apiMocks.getIncomeReport).toHaveBeenLastCalledWith({ months: 12 })
+
+    wrapper.vm.months = 'y2026'
+    wrapper.vm.courtyardId = 4
+    await wrapper.vm.loadAll()
+    await flushPromises()
+    expect(apiMocks.getIncomeReport).toHaveBeenLastCalledWith({ year: 2026, courtyard_id: 4 })
+    expect(wrapper.find('.report-hero-range').text()).toBe('2026 年')
+
+    await wrapper.vm.exportIncome()
+    expect(apiMocks.exportIncomeReport).toHaveBeenCalledWith({ year: 2026, courtyard_id: 4 })
+  })
+
+  it('换院落是另一份缓存：切回「全部院落」不重新请求', async () => {
+    apiMocks.getIncomeReport.mockResolvedValue(incomeData())
+    wrapper = mount(Reports, mountOptions)
+    await flushPromises()
+    wrapper.vm.courtyardId = 3
+    await wrapper.vm.onTabChange('income')
+    await flushPromises()
+    expect(apiMocks.getIncomeReport).toHaveBeenCalledTimes(2)
+    wrapper.vm.courtyardId = null
+    await wrapper.vm.onTabChange('income')
+    await flushPromises()
+    expect(apiMocks.getIncomeReport).toHaveBeenCalledTimes(2)
+  })
+
+  it('收缴率向下取显示（差 1 分不写成 100%）；比上期用后端给的差额', async () => {
+    apiMocks.getIncomeReport.mockResolvedValue(incomeData())
+    wrapper = mount(Reports, mountOptions)
+    await flushPromises()
+    const rate = wrapper.findAll('.income-stats .stat').find((node) => node.text().includes('收缴率'))
+    expect(rate.text()).toContain('99.99%')
+    const change = wrapper.find('[data-test="income-change"]')
+    expect(change.text()).toContain('2026-04 ~ 2026-06')
+    expect(change.text()).toContain('+¥400.00')
+    expect(change.find('b').classes()).toContain('tone-ok')
+    const net = wrapper.findAll('.income-stats .stat').find((node) => node.text().includes('净收入'))
+    expect(net.text()).toContain('比上期 −¥200.00')
+  })
+
+  it('上期没有任何记录时不显示比上期', async () => {
+    apiMocks.getIncomeReport.mockResolvedValue(incomeData({ previous: { from: '2025-01', to: '2025-09', has_data: false }, change: { received: 1900, net: 1800 } }))
+    wrapper = mount(Reports, mountOptions)
+    await flushPromises()
+    expect(wrapper.find('[data-test="income-change"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('比上期')
+  })
+
+  it('点表格里的月份、点趋势图的柱子，都跳到该账期的账单并带上院落', async () => {
+    apiMocks.getIncomeReport.mockResolvedValue(incomeData())
+    wrapper = mount(Reports, mountOptions)
+    await flushPromises()
+    await wrapper.find('.month-link').trigger('click')
+    expect(routerMock.push).toHaveBeenLastCalledWith({ path: '/bills', query: { period: '2026-09' } })
+
+    wrapper.vm.courtyardId = 3
+    const chart = chartMocks.init.mock.results.at(-1).value
+    const [event, handler] = chart.on.mock.calls[0]
+    expect(event).toBe('click')
+    handler({ name: '2026-09' })
+    expect(routerMock.push).toHaveBeenLastCalledWith({ path: '/bills', query: { period: '2026-09', courtyard_id: 3 } })
+    // 点到图例等没有月份的地方不跳
+    routerMock.push.mockClear()
+    handler({ name: '应收' })
+    expect(routerMock.push).not.toHaveBeenCalled()
+  })
+})
+
+describe('Reports 图表与摘要', () => {
+  // 当前页签那张图最后一次 setOption 的参数
+  const lastOption = () => chartMocks.init.mock.results.at(-1).value.setOption.mock.calls.at(-1)[0]
+  const openTab = async (name) => {
+    apiMocks.getIncomeReport.mockResolvedValue({ rows: [], total: {} })
+    wrapper = mount(Reports, mountOptions)
+    await flushPromises()
+    wrapper.vm.tab = name
+    await flushPromises()
+  }
+
+  it('收入趋势的三项实收用系列色板，水电不与租金同为绿色', async () => {
+    apiMocks.getIncomeReport.mockResolvedValue({ rows: [{ month: '2026-09', due: 100, rent_received: 60, utility_received: 30, other_received: 10 }], total: {} })
+    wrapper = mount(Reports, mountOptions)
+    await flushPromises()
+    const colors = lastOption().series.filter((series) => series.type === 'bar').map((series) => series.itemStyle.color)
+    expect(colors).toEqual(['#111', '#abc', '#666'])
+  })
+
+  it('入住率摘要：最近一月、比上月的百分点、区间最高与最低；纵轴下限跟着数据走', async () => {
+    apiMocks.getOccupancyReport.mockResolvedValue({ rows: [
+      { month: '2026-06', rate: null, occupied_room_days: 0, total_room_days: 0 },
+      { month: '2026-07', rate: 96.5 },
+      { month: '2026-08', rate: 92.3 },
+      { month: '2026-09', rate: 94.1 },
+    ] })
+    await openTab('occupancy')
+    const stats = wrapper.findAll('.occupancy-stats .stat').map((node) => node.text())
+    expect(stats[0]).toContain('94.1%')
+    expect(stats[0]).toContain('2026-09')
+    expect(wrapper.find('[data-test="occupancy-change"]').text()).toBe('+1.8 个百分点')
+    expect(wrapper.find('[data-test="occupancy-change"]').classes()).toContain('tone-ok')
+    expect(stats[2]).toContain('96.5%')
+    expect(stats[3]).toContain('92.3%')
+    const { min, max } = lastOption().yAxis
+    expect(max).toBe(100)
+    // 数据在 92% 以上时下限封顶 70%（健康线 80% 留在图里）；数据很低时跟着降
+    expect(min({ min: 92.3 })).toBe(70)
+    expect(min({ min: 43 })).toBe(30)
+    expect(min({ min: 2 })).toBe(0)
+  })
+
+  it('只有一个月有入住率时，「比上月」显示「—」', async () => {
+    apiMocks.getOccupancyReport.mockResolvedValue({ rows: [{ month: '2026-09', rate: 80 }] })
+    await openTab('occupancy')
+    expect(wrapper.find('[data-test="occupancy-change"]').text()).toBe('—')
+  })
+
+  it('空置摘要读后端 summary；排行只列有损失的房间，最多 10 间', async () => {
+    const room = (n, loss) => ({ room_id: n, room_no: `A${n}`, courtyard_name: '东院', status: 'vacant', rent_price: 900, occupied_days: 0, vacant_days: loss ? 10 : 0, window_days: 60, vacancy_rate: 0, estimated_loss: loss })
+    apiMocks.getVacancyReport.mockResolvedValue({
+      window_days: 365,
+      // 故意给一个与逐行相加不同的合计：页面必须显示后端这个数
+      summary: { estimated_loss: 9999.99, vacant_days: 120, window_days: 720, vacancy_rate: 16.7, vacant_rooms: 11, room_count: 13 },
+      rows: [...Array.from({ length: 11 }, (_, index) => room(index + 1, 1100 - index * 100)), room(12, 0), room(13, 0)],
+    })
+    await openTab('vacancy')
+    const stats = wrapper.findAll('.vacancy-stats .stat').map((node) => node.text())
+    expect(stats[0]).toContain('¥9,999.99')
+    expect(stats[1]).toContain('16.7%')
+    expect(stats[1]).toContain('空置 120 / 共 720 房·天')
+    expect(stats[2]).toContain('11 / 13')
+    const option = lastOption()
+    expect(option.series[0].data).toEqual([1100, 1000, 900, 800, 700, 600, 500, 400, 300, 200])
+    expect(option.yAxis.inverse).toBe(true)
+  })
+
+  it('没有空置损失时排行图给空态文案', async () => {
+    apiMocks.getVacancyReport.mockResolvedValue({ window_days: 30, summary: { estimated_loss: 0, vacant_days: 0, window_days: 30, vacancy_rate: 0, vacant_rooms: 0, room_count: 1 }, rows: [] })
+    await openTab('vacancy')
+    expect(lastOption().graphic[0].style.text).toBe('所选时间范围内没有空置损失')
+  })
+
+  it('押金去向是四级台阶：退还与抵扣悬在收取之下，在手押金取后端的数', async () => {
+    apiMocks.getDepositReport.mockResolvedValue({ summary: { collected: 3000.1, refunded: 1000.05, applied: 800, holding: 1200.05 }, rows: [], total_count: 0 })
+    await openTab('deposit')
+    const [base, flow] = lastOption().series
+    expect(base.data).toEqual([0, 2000.05, 1200.05, 0])
+    expect(flow.data.map((item) => item.value)).toEqual([3000.1, 1000.05, 800, 1200.05])
+    expect(flow.data.map((item) => item.name)).toEqual(['累计收取', '退还押金', '抵扣欠缴', '在手押金'])
+    expect(wrapper.find('[aria-label^="押金去向："]').exists()).toBe(true)
+  })
+
+  it('逐月空置热力图：只列空过的房间，房间还不存在的月份不出格子', async () => {
+    const row = (n, vacant, monthly) => ({ room_id: n, room_no: `A${n}`, courtyard_name: '东院', status: 'vacant', rent_price: 900, occupied_days: 0, vacant_days: vacant, window_days: 60, vacancy_rate: 0, estimated_loss: vacant * 30, monthly_vacant_days: monthly })
+    apiMocks.getVacancyReport.mockResolvedValue({
+      window_days: 90,
+      months: ['2026-07', '2026-08', '2026-09'],
+      rows: [row(1, 41, [null, 31, 10]), row(2, 5, [0, 5, 0]), row(3, 0, [0, 0, 0])],
+    })
+    await openTab('vacancy')
+    // 收入页一张，这个页签两张（排行与热力图）
+    expect(chartMocks.init).toHaveBeenCalledTimes(3)
+    const heat = chartMocks.init.mock.results.map((result) => result.value.setOption.mock.calls.at(-1)[0]).find((option) => option.series?.[0]?.type === 'heatmap')
+    // A1 的 7 月是 null：没有 [0, 0, _] 这一格；A3 全年没空过，不占行
+    expect(heat.series[0].data).toEqual([[1, 0, 31], [2, 0, 10], [0, 1, 0], [1, 1, 5], [2, 1, 0]])
+  })
+
+  it('没有押金收付记录时押金去向给空态', async () => {
+    await openTab('deposit')
+    expect(lastOption().graphic[0].style.text).toBe('还没有押金收付记录')
   })
 })
