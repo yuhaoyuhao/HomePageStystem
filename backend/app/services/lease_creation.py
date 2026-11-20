@@ -61,6 +61,7 @@ from ..domain.enums import LIVE_LEASE_STATUSES, OCCUPYING_LEASE_STATUSES
 from ..domain.succession import successor_start
 from ..models.models import Bill, Lease, Room, Tenant
 from ..utils.seq import next_no
+from ..utils.text import append_remark
 from ..utils.timez import today as _today
 from . import bill_state
 from . import deposit_settlement
@@ -68,7 +69,7 @@ from . import meter_chain
 from . import locks
 from . import succession
 from .locks import lock_for_signing, lock_lease, lock_leases
-from .bill_service import create_deposit_bill
+from .bill_service import create_bill, create_deposit_bill
 from .overstay import hand_over_overstay
 from .utility_billing import unit_price
 from .occupancy import checked_out_clause, sync_rooms
@@ -171,7 +172,6 @@ def create_lease(
     force: bool = False,
     today_: date | None = None,
     deposit_due_date: date | None = None,
-    lock: bool = True,
     electric_deposit: Decimal | None = None,
     electric_deposit_unset: bool = False,
     adults: int = 1,
@@ -181,8 +181,7 @@ def create_lease(
 ) -> Lease:
     """建一份合同。校验失败抛 `AppError`（错误码见 core/errors.py）。
 
-    `lock=False` 只在调用方已经持有行锁时用（当前没有这种调用方，保留是为了让
-    「这把锁是本函数的职责」这件事在签名上可见，而不是靠调用方记得）。
+    房间与租客的行锁由本函数取（`lock_for_signing`），调用方不用、也不该先锁。
 
     `deposit_due_date` 覆盖押金账单的应缴日。默认是租期首月（见 create_deposit_bill）；
     导入历史合同时要落在导入日，否则一份 2025 年签的合同一建出来就落入逾期统计。
@@ -202,12 +201,11 @@ def create_lease(
     )
     if start_date >= end_date:
         raise AppError(400, "合同结束日期必须晚于开始日期", LEASE_DATE_INVALID)
-    if lock:
-        room, tenant = lock_for_signing(db, room.id, tenant.id)
-        if room is None:
-            raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
-        if tenant is None:
-            raise AppError(404, "租客不存在", TENANT_NOT_FOUND)
+    room, tenant = lock_for_signing(db, room.id, tenant.id)
+    if room is None:
+        raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
+    if tenant is None:
+        raise AppError(404, "租客不存在", TENANT_NOT_FOUND)
 
     if not occupancy.is_rentable(room.status):
         raise AppError(400, "房间当前状态不可出租（在租/维修中/停用）", ROOM_NOT_RENTABLE)
@@ -309,11 +307,6 @@ def electric_deposit_amount(db: Session, requested: Decimal | None) -> Decimal:
     if requested is None:
         return electric_deposit_default(db)
     return q2(requested)
-
-
-# 备注追加的所有者在 utils/text.py（bill_service 也要用，放这里会循环导入）；
-# 这里保留名字，供 leases.py 等现有调用方使用。
-from ..utils.text import append_remark  # noqa: E402,F401
 
 
 # 能续约的原合同状态 = 还占着（或将占着）房间的状态：到期未办退租的同样允许
@@ -572,6 +565,7 @@ def cancel_pending(db: Session, lease: Lease) -> dict:
     if refund > 0:
         deposit_settlement.open_refund_bills(
             db, lease, today_.strftime("%Y-%m"), refund_charges, today_, remark=f"合同取消退还：{formula}",
+            create_bill=create_bill,
         )
     lease.status = "terminated"
     lease.checkout_date = occupancy.never_occupied_checkout(lease.start_date)

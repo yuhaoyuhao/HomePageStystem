@@ -22,6 +22,9 @@ vi.mock('../services/feedback', () => feedback)
 const routeHolder = vi.hoisted(() => ({ value: { query: {} } }))
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: vi.fn(), useRoute: () => routeHolder.value }))
 vi.mock('../stores/meta', () => ({ useMetaStore: () => meta }))
+// 简洁模式的唯一来源是 app store；页面不再读 <html> 上的 class
+const appMock = vi.hoisted(() => ({ simpleHome: false }))
+vi.mock('../stores/app', () => ({ useAppStore: () => appMock }))
 
 const { default: MeterSheet } = await import('./MeterSheet.vue')
 
@@ -67,7 +70,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   localStorage.removeItem('meter-entry-mode')
   localStorage.removeItem('meter-room-order:v1')
-  document.documentElement.classList.remove('simple-mode')
+  appMock.simpleHome = false
   routeHolder.value = reactive({ query: {} })
   meta.ensure.mockResolvedValue()
   feedback.confirmAction.mockResolvedValue(true)
@@ -267,7 +270,7 @@ describe('MeterSheet 抄表上下文与批量保存', () => {
 describe('MeterSheet 逐户抄表模式（适老）', () => {
   it('简洁模式优先进入逐户抄表，即使之前记住了整页录入', async () => {
     localStorage.setItem('meter-entry-mode', 'table')
-    document.documentElement.classList.add('simple-mode')
+    appMock.simpleHome = true
     apiMocks.getMeterSheet.mockResolvedValue(sheet())
     const wrapper = mount(MeterSheet, mountOptions)
     await flushPromises()
@@ -770,7 +773,7 @@ describe('MeterSheet 水费按大人、小孩计', () => {
 
   it('逐户模式取消当前户时保留隐藏户的未保存读数', async () => {
     localStorage.setItem('meter-entry-mode', 'table')
-    document.documentElement.classList.add('simple-mode')
+    appMock.simpleHome = true
     apiMocks.getMeterSheet.mockResolvedValue([
       freshRow(),
       freshRow({ room_id: 2, lease_id: 12, room_no: '102', water: savedWater() }),

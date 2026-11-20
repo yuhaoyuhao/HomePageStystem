@@ -163,7 +163,7 @@
               @click="openCheckout(row)"
             >退租</UButton>
             <UButton
-              v-if="row.status === 'pending'"
+              v-if="canCancel(row)"
               color="error"
               variant="ghost"
               size="sm"
@@ -193,7 +193,7 @@
         <div class="row-actions">
           <UButton v-if="canRenew(row)" color="primary" variant="solid" size="sm" @click="openRenew(row)">续约</UButton>
           <UButton v-if="canCheckout(row)" color="error" variant="ghost" size="sm" @click="openCheckout(row)">退租</UButton>
-          <UButton v-if="row.status === 'pending'" color="error" variant="ghost" size="sm" :loading="cancelling && cancelTarget === row.id" @click="cancelPending(row)">取消合同</UButton>
+          <UButton v-if="canCancel(row)" color="error" variant="ghost" size="sm" :loading="cancelling && cancelTarget === row.id" @click="cancelPending(row)">取消合同</UButton>
         </div>
       </article>
     </div>
@@ -243,6 +243,7 @@ import { listLeases } from '../api'
 import { LEASE_STATUS, PAY_CYCLE, daysBetween, todayStr } from '../utils/format'
 import { sharedElementTransition } from '../utils/motion'
 import { onPlainEnter } from '../utils/keyboard'
+import { courtyardOptions } from '../utils/options'
 import { useListPage } from '../composables/useListPage'
 import { useMetaStore } from '../stores/meta'
 import CheckoutDialog from '../components/CheckoutDialog.vue'
@@ -272,16 +273,18 @@ const statusTabs = computed(() => [
   { label: LEASE_STATUS.terminated.label, value: 'terminated', count: statusCounts.value.terminated },
 ])
 
-const courtyardItems = computed(() => [
-  { label: '全部院落', value: null },
-  ...courtyards.value.map((courtyard) => ({ label: courtyard.name, value: courtyard.id })),
-])
-const expiryItems = [
-  { label: '全部租期', value: null },
-  { label: '30天内到期', value: 30 },
-  { label: '60天内到期', value: 60 },
-  { label: '90天内到期', value: 90 },
-]
+const courtyardItems = computed(() => courtyardOptions(courtyards.value, { all: true }))
+// 「N 天内到期」不含已续约的合同，与工作台计数同一口径（后端 succession.needs_renewal_follow_up）。
+// 从工作台点进来带的是提醒天数，不在固定档位里时补一档，下拉框才显示得出来
+const expiryItems = computed(() => {
+  const days = [30, 60, 90]
+  const current = query.expiring_within
+  if (current && !days.includes(current)) days.push(current)
+  return [
+    { label: '全部租期', value: null },
+    ...days.sort((a, b) => a - b).map((n) => ({ label: `${n}天内到期`, value: n })),
+  ]
+})
 
 // 时间轴单独取一遍：分页只给当前 20 份，而「谁先到期」要看全部
 const timeline = ref([])
@@ -332,7 +335,7 @@ const {
   load,
   reload,
 } = useListPage(listLeases, {
-  status: route.query.status || (route.query.expiring ? 'expiring' : ''),
+  status: route.query.status || '',
   keyword: route.query.keyword || '',
   courtyard_id: route.query.courtyard_id ? Number(route.query.courtyard_id) : null,
   expiring_within: route.query.expiring_within ? Number(route.query.expiring_within) : null,
@@ -371,9 +374,11 @@ const openRenew = (row) => {
   renewVisible.value = true
 }
 
-const canRenew = (row) => ['active', 'expiring', 'expired'].includes(row.status)
-// 待生效合同只能取消（后端 /cancel），退租结算会被拒绝
-const canCheckout = (row) => ['active', 'expiring', 'expired'].includes(row.status)
+// 放不放续约 / 退租 / 取消入口由后端给（can_renew / can_checkout / can_cancel，
+// 所有者 domain/occupancy.lease_actions），这里不列状态。待生效合同只能取消，不能退租结算
+const canRenew = (row) => Boolean(row?.can_renew)
+const canCheckout = (row) => Boolean(row?.can_checkout)
+const canCancel = (row) => Boolean(row?.can_cancel)
 const { cancelling, cancelPendingLease } = useLeaseCancel()
 const cancelTarget = ref(null)
 const cancelPending = async (row) => {
@@ -406,10 +411,10 @@ const resetFilters = () => {
 }
 
 watch(
-  () => [route.query.status, route.query.expiring, route.query.keyword, route.query.courtyard_id, route.query.expiring_within],
-  ([status, expiring, keyword, courtyardId, expiringWithin]) => {
+  () => [route.query.status, route.query.keyword, route.query.courtyard_id, route.query.expiring_within],
+  ([status, keyword, courtyardId, expiringWithin]) => {
     const next = {
-      status: status || (expiring ? 'expiring' : ''),
+      status: status || '',
       keyword: keyword || '',
       courtyard_id: courtyardId ? Number(courtyardId) : null,
       expiring_within: expiringWithin ? Number(expiringWithin) : null,

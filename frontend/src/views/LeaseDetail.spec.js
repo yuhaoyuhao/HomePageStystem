@@ -3,6 +3,7 @@ import { nextTick, reactive } from 'vue'
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { deferred, noopStub } from '../test/nuxtUIStubs'
 import { nuxtUIStubs } from '../test/nuxtUIStubs'
+import { withLeaseActions } from '../test/leaseActions'
 
 const apiMocks = vi.hoisted(() => ({
   getLease: vi.fn(),
@@ -51,7 +52,7 @@ const bill = (overrides = {}) => ({
   ...overrides,
 })
 
-const leaseData = (id = 'A', bills = [], overrides = {}) => ({
+const leaseData = (id = 'A', bills = [], overrides = {}) => withLeaseActions({
   id,
   lease_no: `HT-${id}`,
   courtyard_name: '东院',

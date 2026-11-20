@@ -48,6 +48,7 @@ from ..models.models import Bill, Courtyard, Lease, MeterReading, OperationLog, 
 from ..utils.timez import now, today
 from . import bill_service, deposit_settlement, overdue
 from .audit import log_op
+from .income import income_record_clause
 
 ALERT_MODULE = "系统自检"
 INTEGRITY_CACHE_VERSION_KEY = "invariants_cache_version"
@@ -467,8 +468,6 @@ def _check_income_allocation(db, limit: int, offset: int = 0) -> tuple[int, list
     到账月收入只认这份分桶（`income.income_payments`）；缺分桶的流水会按账单当前构成
     临时折算，后来改单就把过去月份的分类悄悄改了。哪些流水算收入取所有者 `income` 的条件。
     """
-    from .income import income_record_clause
-
     criteria = and_(PaymentRecord.income_allocation.is_(None), income_record_clause())
     base = db.query(PaymentRecord).join(Bill, PaymentRecord.bill_id == Bill.id).filter(criteria)
     total = base.with_entities(func.count(PaymentRecord.id)).scalar() or 0

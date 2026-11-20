@@ -35,7 +35,7 @@
 读时推进的批量 `UPDATE lease SET status=…`（按状态索引扫描加锁）与出账的
 `SELECT lease … ORDER BY id FOR UPDATE`（按主键加锁）顺序天生不同，并发「生成账单」时曾互相
 死锁（MySQL 1213 → 500）。两条路径的扫描顺序对齐不了，所以在外面套一把**应用级命名锁**
-（`lease_lifecycle.lease_write_lock`，MySQL `GET_LOCK`，锁名带库名）：
+（`lease_write_lock.lease_write_lock`，MySQL `GET_LOCK`，锁名带库名）：
 
 - `advance_lease_status` 与 `POST /bills/generate`（强制推进 + 出账）都在锁内执行，后到者等待，
   出账幂等返回 `created_count=0`；等锁超过 30 秒返回 409 `bill_generate_busy`
@@ -51,7 +51,7 @@ T1u 第二轮 BUG-NEW-01：两个互不相干的签约（不同房间、不同�
 两个签约各持一把等对方。续约走同一套查询与取号，同样会撞。
 
 加锁顺序同样不好对齐（签约、续约、导入、退租各处都得永远保持同一顺序，后续改动很容易打破），
-所以沿用 U-10 的做法：**写合同的入口整体进同一把命名锁**，外壳是 `lease_lifecycle.run_lease_write`：
+所以沿用 U-10 的做法：**写合同的入口整体进同一把命名锁**，外壳是 `lease_write_lock.run_lease_write`（2026-11 起锁的代码独立成 `services/lease_write_lock.py`，不依赖任何 service）：
 
 | 入口 | 位置 |
 |---|---|

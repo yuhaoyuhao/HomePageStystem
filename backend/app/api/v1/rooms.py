@@ -18,7 +18,7 @@ from ...models.models import Bill, Courtyard, Lease, MeterReading, RepairOrder, 
 from ...schemas.schemas import RoomIn, RoomStatusIn
 from ...core.response import ok, paginate
 from ...domain import occupancy
-from ...domain.enums import OCCUPYING_LEASE_STATUSES
+from ...domain.enums import OCCUPYING_LEASE_STATUSES, OPEN_REPAIR_STATUSES
 from ...services.audit import client_ip, log_op
 from ...services.bill_presentation import serialize_bill
 from ...services import locks, meter_chain
@@ -26,7 +26,7 @@ from ...services import occupancy as occupancy_service
 from ...services import room_status_history
 from ...services.utility_billing import unit_price
 from ...services import overdue as overdue_service
-from ...services import income as income_service
+from ...services.household_account import household_account
 from ...services.settings import grace_days, overdue_limit
 from ...utils.text import LIKE_ESCAPE, like_contains
 from ...utils.timez import today
@@ -113,7 +113,7 @@ def _open_repairs(db: Session, room_ids: list[int]) -> dict[int, RepairOrder]:
         return {}
     rows = (
         db.query(RepairOrder)
-        .filter(RepairOrder.room_id.in_(room_ids), RepairOrder.status.in_(["pending", "processing"]))
+        .filter(RepairOrder.room_id.in_(room_ids), RepairOrder.status.in_(OPEN_REPAIR_STATUSES))
         .order_by(RepairOrder.id)
         .all()
     )
@@ -373,7 +373,7 @@ def room_detail(room_id: int, db: Session = Depends(get_db), user=Depends(get_cu
         last_electric_reading=_last_electric(db, [room.id]).get(room.id),
     )
     if current_lease is not None:
-        room_data["current_lease"]["account_summary"] = income_service.household_account(
+        room_data["current_lease"]["account_summary"] = household_account(
             db, current_lease, today().strftime("%Y-%m")
         )
     return ok(

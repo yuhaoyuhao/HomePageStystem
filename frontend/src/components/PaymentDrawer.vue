@@ -105,7 +105,7 @@ import DialogPanel from './ui/DialogPanel.vue'
 import AmountValue from './ui/AmountValue.vue'
 import LoadState from './ui/LoadState.vue'
 import ChargeBreakdown from './ui/ChargeBreakdown.vue'
-import { PAY_METHOD, billOverpaid, manualPayMethodItems, money, overpaidNote } from '../utils/format'
+import { PAY_METHOD, billOverpaid, manualPayMethodItems, money, overpaidNote, toCents } from '../utils/format'
 import { newIdempotencyKey } from '../utils/idempotency'
 import { rememberPayMethod, rememberedPayMethod, settleWarning, settlesBill } from '../utils/collect'
 import { confirmAction, notify } from '../services/feedback'
@@ -204,7 +204,7 @@ const submit = async () => {
   }
   if (!form.amount || form.amount <= 0) return showAmountError('请输入收款金额')
   // 不靠输入框 max 夹值：想收 500 敲成 5000，失焦后悄悄变成全部待收额，用户照样点确认（C-08）
-  if (Math.round(form.amount * 100) > Math.round(remaining.value * 100)) return showAmountError(`收款金额不能超过本次待收 ${money(remaining.value)}`)
+  if (toCents(form.amount) > toCents(remaining.value)) return showAmountError(`收款金额不能超过本次待收 ${money(remaining.value)}`)
   // 简洁模式：第一次点只进入复述，不入账；焦点落到复述上，读屏会把它读出来
   if (appStore.simpleHome && !reviewing.value) {
     reviewing.value = true
@@ -272,7 +272,7 @@ const undoPayment = async () => {
     // 押金单、已被退租结算占用的收款不能从这里退，前端不自己判断
     const detail = await getBill(target.billId)
     const record = (detail.payments || []).find((payment) => payment.id === target.paymentId)
-    if (Math.round(Number(record?.refundable_amount || 0) * 100) < Math.round(target.amount * 100)) {
+    if (toCents(record?.refundable_amount) < toCents(target.amount)) {
       notify.warning('这笔收款不能在这里直接撤销，请到「账单管理」里处理')
       return
     }

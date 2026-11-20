@@ -35,7 +35,8 @@ from ...services import payment_service
 from ...services.payment_service import refundable_receipts
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
-from ...services.lease_lifecycle import run_lease_write, sync_lease_status
+from ...services.lease_lifecycle import sync_lease_status
+from ...services.lease_write_lock import run_lease_write
 from ...utils.excel import safe_excel_text
 from ...utils.timez import today
 from ...utils.text import LIKE_ESCAPE, like_contains
@@ -248,7 +249,13 @@ def list_bills(
     result = paginate(query.order_by(Bill.due_date.desc(), Bill.id.desc()), page, page_size)
     reopenable = refund_adjustment.settled_refunds_with_deductions(db, result["items"])
     result["items"] = [
-        {**_serialize(b, limit), "can_raise_settled_refund": b.id in reopenable} for b in result["items"]
+        {
+            **_serialize(b, limit),
+            "can_raise_settled_refund": b.id in reopenable,
+            # 改金额入口放给谁（all / admin / none），口径归 refund_adjustment，前端不重推
+            "amount_edit": refund_adjustment.amount_edit_policy(b, b.id in reopenable),
+        }
+        for b in result["items"]
     ]
     result["summary"] = {
         **dict(zip(split_keys, (float(q2(value or 0)) for value in split))),

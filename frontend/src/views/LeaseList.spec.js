@@ -20,8 +20,9 @@ routeHolder.value = routeMock
 routerHolder.value = routerMock
 
 const { default: LeaseList } = await import('./LeaseList.vue')
+const { withLeaseActions } = await import('../test/leaseActions')
 
-const lease = (overrides = {}) => ({
+const lease = (overrides = {}) => withLeaseActions({
   id: 1,
   lease_no: 'HT-1',
   room_no: 'A101',

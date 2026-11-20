@@ -17,7 +17,7 @@ from ...models.models import Room, Tenant
 from ...utils.timez import today
 from ...services import import_service, lease_creation, locks, tenant_registry
 from ...services.audit import client_ip, log_op
-from ...services.lease_lifecycle import run_lease_write
+from ...services.lease_write_lock import run_lease_write
 
 router = APIRouter(prefix="/imports", tags=["数据导入"])
 

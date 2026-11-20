@@ -25,7 +25,7 @@
    （`dep-offset:` / `ovp-offset:`），台账与收入口径都靠它区分「押金转收入」与
    「已计过收入的多缴挪去抵欠」。
 5. **退给租客的多缴不是收入。** 它曾经作为租金收进来、计过一次收入；退租时退回去，
-   收入口径要扣回。本模块只提供「退了多少多缴」（`settled_overpaid`）；怎么从收入里扣、
+   收入口径要扣回。「退了多少多缴」取 `domain/overpaid.settled_overpaid`；怎么从收入里扣、
    账期口径怎么封顶，归 `services/income`。
 
 6. **电费押金是押金的一种。** 它是一张单独的押金类账单（type=deposit，行项目
@@ -46,41 +46,17 @@ from sqlalchemy.orm import Session
 
 from ..domain import bill_kind, occupancy
 from ..domain.charges import Charges, q2
-from ..domain.ledger_keys import (
-    DEPOSIT_OFFSET_PREFIX,
-    OVERPAID_DEDUCT_PREFIX,
-    OVERPAID_OFFSET_PREFIX,
-    offset_key,
-)
+from ..domain.ledger_keys import offset_key
 from ..domain.limits import MONEY_MAX
+from ..domain.overpaid import overpaid
 from ..models.models import Bill, Lease, PaymentRecord
 from ..utils.text import append_remark
 from . import ledger as flows, locks, payment_service
 
 
 # ---------------------------------------------------------------- 多缴
-def overpaid(detail) -> Decimal:
-    """退款单里属于「多缴退还」的金额。
-
-    退租结算把它记进 `detail.overpaid`（见 `charges.META_KEYS`）。押金台账与自检都必须
-    把它与押金拆开：只比押金会把正常结算报成押金透支，在手押金也会被扣成负数。
-    """
-    d = detail if isinstance(detail, dict) else {}
-    return q2(d.get("overpaid") or 0)
-
-
-def settled_overpaid(detail) -> Decimal:
-    """退租结算时随这张退还单退回的多缴——到账月口径在退租账期冲回的就是它。
-
-    退租后追加扣款（D4）动到多缴时 `overpaid` 会变小，结算时的值另记在 `overpaid_settled`
-    （第一次改动前写入）。决定 C（G3）：动到的多缴在**改单当天**计「其他」收入（`ovp-deduct`
-    流水），退租账期的冲回不变，已过去月份的报表不被事后改写。没有 `overpaid_settled` 的单
-    （没被 D4 动过多缴，或功能上线前按旧口径改过的）就取 `overpaid`。
-    """
-    d = detail if isinstance(detail, dict) else {}
-    if d.get("overpaid_settled") is not None:
-        return q2(d.get("overpaid_settled") or 0)
-    return overpaid(detail)
+# 从 `Bill.detail` 读多缴金额的纯函数在 `domain/overpaid`（`overpaid` / `settled_overpaid`，
+# 收入口径也要读，见那里的说明）。本模块是「多缴」的所有者，`overpaid` 照旧可以从这里取。
 
 
 # ---------------------------------------------------------------- 实收押金
@@ -352,13 +328,14 @@ def index(db: Session, for_leases: list[Lease] | None = None) -> DepositIndex:
 
 
 def held(db: Session, lease: Lease) -> Decimal:
-    """单份合同口径的实收押金。批量场景（自检、报表）用 `index()` 避免 N+1。"""
-    return DepositIndex.build(db).held(lease)
+    """单份合同口径的实收押金：只建这份合同所在接续链的索引，不读全库。
+    批量场景（自检、报表）用 `index()` 避免 N+1。"""
+    return DepositIndex.build(db, for_leases=[lease]).held(lease)
 
 
 def breakdown(db: Session, lease: Lease) -> dict[str, Decimal]:
     """单份合同口径的 {房屋押金实收, 电费押金实收}。批量场景用 `index().breakdown()`。"""
-    return DepositIndex.build(db).breakdown(lease)
+    return DepositIndex.build(db, for_leases=[lease]).breakdown(lease)
 
 
 def carry_bills(db: Session, src: Lease, dst: Lease) -> None:
@@ -392,7 +369,7 @@ def held_with_carry(db: Session, lease: Lease) -> tuple[Decimal, Decimal, Lease 
     结算只调这一个函数：取数与「要不要结转」是同一个判断，拆开写就会漏掉那个条件
     （这正是它此前散在调用点的原因）。
     """
-    idx = DepositIndex.build(db)
+    idx = DepositIndex.build(db, for_leases=[lease])
     held, src = idx.source(lease)
     electric = idx.breakdown(lease)[ELECTRIC_LINE]
     for prev in idx.carry_sources(lease):
@@ -449,7 +426,7 @@ def settlement_chain(db: Session, lease: Lease) -> list[tuple[Lease, str]]:
     决定 A（G3）：押金沿续约链继承，欠款也要沿链扣。以前「该合同」只指本合同，续约前 8 月租金
     与手工赔偿没交，续约后的合同退租时押金照退、前驱的欠款变成收不回的逾期——正是 D3 要防的。
     """
-    idx = DepositIndex.build(db)
+    idx = DepositIndex.build(db, for_leases=[lease])
     return [(prev, arrears_period(prev)) for prev in idx.predecessors(lease.id)]
 
 
@@ -536,7 +513,7 @@ def compensation_charges(compensation: Decimal) -> Charges | None:
 class Offset:
     bill: Bill
     amount: Decimal
-    prefix: str  # DEPOSIT_OFFSET_PREFIX | OVERPAID_OFFSET_PREFIX
+    kind: str  # 流水类型：flows.DEPOSIT（动用押金）| flows.OVERPAID（动用多缴）
 
 
 @dataclass
@@ -571,9 +548,9 @@ def plan_offsets(bills: list[Bill], held: Decimal, tenant_overpaid: Decimal) -> 
         if need <= 0:
             continue
         from_deposit, from_overpaid = deposit_first(need, deposit_left)
-        for prefix, take in ((DEPOSIT_OFFSET_PREFIX, from_deposit), (OVERPAID_OFFSET_PREFIX, from_overpaid)):
+        for kind, take in ((flows.DEPOSIT, from_deposit), (flows.OVERPAID, from_overpaid)):
             if take > 0:
-                plan.offsets.append(Offset(bill, take, prefix))
+                plan.offsets.append(Offset(bill, take, kind))
         deposit_left = q2(deposit_left - from_deposit)
         overpaid_left = q2(overpaid_left - from_overpaid)
         plan.from_deposit = q2(plan.from_deposit + from_deposit)
@@ -589,16 +566,16 @@ def apply_offsets(db: Session, lease: Lease, plan: OffsetPlan, operator_id: int,
     """
     paid_at = datetime.combine(on, time(0, 0))
     for item in plan.offsets:
-        label = "押金" if item.prefix == DEPOSIT_OFFSET_PREFIX else "多缴"
+        label = "押金" if item.kind == flows.DEPOSIT else "多缴"
         payment_service.record_offset(
             db,
             bill_id=item.bill.id,
             amount=item.amount,
-            flow_kind=flows.kind_for_prefix(item.prefix),
+            flow_kind=item.kind,
             settlement_lease_id=lease.id,
             operator_id=operator_id,
             paid_at=paid_at,
-            idempotency_key=offset_key(item.prefix, lease.id, item.bill.id),
+            idempotency_key=offset_key(flows.key_prefix(item.kind), lease.id, item.bill.id),
             remark=f"退租结算：{label}抵扣欠缴",
         )
         item.bill.remark = append_remark(item.bill.remark, f"退租{label}抵扣 {item.amount}")
@@ -625,7 +602,7 @@ def carry_overpaid(
         settlement_lease_id=dst_lease.id,
         operator_id=operator_id,
         paid_at=now(),
-        idempotency_key=f"{offset_key(OVERPAID_OFFSET_PREFIX, dst_lease.id, dst.id)}:carry-{src.id}",
+        idempotency_key=f"{offset_key(flows.key_prefix(flows.CARRY), dst_lease.id, dst.id)}:carry-{src.id}",
         remark=remark,
         carry_source_bill_id=src.id,
     )
@@ -655,8 +632,8 @@ def offset_rows(plan: OffsetPlan) -> list[dict]:
     return [{**r, "amount": float(r["amount"])} for r in rows.values()]
 
 
-def _offset_sum(db: Session, prefix: str) -> Decimal:
-    kinds = (flows.OVERPAID, flows.CARRY) if prefix == OVERPAID_OFFSET_PREFIX else (flows.kind_for_prefix(prefix),)
+def _offset_sum(db: Session, *kinds: str) -> Decimal:
+    """这些类型的系统流水金额合计（撤销是同类型的负数流水，自动减回）。"""
     total = (
         db.query(func.coalesce(func.sum(PaymentRecord.amount), 0))
         .filter(PaymentRecord.flow_kind.in_(kinds))
@@ -712,14 +689,14 @@ def ledger(db: Session) -> dict:
             pending_overpaid += over_pending
             pending_deposit += unpaid - over_pending
     collected = q2(collected or 0)
-    applied = _offset_sum(db, DEPOSIT_OFFSET_PREFIX)
+    applied = _offset_sum(db, flows.DEPOSIT)
     return {
         "collected": collected,
         "refunded": q2(refunded_deposit),
         "refunded_overpaid": q2(refunded_overpaid),
         "applied": applied,
         # 多缴被抵用的合计：退租时挪去抵欠（ovp-offset）+ 退租后追加扣款动用（ovp-deduct）
-        "applied_overpaid": q2(_offset_sum(db, OVERPAID_OFFSET_PREFIX) + _offset_sum(db, OVERPAID_DEDUCT_PREFIX)),
+        "applied_overpaid": _offset_sum(db, flows.OVERPAID, flows.CARRY, flows.DEDUCTION),
         "holding": q2(collected - q2(refunded_deposit) - applied),
         "pending_refund": q2(pending_deposit),
         "pending_overpaid": q2(pending_overpaid),
@@ -760,14 +737,14 @@ def refund_chunks(charges: Charges) -> list[Charges]:
 
 
 def open_refund_bills(
-    db: Session, lease: Lease, period: str, charges: Charges, on: date, remark: str,
+    db: Session, lease: Lease, period: str, charges: Charges, on: date, remark: str, *, create_bill,
 ) -> list[Bill]:
     """开押金退还单，超过金额列上限时按 `refund_chunks` 拆成几张（U-23）。
 
     退租结算与取消合同共用这一个入口：以前取消合同自己 `create_bill` 一张，漏了拆单。
+    `create_bill` 由调用方传入 `bill_service.create_bill`：拆几张、每张多少归这里，建单动作
+    归 bill_service，本模块不 import 它（ADR-0008）。
     """
-    from .bill_service import create_bill
-
     return [
         create_bill(db, lease, bill_kind.DEPOSIT_REFUND_CODE, period, part, on, remark=remark)
         for part in refund_chunks(charges)

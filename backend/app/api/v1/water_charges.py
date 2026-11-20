@@ -14,7 +14,7 @@ from ...models.models import Lease, WaterCharge
 from ...schemas.schemas import PERIOD_PATTERN, WaterChargeBatchIn, WaterChargeIn
 from ...services import locks, utility_billing, water_fee
 from ...services.audit import client_ip, log_op
-from ...services.lease_lifecycle import run_lease_write
+from ...services.lease_write_lock import run_lease_write
 
 router = APIRouter(prefix="/water-charges", tags=["水费"])
 WATER_LIST_LIMIT = 1000

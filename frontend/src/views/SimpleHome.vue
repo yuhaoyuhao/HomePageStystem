@@ -72,7 +72,7 @@ const tasks = computed(() => {
     { key: 'meter', show: meter.pending.length > 0, title: `${meter.pending.length} 户还没录完水电`, detail: '先抄电表、录水费，再收齐房租', rows: meter.pending, to: { path: '/meters', query: { period: loadedPeriod.value } } },
     { key: 'bill', show: bill.pending.length > 0, title: `${bill.pending.length} 户还没出账单`, detail: '到本月待办查看并生成账单', to: { path: '/monthly', query: { period: loadedPeriod.value } } },
     { key: 'rent', show: rent.pending.length > 0, title: `${rent.pending.length} 户本月房租还没收齐`, detail: rent.status, rows: rent.pending, to: { path: '/monthly', query: { period: loadedPeriod.value } } },
-    { key: 'expiring', show: k.expiring_30 > 0, title: `${k.expiring_30} 份合同快到期`, detail: `${k.reminder_days ?? 30} 天内到期，请联系租客确认安排`, to: '/leases?expiring=1' },
+    { key: 'expiring', show: k.expiring_30 > 0, title: `${k.expiring_30} 份合同快到期`, detail: `${k.reminder_days ?? 30} 天内到期，请联系租客确认安排`, to: `/leases?expiring_within=${k.reminder_days ?? 30}` },
     { key: 'repair', show: k.repair_open > 0, title: `${k.repair_open} 项报修还没处理完`, detail: '查看问题并跟进维修', to: '/repairs?status=open' },
     { key: 'refund', show: k.deposit_refund_pending > 0 || k.deposit_overpaid_pending > 0, title: '有结算好的钱还没退', detail: `押金 ${money(k.deposit_refund_pending ?? 0)}，多缴 ${money(k.deposit_overpaid_pending ?? 0)}`, to: '/bills?status=refund_pending' },
   ].filter((task) => task.show)

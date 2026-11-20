@@ -58,6 +58,7 @@ from ..models.models import Bill, Lease, PaymentRecord
 from ..utils import timez
 from ..utils.seq import next_no
 from ..utils.timez import now
+from .income import BUCKETS, bill_allocations, payment_allocation, settled_refund_buckets
 from .locks import lock_bill
 from .ordinary_refund import RefundEffect, allocate_refund_buckets, plan_refund
 from . import bill_state, ledger
@@ -305,8 +306,6 @@ def _register(
         carry_source_bill_id=carry_source_bill_id,
     )
     if direction == "in" and bill_kind.of(bill.type).counts_as_income:
-        # 延迟导入：到账报表依赖押金结算，押金结算反过来走本模块登记流水。
-        from .income import payment_allocation
         record.income_allocation = payment_allocation(bill, final_amount, bill.amount_received)
         if pay_method != "deposit" and bill.lease is not None and bill.lease.checkout_date is not None:
             record.settlement_reserved = Decimal("0")
@@ -407,8 +406,6 @@ def _register_ordinary_refund(
     pay_method: str, paid_at: datetime | None, operator_id: int, key: str | None,
     remark: str | None, before_commit: Callable[[Bill, PaymentRecord], None] | None,
 ) -> tuple[Bill, PaymentRecord, bool]:
-    from .income import BUCKETS, bill_allocations, settled_refund_buckets
-
     if key is None:
         raise AppError(400, "普通退款必须提供幂等键", PAY_AMOUNT_INVALID)
     timestamp = normalize_paid_at(paid_at)
@@ -525,7 +522,6 @@ def reverse_offset(
     """
     bill = lock_bill(db, record.bill_id)
     amount = q2(record.amount)
-    from .income import bill_allocations
     allocation = next(parts for row, parts, _ in bill_allocations(db, bill) if row.id == record.id)
     reversal = PaymentRecord(
         bill_id=bill.id,

@@ -1,19 +1,15 @@
-from datetime import date, timedelta
+from datetime import date
 from decimal import ROUND_DOWN, Decimal
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import and_, case, func
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from ...core.database import get_db
 from ...core.deps import get_current_user
 from ...domain import limits, overdue as overdue_rules, periods
 from ...domain.charges import q2
-from ...services.succession import has_successor_clause
-from ...models.models import Bill, Courtyard, Lease, PaymentRecord, RepairOrder, Room
 from ...services import income as income_rules
-from ...services import overdue
-from ...services import utility_billing
+from ...services import utility_billing, workbench
 from ...services.deposit_settlement import ledger as deposit_ledger
 from ...core.response import ok
 from ...services.invariants import cached_summary
@@ -21,44 +17,6 @@ from ...services.settings import grace_days, reminder_days
 from ...utils.timez import today
 
 router = APIRouter(prefix="/dashboard", tags=["工作台"])
-
-OPEN_REPAIR_STATUSES = ["pending", "processing"]
-
-
-def _aging_sql(db: Session, limit_date: date, today_: date, grace: int) -> list[dict]:
-    """Aggregate aging buckets in SQL instead of loading every overdue bill.
-
-    The bucket boundaries match ``domain.overdue.aging``. This keeps the dashboard
-    payload bounded while the detailed overdue list remains capped at ten rows.
-    """
-    days = func.datediff(today_, Bill.due_date) - max(grace, 0)
-    cases = []
-    for bucket_label, minimum, maximum in overdue.AGING_BUCKETS:
-        condition = days >= minimum
-        if maximum < 10**9:
-            condition = and_(condition, days <= maximum)
-        cases.append((condition, bucket_label))
-    label = case(*cases, else_=None)
-    rows = (
-        overdue.overdue_filter(
-            db.query(label.label("label"), func.count(Bill.id), func.coalesce(func.sum(Bill.amount_due - Bill.amount_received), 0)),
-            limit_date,
-        )
-        .filter(days > 0)
-        .group_by(label)
-        .all()
-    )
-    by_label = {row[0]: (int(row[1]), q2(row[2] or 0)) for row in rows if row[0] is not None}
-    return [
-        {
-            "label": bucket_label,
-            "min": lo,
-            "max": hi,
-            "count": by_label.get(bucket_label, (0, Decimal("0")))[0],
-            "amount": float(by_label.get(bucket_label, (0, Decimal("0")))[1]),
-        }
-        for bucket_label, lo, hi in overdue.AGING_BUCKETS
-    ]
 
 
 def _integrity(db: Session) -> dict:
@@ -103,6 +61,7 @@ def stats(
     # 账期范围与全站同一个（limits.PERIOD_PATTERN，20xx）：以前这里放到 0001-9999（B-11）
     period: str | None = Query(None, pattern=limits.PERIOD_PATTERN),
 ):
+    """工作台首屏。取数在 `services/workbench`（各口径归各自的所有者），这里只组装与序列化。"""
     today_ = today()
     period = period or today_.strftime("%Y-%m")
     grace = grace_days(db)
@@ -110,68 +69,16 @@ def stats(
     remind_days = reminder_days(db)
 
     # ---------- KPI（应收/实收/回收率采用同一账单口径：本账期账单；押金是负债不算收入） ----------
-    income_filter = (Bill.period == period, *income_rules.income_bill_clause())
-    # 实收每张单只计 least(已收, 应收)：退租截断后多出来的是要退给租客的多缴，不是收入，
-    # 直接 sum(amount_received) 会让回收率超过 100%（口径在 services/income）
-    capped = income_rules.capped_received()
-    month_row = (
-        db.query(func.coalesce(func.sum(Bill.amount_due), 0), func.coalesce(func.sum(capped), 0))
-        .filter(*income_filter)
-        .first()
-    )
-    month_due, month_received = q2(month_row[0] or 0), q2(month_row[1] or 0)
-    kpi_recovery_rate = recovery_rate(month_received, month_due)
+    month_due, month_received, collection_rows = workbench.period_collection(db, period)
+    overdue_count, overdue_amount = workbench.overdue_summary(db, limit_date)
 
-    # 与本账期KPI共用同一收入口径；外连接保留本期没有账单的院落。
-    collection_rows = (
-        db.query(Courtyard.id, Courtyard.name, func.coalesce(func.sum(Bill.amount_due), 0), func.coalesce(func.sum(capped), 0))
-        .outerjoin(Room, Room.courtyard_id == Courtyard.id)
-        .outerjoin(Bill, and_(Bill.room_id == Room.id, *income_filter))
-        .group_by(Courtyard.id, Courtyard.name)
-        .order_by(Courtyard.id)
-        .all()
-    )
-
-    overdue_row = (
-        overdue.overdue_filter(
-            db.query(func.count(Bill.id), func.coalesce(func.sum(Bill.amount_due - Bill.amount_received), 0)),
-            limit_date,
-        )
-        .first()
-    )
-    overdue_count, overdue_amount = int(overdue_row[0]), float(q2(overdue_row[1] or 0))
-
-    room_counts = dict(db.query(Room.status, func.count(Room.id)).group_by(Room.status).all())
+    room_counts = workbench.room_counts(db)
     total_rooms = sum(room_counts.values())
     rentable = total_rooms - room_counts.get("disabled", 0)
     occupancy_rate = round(room_counts.get("rented", 0) / rentable * 100, 1) if rentable else None
 
-    expiring_soon = int(
-        db.query(func.count(Lease.id))
-        .filter(
-            Lease.status.in_(["active", "expiring"]),
-            Lease.end_date >= today_,
-            Lease.end_date <= today_ + timedelta(days=remind_days),
-            # 已续约（有接续合同）的人不会走，不是要跟进的「即将到期」
-            ~has_successor_clause(),
-        )
-        .scalar()
-    )
-    # 到期未办退租：房间仍被占用但合同已过期，属于必须跟进的待办
-    expired_pending = int(db.query(func.count(Lease.id)).filter(Lease.status == "expired").scalar() or 0)
-
-    repair_row = (
-        db.query(func.count(RepairOrder.id)).filter(RepairOrder.status.in_(OPEN_REPAIR_STATUSES)).scalar()
-    )
-    repair_cost = (
-        db.query(func.coalesce(func.sum(RepairOrder.cost), 0))
-        .filter(
-            RepairOrder.status == "done",
-            RepairOrder.cost_bearer == "landlord",
-            RepairOrder.finished_at >= today_.replace(month=1, day=1),
-        )
-        .scalar()
-    )
+    expiring_soon, expired_pending = workbench.lease_follow_up(db, today_, remind_days)
+    repair_open, repair_cost = workbench.repair_summary(db, today_)
     # 待退押金：退租已结算但房东还没把钱退给租客。
     # 口径必须走 deposit_settlement.ledger（ADR-0008 的所有者）：多缴不是押金，
     # 自己手写 sum(amount_due - amount_received) 会把多缴算进押金，工作台与
@@ -190,52 +97,6 @@ def stats(
     by_period = income_rules.period_totals(db, recent_months)
     due_vs_received = {m: by_period.get(m, (zero, zero)) for m in recent_months}
 
-    # ---------- 列表 ----------
-    expiring_leases = (
-        db.query(Lease)
-        .options(
-            joinedload(Lease.room).joinedload(Room.courtyard),
-            joinedload(Lease.tenant),
-        )
-        .filter(
-            Lease.status.in_(["active", "expiring", "expired"]),
-            Lease.end_date <= today_ + timedelta(days=90),
-            ~has_successor_clause(),
-        )
-        .order_by(Lease.end_date)
-        .limit(10)
-        .all()
-    )
-    overdue_bills = (
-        overdue.overdue_filter(
-            db.query(Bill)
-            .options(
-                joinedload(Bill.room).joinedload(Room.courtyard),
-                joinedload(Bill.lease).joinedload(Lease.tenant),
-            ),
-            limit_date,
-        )
-        .order_by(Bill.due_date)
-        .limit(10)
-        .all()
-    )
-    recent_payments = (
-        db.query(PaymentRecord)
-        .options(joinedload(PaymentRecord.bill).joinedload(Bill.room))
-        .order_by(PaymentRecord.paid_at.desc())
-        .limit(8)
-        .all()
-    )
-    # 账龄分桶在 SQL 中聚合，避免把全部逾期账单加载到首屏进程。
-    open_repairs = (
-        db.query(RepairOrder)
-        .options(joinedload(RepairOrder.room).joinedload(Room.courtyard))
-        .filter(RepairOrder.status.in_(OPEN_REPAIR_STATUSES))
-        .order_by(RepairOrder.id.desc())
-        .limit(6)
-        .all()
-    )
-
     return ok(
         {
             "period": period,
@@ -253,7 +114,7 @@ def stats(
             "kpi": {
                 "month_due": float(month_due),
                 "month_received": float(month_received),
-                "recovery_rate": kpi_recovery_rate,
+                "recovery_rate": recovery_rate(month_received, month_due),
                 "occupancy_rate": occupancy_rate,
                 "vacant_rooms": room_counts.get("vacant", 0),
                 "total_rooms": total_rooms,
@@ -264,9 +125,9 @@ def stats(
                 "reminder_days": remind_days,
                 "expired_pending": expired_pending,
                 "overdue_count": overdue_count,
-                "overdue_amount": overdue_amount,
-                "repair_open": int(repair_row or 0),
-                "repair_year_cost": float(repair_cost or 0),
+                "overdue_amount": float(overdue_amount),
+                "repair_open": repair_open,
+                "repair_year_cost": float(repair_cost),
                 # 押金与多缴分开：pending_refund 是不含多缴的押金部分，
                 # 与 /reports/deposit 的台账同源同值
                 "deposit_refund_pending": float(deposit["pending_refund"]),
@@ -296,7 +157,7 @@ def stats(
                     "days_left": (l.end_date - today_).days,
                     "status": l.status,
                 }
-                for l in expiring_leases
+                for l in workbench.expiring_leases(db, today_)
             ],
             "overdue_bills": [
                 {
@@ -314,9 +175,9 @@ def stats(
                     # aging 分桶与这里的行会给出两个不同的逾期天数（同一张单两个数）
                     "days_overdue": overdue_rules.days_overdue(b, today_, grace),
                 }
-                for b in overdue_bills
+                for b in workbench.overdue_bills(db, limit_date)
             ],
-            "aging": _aging_sql(db, limit_date, today_, grace),
+            "aging": workbench.aging(db, limit_date, today_, grace),
             "recent_payments": [
                 {
                     "id": p.id,
@@ -328,7 +189,7 @@ def stats(
                     "bill_no": p.bill.bill_no if p.bill else None,
                     "room_no": p.bill.room.room_no if p.bill and p.bill.room else None,
                 }
-                for p in recent_payments
+                for p in workbench.recent_payments(db)
             ],
             "open_repairs": [
                 {
@@ -341,7 +202,7 @@ def stats(
                     "status": r.status,
                     "created_at": str(r.created_at or ""),
                 }
-                for r in open_repairs
+                for r in workbench.open_repairs(db)
             ],
         }
     )

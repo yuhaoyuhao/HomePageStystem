@@ -28,6 +28,17 @@ LIVE_ON_SITE = ("active", "expiring", "expired")
 RESERVED = ("pending",)
 
 
+def lease_actions(lease_status: str) -> dict[str, bool]:
+    """这份合同在页面上放出哪些操作入口：续约、办理退租、取消。前端按它显示按钮，不自己列状态。
+
+    - 续约、办理退租：人住着的合同（`LIVE_ON_SITE`，含到期待退租）
+    - 取消：还没生效的合同（`RESERVED`）。待生效合同不走退租结算，误签了就取消
+    这是「入口放不放」的口径；真正执行时的校验仍在 `lease_creation` / `lease_checkout`。
+    """
+    on_site = lease_status in LIVE_ON_SITE
+    return {"can_renew": on_site, "can_checkout": on_site, "can_cancel": lease_status in RESERVED}
+
+
 def pick_current(leases):
     """一组合同（同一房间或同一租客）里「当前」的那份；没有占用中的返回 None。
 

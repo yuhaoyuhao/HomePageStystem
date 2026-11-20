@@ -311,15 +311,19 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { listBills, getPeriodSummary, generateBills, updateBill, voidBill, exportBills, getBill, refundBill, refundPayment, createReceipt, listReceiptStatus, revokeReceipt, reissueReceipt } from '../api'
+import { listBills, getPeriodSummary, generateBills, voidBill, exportBills } from '../api'
 import { money, normalizePeriod, periodStr, billOverpaid, billRemaining, overpaidNote, BILL_STATUS, BILL_TYPE, SEMANTIC, manualPayMethodItems } from '../utils/format'
+import { courtyardOptions } from '../utils/options'
+import { queryId } from '../utils/routeQuery'
 import { sharedElementTransition } from '../utils/motion'
 import { saveBlob } from '../utils/download'
-import { newIdempotencyKey } from '../utils/idempotency'
 import { useListPage } from '../composables/useListPage'
+import { useBillEdit } from '../composables/useBillEdit'
+import { useDepositRefund } from '../composables/useDepositRefund'
+import { useOrdinaryRefund } from '../composables/useOrdinaryRefund'
+import { useReceiptShare } from '../composables/useReceiptShare'
 import { useUserStore } from '../stores/user'
 import { useMetaStore } from '../stores/meta'
-import { handledByRequestLayer } from '../api/request'
 import PaymentDrawer from '../components/PaymentDrawer.vue'
 import ReceiptShareDialog from '../components/ReceiptShareDialog.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
@@ -343,15 +347,9 @@ const canVoid = (row) => row.status === 'unpaid' && isAdmin.value && !row.is_ref
 
 const meta = useMetaStore()
 const courtyards = computed(() => meta.courtyards)
-const courtyardItems = computed(() => [{ label: '全部院落', value: null }, ...(courtyards.value || []).map((courtyard) => ({ label: courtyard.name, value: courtyard.id }))])
+const courtyardItems = computed(() => courtyardOptions(courtyards.value, { all: true }))
 // 押金抵扣只由退租结算产生，手工收款/退款下拉不提供
 const payMethodItems = computed(() => manualPayMethodItems())
-const queryId = (value) => {
-  const raw = Array.isArray(value) ? value[0] : value
-  if (raw === undefined || raw === null || raw === '') return null
-  const parsed = Number(raw)
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null
-}
 
 const { items, total, summary, loading, loaded, error, appliedQuery, query, load, reload } = useListPage(listBills, {
   status: route.query.status || '',
@@ -518,7 +516,6 @@ watch(() => route.query.pay_bill_id, (value) => {
 }, { immediate: true })
 
 const billNoCopying = reactive(new Set())
-const receiptLoading = reactive(new Set())
 const pageActive = ref(true)
 const copyText = async (value) => {
   if (!value) return false
@@ -555,192 +552,23 @@ const copyBillNo = async (row) => {
   }
 }
 
-// 电子收据:已有收款的账单可生成免登录分享链接
-const receiptVisible = ref(false)
-const receiptCode = ref('')
-const receiptCodes = reactive(new Map())
-const receiptAdminLoading = reactive(new Set())
-const receiptCodeFor = (id) => receiptCodes.get(id) || ''
-const receiptAdminBusy = (id) => receiptAdminLoading.has(id)
-const canShare = (row) => row.status !== 'voided' && (row.amount_received > 0 || ['paid', 'partial'].includes(row.status))
-const receiptBusy = (id) => receiptLoading.has(id)
-const shareReceipt = async (row) => {
-  if (!canShare(row) || !pageActive.value || receiptLoading.has(row.id)) return
-  receiptLoading.add(row.id)
-  try {
-    // 先查询已签发状态，刷新页面后可以继续管理旧码；只有用户明确点击分享且没有当前码时才签发。
-    let active = []
-    try { active = await listReceiptStatus(row.id) } catch { active = [] }
-    const current = Array.isArray(active) ? active.find((item) => item.active && item.payment_id == null) : null
-    const r = current || await createReceipt(row.id)
-    if (!pageActive.value) return
-    receiptCode.value = r.code
-    receiptCodes.set(row.id, r.code)
-    receiptVisible.value = true
-  } catch (error) {
-    if (pageActive.value && !handledByRequestLayer(error)) notify.error(error?.message || '收据生成失败，请重试')
-  } finally {
-    receiptLoading.delete(row.id)
-  }
-}
+// 收据分享、普通退款、押金退还、调整各是一段独立流程，状态与提交逻辑在各自的组合函数里
+// （composables/useReceiptShare、useOrdinaryRefund、useDepositRefund、useBillEdit），本页只接线。
+const {
+  receiptVisible, receiptCode, receiptCodeFor, receiptAdminBusy, canShare, receiptBusy,
+  shareReceipt, revokeSharedReceipt, reissueSharedReceipt, disposeReceipts,
+} = useReceiptShare({ isAdmin, pageActive })
 
-const revokeSharedReceipt = async (row) => {
-  if (!isAdmin.value || !row?.id || receiptAdminLoading.has(row.id)) return
-  const code = receiptCodeFor(row.id)
-  if (!code) return notify.warning('请先生成收据链接')
-  const confirmed = await confirmAction(`撤销 ${row.bill_no || '这张账单'} 的收据链接？旧链接撤销后立即失效。`, {
-    title: '撤销收据', confirmLabel: '确认撤销', cancelLabel: '取消', tone: 'danger',
-  })
-  if (!confirmed) return
-  receiptAdminLoading.add(row.id)
-  try {
-    await revokeReceipt(code, { reason: '管理员撤销分享链接' })
-    receiptCodes.delete(row.id)
-    if (receiptCode.value === code) {
-      receiptCode.value = ''
-      receiptVisible.value = false
-    }
-    notify.success('收据链接已撤销')
-  } catch (error) {
-    if (!handledByRequestLayer(error)) notify.error(error?.message || '收据撤销失败，请重试')
-  } finally {
-    receiptAdminLoading.delete(row.id)
-  }
-}
+const {
+  ordinaryRefundVisible, ordinaryRefundLoading, ordinaryRefunding, ordinaryRefundTarget, ordinaryRefundDetail,
+  ordinaryRefundForm, ordinaryRefundEffectItems, canOrdinaryRefund, ordinaryRefundPaymentItems,
+  ordinaryRefundPayment, ordinaryRefundRemaining, selectOrdinaryRefundPayment,
+  openOrdinaryRefund, submitOrdinaryRefund,
+} = useOrdinaryRefund({ isAdmin, onDone: () => load() })
 
-const reissueSharedReceipt = async (row) => {
-  if (!isAdmin.value || !row?.id || receiptAdminLoading.has(row.id)) return
-  if (!receiptCodeFor(row.id)) return notify.warning('请先生成收据链接')
-  receiptAdminLoading.add(row.id)
-  try {
-    const result = await reissueReceipt(row.id, { code: receiptCodeFor(row.id), reason: '管理员重新签发收据' })
-    receiptCodes.set(row.id, result.code)
-    receiptCode.value = result.code
-    receiptVisible.value = true
-    notify.success('收据已重新签发，旧链接已失效')
-  } catch (error) {
-    if (!handledByRequestLayer(error)) notify.error(error?.message || '收据重签失败，请重试')
-  } finally {
-    receiptAdminLoading.delete(row.id)
-  }
-}
-
-// 普通账单退款。先取账单详情，再让管理员选择原收款流水与退款效果，避免列表摘要缺字段时误退款。
-const ordinaryRefundVisible = ref(false)
-const ordinaryRefundLoading = ref(false)
-const ordinaryRefunding = ref(false)
-const ordinaryRefundTarget = ref(null)
-const ordinaryRefundDetail = ref(null)
-const ordinaryRefundForm = reactive({
-  payment_id: null,
-  amount: null,
-  pay_method: 'cash',
-  effect: 'restore_due',
-  idempotency_key: '',
-  remark: '',
-})
-const ordinaryRefundEffectItems = [
-  { label: '恢复待收', value: 'restore_due' },
-  { label: '同步减免', value: 'discount' },
-]
-const canOrdinaryRefund = (row) => isAdmin.value && !row?.is_refund && row?.status !== 'voided' && Number(row?.amount_received || 0) > 0
-const ordinaryRefundPaymentItems = computed(() => (ordinaryRefundDetail.value?.payments || [])
-  .filter((payment) => payment.direction === 'in' && Number(payment.refundable_amount || 0) > 0)
-  .map((payment) => ({
-    value: payment.id,
-    label: `${payment.voucher_no || `流水 #${payment.id}`} · 可退 ${money(payment.refundable_amount)} · ${payment.paid_at || '—'}`,
-  })))
-const ordinaryRefundPayment = computed(() => (ordinaryRefundDetail.value?.payments || []).find((payment) => payment.id === ordinaryRefundForm.payment_id) || null)
-const ordinaryRefundRemaining = computed(() => Number(ordinaryRefundPayment.value?.refundable_amount || 0))
-const selectOrdinaryRefundPayment = (paymentId) => {
-  const payment = (ordinaryRefundDetail.value?.payments || []).find((item) => item.id === paymentId)
-  ordinaryRefundForm.amount = payment ? Number(payment.refundable_amount) : null
-  ordinaryRefundForm.idempotency_key = newIdempotencyKey(`ordinary-refund-${ordinaryRefundTarget.value?.id || 'bill'}-${paymentId || 'payment'}`)
-}
-watch(() => ordinaryRefundForm.payment_id, (paymentId, previous) => {
-  if (paymentId !== previous) selectOrdinaryRefundPayment(paymentId)
-})
-const openOrdinaryRefund = async (row) => {
-  if (!canOrdinaryRefund(row) || ordinaryRefundLoading.value || ordinaryRefunding.value) return
-  ordinaryRefundTarget.value = { ...row }
-  ordinaryRefundDetail.value = null
-  ordinaryRefundForm.payment_id = null
-  ordinaryRefundForm.amount = null
-  ordinaryRefundForm.effect = 'restore_due'
-  ordinaryRefundForm.pay_method = 'cash'
-  ordinaryRefundForm.remark = ''
-  ordinaryRefundLoading.value = true
-  ordinaryRefundVisible.value = true
-  try {
-    ordinaryRefundDetail.value = await getBill(row.id)
-    const first = ordinaryRefundPaymentItems.value[0]
-    if (first) ordinaryRefundForm.payment_id = first.value
-    else notify.warning('没有可退款的原收款')
-  } catch (error) {
-    ordinaryRefundVisible.value = false
-    if (!handledByRequestLayer(error)) notify.error(error?.message || '读取账单收款失败，请重试')
-  } finally {
-    ordinaryRefundLoading.value = false
-  }
-}
-const submitOrdinaryRefund = async () => {
-  if (ordinaryRefunding.value || !isAdmin.value || !ordinaryRefundTarget.value || !ordinaryRefundPayment.value) return
-  const amount = Number(ordinaryRefundForm.amount)
-  if (!Number.isFinite(amount) || amount <= 0) return notify.warning('请输入退款金额')
-  if (Math.round(amount * 100) > Math.round(ordinaryRefundRemaining.value * 100)) return notify.warning(`退款金额不能超过原收款可退余额 ${money(ordinaryRefundRemaining.value)}`)
-  ordinaryRefunding.value = true
-  try {
-    await refundPayment(ordinaryRefundTarget.value.id, ordinaryRefundForm.payment_id, {
-      amount,
-      pay_method: ordinaryRefundForm.pay_method,
-      effect: ordinaryRefundForm.effect,
-      idempotency_key: ordinaryRefundForm.idempotency_key || newIdempotencyKey(`ordinary-refund-${ordinaryRefundTarget.value.id}-${ordinaryRefundForm.payment_id}`),
-      remark: ordinaryRefundForm.remark || undefined,
-    })
-    notify.success(ordinaryRefundForm.effect === 'discount' ? '已退款并同步减免应收' : '已退款，账单恢复待收')
-    ordinaryRefundVisible.value = false
-    load()
-  } catch (error) {
-    if (!handledByRequestLayer(error)) notify.error(error?.message || '退款失败，请重试')
-  } finally {
-    ordinaryRefunding.value = false
-  }
-}
-
-// 押金退还
-const refundVisible = ref(false)
-const refunding = ref(false)
-const refundTarget = ref(null)
-const refundForm = reactive({ amount: null, pay_method: 'cash' })
-// 已退超过待退（不该出现，出现说明账有问题）时不再返回负数，避免把负值当退款上限
-const refundRemaining = computed(() =>
-  refundTarget.value ? Math.max(0, +(refundTarget.value.amount_due - refundTarget.value.amount_received).toFixed(2)) : 0
-)
-const openRefund = (row) => {
-  if (!isAdmin.value || refunding.value || !row.is_refund) return
-  refundTarget.value = { ...row }
-  refundForm.amount = Math.max(0, +(row.amount_due - row.amount_received).toFixed(2))
-  refundForm.pay_method = 'cash'
-  // 与收款抽屉同防：幂等键在弹窗打开时生成，重复提交只入一笔。
-  // 生成器带兜底，纯 HTTP 部署下 crypto.randomUUID 不存在也不会抛——
-  // 抛在这里会让 refundVisible 永远置不上，退款弹窗打不开。
-  refundForm.idempotency_key = newIdempotencyKey(`refund-${row.id}`)
-  refundVisible.value = true
-}
-const submitRefund = async () => {
-  if (refunding.value || !isAdmin.value || !refundTarget.value?.is_refund) return
-  if (!refundForm.amount || refundForm.amount <= 0) return notify.warning('请输入退款金额')
-  if (Math.round(refundForm.amount * 100) > Math.round(refundRemaining.value * 100)) return notify.warning(`退款金额不能超过待退 ${money(refundRemaining.value)}`)
-  refunding.value = true
-  try {
-    await refundBill(refundTarget.value.id, { ...refundForm })
-    notify.success('已登记退款')
-    refundVisible.value = false
-    load()
-  } finally {
-    refunding.value = false
-  }
-}
+const {
+  refundVisible, refunding, refundTarget, refundForm, refundRemaining, openRefund, submitRefund,
+} = useDepositRefund({ isAdmin, onDone: () => load() })
 
 const genVisible = ref(false)
 const genPeriod = ref(periodStr())
@@ -764,82 +592,10 @@ const doGenerate = async () => {
   } finally { generating.value = false }
 }
 
-const editVisible = ref(false)
-const editSaving = ref(false)
-const editTarget = ref(null)
-const editForm = reactive({ id: null, amount_due: 0, due_date: '', remark: '' })
-const OPEN_STATUSES = ['unpaid', 'partial']
-// 能不能打开「调整」：未作废的单都能改应缴日与备注（含已结清的单、房管员改押金单），与后端 edit_bill 一致。
-// 以前只对未结清的单放出入口，已结清单补不了一句备注（C-11）
-const canEdit = (row) => row.status !== 'voided'
-// 能不能改金额：D2 未结清的经营账单（含部分已收）可改；押金类改额只有管理员（ADR-0007）。
-// D4：已结清的押金退还单只要挂着追加扣款，管理员仍可改高撤销扣款。能不能撤由后端判断
-// （can_raise_settled_refund），前端不重推：以前这里只放 unpaid/partial，「改成 0 全部扣下」成了单向操作
-const canEditAmount = (row) => {
-  if (!row) return false
-  if (row.is_refund && row.status === 'paid') return isAdmin.value && !!row.can_raise_settled_refund
-  if (!OPEN_STATUSES.includes(row.status)) return false
-  if (row.is_refund || row.type === 'deposit') return isAdmin.value
-  return true
-}
-const editAmountLocked = computed(() => !canEditAmount(editTarget.value))
-const editIsRefund = computed(() => !!editTarget.value?.is_refund)
-const editReceived = computed(() => Number(editTarget.value?.amount_received || 0))
-const editDescription = computed(() => (editIsRefund.value
-  ? '调整押金退还单的应退金额、日期和备注。'
-  : editReceived.value > 0 ? '已部分收款的账单可调整应收（如抹零）、应缴日和备注。' : '调整尚未收款的账单金额、应缴日期和备注。'))
-const openEdit = (row) => {
-  if (editSaving.value) return
-  editTarget.value = { ...row }
-  Object.assign(editForm, { id: row.id, amount_due: row.amount_due, due_date: row.due_date, remark: row.remark })
-  editVisible.value = true
-}
-const toCents = (value) => Math.round(Number(value) * 100)
-const saveEdit = async () => {
-  if (editSaving.value) return
-  const target = editTarget.value
-  const { id, ...payload } = editForm
-  const amount = Number(payload.amount_due)
-  // 押金退还单允许改成 0（= 全部扣下，差额走追加扣款）；其他账单须大于 0
-  const belowFloor = editIsRefund.value ? amount < 0 : amount <= 0
-  if (payload.amount_due === null || payload.amount_due === undefined || payload.amount_due === '' || !Number.isFinite(amount) || belowFloor) {
-    return notify.warning(editIsRefund.value ? '请填写应退金额，不能为负（改成 0 即全部扣下）' : '请填写应收金额，需大于 0')
-  }
-  const received = editReceived.value
-  if (received > 0 && toCents(amount) < toCents(received)) {
-    return notify.warning(editIsRefund.value
-      ? `应退金额不能低于已退金额 ${money(received)}`
-      : `新应收不能低于已收金额 ${money(received)}；等于已收即结清（抹零）`)
-  }
-  const original = Number(target?.amount_due)
-  if (editIsRefund.value && toCents(amount) < toCents(original)) {
-    const diff = (toCents(original) - toCents(amount)) / 100
-    const confirmed = await confirmAction(
-      `应退从 ${money(original)} 改为 ${money(amount)}，差额 ${money(diff)} 将生成一张「退租后追加扣款」从押金中扣除，并计入收入。确定吗？`,
-      { title: '改低押金退还', confirmLabel: '确认改低', cancelLabel: '取消', tone: 'danger' },
-    )
-    if (!confirmed) return
-  }
-  editSaving.value = true
-  try {
-    const data = await updateBill(id, payload)
-    const deduction = data?.deduction_bill
-    // 调高押金退还单时后端按后进先出撤销此前的追加扣款（必要时按差额重开一张），返回撤销的单号
-    const undone = Array.isArray(data?.undone_bills) ? data.undone_bills.filter(Boolean) : []
-    if (deduction || undone.length) {
-      const parts = []
-      if (undone.length) parts.push(`已撤销追加扣款 ${undone.join('、')}（冲回收入与押金抵扣）`)
-      if (deduction) parts.push(`已生成退租后追加扣款 ${deduction.bill_no || ''}（${money(deduction.amount)}），计入收入`)
-      notify.success(`已调整，${parts.join('；')}`)
-    } else if (!editIsRefund.value && received > 0 && toCents(amount) === toCents(received)) {
-      notify.success('已调整，账单按已收金额结清')
-    } else {
-      notify.success('已调整')
-    }
-    editVisible.value = false
-    load()
-  } finally { editSaving.value = false }
-}
+const {
+  editVisible, editSaving, editTarget, editForm, canEdit, canEditAmount, editAmountLocked,
+  editIsRefund, editReceived, editDescription, openEdit, saveEdit,
+} = useBillEdit({ isAdmin, onDone: () => load() })
 
 const remove = async (row) => {
   const confirmed = await confirmAction(`确定作废账单 ${row.bill_no}（${money(row.amount_due)}）吗？作废后不可恢复。`, {
@@ -934,10 +690,7 @@ onMounted(() => meta.ensure())
 onMounted(loadPeriodSummary)
 onBeforeUnmount(() => {
   pageActive.value = false
-  receiptVisible.value = false
-  receiptLoading.clear()
-  receiptAdminLoading.clear()
-  receiptCodes.clear()
+  disposeReceipts()
   billNoCopying.clear()
 })
 watch(() => route.query, (params) => {

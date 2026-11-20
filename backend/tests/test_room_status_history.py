@@ -2,8 +2,9 @@ from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
-from app.api.v1.reports import _available_days, _occupied_available_days
 from app.services import room_status_history
+from app.services.room_status_history import available_days as _available_days
+from app.services.room_status_history import occupied_available_days as _occupied_available_days
 from tests.lease_helpers import needs_frozen_today
 
 

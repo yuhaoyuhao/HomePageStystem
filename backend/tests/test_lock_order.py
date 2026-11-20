@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 
 from app.core.database import SessionLocal
-from app.services import lease_lifecycle, locks
+from app.services import lease_write_lock, locks
 from conftest import FROZEN_TODAY
 from lease_helpers import _sign, _tenant
 
@@ -72,7 +72,7 @@ def test_new_round_requires_lease_write_lock(client, admin, base_data):
     try:
         with pytest.raises(locks.LockOrderError):
             locks.new_round(db)
-        with lease_lifecycle.lease_write_lock(db):
+        with lease_write_lock.lease_write_lock(db):
             locks.lock_room(db, base_data["room1"])
             locks.note(db, locks.BILL)
             locks.new_round(db)

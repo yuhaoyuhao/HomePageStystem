@@ -69,7 +69,17 @@ def _previous_period(period: str) -> str:
     return f"{year:04d}-{month - 1:02d}"
 
 
+# 提示文案里本次用量的占位符：服务端保存后用实际用量替换；抄表页在用户还没保存、边输边看时
+# 用同一份模板替换，文案只有这一处。
+USAGE_PLACEHOLDER = "{usage}"
+
+
 def _warning_context(period: str, previous_usage: Decimal) -> dict:
+    """抄表页核对提示的参考：上账期用量、阈值与提示文案模板（`message_template`）。
+
+    判定：`zero_reference` 时本次用量 > 0 即提示；否则本次用量 > `threshold` 才提示
+    （`reading_warning_for_context`，前端边输边看按同样两条判）。
+    """
     if previous_usage <= 0:
         return {
             "previous_usage": float(previous_usage),
@@ -77,13 +87,19 @@ def _warning_context(period: str, previous_usage: Decimal) -> dict:
             "threshold": None,
             "multiplier": None,
             "zero_reference": True,
+            "message_template": f"上个账期 {period} 的用电量为 0 度，本次为 {USAGE_PLACEHOLDER} 度，请再核对一次表盘。",
         }
+    multiplier = float(READING_WARNING_MULTIPLIER)
     return {
         "previous_usage": float(previous_usage),
         "previous_period": period,
         "threshold": float(q2(previous_usage * READING_WARNING_MULTIPLIER)),
-        "multiplier": float(READING_WARNING_MULTIPLIER),
+        "multiplier": multiplier,
         "zero_reference": False,
+        "message_template": (
+            f"本次用电 {USAGE_PLACEHOLDER} 度，超过上个账期 {period} 的 {float(previous_usage)} 度的 {multiplier} 倍，"
+            "请再核对一次表盘。"
+        ),
     }
 
 
@@ -170,17 +186,12 @@ def reading_warning_for_context(record: MeterReading | None, context: dict | Non
     if context.get("zero_reference"):
         if usage <= 0:
             return None
-        return {
-            **context,
-            "usage": float(usage),
-            "message": f"上个账期 {context['previous_period']} 的用电量为 0 度，本次为 {usage} 度，请再核对一次表盘。",
-        }
-    if context.get("threshold") is None or usage <= Decimal(str(context["threshold"])):
+    elif context.get("threshold") is None or usage <= Decimal(str(context["threshold"])):
         return None
     return {
         **context,
         "usage": float(usage),
-        "message": f"本次用电 {usage} 度，超过上个账期 {context['previous_period']} 的 {context['previous_usage']} 度的 {context['multiplier']} 倍，请再核对一次表盘。",
+        "message": context["message_template"].replace(USAGE_PLACEHOLDER, str(usage)),
     }
 
 
@@ -475,6 +486,19 @@ def _check_amount(room: Room, label: str, amount: Decimal | None) -> None:
         )
 
 
+def _relink_next(room: Room, label: str, nxt: MeterReading, value: Decimal, fallback_price: Decimal) -> None:
+    """链上下一条读数的「上次读数」换成 `value`：用量与金额跟着重算，并过金额上限。
+
+    抄表录入 / 改读数（`_save_reading`）与退租终读（`record_final_reading`）共用：下一条按它自己
+    首次录入时冻结的单价快照算，没有快照（历史数据）才用 `fallback_price`。不 flush、不同步账单，
+    调用方写完本条后一起做。
+    """
+    price = nxt.unit_price if nxt.unit_price is not None else fallback_price
+    nxt.previous_reading = Decimal(value)
+    nxt.usage_amount, nxt.amount = _usage_amount(Decimal(value), nxt.reading, price)
+    _check_amount(room, label, nxt.amount)
+
+
 def _save_reading(
     db: Session,
     room: Room,
@@ -551,9 +575,7 @@ def _save_reading(
         record.operator_id = operator_id
 
     if cascade:
-        nxt.previous_reading = Decimal(value)
-        nxt.usage_amount, nxt.amount = _usage_amount(Decimal(value), nxt.reading, nxt.unit_price)
-        _check_amount(room, label, nxt.amount)
+        _relink_next(room, label, nxt, value, price)
 
     # session 是 autoflush=False，先 flush 让本次（尚未提交的）读数对 sync 的查询可见
     db.flush()
@@ -655,7 +677,7 @@ def record_final_reading(db: Session, lease: Lease, checkout: date, mtype: str, 
     )
     prev_value = prev.reading if prev else None
     usage = (Decimal(value) - prev_value) if prev_value is not None else None
-    label = "水" if mtype == "water" else "电"
+    label = _meter_label(mtype)
     if usage is not None and usage < 0:
         raise AppError(400, f"退租{label}表读数不能小于上次读数（{prev_value}）", CHECKOUT_READING_BELOW_LAST)
     if (
@@ -738,11 +760,7 @@ def record_final_reading(db: Session, lease: Lease, checkout: date, mtype: str, 
     # 退租日早于链上已有的下一条读数（先录了新租客/月底读数再补办退租）：下一条的
     # 「上次读数」变成了这次终读，用量与金额跟着重算，并同步它归属合同的承载账单。
     if nxt is not None and nxt.lease_id != lease.id:
-        nxt_usage = Decimal(nxt.reading) - Decimal(value)
-        nxt.previous_reading = value
-        nxt.usage_amount = nxt_usage
-        nxt.amount = q2(nxt_usage * Decimal(nxt.unit_price if nxt.unit_price is not None else price))
-        _check_amount(room, label, nxt.amount)
+        _relink_next(room, label, nxt, value, price)
         db.flush()
         if nxt.lease_id is not None:
             _sync_carrier(db, room.id, nxt.billing_month, nxt.lease_id)

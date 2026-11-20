@@ -1,4 +1,4 @@
-"""合同状态推进与合同写锁（所有者 `services/lease_lifecycle`，ADR-0004）。
+"""合同状态推进（所有者 `services/lease_lifecycle`）与合同写锁（所有者 `services/lease_write_lock`），ADR-0004。
 
 按所有者模块归组（原先按修复轮次分散在 test_fix_round_* / test_review_fix_* / test_p*_fixes）。
 """
@@ -17,7 +17,7 @@ from app.core.database import engine, SessionLocal
 from app.domain import clock as clock_module
 from app.domain.clock import FrozenClock
 from app.models.models import SysState
-from app.services import lease_lifecycle
+from app.services import lease_write_lock
 
 API = "/api/v1"
 DAY = date(2026, 9, 29)
@@ -74,7 +74,7 @@ def test_run_lease_write_retries_deadlock_victim_then_succeeds(client):
                 raise deadlock(1213)
             return "ok"
 
-        assert lease_lifecycle.run_lease_write(db, flaky) == "ok" and len(calls) == 2
+        assert lease_write_lock.run_lease_write(db, flaky) == "ok" and len(calls) == 2
 
         calls.clear()
 
@@ -83,8 +83,8 @@ def test_run_lease_write_retries_deadlock_victim_then_succeeds(client):
             raise deadlock(1205)
 
         with pytest.raises(OperationalError):
-            lease_lifecycle.run_lease_write(db, always)
-        assert len(calls) == lease_lifecycle.WRITE_ATTEMPTS  # 有限次，不无限重试
+            lease_write_lock.run_lease_write(db, always)
+        assert len(calls) == lease_write_lock.WRITE_ATTEMPTS  # 有限次，不无限重试
 
         calls.clear()
 
@@ -93,7 +93,7 @@ def test_run_lease_write_retries_deadlock_victim_then_succeeds(client):
             raise deadlock(1054)  # 不是锁冲突：不重试
 
         with pytest.raises(OperationalError):
-            lease_lifecycle.run_lease_write(db, other_error)
+            lease_write_lock.run_lease_write(db, other_error)
         assert len(calls) == 1
     finally:
         db.close()
@@ -103,14 +103,14 @@ def test_run_lease_write_is_reentrant(client):
     """嵌套调用（退租路由里再强制推进状态）不自己等自己：内层直接执行。"""
     db = SessionLocal()
     try:
-        assert lease_lifecycle.run_lease_write(db, lambda: lease_lifecycle.run_lease_write(db, lambda: 42)) == 42
+        assert lease_write_lock.run_lease_write(db, lambda: lease_write_lock.run_lease_write(db, lambda: 42)) == 42
     finally:
         db.close()
 
 
 def test_signing_while_lock_held_elsewhere_is_409_not_500(client, admin, base_data, monkeypatch):
     """另一条连接占着合同写入锁（长时间的出账 / 导入）：等锁超时返回 409 lease_write_busy，不挂死、不 500。"""
-    monkeypatch.setattr(lease_lifecycle, "LOCK_TIMEOUT_SECONDS", 1)
+    monkeypatch.setattr(lease_write_lock, "LOCK_TIMEOUT_SECONDS", 1)
     name = f"rental:{engine.url.database}:lease_write"[:64]
     with engine.connect() as holder:
         assert holder.execute(text("SELECT GET_LOCK(:n, 0)"), {"n": name}).scalar() == 1
@@ -175,6 +175,10 @@ def test_renewed_lease_not_counted_expiring(client, admin, base_data):
     dash = client.get(f"{API}/dashboard/stats", headers=admin).json()["data"]
     assert dash["kpi"]["expiring_30"] == 0
     assert lease["id"] not in [l["id"] for l in dash["expiring_leases"]]
+    # 合同列表的「30 天内到期」与工作台同一口径：已续约的也不在里面
+    listed = client.get(f"{API}/leases", headers=admin, params={"expiring_within": 30}).json()["data"]
+    assert lease["id"] not in [l["id"] for l in listed["items"]]
+    assert listed["total"] == dash["kpi"]["expiring_30"]
 
 
 @pytest.mark.usefixtures("frozen_day_0929")

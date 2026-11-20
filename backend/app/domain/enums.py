@@ -20,6 +20,9 @@ ROOM_STATUS = {
 LIVE_LEASE_STATUSES = ["pending", "active", "expiring"]
 OCCUPYING_LEASE_STATUSES = ["pending", "active", "expiring", "expired"]
 
+# 报修工单「没办完」的状态：待受理、处理中。工作台、房态看板、报修列表的「未完成」都用它。
+OPEN_REPAIR_STATUSES = ["pending", "processing"]
+
 LEASE_STATUS = {
     "pending": "待生效",
     "active": "履行中",

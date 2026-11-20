@@ -197,6 +197,8 @@ import { listRepairs, createRepair, updateRepair, deleteRepair, listRooms } from
 import { notify, confirmAction } from '../services/feedback'
 import { money, REPAIR_CATEGORY, REPAIR_STATUS, REPAIR_BEARER } from '../utils/format'
 import { onPlainEnter } from '../utils/keyboard'
+import { courtyardOptions } from '../utils/options'
+import { queryId, queryText } from '../utils/routeQuery'
 import { useListPage } from '../composables/useListPage'
 import { useUserStore } from '../stores/user'
 import { useMetaStore } from '../stores/meta'
@@ -216,7 +218,7 @@ const isAdmin = computed(() => userStore.isAdmin)
 const meta = useMetaStore()
 const limits = computed(() => meta.limits || {})
 const courtyards = computed(() => meta.courtyards || [])
-const courtyardItems = computed(() => [{ label: '全部院落', value: null }, ...courtyards.value.map((item) => ({ label: item.name, value: item.id }))])
+const courtyardItems = computed(() => courtyardOptions(courtyards.value, { all: true }))
 const categoryItems = computed(() => [{ label: '全部分类', value: null }, ...Object.entries(REPAIR_CATEGORY).map(([value, label]) => ({ label, value }))])
 const statusOptions = computed(() => Object.entries(REPAIR_STATUS).map(([value, entry]) => ({ value, label: entry.label })))
 const bearerOptions = computed(() => Object.entries(REPAIR_BEARER).map(([value, label]) => ({ value, label })))
@@ -270,11 +272,6 @@ const loadMoreRooms = () => {
 onBeforeUnmount(() => { ++roomRequest; clearTimeout(roomTimer) })
 
 // 房态看板、房间详情、工作台会带 status / keyword / room_id 跳过来，这里负责接住
-const queryId = (value) => {
-  const parsed = Number(Array.isArray(value) ? value[0] : value)
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null
-}
-const queryText = (value) => String((Array.isArray(value) ? value[0] : value) ?? '')
 const filtersFromRoute = () => ({
   status: queryText(route.query.status),
   keyword: queryText(route.query.keyword),

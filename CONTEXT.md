@@ -70,7 +70,7 @@
 0.004、0.001、1e-999 舍成 0.00 → 签约 / 续约 422、导入行级错误；0.005 → 0.01 合法。
 
 **合同写入锁**：签约、续约、取消、退租结算（含预览）、Excel 合同导入（整批）、补开电费押金、
-出账与状态推进共用一把 MySQL 命名锁（`lease_lifecycle.lease_write_lock` / `run_lease_write`），
+出账与状态推进共用一把 MySQL 命名锁（`lease_write_lock.lease_write_lock` / `run_lease_write`），
 整体串行；等锁超过 30 秒 409（出账 `bill_generate_busy`，其余 `lease_write_busy`），锁外再兜
 1213 / 1205 有限次重试。并发签约不会再 500（ADR-0004 补充）。
 

@@ -23,7 +23,7 @@ from ...services import occupancy as occupancy_service
 from ...services import repair_billing
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
-from ...services.lease_lifecycle import run_lease_write
+from ...services.lease_write_lock import run_lease_write
 from ...utils.seq import next_no
 from ...utils.timez import now
 from ...utils.text import LIKE_ESCAPE, like_contains
@@ -33,7 +33,7 @@ router = APIRouter(prefix="/repairs", tags=["报修工单"])
 CATEGORY_LABELS = enums.REPAIR_CATEGORY
 STATUS_LABELS = enums.REPAIR_STATUS
 BEARER_LABELS = enums.REPAIR_BEARER
-OPEN_STATUSES = ["pending", "processing"]
+OPEN_STATUSES = enums.OPEN_REPAIR_STATUSES
 
 
 def _serialize(order: RepairOrder, room: Room | None = None, tenant_name: str | None = None) -> dict:
@@ -198,7 +198,7 @@ def _update_repair(order_id: int, body: RepairUpdateIn, request: Request, db: Se
     order = db.query(RepairOrder).filter(RepairOrder.id == order_id).with_for_update().first()
     if order is None:
         raise AppError(404, "工单不存在", REPAIR_NOT_FOUND)
-    if order.status in ("done", "cancelled") and body.status not in ("pending", "processing"):
+    if order.status in ("done", "cancelled") and body.status not in OPEN_STATUSES:
         raise AppError(400, "工单已结束，如需修改请先重新打开", REPAIR_ALREADY_CLOSED)
 
     before_status = order.status
@@ -220,7 +220,7 @@ def _update_repair(order_id: int, body: RepairUpdateIn, request: Request, db: Se
         order.status = body.status
         if body.status == "done":
             order.finished_at = now()
-        elif body.status in ("pending", "processing"):
+        elif body.status in OPEN_STATUSES:
             order.finished_at = None
 
     # 维修费账单跟随工单：作废 / 改额 / 开单，规则在 services/repair_billing

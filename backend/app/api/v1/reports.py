@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session, joinedload
 from ...core.database import get_db
 from ...core.deps import get_current_user
 from ...domain import bill_kind, enums, periods
-from ...domain import occupancy as occupancy_rules  # 路由函数也叫 occupancy，模块需别名
 from ...domain.charges import q2
 from ...models.models import Bill, Lease, RepairOrder, Room
 from ...services import deposit_settlement
@@ -50,49 +49,8 @@ def _window_days(months: list[str]) -> int:
     return total
 
 
-def _room_since(room: Room, leases: list[Lease]) -> date:
-    """房间进入统计的第一天：建档日与最早合同起租日取早者。
-
-    窗口里房间还不存在的日子不能算「空置」：今天新建的房间，空置报表曾按 12 个月
-    全空置计损失（vacant_days=364）。取早者是因为历史合同可能是建档后补录的，
-    起租日早于建档日的那段确实在租。
-    """
-    candidates = [lease.start_date for lease in leases]
-    if room.created_at is not None:
-        candidates.append(room.created_at.date() if hasattr(room.created_at, "date") else room.created_at)
-    return min(candidates) if candidates else date.min
-
-
-def _available_intervals(room: Room, start: date, end: date, histories: dict[int, list]) -> list[tuple[date, date]]:
-    """按状态事件切分可用区间，避免入住率逐日重复扫描合同。"""
-    if end < start:
-        return []
-    events = histories.get(room.id, [])
-    changes = sorted({row.effective_from for row in events if start < row.effective_from <= end})
-    cursor = start
-    intervals: list[tuple[date, date]] = []
-    # 两次状态变更之间状态不变，取区间首日判一次即可；「可用」的口径只认所有者 is_available_on
-    for change in changes:
-        if room_status_history.is_available_on(events, cursor) and cursor <= change - timedelta(days=1):
-            intervals.append((cursor, change - timedelta(days=1)))
-        cursor = change
-    if room_status_history.is_available_on(events, cursor) and cursor <= end:
-        intervals.append((cursor, end))
-    return intervals
-
-
-def _available_days(room: Room, start: date, end: date, histories: dict[int, list]) -> int:
-    """按历史人工状态计算可计入房源分母的天数。"""
-    return sum((finish - begin).days + 1 for begin, finish in _available_intervals(room, start, end, histories))
-
-
-def _occupied_available_days(room: Room, leases: list[Lease], start: date, end: date, today_: date,
-                             histories: dict[int, list]) -> int:
-    """只在房间可用区间内计算占用，避免逐日重复扫描合同。"""
-    return sum(
-        occupancy_rules.occupied_days(leases, begin, finish, today_)
-        for begin, finish in _available_intervals(room, start, end, histories)
-    )
+# 入住率 / 空置的分母与分子（房间从哪天进入统计、可用房天、可用区间内的占用天）
+# 归 services/room_status_history，这里只按月份 / 房间排版。
 
 
 @router.get("/income")
@@ -287,7 +245,7 @@ def occupancy(months: int = 12, db: Session = Depends(get_db), user=Depends(get_
 
     now = today()
     histories = room_status_history.for_rooms(db, [r.id for r in rooms])
-    since = {r.id: _room_since(r, leases_by_room.get(r.id, [])) for r in rooms}
+    since = {r.id: room_status_history.room_since(r, leases_by_room.get(r.id, [])) for r in rooms}
     rows = []
     for m in months_list:
         y, mm = map(int, m.split("-"))
@@ -296,12 +254,12 @@ def occupancy(months: int = 12, db: Session = Depends(get_db), user=Depends(get_
         m_end = min(date(y, mm, calendar.monthrange(y, mm)[1]), now) if m == now.strftime("%Y-%m") else date(y, mm, calendar.monthrange(y, mm)[1])
         # 分母按房逐个算：房间建档（或最早起租）之前的日子不属于这间房
         total_room_days = sum(
-            _available_days(r, max(m_start, since[r.id]), m_end, histories)
+            room_status_history.available_days(r, max(m_start, since[r.id]), m_end, histories)
             for r in rooms if since[r.id] <= m_end
         )
         # 每间房按天取占用区间的并集（同日换租那天只算一天，D-03），口径在 domain/occupancy
         occupied = sum(
-            _occupied_available_days(
+            room_status_history.occupied_available_days(
                 r,
                 leases_by_room.get(r.id, []),
                 max(m_start, since[r.id]),
@@ -334,10 +292,10 @@ def vacancy(months: int = 12, db: Session = Depends(get_db), user=Depends(get_cu
     rows = []
     for room in rooms:
         # 每房的窗口从它进入统计的那天开始（建档日与最早起租日取早者），之前的日子不算空置
-        room_start = max(start, _room_since(room, leases_by_room.get(room.id, [])))
-        room_days = min(_available_days(room, room_start, window_end, histories), window_days)
+        room_start = max(start, room_status_history.room_since(room, leases_by_room.get(room.id, [])))
+        room_days = min(room_status_history.available_days(room, room_start, window_end, histories), window_days)
         # 按天取并集：同日换租那天两份合同都覆盖，但这间房那天只算住了一天（D-03）
-        occupied = _occupied_available_days(
+        occupied = room_status_history.occupied_available_days(
             room,
             leases_by_room.get(room.id, []),
             room_start,

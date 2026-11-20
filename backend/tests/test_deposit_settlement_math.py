@@ -12,6 +12,7 @@ from app.domain.limits import MONEY_MAX
 from app.domain.ledger_keys import DEPOSIT_OFFSET_PREFIX, OVERPAID_OFFSET_PREFIX
 from app.models.models import Bill
 from app.services import deposit_settlement as ds
+from app.services import ledger
 
 D = Decimal
 
@@ -38,13 +39,16 @@ def _bill(bill_id, due, received="0"):
 def test_plan_offsets_spends_deposit_then_overpaid_across_bills():
     bills = [_bill(1, "800"), _bill(2, "500", "100"), _bill(3, "300")]
     plan = ds.plan_offsets(bills, held=D("1000"), tenant_overpaid=D("250"))
-    got = [(o.bill.id, o.amount, o.prefix) for o in plan.offsets]
+    got = [(o.bill.id, o.amount, o.kind) for o in plan.offsets]
     assert got == [
-        (1, D("800.00"), DEPOSIT_OFFSET_PREFIX),
-        (2, D("200.00"), DEPOSIT_OFFSET_PREFIX),
-        (2, D("200.00"), OVERPAID_OFFSET_PREFIX),
-        (3, D("50.00"), OVERPAID_OFFSET_PREFIX),
+        (1, D("800.00"), ledger.DEPOSIT),
+        (2, D("200.00"), ledger.DEPOSIT),
+        (2, D("200.00"), ledger.OVERPAID),
+        (3, D("50.00"), ledger.OVERPAID),
     ]
+    # 流水类型 → 幂等键前缀：押金抵扣与多缴挪抵的键不能撞在一起
+    assert ledger.key_prefix(ledger.DEPOSIT) == DEPOSIT_OFFSET_PREFIX
+    assert ledger.key_prefix(ledger.OVERPAID) == OVERPAID_OFFSET_PREFIX
     assert (plan.from_deposit, plan.from_overpaid) == (D("1000.00"), D("250.00"))
 
 

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 
-from ..core.deps import sync_state
+from .deps import sync_state
 from .v1 import (
     auth,
     imports,

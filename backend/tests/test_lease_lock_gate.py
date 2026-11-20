@@ -6,7 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import NullPool
 
 from app.core.errors import AppError
-from app.services.lease_lifecycle import _ProcessLockGate, lease_write_lock, _process_lock_gate
+from app.services.lease_write_lock import _ProcessLockGate, lease_write_lock, _process_lock_gate
 
 
 def test_process_gate_allows_only_one_waiter_and_releases_in_order():
@@ -86,7 +86,7 @@ def test_lock_engine_is_independent_null_pool_with_same_url():
         "?unix_socket=/private/tmp/gate_engine_test.sock"
     )
     try:
-        lock_engine = __import__("app.services.lease_lifecycle", fromlist=["_lock_engine"])._lock_engine(app_engine)
+        lock_engine = __import__("app.services.lease_write_lock", fromlist=["_lock_engine"])._lock_engine(app_engine)
         assert isinstance(lock_engine.pool, NullPool)
         assert lock_engine.url == app_engine.url
         assert lock_engine is not app_engine
@@ -125,7 +125,7 @@ def test_connection_close_failure_still_releases_process_gate(monkeypatch):
             return Bind()
 
     monkeypatch.setattr(
-        "app.services.lease_lifecycle._lock_engine",
+        "app.services.lease_write_lock._lock_engine",
         lambda bind: LockEngine(),
     )
     with pytest.raises(RuntimeError, match="close failed"):

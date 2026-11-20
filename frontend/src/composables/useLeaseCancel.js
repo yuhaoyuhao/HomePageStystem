@@ -14,7 +14,7 @@ export function useLeaseCancel() {
 
   /** 返回 true 表示已取消成功，调用方据此刷新；用户放弃或请求失败返回 false。 */
   const cancelPendingLease = async (lease) => {
-    if (cancelling.value || !lease?.id || lease.status !== 'pending') return false
+    if (cancelling.value || !lease?.id || !lease.can_cancel) return false
     const accepted = await confirmAction(
       `确定取消合同 ${lease.lease_no || ''} 吗？取消后合同终止并释放房间；未收款的押金单会作废，已收的押金会生成押金退还单，需另行登记退款。此操作不可撤销。`,
       { title: '取消合同', confirmLabel: '确认取消合同', cancelLabel: '再想想', tone: 'danger' },

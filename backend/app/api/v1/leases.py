@@ -1,4 +1,3 @@
-from datetime import timedelta
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -15,7 +14,7 @@ from ...core.errors import (
     TENANT_REQUIRED,
 )
 from ...core.deps import get_clock, get_current_user
-from ...domain import enums, periods
+from ...domain import enums, occupancy, periods
 from ...domain.charges import q2
 from ...domain.clock import Clock
 from ...models.models import Bill, Lease, Room, Tenant
@@ -26,14 +25,15 @@ from ...services.lease_checkout import checkout_settlement
 from ...services.utility_billing import unit_price
 from ...services.bill_presentation import serialize_bill
 from ...services.settings import reminder_days
-from ...services import deposit_settlement, tenant_registry
+from ...services import deposit_settlement, succession, tenant_registry
 from ...services.deposit_settlement import breakdown as deposit_breakdown
 from ...services.deposit_settlement import index as deposit_index
 from ...services.settings import overdue_limit
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
 from ...services import lease_creation
-from ...services.lease_lifecycle import run_lease_write, sync_lease_status
+from ...services.lease_lifecycle import sync_lease_status
+from ...services.lease_write_lock import run_lease_write
 from ...utils.crypto import decrypt_text, mask_id_card
 from ...utils.timez import today
 from ...utils.text import LIKE_ESCAPE, like_contains
@@ -90,6 +90,8 @@ def _serialize(lease: Lease, unpaid: float | None = None, deposits: dict | None 
         "remark": lease.remark,
         "created_at": str(lease.created_at or ""),
         "unpaid_amount": unpaid,
+        # 页面放出哪些操作入口（can_renew / can_checkout / can_cancel），口径归 domain/occupancy
+        **occupancy.lease_actions(lease.status),
     }
 
 
@@ -124,12 +126,8 @@ def list_leases(
             Lease.lease_no.like(like, escape=LIKE_ESCAPE) | Tenant.name.like(like, escape=LIKE_ESCAPE) | Tenant.phone.like(like, escape=LIKE_ESCAPE) | Lease.room.has(Room.room_no.like(like, escape=LIKE_ESCAPE))
         )
     if expiring_within:
-        today_ = today()
-        query = query.filter(
-            Lease.status.in_(["active", "expiring"]),
-            Lease.end_date >= today_,
-            Lease.end_date <= today_ + timedelta(days=expiring_within),
-        )
+        # 与工作台「N 天内到期」同一口径：已续约的人不会走，不算到期（所有者 succession）
+        query = query.filter(*succession.needs_renewal_follow_up(today(), expiring_within))
     status_counts = {code: 0 for code in enums.LEASE_STATUS}
     status_counts.update({code: int(count) for code, count in query.with_entities(Lease.status, func.count(Lease.id)).group_by(Lease.status).all()})
     # 「全部」Tab：与列表同一组筛选（不含 status），各状态之和
@@ -180,32 +178,29 @@ def _sign(body: LeaseCreateIn, request: Request, db: Session, user) -> dict:
 
     # 签约规则本身在 lease_creation 里：可出租判定、黑名单、行锁、两段重叠查询、
     # 初始状态、房态派生、押金账单。Excel 批量导入走同一个函数，不再是第二份实现。
-    # 本路由负责事务边界：校验没过要连同刚建的租客一起回滚，不留孤儿档案。
-    try:
-        lease = lease_creation.create_lease(
-            db,
-            room=room,
-            tenant=tenant,
-            start_date=body.start_date,
-            end_date=body.end_date,
-            rent_price=body.rent_price,
-            deposit=body.deposit,
-            payment_cycle=body.payment_cycle,
-            payment_day=body.payment_day,
-            fixed_fees=body.fixed_fees,
-            sign_date=body.sign_date,
-            contract_files=body.contract_files,
-            remark=body.remark,
-            force=body.force,
-            electric_deposit=body.electric_deposit,
-            adults=body.adults,
-            children=body.children,
-            initial_electric_reading=body.initial_electric_reading,
-            operator_id=user.id,
-        )
-    except AppError:
-        db.rollback()
-        raise
+    # 事务边界在外层的 run_lease_write：校验没过抛 AppError，它整笔回滚，
+    # 刚建的租客一起退回，不留孤儿档案。
+    lease = lease_creation.create_lease(
+        db,
+        room=room,
+        tenant=tenant,
+        start_date=body.start_date,
+        end_date=body.end_date,
+        rent_price=body.rent_price,
+        deposit=body.deposit,
+        payment_cycle=body.payment_cycle,
+        payment_day=body.payment_day,
+        fixed_fees=body.fixed_fees,
+        sign_date=body.sign_date,
+        contract_files=body.contract_files,
+        remark=body.remark,
+        force=body.force,
+        electric_deposit=body.electric_deposit,
+        adults=body.adults,
+        children=body.children,
+        initial_electric_reading=body.initial_electric_reading,
+        operator_id=user.id,
+    )
 
     log_op(
         db,
@@ -280,25 +275,21 @@ def renew_lease(lease_id: int, body: RenewIn, request: Request, db: Session = De
 
 
 def _renew(lease_id: int, body: RenewIn, request: Request, db: Session, user) -> dict:
-    try:
-        lease, new_lease = lease_creation.create_renewal(
-            db,
-            lease_id=lease_id,
-            end_date=body.end_date,
-            rent_price=body.rent_price,
-            deposit=body.deposit,
-            payment_cycle=body.payment_cycle,
-            payment_day=body.payment_day,
-            fixed_fees=body.fixed_fees,
-            remark=body.remark,
-            electric_deposit=body.electric_deposit,
-            operator_id=user.id,
-            adults=body.adults,
-            children=body.children,
-        )
-    except AppError:
-        db.rollback()
-        raise
+    lease, new_lease = lease_creation.create_renewal(
+        db,
+        lease_id=lease_id,
+        end_date=body.end_date,
+        rent_price=body.rent_price,
+        deposit=body.deposit,
+        payment_cycle=body.payment_cycle,
+        payment_day=body.payment_day,
+        fixed_fees=body.fixed_fees,
+        remark=body.remark,
+        electric_deposit=body.electric_deposit,
+        operator_id=user.id,
+        adults=body.adults,
+        children=body.children,
+    )
     log_op(
         db,
         user.id,

@@ -383,10 +383,11 @@ watch(contextHeader, (header) => {
     contextObserver.observe(element)
   }
 })
-const canRenew = computed(() => ['active', 'expiring', 'expired'].includes(lease.value.status))
+// 放不放续约 / 退租 / 取消入口由后端给（所有者 domain/occupancy.lease_actions），这里不列状态。
 // 待生效合同还没开始履行，只能取消，不能走退租结算
-const canCheckout = computed(() => ['active', 'expiring', 'expired'].includes(lease.value.status))
-const canCancel = computed(() => lease.value.status === 'pending')
+const canRenew = computed(() => Boolean(lease.value.can_renew))
+const canCheckout = computed(() => Boolean(lease.value.can_checkout))
+const canCancel = computed(() => Boolean(lease.value.can_cancel))
 const { cancelling, cancelPendingLease } = useLeaseCancel()
 const cancelPending = async () => {
   if (await cancelPendingLease(lease.value)) load()

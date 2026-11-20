@@ -63,6 +63,8 @@ const refund = {
   due_date: '2026-09-30',
   status: 'unpaid',
   effective_status: 'unpaid',
+  // 改金额入口放给谁，由后端按 refund_adjustment.amount_edit_policy 给：all / admin / none
+  amount_edit: 'admin',
 }
 const rent = {
   id: 42,
@@ -80,6 +82,7 @@ const rent = {
   due_date: '2026-09-30',
   status: 'unpaid',
   effective_status: 'unpaid',
+  amount_edit: 'all',
 }
 
 beforeEach(() => {
@@ -546,8 +549,8 @@ describe('BillList 收据撤销与重签', () => {
 
 describe('BillList 调整账单（D2 / D4）与多缴说明', () => {
   const partialRent = { ...rent, id: 43, amount_due: 1000, amount_received: 600, status: 'partial', effective_status: 'partial' }
-  const depositBill = { ...rent, id: 44, type: 'deposit', type_label: '押金', amount_due: 1000, amount_received: 300, status: 'partial', effective_status: 'partial' }
-  const overpaidRent = { ...rent, id: 45, amount_due: 357.14, amount_received: 1000, status: 'paid', effective_status: 'paid', detail: { rent: 357.14, overpaid_out: 642.86 } }
+  const depositBill = { ...rent, id: 44, type: 'deposit', type_label: '押金', amount_due: 1000, amount_received: 300, status: 'partial', effective_status: 'partial', amount_edit: 'admin' }
+  const overpaidRent = { ...rent, id: 45, amount_due: 357.14, amount_received: 1000, status: 'paid', effective_status: 'paid', amount_edit: 'none', detail: { rent: 357.14, overpaid_out: 642.86 } }
   const listWith = (rows) => apiMocks.listBills.mockResolvedValue({
     items: rows, total: rows.length,
     summary: { status_counts: {}, income_due: 0, income_received: 0, income_remaining: 0, deposit_received: 0, refund_due: 0, refund_received: 0, refund_remaining: 0 },
@@ -569,7 +572,7 @@ describe('BillList 调整账单（D2 / D4）与多缴说明', () => {
   })
 
   it('C-11：已结清的单也能打开调整改备注，金额锁定并说明原因', async () => {
-    const paidRent = { ...rent, id: 48, amount_received: 1200, status: 'paid', effective_status: 'paid' }
+    const paidRent = { ...rent, id: 48, amount_received: 1200, status: 'paid', effective_status: 'paid', amount_edit: 'none' }
     listWith([paidRent])
     apiMocks.updateBill.mockResolvedValue({ id: 48 })
     const wrapper = mountList()
@@ -586,8 +589,8 @@ describe('BillList 调整账单（D2 / D4）与多缴说明', () => {
   })
 
   it('D4：已结清但挂着追加扣款的押金退还单，管理员仍有调整入口（改高撤销扣款）；没挂扣款的已结清退还单没有', async () => {
-    const settledWithDeduction = { ...refund, id: 46, amount_due: 0, amount_received: 0, status: 'paid', effective_status: 'paid', can_raise_settled_refund: true }
-    const settledPlain = { ...refund, id: 47, amount_due: 500, amount_received: 500, status: 'paid', effective_status: 'paid', can_raise_settled_refund: false }
+    const settledWithDeduction = { ...refund, id: 46, amount_due: 0, amount_received: 0, status: 'paid', effective_status: 'paid', can_raise_settled_refund: true, amount_edit: 'admin' }
+    const settledPlain = { ...refund, id: 47, amount_due: 500, amount_received: 500, status: 'paid', effective_status: 'paid', can_raise_settled_refund: false, amount_edit: 'none' }
     listWith([settledWithDeduction, settledPlain])
     userMock.isAdmin = true
     let wrapper = mountList()

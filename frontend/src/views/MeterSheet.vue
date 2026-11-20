@@ -62,7 +62,7 @@
         <article v-if="guidedRow" class="guided-card">
           <header class="guided-card-head">
             <div class="meter-room-cell"><RoomCode :code="guidedRow.room_no" /><strong>{{ guidedRow.tenant_name || '空置' }}</strong><span v-if="segmentLabel(guidedRow)" class="segment-tag num" :title="segmentHint(guidedRow)">{{ segmentLabel(guidedRow) }}</span></div>
-            <MeterStatus :row="guidedRow" />
+            <MeterRowStatus :row="guidedRow" :check-hint="electricCheckHint(guidedRow.electric)" />
           </header>
           <div class="guided-last-reading" role="status">
             <span>上次电表读数</span>
@@ -71,12 +71,12 @@
           </div>
           <section class="guided-section" :aria-label="`${guidedRow.room_no}水费录入`">
             <div class="utility-heading"><h3><UIcon name="i-lucide-droplets" aria-hidden="true" />水费</h3><span>按人数或金额</span></div>
-            <WaterInput :row="guidedRow" />
+            <MeterWaterInput v-bind="waterBind(guidedRow)" />
             <div class="guided-amount"><span>本月水费</span><AmountValue :value="waterPreview(guidedRow.water)" tone="ok" /></div>
           </section>
           <section class="guided-section" :aria-label="`${guidedRow.room_no}电费录入`">
             <div class="utility-heading"><h3><UIcon name="i-lucide-zap" aria-hidden="true" />电费</h3><span>按电表读数</span></div>
-            <div class="guided-electric-line"><MeterInput :cell="guidedRow.electric" unit="度" :row="guidedRow" @change="updateCell(guidedRow.electric, $event)" /><span class="guided-usage"><span>用电量</span><strong class="num">{{ calcUsage(guidedRow.electric) ?? '—' }} 度</strong></span><AmountValue :value="calcAmount(guidedRow.electric)" tone="ok" /></div>
+            <div class="guided-electric-line"><MeterReadingInput v-bind="readingBind(guidedRow)" /><span class="guided-usage"><span>用电量</span><strong class="num">{{ calcUsage(guidedRow.electric) ?? '—' }} 度</strong></span><AmountValue :value="calcAmount(guidedRow.electric)" tone="ok" /></div>
             <p v-if="guidedRow.electric.error" class="guided-alert danger" role="alert">{{ guidedRow.electric.error }}</p>
             <p v-else-if="electricCheckHint(guidedRow.electric)" class="guided-alert warning" role="status"><UIcon name="i-lucide-triangle-alert" aria-hidden="true" />{{ electricCheckHint(guidedRow.electric) }}</p>
           </section>
@@ -98,10 +98,10 @@
           <template #room="{ row }">
             <div class="meter-room-cell"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.tenant_name || '空置' }}</span><span v-if="segmentLabel(row)" class="segment-tag num" :title="segmentHint(row)">{{ segmentLabel(row) }}</span></div>
           </template>
-          <template #waterEdit="{ row }"><WaterInput :row="row" /></template>
+          <template #waterEdit="{ row }"><MeterWaterInput v-bind="waterBind(row)" /></template>
           <template #waterAmount="{ row }"><span :title="`单价（大人 / 小孩）${waterPriceText(row.water)}`"><AmountValue :value="waterPreview(row.water)" tone="ok" /></span></template>
           <template #electricPrevious="{ row }"><span class="num">{{ row.electric.previous_reading ?? '—' }}</span></template>
-          <template #electricEdit="{ row }"><MeterInput :cell="row.electric" unit="度" :row="row" @change="updateCell(row.electric, $event)" /></template>
+          <template #electricEdit="{ row }"><MeterReadingInput v-bind="readingBind(row)" /></template>
           <template #electricUsage="{ row }">
             <span class="usage-cell">
               <i class="usage-bar" :style="{ width: usageWidth(row.electric) }" aria-hidden="true" />
@@ -109,25 +109,25 @@
             </span>
           </template>
           <template #electricAmount="{ row }"><AmountValue :value="calcAmount(row.electric)" tone="ok" /></template>
-          <template #status="{ row }"><MeterStatus :row="row" /></template>
+          <template #status="{ row }"><MeterRowStatus :row="row" :check-hint="electricCheckHint(row.electric)" /></template>
         </DataTable>
       </div>
 
       <div class="mobile-only stack-cards">
         <div v-if="loading" class="stack-card stack-card-loading">正在加载抄表数据…</div>
         <div v-for="row in visibleRows" v-else :key="rowKey(row)" class="stack-card meter-card">
-          <div class="flex-between"><div class="meter-room-cell"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.tenant_name || '空置' }}</span><span v-if="segmentLabel(row)" class="segment-tag num" :title="segmentHint(row)">{{ segmentLabel(row) }}</span></div><MeterStatus :row="row" /></div>
+          <div class="flex-between"><div class="meter-room-cell"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.tenant_name || '空置' }}</span><span v-if="segmentLabel(row)" class="segment-tag num" :title="segmentHint(row)">{{ segmentLabel(row) }}</span></div><MeterRowStatus :row="row" :check-hint="electricCheckHint(row.electric)" /></div>
           <section class="utility-block water-block" :aria-label="`${row.room_no}水费录入`">
             <div class="utility-heading"><h3><UIcon name="i-lucide-droplets" aria-hidden="true" />水费</h3><span>按人数或金额</span></div>
             <div class="meter-row water-row">
               <span class="text-muted num water-price">单价 {{ waterPriceText(row.water) }}</span>
-              <WaterInput :row="row" />
+              <MeterWaterInput v-bind="waterBind(row)" />
               <div class="utility-total"><span>水费金额</span><AmountValue :value="waterPreview(row.water)" tone="ok" /></div>
             </div>
           </section>
           <section class="utility-block electric-block" :aria-label="`${row.room_no}电费录入`">
             <div class="utility-heading"><h3><UIcon name="i-lucide-zap" aria-hidden="true" />电费</h3><span>按电表读数</span></div>
-            <MeterMobileRow label="本次读数" unit="度" :cell="row.electric" :row="row" @change="updateCell(row.electric, $event)" />
+            <MeterMobileRow title="本次读数" unit="度" v-bind="readingBind(row)" />
           </section>
         </div>
         <div v-if="!loading && !visibleRows.length" class="empty-state">该账期没有在租房间</div>
@@ -152,14 +152,16 @@
 </template>
 
 <script setup>
-import { computed, defineComponent, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
-import UInputNumber from '@nuxt/ui/components/InputNumber.vue'
 import { getMeterSheet, batchMeter, batchWaterCharges, deleteWaterCharge } from '../api'
 import { money, normalizePeriod, periodStr } from '../utils/format'
 import { meterAmount, meterUsage } from '../utils/meterMoney'
-import { headcountLimits, headcountText } from '../utils/headcount'
+import { isReadingChanged } from '../utils/meterReading'
+import { courtyardOptions } from '../utils/options'
+import { queryId } from '../utils/routeQuery'
 import { useMetaStore } from '../stores/meta'
+import { useAppStore } from '../stores/app'
 import PageHeader from '../components/ui/PageHeader.vue'
 import DataTable from '../components/ui/DataTable.vue'
 import AmountValue from '../components/ui/AmountValue.vue'
@@ -167,6 +169,10 @@ import StateMarker from '../components/ui/StateMarker.vue'
 import RoomCode from '../components/ui/RoomCode.vue'
 import LoadState from '../components/ui/LoadState.vue'
 import PeriodInput from '../components/ui/PeriodInput.vue'
+import MeterMobileRow from '../components/meter/MeterMobileRow.vue'
+import MeterReadingInput from '../components/meter/MeterReadingInput.vue'
+import MeterRowStatus from '../components/meter/MeterRowStatus.vue'
+import MeterWaterInput from '../components/meter/MeterWaterInput.vue'
 import { notify, confirmAction } from '../services/feedback'
 import { handledByRequestLayer } from '../api/request'
 import { registerUnsaved } from '../utils/unsaved'
@@ -175,17 +181,10 @@ import {
   waterItem as checkWaterItem, waterPreview, waterPriceText, waterState,
 } from '../utils/meterWater'
 
-// 入住人数上下限取自后端（GET /config 的 `_limits`，所有者 domain/limits.py）
-const hc = computed(headcountLimits)
-
 const meta = useMetaStore()
 const route = useRoute()
 const courtyards = computed(() => meta.courtyards)
-const courtyardItems = computed(() => [{ label: '全部院落', value: null }, ...(courtyards.value || []).map((courtyard) => ({ label: courtyard.name, value: courtyard.id }))])
-const queryId = (value) => {
-  const parsed = Number(Array.isArray(value) ? value[0] : value)
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null
-}
+const courtyardItems = computed(() => courtyardOptions(courtyards.value, { all: true }))
 const courtyardId = ref(queryId(route?.query?.courtyard_id))
 // 从「本月要做的事」或收款提醒跳来时带着账期
 const period = ref(normalizePeriod(Array.isArray(route?.query?.period) ? route.query.period[0] : route?.query?.period) || periodStr())
@@ -193,11 +192,13 @@ const rows = ref([])
 // 抄表接口按院落取整页，没有房间参数；筛选房间后只保存可见项目，避免写入隐藏房间的预填水费。
 const roomFilter = ref(queryId(route?.query?.room_id))
 const leaseFilter = ref(queryId(route?.query?.lease_id))
-const simpleMode = ref(document.documentElement.classList.contains('simple-mode'))
+// 简洁模式的唯一来源是 app store（它负责写 localStorage 与 <html> 上的 class），这里不自己读 DOM
+const appStore = useAppStore()
+const simpleMode = computed(() => appStore.simpleHome)
 const readLocal = (key) => {
   try { return localStorage.getItem(key) } catch { return null }
 }
-const entryMode = ref(simpleMode.value || readLocal('simple-home') === 'true' ? 'guided' : (readLocal('meter-entry-mode') || 'table'))
+const entryMode = ref(simpleMode.value ? 'guided' : (readLocal('meter-entry-mode') || 'table'))
 if (!['guided', 'table'].includes(entryMode.value)) entryMode.value = 'table'
 const setEntryMode = (mode) => {
   if (!['guided', 'table'].includes(mode)) return
@@ -273,13 +274,10 @@ const electricCheckHint = (cell) => {
   const usage = calcUsage(cell)
   const context = cell.usage_warning_context
   if (usage != null && usage > 0 && context) {
-    if (context.zero_reference) {
-      return `上个账期 ${context.previous_period} 的用电量为 0 度，本次为 ${usage} 度，请再核对一次表盘。`
-    }
-    if (context.threshold != null && usage > Number(context.threshold)) {
-      return `本次用电 ${usage} 度，超过上个账期 ${context.previous_period} 的 ${context.previous_usage} 度的 ${context.multiplier} 倍，请再核对一次表盘。`
-    }
-    return ''
+    // 阈值与文案都取后端给的参考（所有者 utility_billing）：这里只把还没保存的本次用量代进去，
+    // 让用户边输边看到与保存后一致的提示。`{usage}` 是后端文案模板里的占位符
+    const over = context.zero_reference || (context.threshold != null && usage > Number(context.threshold))
+    return over ? String(context.message_template || '请再核对一次表盘。').replace('{usage}', usage) : ''
   }
   // 没有可比较的上下文时，已保存的服务端提示仍可回显；一旦用户改动读数，
   // 上面的当前 edit 值优先，避免旧 warning 粘在新输入上。
@@ -346,90 +344,26 @@ const updateWater = (cell, patch) => {
 
 const waterItem = (row) => checkWaterItem(row, meta.limits?.moneyMax)
 
-// 紧凑的「大人 [n]」「小孩 [n]」输入：标签贴在输入框左侧，参与 Enter 跳格
-const headcountInput = (cell, key, text, min, max, ariaLabel, disabled, muted = false) => h('label', { class: ['headcount-input', { muted }] }, [
-  h('span', { class: 'headcount-label' }, text),
-  h(UInputNumber, {
-    modelValue: cell[key],
-    'onUpdate:modelValue': (value) => updateWater(cell, { [key]: value }),
-    min,
-    max,
-    step: 1,
-    disabled,
-    class: ['meter-input', 'water-count', { 'is-dirty': waterState(cell) === 'dirty' }],
-    'data-meter-input': true,
-    'aria-label': ariaLabel,
-    onKeyup: (event) => { if (event.key === 'Enter') onMeterEnter(event) },
-  }),
-])
-
-const WaterInput = defineComponent({
-  name: 'WaterInput',
-  props: { row: { type: Object, required: true } },
-  setup(props) {
-    return () => {
-      const cell = props.row.water
-      const label = `${props.row.room_no}${segmentLabel(props.row) ? `（${segmentLabel(props.row)}）` : ''}`
-      const state = waterState(cell)
-      if (state === 'legacy') {
-        return h('div', { class: 'water-cell locked' }, [
-          h('span', { class: 'num' }, `历史水表 ${money(cell.legacy_amount)}`),
-          h('span', { class: 'water-flag text-muted' }, '该账期以前按水表计'),
-        ])
-      }
-      if (cell.locked) {
-        const text = !waterHasRecord(cell) ? '未录' : cell.mode === 'amount' ? '按金额' : headcountText(cell.adults, cell.children)
-        return h('div', { class: 'water-cell locked' }, [h('span', { class: 'num' }, text), h('span', { class: 'water-flag text-muted' }, '已锁定')])
-      }
-      const disabled = cellDisabled(cell)
-      const amountMode = cell.editMode === 'amount'
-      // 按钮文字缩成两个字省宽度，读屏仍读完整名称（aria-label）
-      const modeButton = (mode, text, full) => h('button', {
-        type: 'button',
-        class: ['water-mode', { active: cell.editMode === mode }],
-        'aria-label': full,
-        'aria-pressed': cell.editMode === mode,
-        disabled,
-        onClick: () => updateWater(cell, { editMode: mode }),
-      }, text)
-      return h('div', { class: 'water-cell' }, [
-        h('div', { class: 'water-mode-group', role: 'group', 'aria-label': `${label}水费录入方式` }, [modeButton('persons', '人数', '按人数'), modeButton('amount', '金额', '按金额')]),
-        h('div', { class: 'water-input-line' }, [
-          amountMode
-            ? h(UInputNumber, {
-              modelValue: cell.editAmount,
-              'onUpdate:modelValue': (value) => updateWater(cell, { editAmount: value }),
-              min: 0,
-              max: meta.limits.moneyMax,
-              step: 1,
-              stepSnapping: false,
-              formatOptions: { minimumFractionDigits: 2, maximumFractionDigits: 2 },
-              disabled,
-              placeholder: '本月水费金额',
-              class: 'meter-input water-input',
-              'data-meter-input': true,
-              'aria-label': `${label}本月水费金额（元）`,
-              onKeyup: (event) => { if (event.key === 'Enter') onMeterEnter(event) },
-            })
-            : [
-              headcountInput(cell, 'editAdults', '大人', hc.value.adultsMin, hc.value.adultsMax, `${label}本月水费大人数`, disabled),
-              // 小孩为 0 时弱化显示，不抢视线；有小孩时与大人同等显示
-              headcountInput(cell, 'editChildren', '小孩', hc.value.childrenMin, hc.value.childrenMax, `${label}本月水费小孩数`, disabled, !Number(cell.editChildren)),
-            ],
-          waterHasRecord(cell)
-            ? h('button', {
-              type: 'button',
-              class: 'water-delete',
-              disabled,
-              'aria-label': `删除${label}本月水费记录`,
-              onClick: () => removeWater(props.row),
-            }, '删除')
-            : null,
-        ]),
-        cell.error ? h('span', { class: 'meter-error' }, cell.error) : null,
-      ])
-    }
-  },
+// 水费格 / 电表格是独立组件（components/meter）：它们只渲染与发事件，改值、删除、Enter 跳格
+// 都回到这里处理，因为保存状态（loading / saving / saveResult）在页面上。
+// 下面两个函数给出一格要的全部 props 与事件，模板里 v-bind 一次。
+const inputLabel = (row) => `${row.room_no}${segmentLabel(row) ? `（${segmentLabel(row)}）` : ''}`
+const waterBind = (row) => ({
+  row,
+  label: inputLabel(row),
+  disabled: cellDisabled(row.water),
+  moneyMax: meta.limits?.moneyMax,
+  onUpdate: (patch) => updateWater(row.water, patch),
+  onRemove: () => removeWater(row),
+  onEnter: onMeterEnter,
+})
+const readingBind = (row) => ({
+  cell: row.electric,
+  label: `${inputLabel(row)}本次度读数`,
+  disabled: cellDisabled(row.electric),
+  max: meta.limits?.readingMax,
+  onChange: (value) => updateCell(row.electric, value),
+  onEnter: onMeterEnter,
 })
 
 const removeWater = async (row) => {
@@ -460,9 +394,7 @@ const removeWater = async (row) => {
   }
 }
 
-const isCellChanged = (cell) =>
-  cell.edit !== null && cell.edit !== undefined &&
-  (cell.__original === null || cell.__original === undefined || +cell.edit !== +cell.__original)
+const isCellChanged = isReadingChanged
 
 const cellDisabled = (cell) => Boolean(cell.locked || loading.value || saving.value)
 const contextMatchesLoaded = computed(() =>
@@ -517,87 +449,6 @@ const updateCell = (cell, value) => {
   cell.error = null
   saveResult.value = null
 }
-
-const MeterInput = defineComponent({
-  name: 'MeterInput',
-  emits: ['change'],
-  props: {
-    cell: { type: Object, required: true },
-    row: { type: Object, required: true },
-    unit: { type: String, default: '' },
-  },
-  setup(props, { emit }) {
-    return () => h('div', { class: ['meter-input-wrap', { 'is-dirty': isCellChanged(props.cell) }] }, [
-      h(UInputNumber, {
-        modelValue: props.cell.edit,
-        'onUpdate:modelValue': (value) => emit('change', value),
-        // 下限只给 0：电表不会倒转，但下限设成上次读数的话，NumberField 失焦时会把手误的 120
-        // 悄悄夹成上次读数 1250，按 0 用量入库（C-01）。低于上次读数在状态列标红，保存时后端拒绝这一格
-        min: 0,
-        max: meta.limits.readingMax,
-        step: 0.01,
-        stepSnapping: false,
-        formatOptions: { minimumFractionDigits: 2, maximumFractionDigits: 2 },
-        disabled: cellDisabled(props.cell),
-        placeholder: '读数',
-        class: ['meter-input', { 'is-dirty': isCellChanged(props.cell) }],
-        'data-meter-input': true,
-        'aria-label': `${props.row.room_no}${segmentLabel(props.row) ? `（${segmentLabel(props.row)}）` : ''}本次${props.unit}读数`,
-        onKeyup: (event) => { if (event.key === 'Enter') onMeterEnter(event) },
-      }),
-      props.cell.error ? h('span', { class: 'meter-error' }, props.cell.error) : null,
-    ])
-  },
-})
-
-const MeterStatus = defineComponent({
-  name: 'MeterStatus',
-  props: { row: { type: Object, required: true } },
-  setup(props) {
-    return () => {
-      const { water, electric } = props.row
-      const cells = [water, electric]
-      const hasError = cells.some((cell) => cell.error)
-      const waterSt = waterState(water)
-      const hasDirty = isCellChanged(electric) || waterSt === 'dirty'
-      const hasPrefill = waterSt === 'prefill'
-      const hasLocked = cells.some((cell) => cell.locked)
-      const firstReading = electric.previous_reading === null || electric.previous_reading === undefined
-      const belowLast = isCellChanged(electric) && !firstReading && !isBlankValue(electric.edit) && calcUsage(electric) === null
-      const hasUsageWarning = Boolean(electricCheckHint(electric))
-      const waterUnset = waterSt === 'empty'
-      const statuses = []
-      if (hasError || belowLast) statuses.push({ label: belowLast ? '低于上次读数' : '有错误', color: 'var(--danger)' })
-      if (hasUsageWarning) statuses.push({ label: '请核对用量', color: 'var(--warning)' })
-      if (hasDirty) statuses.push({ label: '未保存', color: 'var(--warning)' })
-      if (hasPrefill) statuses.push({ label: '预填待确认', color: 'var(--info)' })
-      if (hasLocked) statuses.push({ label: '已锁定', color: 'var(--neutral)' })
-      if (!statuses.length) statuses.push({ label: waterUnset ? '本月不录水费' : firstReading ? '首次抄表' : '已录入', color: waterUnset ? 'var(--neutral)' : 'var(--success)' })
-      return h('span', { class: 'meter-status', title: cells.find((cell) => cell.error)?.error || undefined },
-        statuses.map(({ label, color }) => h('span', { class: 'status-item', key: label }, [h(StateMarker, { color }), h('span', label)])))
-    }
-  },
-})
-
-const MeterMobileRow = defineComponent({
-  name: 'MeterMobileRow',
-  emits: ['change'],
-  props: {
-    label: { type: String, required: true },
-    unit: { type: String, required: true },
-    cell: { type: Object, required: true },
-    row: { type: Object, required: true },
-  },
-  setup(props, { emit }) {
-    return () => h('div', { class: 'meter-row' }, [
-      h('span', { class: 'meter-name' }, props.label),
-      h('span', { class: 'text-muted num' }, `上次 ${props.cell.previous_reading ?? '—'}`),
-      h(MeterInput, { cell: props.cell, row: props.row, unit: props.unit, onChange: (value) => emit('change', value) }),
-      h('span', { class: 'usage num' }, calcUsage(props.cell) === null ? '—' : `${calcUsage(props.cell)} ${props.unit} ·`),
-      h(AmountValue, { value: calcAmount(props.cell), tone: 'ok' }),
-    ])
-  },
-})
 
 // Enter 跳到下一个可编辑的抄表输入框（像 Excel 一样连续录入），最后一格则失焦。
 // 过滤 offsetParent 为 null 的节点：隐藏的移动端卡片输入框不能进入焦点链，否则跳格中断
@@ -866,17 +717,12 @@ watch(() => [route?.query?.room_id, route?.query?.lease_id, route?.query?.courty
   }
 })
 
-let simpleModeObserver
+// 页面开着时切到简洁模式：跟着换成逐户抄表
+watch(simpleMode, (on) => {
+  if (on && entryMode.value !== 'guided') setEntryMode('guided')
+})
 onMounted(async () => {
   mounted = true
-  if (typeof MutationObserver === 'function') {
-    simpleModeObserver = new MutationObserver(() => {
-      const next = document.documentElement.classList.contains('simple-mode')
-      simpleMode.value = next
-      if (next && entryMode.value !== 'guided') setEntryMode('guided')
-    })
-    simpleModeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
-  }
   await meta.ensure()
   if (mounted) await load()
 })
@@ -893,7 +739,6 @@ const unregisterUnsaved = registerUnsaved(hasUnsaved)
 
 onBeforeUnmount(() => {
   mounted = false
-  simpleModeObserver?.disconnect()
   loadVersion += 1
   window.removeEventListener('beforeunload', beforeUnload)
   unregisterUnsaved()

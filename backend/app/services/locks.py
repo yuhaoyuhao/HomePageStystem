@@ -9,7 +9,7 @@
 `deposit_settlement`（结算账单）、`payment_service`（单张账单）和若干路由里的裸
 `with_for_update()`，顺序只写在各自的注释里。现在入口都在这里，顺序也只在这里。
 
-合同写入另有一把应用级命名锁（`lease_lifecycle.run_lease_write`），它串行化「状态推进 /
+合同写入另有一把应用级命名锁（`lease_write_lock.run_lease_write`），它串行化「状态推进 /
 出账 / 签约 / 退租」这几条批量路径；本模块管的是它里面（以及它之外）的行锁顺序。
 
 **锁序自检**：设了环境变量 `LOCK_ORDER_STRICT=1`（测试默认开启，见 tests/conftest.py）时，
@@ -17,7 +17,8 @@
 savepoint 不重置。业务代码不直接写 `with_for_update()`：固定形态的锁用下面的 `lock_*`，
 其余查询经 `for_update()` 加锁（tests/test_lock_order.py 扫描源码守这条）。
 
-本模块只 import 模型与错误码，不 import 任何 service，所有 service 都可以依赖它。
+本模块只 import 模型、错误码与 `lease_write_lock`（它同样不依赖任何 service），
+所有其他 service 都可以依赖它。
 """
 import os
 from typing import Iterable
@@ -27,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from ..core.errors import AppError, BILL_NOT_FOUND
 from ..models.models import Bill, Lease, Room, SysUser, Tenant
+from .lease_write_lock import write_lock_held
 
 ROOM, TENANT, LEASE, BILL = 10, 20, 30, 40
 _LEVEL_NAMES = {ROOM: "房间", TENANT: "租客", LEASE: "合同", BILL: "账单"}
@@ -91,12 +93,10 @@ def note(db: Session, level: int, ids: Iterable[int] | None = None) -> None:
 def new_round(db: Session) -> None:
     """批量路径（抄表 / 水费批量录入、Excel 合同导入）在同一事务里处理下一条之前调用：锁序从头计。
 
-    **只有**整批都在合同写锁（`lease_lifecycle.run_lease_write`）里的路径可以用——那把命名锁
+    **只有**整批都在合同写锁（`lease_write_lock.run_lease_write`）里的路径可以用——那把命名锁
     让整批与其他签约 / 出账串行，条与条之间按不同顺序取锁也不会与别人交叉等待。
     严格模式下没持有命名锁就调用会抛 `LockOrderError`。
     """
-    from .lease_lifecycle import write_lock_held  # lease_lifecycle 依赖本模块，这里延迟导入
-
     if _strict() and not write_lock_held():
         raise LockOrderError("new_round 只能在合同写锁（run_lease_write）里调用")
     _begin(db)

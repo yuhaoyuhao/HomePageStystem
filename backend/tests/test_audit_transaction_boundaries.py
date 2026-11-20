@@ -5,7 +5,7 @@ import pytest
 
 from app.api.v1 import bills, imports, repairs
 from app.api.router import api_router
-from app.core.deps import sync_state
+from app.api.deps import sync_state
 from app.services import bill_service
 
 

@@ -347,6 +347,7 @@ import { confirmAction, notify } from '../services/feedback'
 import { useMetaStore } from '../stores/meta'
 import { addDays, addMonths, configValueOf, genderOptions, money, todayStr, PAY_CYCLE, ROOM_STATUS } from '../utils/format'
 import { sumAmounts } from '../utils/meterMoney'
+import { courtyardOptions } from '../utils/options'
 import { headcountLimits, childrenOrZero, headcountError, headcountText } from '../utils/headcount'
 import ListPagination from '../components/ui/ListPagination.vue'
 import LoadState from '../components/ui/LoadState.vue'
@@ -370,7 +371,7 @@ const steps = [
 ]
 const step = ref(0)
 const selectedCourtyard = ref(null)
-const courtyardItems = computed(() => courtyards.value.map((courtyard) => ({ label: courtyard.name, value: courtyard.id })))
+const courtyardItems = computed(() => courtyardOptions(courtyards.value))
 
 const vacantRooms = ref([])
 const roomLoading = ref(false)

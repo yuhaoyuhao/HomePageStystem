@@ -131,7 +131,9 @@ export const percentText = (value) => {
 export const isLongKpiText = (text) => String(text ?? '').length >= 13
 
 // ---------- 账单余额 ----------
-const cents = (v) => Math.round(Number(v || 0) * 100)
+/** 金额换成整数分：比较两个金额大小、算差额前先换，不拿浮点数直接比（0.1 + 0.2 !== 0.3）。 */
+export const toCents = (v) => Math.round(Number(v || 0) * 100)
+const cents = toCents
 
 /** 账单待收（退款单为待退）：不为负，已作废为 0。 */
 export const billRemaining = (bill) => {

@@ -1,4 +1,4 @@
-"""写路由的锁策略：每条写路由要么进合同写锁（`lease_lifecycle.run_lease_write`），要么在下面
+"""写路由的锁策略：每条写路由要么进合同写锁（`lease_write_lock.run_lease_write`），要么在下面
 的豁免表里写明为什么不用（ADR-0004 补充）。
 
 以前「新增写路由要不要进锁」只靠人记得：39 条写路由里 16 条手工包了 run_lease_write，

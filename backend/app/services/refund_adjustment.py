@@ -114,6 +114,22 @@ def reopens_settled_refund(db: Session, bill: Bill, new_amount: Decimal) -> bool
     return q2(new_amount) > q2(bill.amount_due) and bool(deductions_of(db, bill))
 
 
+def amount_edit_policy(bill: Bill, can_raise_settled_refund: bool) -> str:
+    """账单列表上「改金额」入口放给谁：`"all"` 谁都能改、`"admin"` 仅管理员、`"none"` 不能改。
+
+    与 `edit_bill` 的改额规则同一口径（D2 / D4 / ADR-0007），前端按它显示，不自己列条件：
+    - 已结清的押金退还单：挂着可撤销的追加扣款时管理员可改高（`can_raise_settled_refund`，
+      由 `settled_refunds_with_deductions` 批量查出），否则不能改
+    - 其余只有未结清的单（含部分已收）能改；押金单与押金退还单仅管理员
+    应缴日与备注不在此列：未作废的单谁都能改。
+    """
+    if bill_kind.is_refund(bill.type) and bill.status == "paid":
+        return "admin" if can_raise_settled_refund else "none"
+    if bill.status not in ("unpaid", "partial"):
+        return "none"
+    return "admin" if bill.type in bill_kind.DEPOSIT_CODES else "all"
+
+
 def _set_refund_amount(refund_bill: Bill, amount: Decimal, overpaid: Decimal) -> None:
     charges = Charges.of(refund_bill).adjust_total_to(amount)
     new_over = q2(max(overpaid, Decimal("0")))
@@ -142,23 +158,23 @@ def _deduct(db: Session, refund_bill: Bill, amount: Decimal, operator_id: int) -
     )
     deduction.refund_source_bill_id = refund_bill.id
     db.flush()
-    for prefix, part in (
-        (ledger_keys.DEPOSIT_OFFSET_PREFIX, from_deposit),
+    for kind, part in (
+        (flows.DEPOSIT, from_deposit),
         # 动用的多缴（决定 C）：ovp-deduct 流水计改单当天「其他」收入，不再「退租账期少冲回」
-        (ledger_keys.OVERPAID_DEDUCT_PREFIX, from_overpaid),
+        (flows.DEDUCTION, from_overpaid),
     ):
         if part <= 0:
             continue
-        label = "押金" if prefix == ledger_keys.DEPOSIT_OFFSET_PREFIX else "多缴"
+        label = "押金" if kind == flows.DEPOSIT else "多缴"
         payment_service.record_offset(
             db,
             bill_id=deduction.id,
             amount=part,
-            flow_kind=flows.kind_for_prefix(prefix),
+            flow_kind=kind,
             settlement_lease_id=lease.id,
             operator_id=operator_id,
             paid_at=at,
-            idempotency_key=ledger_keys.offset_key(prefix, lease.id, deduction.id),
+            idempotency_key=ledger_keys.offset_key(flows.key_prefix(kind), lease.id, deduction.id),
             remark=f"{DEDUCTION_REMARK}：{label}抵扣",
         )
     refund_bill.remark = append_remark(

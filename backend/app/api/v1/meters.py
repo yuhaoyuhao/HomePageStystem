@@ -19,7 +19,7 @@ from ...domain.periods import period_range
 from ...core.response import ok, paginate
 from ...services import locks, meter_chain, utility_billing, water_fee
 from ...services.audit import client_ip, log_op
-from ...services.lease_lifecycle import run_lease_write
+from ...services.lease_write_lock import run_lease_write
 from ...utils.timez import today
 
 router = APIRouter(prefix="/meter-readings", tags=["抄表"])
@@ -182,69 +182,55 @@ def batch_create(body: MeterBatchIn, request: Request, db: Session = Depends(get
 
 
 def _batch_create(body: MeterBatchIn, request: Request, db: Session, user):
-    # 同一批次内同一房间同一表（同一段）只允许一条，重复行会在唯一约束上炸 500，先给出明确 400
-    seen = set()
+    # 每条先解析一次「房间 / 读数日期 / 归属合同段」，下面的重复检查、水表拒绝、核对参考、
+    # 逐行写入共用这一份（以前四段各自 db.get(Room) + resolve_lease）。
+    # 归属解析失败的行：seg_lease 保留请求里的合同 id、错误留到逐行写入时报——不能把两条
+    # 本来各自非法的行误判成同一段后遮掉原始错误。
+    prepared = []
     for item in body.items:
-        # 先按读数日期解析合同段，再做批次重复检查。只用请求里的 lease_id
-        # 会把同房同表、不同日期的两段自动归属读数都视成 (room, meter, None)
-        # 的重复项，月中换租无法在一批提交。
         room = db.get(Room, item.room_id)
-        resolved_lease_id = item.lease_id
+        reading_date = item.reading_date or today()
+        seg_lease, resolve_error = item.lease_id, None
         if room is not None:
             try:
-                resolved_lease_id = utility_billing.resolve_lease(
-                    db, room, body.period, item.reading_date or today(), item.lease_id
-                )
-            except HTTPException:
-                # 归属错误由下面逐行处理；这里保留请求里的合同 id，避免把两条
-                # 本来各自非法的行误判成同一段后遮掉原始错误。
-                resolved_lease_id = item.lease_id
-        key = (item.room_id, item.meter_type, resolved_lease_id)
+                seg_lease = utility_billing.resolve_lease(db, room, body.period, reading_date, item.lease_id)
+            except HTTPException as e:
+                resolve_error = e
+        prepared.append((item, room, reading_date, seg_lease, resolve_error))
+
+    # 同一批次内同一房间同一表（同一段）只允许一条，重复行会在唯一约束上炸 500，先给出明确 400。
+    # 按解析出的合同段判：只用请求里的 lease_id 会把同房同表、不同日期的两段自动归属读数都视成
+    # (room, meter, None) 的重复项，月中换租无法在一批提交。
+    seen = set()
+    for item, _room, _date, seg_lease, _error in prepared:
+        key = (item.room_id, item.meter_type, seg_lease)
         if key in seen:
             raise AppError(400, "批量提交中存在同一房间同一表的多条读数，请合并为一条", METER_BATCH_CONFLICT)
         seen.add(key)
     # 水费按人计（ADR-0010）：新录水表读数整批拒绝（前端不再提交水表；改历史水表读数仍放行）
-    for item in body.items:
+    for item, room, _date, seg_lease, _error in prepared:
         if item.meter_type != "water":
             continue
-        room = db.get(Room, item.room_id)
-        seg = None
-        if room is not None:
-            on_date = item.reading_date or today()
-            try:
-                seg_lease = utility_billing.resolve_lease(db, room, body.period, on_date, item.lease_id)
-            except HTTPException:
-                seg_lease = item.lease_id
-            seg = meter_chain.segment(db, room.id, "water", body.period, seg_lease)
+        seg = meter_chain.segment(db, room.id, "water", body.period, seg_lease) if room is not None else None
         utility_billing.reject_new_water_reading(seg)
     # 批量保存的核对参考一次性取出；不要在每条读数成功后各查一次合同与历史链。
-    resolved_lease_ids = set()
-    for item in body.items:
-        room = db.get(Room, item.room_id)
-        if room is None:
-            continue
-        try:
-            resolved = utility_billing.resolve_lease(db, room, body.period, item.reading_date or today(), item.lease_id)
-        except HTTPException:
-            resolved = item.lease_id
-        if resolved is not None:
-            resolved_lease_ids.add(resolved)
+    resolved_lease_ids = {
+        seg_lease for _item, room, _date, seg_lease, _error in prepared if room is not None and seg_lease is not None
+    }
     warning_leases = db.query(Lease).filter(Lease.id.in_(resolved_lease_ids)).all() if resolved_lease_ids else []
     warning_contexts = utility_billing.reading_warning_contexts(db, warning_leases, "electric", body.period)
     created, updated, errors, warnings = 0, 0, [], []
-    for item in body.items:
-        room = db.get(Room, item.room_id)
+    for item, room, reading_date, seg_lease, resolve_error in prepared:
         if room is None:
             errors.append({"room_id": item.room_id, "lease_id": item.lease_id, "meter_type": item.meter_type, "error": "房间不存在"})
             continue
-        reading_date = item.reading_date or today()
         # 错误条目带上这行的段（合同）：月中换租同房同表有两行，前端按它标记是哪一段失败。
-        # 先取请求里指定的；没指定就用自动判出的归属，判不出（空置期）为 null
-        seg_lease = item.lease_id
+        # 请求里指定的优先；没指定就是自动判出的归属，判不出（空置期）为 null
         # 整批在合同写锁里（run_lease_write），每条各自按 房间 → 合同 → 账单 取锁
         locks.new_round(db)
         try:
-            seg_lease = utility_billing.resolve_lease(db, room, body.period, reading_date, item.lease_id)
+            if resolve_error is not None:
+                raise resolve_error
             # 每行一个 savepoint：某行在改完读数之后才被拒（如下月已结清、应收低于已收），
             # 不回滚的话下面的 commit 会把这行改了一半的读数一起提交
             with db.begin_nested():

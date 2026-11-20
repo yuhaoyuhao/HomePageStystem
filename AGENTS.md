@@ -53,7 +53,7 @@ frontend/src/
 - **条款**：只有月付、没有固定费用（决定 D1 / D8）。入口校验在 `schemas` 与
   `lease_creation.check_terms`（周期名单 `periods.SIGNABLE_CYCLES`）；季付 / 固定费的出账代码
   **已移除**，不要放开入口也不要重加分支；迁移 0013 在库里残留这类合同时拒绝升级
-- **出账并发**：状态推进与 `POST /bills/generate` 在 `lease_lifecycle.lease_write_lock`（MySQL 命名锁）
+- **出账并发**：状态推进与 `POST /bills/generate` 在 `lease_write_lock.lease_write_lock`（MySQL 命名锁）
   里串行（ADR-0004 补充）；新增批量改 `lease` 状态的路径也要进这把锁。新增写路由要么包
   `run_lease_write`，要么在 `tests/test_route_lock_policy.py` 的豁免表里写明理由，否则测试失败
 - **行锁顺序**：同一事务里按 房间 → 租客 → 合同 → 账单 取锁，入口只在 `services/locks.py`；
@@ -176,6 +176,19 @@ TEST_DATABASE_URL="mysql+pymysql://user:pass@host:3306/other_test" ../.venv/bin/
 | 报修工单的维修费账单（何时开单、何时作废、改费用） | `services/repair_billing.py` |
 | 审计来源 IP（只认 nginx 写入的 `X-Real-IP`） | `services/audit.client_ip` |
 | **电子收据（签发 / 撤销 / 重签幂等、公开读取、签发时冻结的脱敏快照）** | `services/receipt_service.py` |
+| **合同写入锁（命名锁、进程门、`run_lease_write` 重试外壳）**；只依赖 `core`，不 import 任何 service | `services/lease_write_lock.py` |
+| 从 `Bill.detail` 读多缴金额（`overpaid` / `settled_overpaid`，纯函数；概念的所有者仍是 `deposit_settlement`） | `domain/overpaid.py` |
+| 流水类型与它的幂等键前缀（`key_prefix(类型)`，只有类型 → 前缀这一个方向） | `services/ledger.py` |
+| 「N 天内到期」（不含已续约，`needs_renewal_follow_up`；工作台计数与合同列表到期范围共用） | `services/succession.py` |
+| 报修「没办完」的状态（`OPEN_REPAIR_STATUSES`） | `domain/enums.py` |
+| 页面放不放续约 / 退租 / 取消入口（`lease_actions`，合同接口下发 `can_renew` / `can_checkout` / `can_cancel`） | `domain/occupancy.py` |
+| 账单「改金额」入口放给谁（`amount_edit_policy`，账单列表下发 `amount_edit`） | `services/refund_adjustment.py` |
+| 入住率 / 空置报表的可用房天与占用天、房间从哪天进入统计 | `services/room_status_history.py` |
+| 抄表用量核对提示的阈值与文案模板（前端只代入本次用量） | `services/utility_billing.py` |
+
+读模型（只取数、不定义规则，口径都来自上表的所有者）：住户明白账 `services/household_account.py`、
+工作台 `services/workbench.py`。`services/income.py` **不 import `deposit_settlement`**：
+`payment_service` 入账要用它的分桶，而押金结算走 `payment_service`，反向依赖会成环。
 
 - 页面签约与 Excel 导入走**同一个** `lease_creation.create_lease()`；导入的行级错误靠捕获
   `AppError` 得到，所以错误文案也只有一份

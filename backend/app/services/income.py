@@ -16,9 +16,12 @@
   过滤条件取 `income_bill_clause()`。
 
 不属于这里的：哪些账单类型算收入（`domain/bill_kind`，ADR-0005：押金是负债）；
-「多缴」本身记在哪、退了多少（`deposit_settlement.settled_overpaid`）。
+「多缴」本身记在哪、退了多少（所有者 `deposit_settlement`，取值函数 `domain/overpaid.settled_overpaid`）。
 
-依赖方向：本模块只读，import `deposit_settlement`（多缴的取值与流水键前缀），不被它反向依赖。
+依赖方向：本模块只依赖 domain、models 与 `ledger`，**不 import `deposit_settlement`**
+（多缴的取值走纯函数 `domain/overpaid`）。`payment_service` 入账时要用这里的分桶，
+而押金结算又走 `payment_service`；本模块依赖押金结算就会成环。住户明白账那种既要收入
+口径又要押金口径的读模型在 `services/household_account`。
 """
 from datetime import date, timedelta
 from decimal import Decimal
@@ -28,9 +31,9 @@ from sqlalchemy.orm import Session
 
 from ..domain import bill_kind
 from ..domain.charges import Charges, q2
-from ..models.models import Bill, IncomeAdjustment, Lease, PaymentRecord
-from . import deposit_settlement, ledger
-from .deposit_settlement import settled_overpaid
+from ..domain.overpaid import settled_overpaid
+from ..models.models import Bill, IncomeAdjustment, PaymentRecord
+from . import ledger
 
 BUCKETS = ("rent", "utility", "other")
 
@@ -70,84 +73,6 @@ def period_totals(db: Session, months: list[str]) -> dict[str, tuple[Decimal, De
         .all()
     )
     return {period: (q2(due or 0), q2(received or 0)) for period, due, received in rows}
-
-
-def lease_account(db: Session, lease_id: int, period: str, *, bill_scope: tuple = ()) -> dict:
-    """一份合同的经营账单汇总，按单封顶实收并按单计算未收。
-
-    房间详情只拿最近 30 条账单展示，不能从那份截断列表推导当前租客还差多少。
-    这里集中复用账期收入口径：押金/退款排除，作废单排除，每张单的实收最多计到该单
-    应收，多张单一张有多缴也不会掩盖另一张的欠费。`bill_scope` 只用于调用方已经由
-    领域服务确定合同边界（例如续约前驱的 `deposit_settlement.arrears_clause`）时
-    复用同一套按单口径，不在这里重推接续规则。
-    """
-    # 直接复用账期口径的 SQL 表达式。这样同一张单的多缴只会在该单封顶后被排除，
-    # 不会由路由或另一个 Python 汇总函数再实现一套「实收」规则。
-    rows = db.query(Bill.period, Bill.amount_due, capped_received()).filter(
-        Bill.lease_id == lease_id, *income_bill_clause(), *bill_scope
-    ).all()
-    zero = Decimal("0")
-    period_due = period_received = period_remaining = remaining_total = zero
-    period_has_bill = False
-    outstanding_bill_count = 0
-    for bill_period, amount_due, capped in rows:
-        due = q2(amount_due or 0)
-        received = q2(capped or 0)
-        remaining = q2(max(due - received, zero))
-        remaining_total = q2(remaining_total + remaining)
-        if remaining > zero:
-            outstanding_bill_count += 1
-        if bill_period == period:
-            period_has_bill = True
-            period_due = q2(period_due + due)
-            period_received = q2(period_received + received)
-            period_remaining = q2(period_remaining + remaining)
-    return {
-        "period": period,
-        "period_has_bill": period_has_bill,
-        "period_due": float(period_due),
-        "period_received": float(period_received),
-        "period_remaining": float(period_remaining),
-        "remaining_total": float(remaining_total),
-        "outstanding_bill_count": outstanding_bill_count,
-    }
-
-
-def household_account(db: Session, lease: Lease, period: str) -> dict:
-    """当前住户的本合同账目、有效续约前欠费和实收押金，供房间详情展示。"""
-    summary = lease_account(db, lease.id, period)
-    summary["current_remaining_total"] = summary["remaining_total"]
-    predecessor_arrears = []
-    for predecessor, up_to_period in deposit_settlement.settlement_chain(db, lease):
-        previous = lease_account(
-            db, predecessor.id, period,
-            bill_scope=(deposit_settlement.settlement_bill_scope(up_to_period),),
-        )
-        # 同月续约的前半段仍属于这户本月账目，已结清单也必须计入应交和已交。
-        for key in ("period_due", "period_received", "period_remaining"):
-            summary[key] = float(q2(q2(summary[key]) + q2(previous[key])))
-        summary["period_has_bill"] = summary["period_has_bill"] or previous["period_has_bill"]
-        summary["outstanding_bill_count"] += previous["outstanding_bill_count"]
-        if previous["remaining_total"] > 0:
-            predecessor_arrears.append({
-                "lease_id": predecessor.id,
-                "lease_no": predecessor.lease_no,
-                "remaining": previous["remaining_total"],
-            })
-    summary["predecessor_arrears"] = predecessor_arrears
-    summary["remaining_total"] = float(q2(
-        q2(summary["current_remaining_total"])
-        + sum((q2(item["remaining"]) for item in predecessor_arrears), Decimal("0"))
-    ))
-    deposits = deposit_settlement.breakdown(db, lease)
-    house_deposit = deposits.get("deposit", Decimal("0"))
-    electric_deposit = deposits.get("electric_deposit", Decimal("0"))
-    summary.update({
-        "deposit_received": float(house_deposit + electric_deposit),
-        "house_deposit_received": float(house_deposit),
-        "electric_deposit_received": float(electric_deposit),
-    })
-    return summary
 
 
 # ---------------------------------------------------------------- 到账月口径

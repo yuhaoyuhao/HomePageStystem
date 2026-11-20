@@ -162,7 +162,7 @@ const tasks = computed(() => {
     // 待退押金是例外，恒定显示 —— 0 时写「没有待退押金」是一句「已检查、无异常」的确认。
     { label: '逾期账单', hidden: !(k.overdue_count ?? 0), value: (k.overdue_count ?? 0) + ' 笔', sub: money(k.overdue_amount) + ' 待催缴', tone: 'is-down', icon: 'i-lucide-circle-alert', to: '/bills?status=overdue' },
     { label: '到期待退租', hidden: !(k.expired_pending ?? 0), value: (k.expired_pending ?? 0) + ' 份', sub: '仍占用房间，需办理续约或退租', tone: 'is-warn', icon: 'i-lucide-calendar-clock', to: '/leases?status=expired' },
-    { label: (k.reminder_days ?? 30) + ' 天内到期', hidden: !(k.expiring_30 ?? 0), value: (k.expiring_30 ?? 0) + ' 份', sub: '跟进续约与租期安排', tone: 'is-info', icon: 'i-lucide-calendar', to: '/leases?expiring=1' },
+    { label: (k.reminder_days ?? 30) + ' 天内到期', hidden: !(k.expiring_30 ?? 0), value: (k.expiring_30 ?? 0) + ' 份', sub: '跟进续约与租期安排', tone: 'is-info', icon: 'i-lucide-calendar', to: `/leases?expiring_within=${k.reminder_days ?? 30}` },
     { label: '未处理报修', hidden: !(k.repair_open ?? 0), value: (k.repair_open ?? 0) + ' 项', sub: '今年维修支出 ' + money(k.repair_year_cost), tone: 'is-info', icon: 'i-lucide-wrench', to: '/repairs?status=open' },
     { label: '待退押金', value: money(k.deposit_refund_pending), sub: Number(k.deposit_overpaid_pending) > 0 ? '另有待退多缴 ' + money(k.deposit_overpaid_pending) + '，未含在上数' : Number(k.deposit_refund_pending) > 0 ? '退租已结算，待登记退款' : '没有待退押金', tone: 'is-up', icon: 'i-lucide-shield-check', to: '/bills?status=refund_pending' },
   ]

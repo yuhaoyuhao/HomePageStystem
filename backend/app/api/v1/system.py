@@ -37,7 +37,8 @@ from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
 from ...services import locks
 from ...services.invariants import CHECK_GUIDANCE, alert_once, forget_summary, run_checks
-from ...services.lease_lifecycle import run_lease_write, sync_lease_status
+from ...services.lease_lifecycle import sync_lease_status
+from ...services.lease_write_lock import run_lease_write
 from ...services.settings import (
     CONFIG_LABELS,
     INT_CONFIG_RANGES,
