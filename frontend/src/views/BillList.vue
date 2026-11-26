@@ -25,7 +25,7 @@
     <section v-if="chartPeriods.length" class="month-bars" :class="{ 'is-open': chartOpen }" :aria-label="`近 ${chartPeriods.length} 个账期应收`">
       <div class="month-bars-head">
         <h2>账期应收</h2>
-        <p>柱子越高这个月应收越多，绿色是已经收到的 · 点一根只看那个月</p>
+        <p><i class="mb-key is-due" />应收 <i class="mb-key is-received" />已收 · 点一根只看那个月</p>
         <!-- 只在手机上出现：图占半屏会把账单列表挤到很下面，默认收起 -->
         <UButton class="mb-toggle" color="neutral" variant="ghost" size="sm" :trailing-icon="'i-lucide-chevron-down'" :ui="{ trailingIcon: 'disclosure-chevron' }" :aria-expanded="chartOpen" @click="chartOpen = !chartOpen">{{ chartOpen ? '收起' : '展开' }}</UButton>
       </div>
@@ -40,8 +40,10 @@
           :title="`${item.period} · 应收 ${money(item.due)} · 账期实收 ${money(item.received)}`"
           @click="pickPeriod(item.period)"
         >
-          <span class="mb-stack" :style="{ height: barHeight(item) }">
-            <i class="mb-fill" :style="{ height: fillHeight(item) }" />
+          <span class="mb-plot">
+            <span class="mb-stack" :style="{ height: barHeight(item) }">
+              <i class="mb-fill" :style="{ height: fillHeight(item) }" />
+            </span>
           </span>
           <span class="mb-label">{{ item.period.slice(5) }}</span>
         </button>
@@ -697,18 +699,21 @@ const chartPeriods = computed(() => {
   if (active !== -1) start = Math.min(start, active)
   return list.slice(start)
 })
-// 柱高用对数刻度，不用绝对值。
-// 真实数据里 9、10 两个账期是 1.5 亿 / 1.0 亿，前面十个月是 0 ~ 4.8 万——
-// 线性刻度下 1.5 亿那根柱占满全高，其余十根全被压成 0.3%，图上只剩两根柱。
-// log 刻度下 4.8 万与 1.5 亿都能看出高低，趋势才读得出来。
-// 绝对值在 tooltip 里给，柱子只管「这个月比别的月高还是低」。
-const summaryMaxDue = computed(() => Math.max(0, ...periodSummary.value.map((item) => Number(item.due) || 0)))
+// 柱高默认按线性刻度：柱子从 0 起，高矮之比就是应收之比，涨了多少一眼看得出。
+// 只有出现离群账期时才换对数刻度——真实数据里 9、10 两个账期是 1.5 亿 / 1.0 亿，
+// 前面十个月是 0 ~ 4.8 万：线性下 1.5 亿那根占满全高，其余十根被压成 0.3%，图上只剩两根柱。
+// 判定：最小的非零应收不到最大的 1/10（线性下那根矮于 10%，几乎看不见）。
+// 绝对值在 tooltip 里给。
+const LOG_SCALE_RATIO = 10
+const summaryDues = computed(() => periodSummary.value.map((item) => Number(item.due) || 0).filter((due) => due > 0))
+const summaryMaxDue = computed(() => Math.max(0, ...summaryDues.value))
+const logScale = computed(() => summaryDues.value.length > 0 && Math.min(...summaryDues.value) * LOG_SCALE_RATIO < summaryMaxDue.value)
 const barHeight = (item) => {
   const due = Number(item.due) || 0
-  if (!due || !summaryMaxDue.value) return '0%'
-  const scale = Math.log1p(summaryMaxDue.value)
-  if (scale <= 0) return '0%'
-  return Math.round((Math.log1p(due) / scale) * 100) + '%'
+  const max = summaryMaxDue.value
+  if (!due || !max) return '0%'
+  const ratio = logScale.value ? Math.log1p(due) / Math.log1p(max) : due / max
+  return Math.round(ratio * 100) + '%'
 }
 // 填充高度直接用后端给的已收，不在前端再封一次顶。
 // 封顶实收的唯一所有者是后端 services/income.capped_received，
@@ -777,17 +782,30 @@ watch(() => route.query, (params) => {
 .month-bars-head p { font-size: var(--fs-2xs); color: var(--text-muted); }
 /* 列数由模板按返回的账期数内联设置（repeat(N, …)），这里不再写死 12：
    写死一份等于留一条会退回旧行为的路。 */
-.mb-row { display: grid; gap: var(--sp-1); align-items: end; height: 128px; }
-.mb-col { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; padding: var(--sp-0); border: 0; border-radius: var(--radius-xs); background: transparent; cursor: pointer; }
-.mb-col:hover { background: var(--fill); }
+/* 月柱的样子：一根细的圆头柱，浅色是应收、品牌绿是已收（DESIGN「目标 vs 实际」：浅的画目标、深的画实际）。
+   柱宽封顶 36px、居中在自己那一列里：账期少的时候不铺成一排墙。
+   列之间不留缝，底线才连得起来；悬停只亮柱子，不给整列铺一块灰底。 */
+.mb-row { display: grid; align-items: stretch; height: 112px; }
+.mb-col { display: flex; flex-direction: column; min-width: 0; height: 100%; padding: var(--sp-0) var(--sp-05); border: 0; background: transparent; cursor: pointer; }
+.mb-plot { display: flex; flex: 1; align-items: flex-end; justify-content: center; min-height: 0; border-bottom: 1px solid var(--line); }
 /* 月柱：第一次从底往上长出来；之后收了款、调了账，绿色按新数长上去（叶子元素，只重排自己） */
 .mb-row { animation: app-draw-y var(--dur-draw) var(--ease-out) both; }
 .mb-stack, .mb-fill { transition: height var(--dur-draw) var(--ease-out); }
-.mb-stack { display: flex; flex-direction: column-reverse; width: 100%; border-radius: var(--radius-xs) var(--radius-xs) 0 0; background: var(--fill-hover); overflow: hidden; }
-.mb-fill { display: block; width: 100%; background: var(--success); }
-.mb-col.is-active .mb-stack { box-shadow: inset 0 0 0 2px var(--text-title); }
+.mb-stack { display: flex; flex-direction: column-reverse; width: clamp(10px, 56%, 36px); border-radius: var(--radius-xs) var(--radius-xs) 0 0; background: var(--primary-soft); overflow: hidden; transition: height var(--dur-draw) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+.mb-fill { display: block; width: 100%; background: var(--primary); }
+/* 选中一个月：其余几根退成背景，不再给选中那根套一圈黑框 */
+.mb-row:has(.is-active) .mb-col:not(.is-active) .mb-stack { opacity: .38; }
+@media (hover: hover) {
+  .mb-row:has(.is-active) .mb-col:not(.is-active):hover .mb-stack { opacity: .7; }
+  .mb-col:hover .mb-label { color: var(--text-title); }
+}
 .mb-label { margin-top: var(--sp-05); font-size: var(--fs-2xs); color: var(--text-muted); text-align: center; font-variant-numeric: tabular-nums; }
 .mb-col.is-active .mb-label { color: var(--text-title); font-weight: 650; }
+/* 图例：一小块色标贴着字 */
+.month-bars-head p { display: inline-flex; align-items: center; gap: var(--sp-05); }
+.mb-key { display: inline-block; width: 8px; height: 8px; border-radius: 2px; /* token-ok: 8px 色标的圆角 */ }
+.mb-key.is-due { background: var(--primary-soft); }
+.mb-key.is-received { margin-left: var(--sp-05); background: var(--primary); }
 .mb-toggle { display: none; }
 @media (max-width: 767px) {
   .month-bars-head { align-items: center; }

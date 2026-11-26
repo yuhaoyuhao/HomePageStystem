@@ -1079,8 +1079,8 @@ describe('BillList 账期月柱', () => {
 
     const bars = wrapper.findAll('.mb-col')
     expect(bars).toHaveLength(2)
-    // 柱高按对数刻度：log1p(1000)/log1p(2000) ≈ 91%，log1p(2000)/log1p(2000) = 100%
-    expect(bars[0].find('.mb-stack').attributes('style')).toContain('height: 91%')
+    // 没有离群账期时按线性刻度：1000/2000 = 50%，2000/2000 = 100%
+    expect(bars[0].find('.mb-stack').attributes('style')).toContain('height: 50%')
     expect(bars[1].find('.mb-stack').attributes('style')).toContain('height: 100%')
     // 填充按已收占应收的比例：400/1000 = 40%，2000/2000 = 100%
     expect(bars[0].find('.mb-fill').attributes('style')).toContain('height: 40%')
@@ -1097,7 +1097,7 @@ describe('BillList 账期月柱', () => {
     wrapper.unmount()
   })
 
-  it('离群账期不会把其余账期的柱子压没：柱高用对数刻度', async () => {
+  it('离群账期不会把其余账期的柱子压没：最小应收不到最大的 1/10 时换对数刻度', async () => {
     // 真实数据形态：9、10 两个账期是 1.5 亿 / 1.0 亿，前面十个月是几千到几万。
     // 线性刻度下 1.5 亿那根占满全高，其余全被压成 0.3%，图上只剩两根柱。
     apiMocks.getPeriodSummary.mockResolvedValue([
@@ -1112,6 +1112,20 @@ describe('BillList 账期月柱', () => {
     const smallHeight = parseInt(bars[0].find('.mb-stack').attributes('style').match(/height:\s*(\d+)%/)[1], 10)
     expect(smallHeight).toBeGreaterThanOrEqual(50)
     // 离群月是满高
+    expect(bars[1].find('.mb-stack').attributes('style')).toContain('height: 100%')
+    wrapper.unmount()
+  })
+
+  it('应收相近的几个月按线性刻度，高低差看得出来', async () => {
+    // 演示库的真实形态：7 ~ 11 月从 6,972 涨到 10,405，对数刻度下五根柱都在 95% 以上
+    apiMocks.getPeriodSummary.mockResolvedValue([
+      { period: '2026-07', due: 6972.58, received: 6972.58 },
+      { period: '2026-11', due: 10405.8, received: 9133 },
+    ])
+    const wrapper = mount(BillList, { global: { stubs: uiStubs() } })
+    await flushPromises()
+    const bars = wrapper.findAll('.mb-col')
+    expect(bars[0].find('.mb-stack').attributes('style')).toContain('height: 67%')
     expect(bars[1].find('.mb-stack').attributes('style')).toContain('height: 100%')
     wrapper.unmount()
   })

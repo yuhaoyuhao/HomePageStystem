@@ -32,7 +32,7 @@
         :step-snapping="false"
         :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }"
         :disabled="disabled"
-        placeholder="本月水费金额"
+        placeholder="填金额"
         class="meter-input water-input"
         :data-meter-input="true"
         :aria-label="`${label}本月水费金额（元）`"
