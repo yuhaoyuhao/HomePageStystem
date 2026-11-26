@@ -46,4 +46,21 @@ describe('FloorLayoutEditor 平面布局编辑', () => {
     await flushPromises()
     expect(wrapper.vm.value()).toEqual([[1, null, null], ['yard', 'yard', null]])
   })
+
+  it('涂到不相连的格子等于搬家，不留下拼不成矩形的散格；同一格再点一次擦掉', async () => {
+    const wrapper = mountEditor({ layout: null, rooms: rooms(2) })
+    wrapper.vm.brush = 1
+    const cells = () => wrapper.findAll('.layout-cell')
+    await cells()[0].trigger('click')
+    await cells()[1].trigger('click')
+    // 相邻的两格连成矩形：一间房占两格
+    expect(wrapper.vm.value()[0].slice(0, 2)).toEqual([1, 1])
+    expect(wrapper.vm.dirty).toBe(true)
+    // 点到隔开的格子：整间搬过去
+    await cells()[3].trigger('click')
+    expect(wrapper.vm.value()[0]).toEqual([null, null, null, 1])
+    // 同一支画笔再点同一格：擦掉
+    await cells()[3].trigger('click')
+    expect(wrapper.vm.value()).toBe(null)
+  })
 })

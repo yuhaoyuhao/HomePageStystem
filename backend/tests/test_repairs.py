@@ -117,3 +117,21 @@ def test_repair_filters_and_delete_guard(client, admin, base_data):
     ).json()["data"]
     client.put(f"/api/v1/repairs/{o3['id']}", headers=admin, json={"status": "done", "cost": "300", "cost_bearer": "tenant"})
     assert client.delete(f"/api/v1/repairs/{o3['id']}", headers=admin).status_code == 400
+
+
+def test_repair_tab_counts_follow_filters(client, admin, base_data):
+    """页签计数跟着院落 / 房间 / 分类 / 关键词走（不跟状态走，否则别的页签都成 0）；页头的 open_count 仍是全局。"""
+    _sign(client, admin, base_data)
+    client.post("/api/v1/repairs", headers=admin, json={"room_id": base_data["room1"], "title": "灯不亮", "category": "water_electric"})
+    done = client.post("/api/v1/repairs", headers=admin, json={"room_id": base_data["room1"], "title": "门锁坏", "category": "door_window"}).json()["data"]
+    client.put(f"/api/v1/repairs/{done['id']}", headers=admin, json={"status": "done", "result": "换锁"})
+    client.post("/api/v1/repairs", headers=admin, json={"room_id": base_data["room2"], "title": "窗户漏风", "category": "door_window"})
+
+    room1 = client.get("/api/v1/repairs", headers=admin, params={"room_id": base_data["room1"]}).json()["data"]["summary"]
+    assert room1["status_counts"] == {"pending": 1, "done": 1}
+    assert room1["filtered_open_count"] == 1
+    assert room1["open_count"] == 2, "页头与侧栏角标说的是全部院落"
+
+    doors = client.get("/api/v1/repairs", headers=admin, params={"category": "door_window", "status": "pending"}).json()["data"]
+    assert doors["total"] == 1
+    assert doors["summary"]["status_counts"] == {"pending": 1, "done": 1}, "选中某个状态时，其余状态的计数仍在"

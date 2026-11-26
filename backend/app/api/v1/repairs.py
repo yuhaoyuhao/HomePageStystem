@@ -96,26 +96,32 @@ def list_repairs(
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    query = db.query(RepairOrder).options(joinedload(RepairOrder.room).joinedload(Room.courtyard))
+    def scoped(q):
+        """状态以外的筛选：列表和页签计数共用这一份，筛了院落 / 房间，页签上的数字跟着变。"""
+        if category:
+            q = q.filter(RepairOrder.category == category)
+        if room_id:
+            q = q.filter(RepairOrder.room_id == room_id)
+        if courtyard_id:
+            q = q.filter(RepairOrder.room.has(Room.courtyard_id == courtyard_id))
+        if keyword:
+            like = like_contains(keyword)  # % _ 按字面量匹配（U-27）
+            q = q.filter(
+                RepairOrder.order_no.like(like, escape=LIKE_ESCAPE) | RepairOrder.title.like(like, escape=LIKE_ESCAPE) | RepairOrder.reporter.like(like, escape=LIKE_ESCAPE)
+            )
+        return q
+
+    query = scoped(db.query(RepairOrder).options(joinedload(RepairOrder.room).joinedload(Room.courtyard)))
     if status == "open":
         query = query.filter(RepairOrder.status.in_(OPEN_STATUSES))
     elif status:
         query = query.filter(RepairOrder.status == status)
-    if category:
-        query = query.filter(RepairOrder.category == category)
-    if room_id:
-        query = query.filter(RepairOrder.room_id == room_id)
-    if courtyard_id:
-        query = query.filter(RepairOrder.room.has(Room.courtyard_id == courtyard_id))
-    if keyword:
-        like = like_contains(keyword)  # % _ 按字面量匹配（U-27）
-        query = query.filter(
-            RepairOrder.order_no.like(like, escape=LIKE_ESCAPE) | RepairOrder.title.like(like, escape=LIKE_ESCAPE) | RepairOrder.reporter.like(like, escape=LIKE_ESCAPE)
-        )
 
     result = paginate(query.order_by(RepairOrder.id.desc()), page, page_size)
     names = _tenant_names(db, result["items"])
-    counts = dict(db.query(RepairOrder.status, func.count(RepairOrder.id)).group_by(RepairOrder.status).all())
+    # 页签计数跟着筛选走；页头「待处理 N 单」与侧栏角标说的是全局，单独算
+    counts = dict(scoped(db.query(RepairOrder.status, func.count(RepairOrder.id))).group_by(RepairOrder.status).all())
+    open_total = db.query(func.count(RepairOrder.id)).filter(RepairOrder.status.in_(OPEN_STATUSES)).scalar() or 0
     cost_row = (
         db.query(func.coalesce(func.sum(RepairOrder.cost), 0))
         .filter(RepairOrder.status == "done", RepairOrder.cost_bearer == "landlord")
@@ -124,7 +130,9 @@ def list_repairs(
     result["items"] = [_serialize(o, tenant_name=names.get(o.lease_id)) for o in result["items"]]
     result["summary"] = {
         "status_counts": {k: int(v) for k, v in counts.items()},
-        "open_count": int(counts.get("pending", 0)) + int(counts.get("processing", 0)),
+        # 筛选范围内没办完的（页签「未处理」）；open_count 是全局的（页头、侧栏角标）
+        "filtered_open_count": sum(int(counts.get(k, 0)) for k in OPEN_STATUSES),
+        "open_count": int(open_total),
         "landlord_cost_total": float(cost_row or 0),
     }
     return ok(result)

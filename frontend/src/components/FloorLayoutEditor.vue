@@ -9,7 +9,7 @@
       <UButton color="neutral" variant="ghost" icon="i-lucide-eraser" @click="clearAll">清空</UButton>
     </div>
 
-    <p class="layout-editor-note">选一支画笔，再点下面的格子。一间房占多格时要连成长方形；天井只有一块。</p>
+    <p class="layout-editor-note">选一支画笔，再点下面的格子。一间房占多格时要连成长方形；天井只有一块。把已经摆好的房间点到别处，它会直接搬过去；再点一次同一格就擦掉。</p>
     <div class="layout-brushes" role="group" aria-label="画笔">
       <button type="button" class="layout-brush is-yard" :aria-pressed="brush === 'yard'" @click="brush = 'yard'">天井</button>
       <button type="button" class="layout-brush is-empty" :aria-pressed="brush === null" @click="brush = null">空地</button>
@@ -78,8 +78,26 @@ const placedIds = computed(() => new Set(grid.value.flat().filter((cell) => type
 const unplaced = computed(() => props.rooms.filter((room) => !placedIds.value.has(room.id)))
 const cellLabel = (cell) => (cell === 'yard' ? '天井' : typeof cell === 'number' ? nameOf.value.get(cell) : '')
 
+const isRect = (spots) => {
+  const rs = spots.map(([i]) => i), cs = spots.map(([, j]) => j)
+  return (Math.max(...rs) - Math.min(...rs) + 1) * (Math.max(...cs) - Math.min(...cs) + 1) === spots.length
+}
+
+// 替人守住「一间房 / 天井要连成矩形」：涂到新格子后形状不再是矩形，就当成把它搬过去（清掉旧格子），
+// 而不是留下散在两处的格子，等保存时才被后端拒绝、再一格格去找。
+// 同一支画笔再点同一格是擦掉，点错了能直接收回。
 function paint(r, c) {
-  grid.value[r][c] = brush.value
+  const value = brush.value
+  if (value !== null && grid.value[r][c] === value) {
+    grid.value[r][c] = null
+    return
+  }
+  if (value !== null) {
+    const spots = []
+    grid.value.forEach((row, i) => row.forEach((cell, j) => { if (cell === value) spots.push([i, j]) }))
+    if (spots.length && !isRect([...spots, [r, c]])) spots.forEach(([i, j]) => { grid.value[i][j] = null })
+  }
+  grid.value[r][c] = value
 }
 
 function clearAll() {
@@ -118,8 +136,11 @@ function ring() {
 
 /** 交给保存接口的值：一格都没摆就是「没有布局」 */
 const value = () => (grid.value.flat().some((cell) => cell !== null) ? grid.value.map((row) => row.slice()) : null)
+// 改过没有：弹窗据此决定点遮罩时要不要先问一句（涂了十几格一碰就没，最心疼）
+const start = JSON.stringify(value())
+const dirty = computed(() => JSON.stringify(value()) !== start)
 
-defineExpose({ grid, rows, cols, brush, paint, ring, clearAll, value, unplaced })
+defineExpose({ grid, rows, cols, brush, paint, ring, clearAll, value, unplaced, dirty })
 </script>
 
 <style scoped>

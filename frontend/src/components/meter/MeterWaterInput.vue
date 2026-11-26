@@ -5,7 +5,7 @@
   </div>
   <div v-else-if="cell.locked" class="water-cell locked">
     <span class="num">{{ lockedText }}</span>
-    <span class="water-flag text-muted">已锁定</span>
+    <span class="water-flag text-muted" title="本月账单已收齐，水费不能再改；录错了请联系管理员">已收齐，不能改</span>
   </div>
   <div v-else class="water-cell">
     <div class="water-mode-group" role="group" :aria-label="`${label}水费录入方式`">

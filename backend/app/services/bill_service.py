@@ -75,6 +75,28 @@ def create_bill(
     return bill
 
 
+def _void_refusal(db: Session, bill: Bill, *, has_history: bool | None = None) -> AppError | None:
+    """人为作废的护栏，唯一一份：`void_bill` 在行锁内用它拒绝，列表用它下发 `can_void`。
+
+    `has_history`：列表已整页取好收款记录时直接传入，省掉每行一次查询（同 bill_state.cancel_remaining）。
+    """
+    if bill.status == "voided":
+        return AppError(400, "账单已作废", BILL_ALREADY_VOIDED)
+    if bill_kind.is_refund(bill.type):
+        # 决定 B：作废会让押金滞留在「在手」、不转收入、没有单据（BUG-NEW-02），一律走改额
+        return AppError(400, "押金退还单不能作废，如需扣下押金请改额（改到 0 即全部扣下）", REFUND_BILL_VOID_FORBIDDEN)
+    if has_history is None:
+        has_history = bill_state.has_payment_history(db, bill.id)
+    if bill.amount_received > 0 or has_history:
+        return AppError(400, "该账单已有收款记录，不能作废", BILL_VOID_HAS_PAYMENTS)
+    return None
+
+
+def can_void(db: Session, bill: Bill, *, has_history: bool | None = None) -> bool:
+    """只读判断：这张单现在作废会不会被拒。页面据此决定摆不摆「作废」，不摆一个点了必被拒的按钮。"""
+    return _void_refusal(db, bill, has_history=has_history) is None
+
+
 def void_bill(db: Session, bill_id: int, *, operator_id: int, ip: str | None, reason: str | None = None) -> Bill:
     """人为作废一张账单：唯一实现，护栏只写在这里。
 
@@ -84,13 +106,9 @@ def void_bill(db: Session, bill_id: int, *, operator_id: int, ip: str | None, re
     """
     # 行锁内判「没有收款」：与并发收款互斥（locks.lock_bill），避免作废一张刚收到钱的账单
     bill = locks.lock_bill(db, bill_id)
-    if bill.status == "voided":
-        raise AppError(400, "账单已作废", BILL_ALREADY_VOIDED)
-    if bill_kind.is_refund(bill.type):
-        # 决定 B：作废会让押金滞留在「在手」、不转收入、没有单据（BUG-NEW-02），一律走改额
-        raise AppError(400, "押金退还单不能作废，如需扣下押金请改额（改到 0 即全部扣下）", REFUND_BILL_VOID_FORBIDDEN)
-    if bill.amount_received > 0 or bill_state.has_payment_history(db, bill.id):
-        raise AppError(400, "该账单已有收款记录，不能作废", BILL_VOID_HAS_PAYMENTS)
+    refusal = _void_refusal(db, bill)
+    if refusal is not None:
+        raise refusal
     bill.status = "voided"
     detail = {"bill_no": bill.bill_no, "amount": float(bill.amount_due)}
     if reason:

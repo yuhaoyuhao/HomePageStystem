@@ -29,6 +29,7 @@ from ...services import deposit_settlement, succession, tenant_registry
 from ...services.deposit_settlement import breakdown as deposit_breakdown
 from ...services.deposit_settlement import index as deposit_index
 from ...services.settings import overdue_limit
+from ...services.overdue import lease_overdue_totals
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
 from ...services import lease_creation
@@ -41,11 +42,20 @@ from ...utils.text import LIKE_ESCAPE, like_contains
 router = APIRouter(prefix="/leases", tags=["合同"])
 
 
-def _serialize(lease: Lease, unpaid: float | None = None, deposits: dict | None = None) -> dict:
+def _brief(lease: Lease | None) -> dict | None:
+    return {"id": lease.id, "lease_no": lease.lease_no, "start_date": str(lease.start_date), "end_date": str(lease.end_date)} if lease else None
+
+
+def _serialize(
+    lease: Lease, unpaid: float | None = None, deposits: dict | None = None, *,
+    overdue: float | None = None, successor: Lease | None = None,
+) -> dict:
     """`deposits` 是 deposit_settlement 的分栏实收 {房屋押金, 电费押金}（含接续继承）。
 
     deposit_paid 语义不变 = 房屋押金实收；electric_deposit_paid = 电费押金实收；
     deposit_total_paid = 两者之和，退租按它结算（ADR-0010）。
+    `overdue_amount` 是其中已逾期的部分（口径归 services/overdue），页面只把这一部分标红；
+    `successor` 是续约出的接续合同（口径归 services/succession）。
     """
     room = lease.room
     house_paid = electric_paid = None
@@ -90,13 +100,26 @@ def _serialize(lease: Lease, unpaid: float | None = None, deposits: dict | None 
         "remark": lease.remark,
         "created_at": str(lease.created_at or ""),
         "unpaid_amount": unpaid,
+        "overdue_amount": overdue,
+        "successor": _brief(successor),
+        "end_reason": (reason := succession.end_reason(lease, successor)),
+        "end_reason_label": enums.LEASE_END_REASON.get(reason) if reason else None,
         # 页面放出哪些操作入口（can_renew / can_checkout / can_cancel），口径归 domain/occupancy
-        **occupancy.lease_actions(lease.status),
+        **occupancy.lease_actions(lease.status, has_successor=successor is not None),
     }
 
 
 def _unpaid_map(db: Session, lease_ids: list[int]) -> dict[int, float]:
     return {lease_id: float(total) for lease_id, total in lease_unpaid_totals(db, lease_ids).items()}
+
+
+def _full(db: Session, lease: Lease) -> dict:
+    """单份合同的完整输出（详情、签约、续约、改人数的响应用同一份）。"""
+    return _serialize(
+        lease, float(lease_unpaid_total(db, lease.id)), deposit_breakdown(db, lease),
+        overdue=float(lease_overdue_totals(db, [lease.id], overdue_limit(db)).get(lease.id, 0)),
+        successor=succession.successors_of(db, [lease]).get(lease.id),
+    )
 
 
 @router.get("")
@@ -132,19 +155,28 @@ def list_leases(
     status_counts.update({code: int(count) for code, count in query.with_entities(Lease.status, func.count(Lease.id)).group_by(Lease.status).all()})
     # 「全部」Tab：与列表同一组筛选（不含 status），各状态之和
     status_counts[""] = sum(status_counts.values())
+    # 「N 天内到期、还没续约」：同一组筛选下要跟进续约的份数（口径归 succession，与工作台同数）
+    days = reminder_days(db)
+    follow_up = query.filter(*succession.needs_renewal_follow_up(today(), days)).count()
     if status:
         query = query.filter(Lease.status == status)
     query = query.order_by(Lease.id.desc())
     result = paginate(query, page, page_size)
     items = result["items"]
     unpaid = _unpaid_map(db, [l.id for l in items])
+    overdue = {k: float(v) for k, v in lease_overdue_totals(db, [l.id for l in items], overdue_limit(db)).items()}
+    successors = succession.successors_of(db, items)
     # 实收押金按接续链查（口径在 deposit_settlement），一次索引回答整页，
     # 逐份调 held() 会把索引重复建 page_size 次
     deposits = deposit_index(db, items)
     result["items"] = [
-        _serialize(l, unpaid.get(l.id, 0.0), deposits.breakdown(l)) for l in items
+        _serialize(
+            l, unpaid.get(l.id, 0.0), deposits.breakdown(l),
+            overdue=overdue.get(l.id, 0.0), successor=successors.get(l.id),
+        )
+        for l in items
     ]
-    result["summary"] = {"status_counts": status_counts, "reminder_days": reminder_days(db)}
+    result["summary"] = {"status_counts": status_counts, "reminder_days": days, "renewal_follow_up": follow_up}
     return ok(result)
 
 
@@ -220,7 +252,7 @@ def _sign(body: LeaseCreateIn, request: Request, db: Session, user) -> dict:
         ip=client_ip(request),
     )
     db.commit()
-    return _serialize(lease, float(lease_unpaid_total(db, lease.id)), deposit_breakdown(db, lease))
+    return _full(db, lease)
 
 
 @router.get("/{lease_id}")
@@ -236,7 +268,8 @@ def lease_detail(lease_id: int, db: Session = Depends(get_db), user=Depends(get_
     )
     if lease is None:
         raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
-    data = _serialize(lease, float(lease_unpaid_total(db, lease.id)), deposit_breakdown(db, lease))
+    data = _full(db, lease)
+    data["predecessor"] = _brief(succession.predecessor_of(db, lease))
     tenant = lease.tenant
     if tenant:
         decrypted = decrypt_text(tenant.id_card_no)
@@ -300,7 +333,7 @@ def _renew(lease_id: int, body: RenewIn, request: Request, db: Session, user) ->
     )
     db.commit()
     db.refresh(new_lease)
-    return _serialize(new_lease, float(lease_unpaid_total(db, new_lease.id)), deposit_breakdown(db, new_lease))
+    return _full(db, new_lease)
 
 
 @router.patch("/{lease_id}")
@@ -326,7 +359,7 @@ def patch_lease(lease_id: int, body: LeasePatchIn, request: Request, db: Session
     )
     db.commit()
     db.refresh(lease)
-    return ok(_serialize(lease, float(lease_unpaid_total(db, lease.id)), deposit_breakdown(db, lease)))
+    return ok(_full(db, lease))
 
 
 @router.post("/{lease_id}/cancel")

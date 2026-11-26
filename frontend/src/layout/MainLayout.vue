@@ -9,9 +9,9 @@
         <BrandLogo :name="companyName" compact />
       </div>
 
-      <button class="sidebar-search" type="button" aria-label="搜索页面与命令" @click="palette?.open()">
+      <button class="sidebar-search" type="button" aria-label="找房间、租客、账单" @click="palette?.open()">
         <UIcon name="i-lucide-search" />
-        <span>搜索页面与命令</span>
+        <span>找房间、租客、账单</span>
         <kbd>{{ isMac ? '⌘' : 'Ctrl' }} K</kbd>
       </button>
 
@@ -28,16 +28,16 @@
           >
             <UIcon :name="page.icon" class="sidebar-icon" />
             <span>{{ page.title }}</span>
-            <span v-if="page.path === '/repairs' && openRepairs" class="sidebar-count">{{ openRepairs }}</span>
+            <span v-if="page.path === '/repairs' && openRepairs" class="sidebar-count" :aria-label="`${openRepairs} 项报修没办完`">{{ openRepairs }}</span>
           </RouterLink>
         </template>
       </nav>
 
       <div class="sidebar-foot">
-        <section class="sidebar-promo">
+        <section v-if="activeMenu !== '/monthly'" class="sidebar-promo">
           <p class="sidebar-promo-title">本月要做的事</p>
           <p class="sidebar-promo-copy">按抄表 → 出账 → 收租的顺序，把这个月走完。</p>
-          <RouterLink to="/monthly" class="sidebar-promo-btn">去看看</RouterLink>
+          <RouterLink to="/monthly" class="sidebar-promo-btn">看本月进度</RouterLink>
         </section>
 
         <UDropdownMenu :items="userMenu">
@@ -66,20 +66,24 @@
         <div class="topbar-tools">
           <!-- 搜索入口：窄屏侧栏收起，命令面板就只剩键盘快捷键了，
                手机上没有 ⌘K 可按。桌面侧栏已有搜索框，这个按钮只在窄屏出现。 -->
-          <button type="button" class="topbar-search-trigger" aria-label="搜索页面与命令" @click="palette?.open()">
+          <button type="button" class="topbar-search-trigger" aria-label="找房间、租客、账单" @click="palette?.open()">
             <UIcon name="i-lucide-search" />
           </button>
-          <UButton color="neutral" variant="ghost" :icon="isDark ? 'i-lucide-sun' : 'i-lucide-moon'" :aria-label="isDark ? '切换浅色模式' : '切换暗色模式'" @click="toggleTheme"><template v-if="appStore.simpleHome">{{ isDark ? '浅色' : '暗色' }}</template></UButton>
-          <UButton color="neutral" variant="ghost" :aria-label="'切换字号，当前' + appStore.label" @click="appStore.cycle()">{{ appStore.label }}</UButton>
-          <UButton color="neutral" variant="outline" :aria-pressed="appStore.simpleHome" data-test="simple-mode-toggle" @click="appStore.setSimpleHome(!appStore.simpleHome)">{{ appStore.simpleHome ? '完整模式' : '简洁模式' }}</UButton>
+          <UButton color="neutral" variant="ghost" :icon="isDark ? 'i-lucide-sun' : 'i-lucide-moon'" :aria-label="isDark ? '换成浅色' : '换成暗色'" @click="toggleTheme"><template v-if="appStore.simpleHome">{{ isDark ? '换成浅色' : '换成暗色' }}</template></UButton>
+          <!-- 字号是一个菜单，列出四档并勾上当前档：以前点一下循环一档，从「最大」一下跳到最小 -->
+          <UDropdownMenu :items="fontMenu">
+            <UButton color="neutral" variant="ghost" trailing-icon="i-lucide-chevron-down" :aria-label="'字号，现在是' + appStore.label" data-test="font-menu"><span><span class="wide-only">字号 · </span>{{ appStore.label }}</span></UButton>
+          </UDropdownMenu>
+          <UButton color="neutral" variant="outline" :aria-pressed="appStore.simpleHome" data-test="simple-mode-toggle" @click="toggleSimple"><span><span class="wide-only">{{ appStore.simpleHome ? '回到' : '切到' }}</span>{{ appStore.simpleHome ? '完整模式' : '简洁模式' }}</span></UButton>
         </div>
       </header>
 
       <nav v-if="appStore.simpleHome && !userStore.mustChangePassword" class="simple-shortcuts" aria-label="常用操作">
         <RouterLink to="/dashboard">回首页</RouterLink>
-        <RouterLink to="/monthly">本月待办</RouterLink>
-        <RouterLink to="/meters">抄电表</RouterLink>
-        <RouterLink to="/board">收房租 / 找房间</RouterLink>
+        <RouterLink to="/meters">抄表</RouterLink>
+        <!-- 收房租去「本月要做的事」：那里每户一个「收款」，点了就收；看板是找房间用的 -->
+        <RouterLink to="/monthly">收房租</RouterLink>
+        <RouterLink to="/board">找房间</RouterLink>
       </nav>
 
       <main id="main-content" ref="mainEl" class="application-content" tabindex="-1">
@@ -106,6 +110,7 @@
           >
             <UIcon :name="page.icon" />
             <span>{{ page.title }}</span>
+            <span v-if="page.path === '/repairs' && openRepairs" class="sidebar-count" :aria-label="`${openRepairs} 项报修没办完`">{{ openRepairs }}</span>
           </button>
         </template>
       </nav>
@@ -124,24 +129,27 @@
       </div>
     </DialogPanel>
     <DialogPanel v-model="pwdVisible" :title="forcePwd ? '请先修改初始密码' : '修改密码'" :closable="!forcePwd" :busy="pwdLoading" width="32rem">
-      <UAlert v-if="forcePwd" color="warning" variant="soft" title="首次登录需先修改密码" description="修改完成后即可使用系统。" class="force-pwd-alert" />
-      <form class="detail-list" @submit.prevent="submitPassword">
-        <UFormField label="原密码" name="old_password"><UInput v-model="pwdForm.old_password" type="password" autocomplete="current-password" class="w-full" /></UFormField>
-        <UFormField label="新密码" name="new_password"><UInput v-model="pwdForm.new_password" type="password" autocomplete="new-password" class="w-full" placeholder="至少8位" /></UFormField>
-        <UFormField label="确认新密码" name="confirm"><UInput v-model="pwdForm.confirm" type="password" autocomplete="new-password" class="w-full" /></UFormField>
+      <p v-if="forcePwd" class="force-pwd-note">为了账号安全，初始密码要换成你自己的密码，换好就能用了。</p>
+      <form id="pwd-form" class="detail-list" @submit.prevent="submitPassword">
+        <UFormField :label="forcePwd ? '初始密码（刚才登录用的那个）' : '原密码'" name="old_password" :error="pwdErrors.old_password || undefined"><UInput v-model="pwdForm.old_password" name="old_password" type="password" autocomplete="current-password" class="w-full" /></UFormField>
+        <UFormField label="新密码" name="new_password" :error="pwdErrors.new_password || undefined" :hint="pwdErrors.new_password ? undefined : '至少 8 位'"><UInput v-model="pwdForm.new_password" name="new_password" type="password" autocomplete="new-password" class="w-full" /></UFormField>
+        <UFormField label="再输一遍新密码" name="confirm" :error="pwdErrors.confirm || undefined"><UInput v-model="pwdForm.confirm" name="confirm" type="password" autocomplete="new-password" class="w-full" /></UFormField>
+        <!-- 表单里有了提交按钮，在任一密码框按回车就能保存 -->
+        <button type="submit" hidden aria-hidden="true" tabindex="-1" />
       </form>
-      <template #footer><UButton color="neutral" variant="outline" :disabled="pwdLoading" @click="forcePwd ? onCommand('logout') : pwdVisible = false">{{ forcePwd ? '退出登录' : '取消' }}</UButton><UButton :loading="pwdLoading" @click="submitPassword">保存密码</UButton></template>
+      <template #footer><UButton color="neutral" variant="outline" :disabled="pwdLoading" @click="forcePwd ? onCommand('logout') : pwdVisible = false">{{ forcePwd ? '退出登录' : '取消' }}</UButton><UButton type="submit" form="pwd-form" :loading="pwdLoading">保存密码</UButton></template>
     </DialogPanel>
   </div>
 </template>
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../stores/user'
 import { useAppStore } from '../stores/app'
 import { useMetaStore } from '../stores/meta'
 import { changePassword, listRepairs } from '../api'
 import { applyThemeColor } from '../utils/theme'
+import { changeAppearance } from '../utils/motion'
 import { NAV_GROUPS, PAGES } from '../utils/commands'
 import { confirmAction, notify } from '../services/feedback'
 import BrandLogo from '../components/ui/BrandLogo.vue'
@@ -170,7 +178,8 @@ const navGroups = computed(() => NAV_GROUPS.map((group) => ({
   name: group.name,
   pages: visiblePages.value.filter((page) => page.group === group.key),
 })).filter((group) => group.pages.length))
-const roleLabel = computed(() => (userStore.isAdmin ? '管理员 · 平房一院' : '房管员 · 平房一院'))
+// 只写角色：以前写死「· 平房一院」，几个院的房东会以为自己只能管一院
+const roleLabel = computed(() => (userStore.isAdmin ? '管理员' : '房管员'))
 // 手机侧的滑出菜单：全部页面按分组列出，一个入口都不藏（数据同 navGroups）
 const mobileNavOpen = ref(false)
 const mobileNavGroups = computed(() => navGroups.value)
@@ -191,46 +200,76 @@ async function loadRepairBadge() {
 }
 const pwdVisible = ref(false), pwdLoading = ref(false), forcePwd = ref(false)
 const pwdForm = reactive({ old_password: '', new_password: '', confirm: '' })
-const isDark = ref(document.documentElement.classList.contains('dark'))
-function toggleTheme() {
-  const transitionStyle = document.createElement('style')
-  transitionStyle.textContent = '*,*::before,*::after{transition:none!important}'
-  document.head.append(transitionStyle)
-  const dark = document.documentElement.classList.toggle('dark'); isDark.value = dark
-  localStorage.setItem('theme', dark ? 'dark' : 'light'); applyThemeColor(dark)
-  document.body.getBoundingClientRect()
-  if (window.requestAnimationFrame) window.requestAnimationFrame(() => window.requestAnimationFrame(() => transitionStyle.remove()))
-  else setTimeout(() => transitionStyle.remove(), 0)
-  window.dispatchEvent(new CustomEvent('app:theme'))
+const pwdErrors = reactive({ old_password: '', new_password: '', confirm: '' })
+const resetPwd = () => {
+  Object.assign(pwdForm, { old_password: '', new_password: '', confirm: '' })
+  Object.assign(pwdErrors, { old_password: '', new_password: '', confirm: '' })
 }
-function openForcePassword() { forcePwd.value = true; Object.assign(pwdForm, { old_password: '', new_password: '', confirm: '' }); pwdVisible.value = true }
+// 改哪一格就清掉哪一格的错误提示
+watch(() => ({ ...pwdForm }), (now, before) => {
+  for (const key of Object.keys(pwdErrors)) if (now[key] !== before?.[key]) pwdErrors[key] = ''
+})
+const fontMenu = computed(() => [appStore.tiers.map((tier) => ({
+  label: appStore.labels[tier], type: 'checkbox', checked: appStore.font === tier,
+  onSelect: () => changeAppearance(() => appStore.set(tier)),
+}))])
+const isDark = ref(document.documentElement.classList.contains('dark'))
+// 主题、字号、简洁模式都是「整页换外观」：交叉淡化过去（utils/motion 的 changeAppearance）
+function toggleTheme() {
+  changeAppearance(() => {
+    const dark = document.documentElement.classList.toggle('dark'); isDark.value = dark
+    localStorage.setItem('theme', dark ? 'dark' : 'light'); applyThemeColor(dark)
+    window.dispatchEvent(new CustomEvent('app:theme'))
+  })
+}
+const toggleSimple = () => changeAppearance(() => appStore.setSimpleHome(!appStore.simpleHome))
+function openForcePassword() { forcePwd.value = true; resetPwd(); pwdVisible.value = true }
 async function onCommand(command) {
-  if (command === 'password') { forcePwd.value = userStore.mustChangePassword; Object.assign(pwdForm, { old_password: '', new_password: '', confirm: '' }); pwdVisible.value = true }
-  if (command === 'logout' && await confirmAction('确定退出登录吗？', { title: '退出登录' })) { userStore.logout(); meta.reset(); router.push('/login') }
+  if (command === 'password') { forcePwd.value = userStore.mustChangePassword; resetPwd(); pwdVisible.value = true }
+  // 后端登出会让这个账号在所有设备上一起失效（auth.logout），先说清楚，别让另一台电脑上的人莫名被踢
+  if (command === 'logout' && await confirmAction('退出后，这个账号在其他手机、电脑上也会一起退出，需要重新登录。', { title: '退出登录', confirmLabel: '退出登录', cancelLabel: '不退出' })) { userStore.logout(); meta.reset(); router.push('/login') }
+}
+// 错误写在对应的框下面，焦点落过去（与登录页同一种做法），不再弹一条提示让人自己找是哪一格
+async function failPwd(field, message) {
+  pwdErrors[field] = message
+  await nextTick()
+  document.querySelector(`#pwd-form input[name="${field}"]`)?.focus()
 }
 async function submitPassword() {
   if (pwdLoading.value) return
-  if (!pwdForm.old_password) return notify.warning('请输入原密码')
-  if (pwdForm.new_password.length < 8) return notify.warning('新密码至少8位')
-  if (pwdForm.new_password === pwdForm.old_password) return notify.warning('新密码不能与原密码相同')
-  if (pwdForm.new_password !== pwdForm.confirm) return notify.warning('两次输入的新密码不一致')
+  if (!pwdForm.old_password) return failPwd('old_password', forcePwd.value ? '请输入刚才登录用的初始密码' : '请输入原密码')
+  if (pwdForm.new_password.length < 8) return failPwd('new_password', '新密码至少 8 位')
+  if (pwdForm.new_password === pwdForm.old_password) return failPwd('new_password', '新密码不能和原来的一样')
+  if (pwdForm.new_password !== pwdForm.confirm) return failPwd('confirm', '两次输入的新密码不一样')
   pwdLoading.value = true
   try {
-    const data = await changePassword({ old_password: pwdForm.old_password, new_password: pwdForm.new_password })
+    const data = await changePassword({ old_password: pwdForm.old_password, new_password: pwdForm.new_password }, { silent: true })
     userStore.setAuth(data.access_token, userStore.user, data.refresh_token); userStore.passwordChanged()
     pwdVisible.value = false; forcePwd.value = false; notify.success('密码已修改'); meta.ensure(); loadRepairBadge()
-  } catch {} finally { pwdLoading.value = false }
+  } catch (error) {
+    // 原密码不对是最常见的失败，写在原密码框下；其余原因也写在那里，不弹常驻红条
+    failPwd('old_password', error?.userMessage || '修改失败，请重试')
+  } finally { pwdLoading.value = false }
+}
+// 手机上把页面放在后台，第二天再打开：报修角标跟着更新（页面没有重新挂载）
+let lastBadgeAt = Date.now()
+function onVisible() {
+  if (document.visibilityState !== 'visible' || Date.now() - lastBadgeAt < 5 * 60 * 1000) return
+  lastBadgeAt = Date.now()
+  loadRepairBadge()
 }
 onMounted(() => {
   if (userStore.mustChangePassword) openForcePassword()
   else { meta.ensure(); loadRepairBadge() }
   window.addEventListener('app:force-password', openForcePassword)
   window.addEventListener('app:repairs-changed', loadRepairBadge)
+  document.addEventListener('visibilitychange', onVisible)
 })
-onBeforeUnmount(() => { disposed = true; ++badgeVersion; window.removeEventListener('app:force-password', openForcePassword); window.removeEventListener('app:repairs-changed', loadRepairBadge) })
+onBeforeUnmount(() => { disposed = true; ++badgeVersion; window.removeEventListener('app:force-password', openForcePassword); window.removeEventListener('app:repairs-changed', loadRepairBadge); document.removeEventListener('visibilitychange', onVisible) })
 </script>
 <style scoped>
-.force-pwd-alert { margin-bottom: var(--sp-2); }
+.force-pwd-note { margin-bottom: var(--sp-2); padding: var(--sp-1) var(--sp-15); border: 1px solid var(--warning-border); border-radius: var(--radius-control); background: var(--warning-soft); color: var(--warning); font-size: var(--fs-sm); line-height: 1.5; }
+.mobile-nav-item .sidebar-count { margin-inline-start: auto; }
 .skip-link { position: fixed; inset-block-start: var(--sp-2); inset-inline-start: var(--sp-2); z-index: var(--z-toast); padding: var(--sp-1) var(--sp-2); border-radius: var(--radius-control); background: var(--card); box-shadow: var(--shadow-hover); transform: translateY(calc(-100% - var(--sp-4))); }
 .skip-link:focus { transform: translateY(0); }
 
@@ -335,6 +374,8 @@ onBeforeUnmount(() => { disposed = true; ++badgeVersion; window.removeEventListe
   .topbar-tools { margin-inline-start: auto; }
 }
 @media (max-width: 767px) {
+  /* 手机顶栏放不下整句：只留「大字」「简洁模式」，页面标题不被挤成一个字 */
+  .wide-only { display: none; }
   .app-topbar { padding: var(--sp-0) var(--sp-2); }
   .app-topbar .breadcrumbs > :not(:last-child) { display: none; }
   .application-content { padding: var(--sp-2) var(--sp-2) var(--sp-5); }

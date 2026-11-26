@@ -22,8 +22,11 @@ class LayoutError(ValueError):
     """布局不合法。消息直接给用户看。"""
 
 
-def validate(layout, room_ids: Iterable[int]) -> list[list[int | str | None]] | None:
-    """校验并规范化布局；``None`` 或空数组表示「没有布局」，返回 ``None``。"""
+def validate(layout, room_ids: Iterable[int], names: dict[int, str] | None = None) -> list[list[int | str | None]] | None:
+    """校验并规范化布局；``None`` 或空数组表示「没有布局」，返回 ``None``。
+
+    ``names``（房间 id → 房号）只用来写报错：「A103 占的格子不连成矩形」比「同一间房」好找得多。
+    """
     if layout is None or layout == []:
         return None
     if not isinstance(layout, list) or not all(isinstance(row, list) for row in layout):
@@ -55,6 +58,7 @@ def validate(layout, room_ids: Iterable[int]) -> list[list[int | str | None]] | 
         r0, r1 = min(r for r, _ in spots), max(r for r, _ in spots)
         c0, c1 = min(c for _, c in spots), max(c for _, c in spots)
         if (r1 - r0 + 1) * (c1 - c0 + 1) != len(spots):
-            what = "天井" if key == YARD else "同一间房"
-            raise LayoutError(f"{what}占的格子必须连成一个矩形")
+            what = "天井" if key == YARD else ((names or {}).get(key) or "同一间房")
+            where = f"第 {r0 + 1}–{r1 + 1} 行、第 {c0 + 1}–{c1 + 1} 列" if (r0, c0) != (r1, c1) else f"第 {r0 + 1} 行第 {c0 + 1} 格"
+            raise LayoutError(f"{what}占的格子必须连成一个矩形（现在散在{where}之间），请把它涂成一整块")
     return [list(row) for row in layout]

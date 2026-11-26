@@ -104,3 +104,34 @@ describe('Login 登录后去向', () => {
     expect(hint).toContain('管理员提供')
   })
 })
+
+describe('Login 失败与过期', () => {
+  it('密码错时原因写在密码框下，不弹常驻红条；请求静默发出', async () => {
+    apiMocks.login.mockRejectedValue(Object.assign(new Error('Request failed'), { userMessage: '用户名或密码错误' }))
+    const wrapper = mountView()
+    wrapper.vm.form.username = 'xiaowang'
+    wrapper.vm.form.password = 'wrong-pass'
+    await wrapper.vm.submit()
+    await flushPromises()
+    expect(apiMocks.login).toHaveBeenCalledWith({ username: 'xiaowang', password: 'wrong-pass' }, { silent: true })
+    expect(wrapper.vm.errors.password).toBe('用户名或密码错误')
+    expect(wrapper.vm.form.password).toBe('')
+    expect(messages.error).not.toHaveBeenCalled()
+  })
+
+  it('被送回登录页时说明是登录过期', () => {
+    routeMock.query = { reason: 'expired', redirect: '/bills' }
+    const wrapper = mountView()
+    expect(wrapper.find('[data-test="login-expired"]').text()).toContain('登录已过期')
+  })
+
+  it('首次登录不再额外弹「请先修改初始密码」，由改密弹窗说明', async () => {
+    apiMocks.login.mockResolvedValue({ access_token: 't', refresh_token: 'r', user: { real_name: '新人', must_change_password: true } })
+    const wrapper = mountView()
+    wrapper.vm.form.username = 'new'
+    wrapper.vm.form.password = 'init-pass-1'
+    await wrapper.vm.submit()
+    expect(messages.warning).not.toHaveBeenCalled()
+    expect(messages.success).not.toHaveBeenCalled()
+  })
+})

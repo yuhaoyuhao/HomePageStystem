@@ -9,7 +9,7 @@
     <ol class="page-card wizard-steps" aria-label="签约步骤">
       <li v-for="(item, index) in steps" :key="item.title" :class="{ active: step === index, done: step > index }">
         <button :id="`lease-create-step-${index}`" type="button" :aria-current="step === index ? 'step' : undefined" :disabled="step < index" @click="step > index && (step = index)">
-          <span class="step-index" aria-hidden="true">{{ step > index ? '✓' : index + 1 }}</span>
+          <span class="step-index" aria-hidden="true"><span v-if="step > index" class="draw-check">✓</span><template v-else>{{ index + 1 }}</template></span>
           <span class="step-copy">
             <strong>{{ item.title }}</strong>
             <small>{{ step > index ? '已完成' : step === index ? '当前步骤' : item.description }}</small>
@@ -22,13 +22,13 @@
       <section class="create-main" @input.capture="markDraftEdited" @change.capture="markDraftEdited">
         <!-- tabindex=-1：错误出现时焦点直接落到这条提示上，读屏读到的是「请选择房间」，
              而不是只有一句「选择房间」的标题；不占 Tab 顺序 -->
-        <p v-if="validationProblem?.step === step && ['room_id', 'tenant_id'].includes(validationProblem.field)" class="wizard-error" role="alert" tabindex="-1">{{ validationProblem.message }}</p>
+        <p v-if="validationProblem?.step === step && ['room_id', 'tenant_id'].includes(validationProblem.field)" class="wizard-error arrive" role="alert" tabindex="-1">{{ validationProblem.message }}</p>
         <!-- Step 1: 选房 -->
-        <section v-show="step === 0" id="lease-create-step-room" role="region" aria-labelledby="lease-create-step-0" class="panel-card form-panel">
+        <section v-show="step === 0" id="lease-create-step-room" role="region" aria-labelledby="lease-create-step-0" class="panel-card form-panel arrive" :style="stepArrive">
           <div class="panel-heading">
             <div>
               <h2 tabindex="-1">选择房间</h2>
-              <p>只展示空置房间；已预订但时段不冲突的房间，请从房间详情页的「新签合同」进入</p>
+              <p>这里是全部空着的房间，点一间就选好了。已被预订、但时段不冲突的房间，从那间房的详情页点「新签合同」</p>
             </div>
             <UFormField label="院落" name="courtyard_id" class="courtyard-field">
               <USelect
@@ -36,7 +36,7 @@
                 :items="courtyardItems"
                 value-key="value"
                 aria-label="选择院落"
-                placeholder="选择院落"
+                placeholder="全部院落"
                 class="compact-select"
                 @update:model-value="changeCourtyard"
               />
@@ -48,9 +48,11 @@
             :loading="roomLoading"
             :empty="!roomLoading && !roomError && !vacantRooms.length"
             error-description="空置房间加载失败，请重试"
-            empty-description="该院落暂无空置房间"
+            :empty-description="selectedCourtyard ? '这个院落现在没有空房，换一个院落看看' : '现在没有空着的房间'"
             @retry="loadVacantRooms"
-          />
+          >
+            <UButton v-if="selectedCourtyard" color="neutral" variant="outline" @click="selectedCourtyard = null; changeCourtyard()">看全部院落</UButton>
+          </LoadState>
           <div v-else class="room-grid">
             <button
               v-for="room in vacantRooms"
@@ -61,7 +63,7 @@
               :aria-pressed="form.room_id === room.id"
               @click="markDraftEdited(); pickRoom(room)"
             >
-              <span class="room-no">{{ room.room_no }}</span>
+              <span class="room-no">{{ room.room_no }}<small v-if="!selectedCourtyard && room.courtyard_name" class="room-courtyard">{{ room.courtyard_name }}</small></span>
               <span class="room-price num">{{ money(room.rent_price) }}<small>/月</small></span>
               <span class="room-meta">{{ room.area ? `${room.area}m² · ` : '' }}{{ (room.facilities || []).slice(0, 2).join(' · ') || '暂无设施信息' }}</span>
             </button>
@@ -72,7 +74,7 @@
         </section>
 
         <!-- Step 2: 选客 -->
-        <section v-show="step === 1" id="lease-create-step-tenant" role="region" aria-labelledby="lease-create-step-1" class="panel-card form-panel">
+        <section v-show="step === 1" id="lease-create-step-tenant" role="region" aria-labelledby="lease-create-step-1" class="panel-card form-panel arrive" :style="stepArrive">
           <div class="panel-heading compact-heading">
             <div>
               <h2 tabindex="-1">选择租客</h2>
@@ -96,9 +98,11 @@
               :loading="tenantLoading"
               :empty="!tenantLoading && !tenantError && !tenantOptions.length"
               error-description="租客加载失败，请重试"
-              empty-description="未找到租客"
+              :empty-description="tenantKeyword.trim() ? `没找到「${tenantKeyword.trim()}」，是新租客的话直接建档` : '还没有租客档案，直接新建'"
               @retry="fetchTenants"
-            />
+            >
+              <UButton color="primary" variant="outline" icon="i-lucide-user-plus" data-test="create-from-search" @click="createFromSearch">{{ tenantKeyword.trim() ? `新建租客「${tenantKeyword.trim()}」` : '新建租客' }}</UButton>
+            </LoadState>
             <div v-else class="tenant-grid">
             <button
               v-for="tenantOption in tenantOptions"
@@ -138,7 +142,7 @@
               <UFormField label="电话" name="phone" data-field="phone" :error="fieldError('phone')" required>
                 <UInput v-model="newTenant.phone" inputmode="tel" placeholder="请输入手机号" />
               </UFormField>
-              <UFormField label="身份证号" name="id_card_no">
+              <UFormField label="身份证号" name="id_card_no" data-field="id_card_no" :error="fieldError('id_card_no')">
                 <UInput v-model="newTenant.id_card_no" placeholder="可选，系统会加密保存" />
               </UFormField>
               <UFormField label="职业" name="occupation">
@@ -152,24 +156,26 @@
         </section>
 
         <!-- Step 3: 条款 -->
-        <div v-show="step === 2" id="lease-create-step-terms" role="region" aria-labelledby="lease-create-step-2" class="terms-step">
-          <section v-if="pickedTenant?.is_blacklist" class="blacklist-alert" role="alert">
+        <div v-show="step === 2" id="lease-create-step-terms" role="region" aria-labelledby="lease-create-step-2" class="terms-step arrive" :style="stepArrive">
+          <section v-if="pickedTenant?.is_blacklist" class="blacklist-alert" role="alert" data-field="force">
             <span class="alert-icon" aria-hidden="true">!</span>
-            <span>该租客在黑名单中，需勾选“强制签约”才能提交。</span>
+            <span class="blacklist-copy">{{ pickedTenant.name }} 在黑名单里。确实还要租给这位租客，勾上右边这项再签。</span>
+            <UCheckbox v-model="form.force" label="我知道，仍然签约（强制签约）" @update:model-value="markDraftEdited(); validationProblem?.field === 'force' && (validationProblem = null)" />
+            <p v-if="fieldError('force')" class="blacklist-error">{{ fieldError('force') }}</p>
           </section>
 
           <section class="panel-card form-panel">
             <div class="panel-heading">
               <div>
                 <h2 tabindex="-1">租期与租金</h2>
-                <p>租金、押金按合同原样记录，付款周期固定为月付</p>
+                <p>按月收租，每月交租日出账；租金、押金按合同原样记录</p>
               </div>
             </div>
             <div class="form-grid">
               <UFormField label="起租日期" name="start_date" data-field="start_date" :error="fieldError('start_date')" required>
                 <UInput v-model="form.start_date" type="date" @update:model-value="onStartDateChange" />
               </UFormField>
-              <UFormField label="租期" name="term_months" data-field="term_months" help="按「起租日 + 租期 - 1 天」推算；起租日是月末则取目标月月末。算出的值可直接改，改了就转自定义">
+              <UFormField label="租期" name="term_months" data-field="term_months" help="选好租期自动算到期日；到期日也可以直接改">
                 <USelect
                   :model-value="form.term_months"
                   :items="TERM_OPTIONS"
@@ -212,9 +218,6 @@
                   <UFormField label="小孩" name="children" data-field="children" :error="fieldError('children')"><UInputNumber v-model="form.children" aria-label="小孩数" :min="hc.childrenMin" :max="hc.childrenMax" :step="1" @update:model-value="markDraftEdited" /></UFormField>
                 </div>
               </UFormField>
-              <UFormField label="付款周期" name="payment_cycle" help="平房只支持月付，租金与水电均按月结算">
-                <div class="fixed-value" data-test="payment-cycle">{{ PAY_CYCLE.monthly }}</div>
-              </UFormField>
               <UFormField label="交租日" name="payment_day" data-field="payment_day" :error="fieldError('payment_day')" required help="每期第几天交租，1-28 号">
                 <UInputNumber v-model="form.payment_day" :min="1" :max="28" :step="1" @update:model-value="markDraftEdited" />
               </UFormField>
@@ -253,7 +256,6 @@
               <UFormField label="备注" name="remark" class="span-two">
                 <UTextarea v-model="form.remark" :rows="3" placeholder="押一付一等约定" />
               </UFormField>
-              <UCheckbox v-if="pickedTenant?.is_blacklist" v-model="form.force" label="强制签约（黑名单租客）" />
             </div>
           </section>
         </div>
@@ -303,8 +305,6 @@
             <dd class="num">{{ form.start_date || '—' }} 至 {{ form.end_date || '—' }}</dd>
             <dt>月租</dt>
             <dd class="num">{{ money(form.rent_price) }}</dd>
-            <dt>付款周期</dt>
-            <dd>{{ PAY_CYCLE.monthly }}</dd>
             <dt>交租日</dt>
             <dd>每月 {{ form.payment_day || '—' }} 日</dd>
             <dt>入住人数</dt>
@@ -345,7 +345,8 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { listRooms, getRoomDetail, listTenants, createLease, uploadFile } from '../api'
 import { confirmAction, notify } from '../services/feedback'
 import { useMetaStore } from '../stores/meta'
-import { addDays, addMonths, configValueOf, genderOptions, money, todayStr, PAY_CYCLE, ROOM_STATUS } from '../utils/format'
+import { configValueOf, genderOptions, money, todayStr, ROOM_STATUS } from '../utils/format'
+import { TERM_OPTIONS, computeEndDate } from '../utils/leaseTerm'
 import { sumAmounts } from '../utils/meterMoney'
 import { courtyardOptions } from '../utils/options'
 import { headcountLimits, childrenOrZero, headcountError, headcountText } from '../utils/headcount'
@@ -371,7 +372,8 @@ const steps = [
 ]
 const step = ref(0)
 const selectedCourtyard = ref(null)
-const courtyardItems = computed(() => courtyardOptions(courtyards.value))
+// 默认看全部院落：一个院一个院地试才找得到空房，是把系统能做的事留给了人
+const courtyardItems = computed(() => courtyardOptions(courtyards.value, { all: true }))
 
 const vacantRooms = ref([])
 const roomLoading = ref(false)
@@ -401,6 +403,9 @@ function markDraftEdited() {
 }
 function fieldError(field) { return validationProblem.value?.field === field ? validationProblem.value.message : undefined }
 const issue = (field, message, step = 2) => ({ field, message, step })
+// 换步：往下一步从右边滑进来、退回上一步从左边进来，读的人知道自己是在往前走还是往回走
+const stepArrive = ref({ '--arrive-x': '0' })
+watch(step, (now, before) => { stepArrive.value = { '--arrive-x': now > before ? 'var(--sp-3)' : 'calc(var(--sp-3) * -1)' } })
 watch([step, validationProblem], async () => {
   await nextTick()
   const region = document.getElementById(['lease-create-step-room', 'lease-create-step-tenant', 'lease-create-step-terms'][step.value])
@@ -414,7 +419,8 @@ watch([step, validationProblem], async () => {
       || region.querySelector('h2')
     : region.querySelector('h2')
   target?.focus()
-  target?.scrollIntoView?.({ block: 'center', behavior: 'auto' })
+  // 有错时把出错的那格摆到屏幕中间；单纯换步只滚到刚好看得见，不把页面猛地拽到中间
+  target?.scrollIntoView?.({ block: problem?.step === step.value ? 'center' : 'nearest', behavior: 'auto' })
 })
 function revealProblem(problem) {
   validationProblem.value = problem
@@ -445,31 +451,9 @@ const uploadFailed = computed(() => Object.values(uploadStates).some((file) => f
 const contractFiles = computed(() => Object.values(uploadStates).filter((file) => file.status === 'success').map((file) => file.url))
 
 const isBlank = (value) => value === null || value === undefined || value === '' || !Number.isFinite(Number(value))
-// 租期月数 → 到期日。原来只有起租日 / 到期日两个手填框，房东得自己心算
-// 「11-01 起租 12 个月到期是几号」—— 跨年、2 月都可能算错，而到期日错了
-// 后面每一期账期都会跟着错。到期日仍可手动改（改了就切成「自定义」）。
-const TERM_OPTIONS = [
-  { value: 3, label: '3 个月' }, { value: 6, label: '6 个月' },
-  { value: 12, label: '12 个月' }, { value: 24, label: '24 个月' },
-  { value: 0, label: '自定义（手动填到期日）' },
-]
+// 租期月数 → 到期日（算法在 utils/leaseTerm，续约弹窗用同一份）。原来只有起租日 / 到期日两个手填框，
+// 房东得自己心算「11-01 起租 12 个月到期是几号」。到期日仍可手动改（改了就切成「自定义」）。
 const termManual = ref(false)
-function computeEndDate(start, months) {
-  if (!start || !months) return ''
-  const [y, m, d] = String(start).split('-').map(Number)
-  if (!y || !m || !d) return ''
-  const target = new Date(y, m - 1 + months, 1) // 目标月 1 号
-  const ty = target.getFullYear(), tm = target.getMonth()
-  const targetLast = new Date(ty, tm + 1, 0).getDate()
-  const pad = (n) => String(n).padStart(2, '0')
-  // 规则（后端没有定义这条，periods.py 只管账期年月；所以写在代码里也写进界面 help）：
-  //   1) 起租日恰是当月最后一天 → 到期日取目标月最后一天（整月租整月，不因短月少一天）
-  //   2) 否则 → 目标月的同一天减一天；目标月没有这一天时先夹到月末（8-30 起租 6 个月 → 2027-02-27）
-  if (d === new Date(y, m, 0).getDate()) return `${ty}-${pad(tm + 1)}-${pad(targetLast)}`
-  const end = new Date(ty, tm, Math.min(d, targetLast))
-  end.setDate(end.getDate() - 1)
-  return `${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())}`
-}
 function applyTermMonths(months) {
   form.term_months = months
   if (!months) return // 自定义：不动 end_date
@@ -485,8 +469,11 @@ function onStartDateChange(value) {
   markDraftEdited()
 }
 function onEndDateChange(value) {
-  // 手动改了到期日就别再被租期覆盖
-  if (value !== computeEndDate(form.start_date, form.term_months)) termManual.value = true
+  // 手动改了到期日就别再被租期覆盖，下拉也跟着显示「自定义」，期数不再写一个对不上的数
+  if (value !== computeEndDate(form.start_date, form.term_months)) {
+    termManual.value = true
+    form.term_months = 0
+  }
   markDraftEdited()
 }
 // 起租日 + 租期 → 到期日与期数，写给人看而不是写进后端。
@@ -549,13 +536,14 @@ const pickedSnapshot = ref(null)
 const pickedTenant = computed(() => tenantOptions.value.find((tenant) => tenant.id === form.tenant_id) || (pickedSnapshot.value?.id === form.tenant_id ? pickedSnapshot.value : null))
 
 const loadVacantRooms = async () => {
-  if (!selectedCourtyard.value) return
   const version = ++roomVersion
   const courtyard = selectedCourtyard.value
   roomLoading.value = true
   roomError.value = null
   try {
-    const data = await listRooms({ courtyard_id: courtyard, status: 'vacant', page: vacantPage.value, page_size: roomPageSize })
+    const params = { status: 'vacant', page: vacantPage.value, page_size: roomPageSize }
+    if (courtyard) params.courtyard_id = courtyard
+    const data = await listRooms(params)
     if (disposed || version !== roomVersion) return
     vacantRooms.value = data.items
     vacantTotal.value = data.total
@@ -596,6 +584,38 @@ const searchTenants = () => {
   ++tenantVersion
   tenantTimer = setTimeout(fetchTenants, 250)
 }
+// 搜不到就是新租客：把刚输的字带过去，数字当电话、其余当姓名，不用再打一遍
+const createFromSearch = () => {
+  const keyword = tenantKeyword.value.trim()
+  markDraftEdited()
+  tenantMode.value = 'new'
+  if (keyword) {
+    if (/^[\d\s+-]+$/.test(keyword)) newTenant.phone = newTenant.phone || keyword.replace(/\s+/g, '')
+    else newTenant.name = newTenant.name || keyword
+  }
+}
+// 新建前按电话找一遍老档案：电话一样多半是同一个人，复用档案租住历史才连得上。
+// 只是提醒，选「仍然新建」照样建（后端按身份证号查重，电话不唯一）
+const offerExistingByPhone = async () => {
+  const phone = newTenant.phone.trim()
+  if (!phone) return false
+  let match = null
+  try {
+    const data = await listTenants({ keyword: phone, page_size: 20 }, { silent: true })
+    match = (data?.items || []).find((tenant) => String(tenant.phone || '').trim() === phone) || null
+  } catch {
+    return false
+  }
+  if (!match) return false
+  const use = await confirmAction(`电话 ${phone} 已经有档案：${match.name}。是同一个人的话直接用老档案，租住记录能连上。`, {
+    title: '已有这个租客', confirmLabel: `用 ${match.name} 的档案`, cancelLabel: '不是，仍然新建',
+  })
+  if (!use) return false
+  if (!tenantOptions.value.some((tenant) => tenant.id === match.id)) tenantOptions.value = [match, ...tenantOptions.value]
+  tenantMode.value = 'existing'
+  pickTenant(match)
+  return form.tenant_id === match.id
+}
 
 const pickRoom = (room) => {
   // 再点同一间房不动已填的金额：以前每次点都重置月租和押金，第三步改过的月租回到第一步确认一下就被覆盖（C-27）
@@ -607,7 +627,7 @@ const pickRoom = (room) => {
   form.initial_electric_reading = null
   form.rent_price = room.rent_price
   form.deposit = room.rent_price
-  if (!form.end_date) form.end_date = addDays(addMonths(form.start_date, 12), -1)
+  if (!form.end_date) form.end_date = computeEndDate(form.start_date, form.term_months || 12)
 }
 
 // 「生效中」的状态集合取自后端（/meta/enums 的 live_lease_statuses）；expired 到期未退租后可先签新合同。
@@ -709,11 +729,15 @@ const requiredIssue = () => {
   if (tenant) return tenant
   if (!form.start_date) return issue('start_date', '请填写起租日期')
   if (!form.end_date || form.end_date <= form.start_date) return issue('end_date', '到期日期需晚于起租日期')
+  // 黑名单要明确表态：以前要到最后一步提交才被后端拒，还得自己去页面底部找勾选框
+  if (tenantMode.value === 'existing' && pickedTenant.value?.is_blacklist && !form.force) return issue('force', '请先确认是否仍然租给黑名单里的这位租客')
   return validateTerms()
 }
-function advanceStep() {
+async function advanceStep() {
   const problem = step.value === 0 ? (!form.room_id ? issue('room_id', '请选择房间', 0) : null) : tenantIssue()
   if (problem) return revealProblem(problem)
+  // 新建前先按电话找老档案；换成老档案或仍然新建，都照常进下一步
+  if (step.value === 1 && tenantMode.value === 'new') await offerExistingByPhone()
   validationProblem.value = null
   step.value += 1
 }
@@ -730,7 +754,6 @@ const confirmRows = computed(() => {
     { label: '手机号码', value: tenantPhone || '—', num: true },
     { label: '租期', value: `${form.start_date} 至 ${form.end_date}`, num: true },
     { label: '月租', value: money(form.rent_price), num: true, money: true },
-    { label: '付款周期', value: PAY_CYCLE.monthly },
     { label: '交租日', value: `每月 ${form.payment_day} 日` },
     { label: '入住人数', value: headcountText(form.adults, form.children), num: true },
     { label: '房屋押金', value: money(form.deposit), num: true, money: true },
@@ -742,7 +765,7 @@ const confirmRows = computed(() => {
   if (form.sign_date) rows.push({ label: '签约日期', value: form.sign_date, num: true })
   rows.push({ label: '合同附件', value: contractFiles.value.length ? `${contractFiles.value.length} 个` : '无' })
   if (form.remark) rows.push({ label: '备注', value: form.remark })
-  if (pickedTenant.value?.is_blacklist) rows.push({ label: '黑名单', value: form.force ? '该租客在黑名单中，已勾选强制签约' : '该租客在黑名单中，未勾选强制签约', warn: true })
+  if (pickedTenant.value?.is_blacklist) rows.push({ label: '黑名单', value: '该租客在黑名单中，已确认仍然签约', warn: true })
   return rows
 })
 
@@ -788,41 +811,66 @@ const submit = async () => {
     const lease = await createLease(payload)
     draft.status = 'submitted'
     confirmVisible.value = false
-    notify.success(`签约成功，合同号 ${lease.lease_no}`)
-    router.push(`/leases/${lease.id}`)
-  } catch {
-    // request 层已统一提示后端错误，表单保持在当前步骤方便修正。
+    // 签完多半当场收押金：直接落在「账单与收付」，收完一张收据上接着收下一张
+    notify.success(`签约成功，合同号 ${lease.lease_no}。押金单已开好，可以直接收款`)
+    router.push({ path: `/leases/${lease.id}`, query: { tab: 'bills' } })
+  } catch (error) {
+    // 请求层已经弹了后端给的原因；这里把人带回出错的那一步、那个字段，不让人自己去找
+    const problem = problemFromServer(error)
+    if (problem) {
+      confirmVisible.value = false
+      revealProblem(problem)
+      if (problem.reloadRooms) loadVacantRooms()
+    }
   } finally {
     submitting.value = false
   }
+}
+
+// 后端拒绝时的错误码 → 回到哪一步、哪个字段（文案仍用后端给的那一句，前端不另写规则）
+const SERVER_PROBLEMS = {
+  tenant_duplicate_id_card: { field: 'tenant_id', step: 1 },
+  tenant_lease_overlap: { field: 'start_date', step: 2 },
+  tenant_blacklisted: { field: 'force', step: 2 },
+  lease_overlap: { field: 'start_date', step: 2 },
+  room_not_rentable: { field: 'room_id', step: 0, reloadRooms: true },
+  initial_reading_not_needed: { field: 'initial_electric_reading', step: 2 },
+}
+function problemFromServer(error) {
+  const payload = error?.response?.data || error || {}
+  const where = SERVER_PROBLEMS[payload.error]
+  if (!where) return null
+  const message = payload.message || error?.userMessage || '请修改后再签'
+  // 身份证重复：多半是老租客，新建模式下提示落在身份证那一栏
+  const field = where.field === 'tenant_id' && tenantMode.value === 'new' ? 'id_card_no' : where.field
+  return { ...where, field, message }
 }
 
 onMounted(async () => {
   window.addEventListener('beforeunload', beforeUnload)
   await meta.ensure()
   applyElectricDepositDefault()
-  if (courtyards.value.length) {
-    selectedCourtyard.value = courtyards.value[0].id
-    await loadVacantRooms()
-  }
   fetchTenants()
   const preId = Number(route.query.room_id)
+  // 从房态看板「立即出租」带着房间进来：直接选好这间、停在选租客，不再先把第一个院落加载一遍
   if (preId) {
-    const data = await getRoomDetail(preId)
+    const data = await getRoomDetail(preId).catch(() => null)
     const target = data?.room
     if (target) {
-      selectedCourtyard.value = target.courtyard_id
-      await loadVacantRooms()
       // 可否签约以后端 rentable 为准（含已预订：可签与待生效合同不重叠的时段）；旧版后端退回只认空置
       const rentable = data.rentable ?? target.rentable
       if (typeof rentable === 'boolean' ? rentable : target.status === 'vacant') {
+        selectedCourtyard.value = target.courtyard_id
+        loadVacantRooms()
         pickRoom(target)
+        step.value = 1
         if (target.status === 'booked') notify.info('该房间已有待生效合同，请确认新合同租期与之不重叠')
-      } else {
-        notify.info(`该房间当前为「${ROOM_STATUS[target.status]?.label || target.status}」，不能新签合同`)
+        return
       }
+      notify.info(`该房间当前为「${ROOM_STATUS[target.status]?.label || target.status}」，不能新签合同，请另选一间`)
     }
   }
+  await loadVacantRooms()
 })
 const unregisterUnsaved = registerUnsaved(() => draft.status === 'edited' || submitting.value || uploading.value)
 onBeforeUnmount(() => {
@@ -923,7 +971,10 @@ onBeforeUnmount(() => {
 .file-state.danger { color: var(--danger); }
 .upload-hint { margin: var(--sp-1) 0 0; font-size: var(--fs-xs); }
 .compact-form-panel { padding-top: var(--sp-2); padding-bottom: var(--sp-2); }
-.blacklist-alert { display: flex; align-items: center; gap: var(--sp-1); padding: var(--sp-15) var(--sp-2); border: 1px solid var(--danger-border); border-radius: var(--radius); background: var(--danger-soft); color: var(--danger); }
+.blacklist-alert { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-15); padding: var(--sp-15) var(--sp-2); border: 1px solid var(--danger-border); border-radius: var(--radius); background: var(--danger-soft); color: var(--danger); }
+.blacklist-copy { flex: 1 1 16rem; min-width: 0; }
+.blacklist-error { flex-basis: 100%; margin: 0; font-size: var(--fs-xs); font-weight: 600; }
+.room-courtyard { display: block; color: var(--text-muted); font-size: var(--fs-2xs); font-weight: 400; }
 .alert-icon { display: grid; place-items: center; flex: 0 0 var(--sp-2); width: var(--sp-2); height: var(--sp-2); border: 1px solid currentColor; border-radius: 50%; font-weight: 700; }
 .confirm-list { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: var(--sp-15) var(--sp-2); margin: 0; }
 .confirm-list dt { color: var(--text-muted); font-size: var(--fs-sm); }

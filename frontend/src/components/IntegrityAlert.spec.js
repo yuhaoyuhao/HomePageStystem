@@ -199,3 +199,27 @@ describe('IntegrityAlert', () => {
     expect(wrapper.emitted('checked')[0][0]).toMatchObject({ ok: true, checked_at: '2026-09-30 10:04:00', issues: [] })
   })
 })
+
+describe('IntegrityAlert 跳转', () => {
+  it('每条样本按后端给的目标放「查看…」按钮；管理员另有「去数据自检处理」；没有改账入口', async () => {
+    userMock.isAdmin = true
+    const integrity = brokenIntegrity()
+    integrity.issues[0].targets = [{ type: 'bill', bill_no: 'ZD20260901001' }]
+    const wrapper = mountView(integrity)
+    await expand(wrapper)
+    const links = wrapper.findAll('[data-test="issue-link"]')
+    expect(links).toHaveLength(1)
+    expect(links[0].text()).toBe('查看账单')
+    expect(wrapper.find('[data-test="integrity-page-link"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('重算')
+  })
+
+  it('房管员看得到样本的跳转，看不到自检页入口', async () => {
+    const integrity = brokenIntegrity()
+    integrity.issues[0].targets = [{ type: 'room', room_id: 7 }]
+    const wrapper = mountView(integrity)
+    await expand(wrapper)
+    expect(wrapper.find('[data-test="issue-link"]').text()).toBe('查看房间')
+    expect(wrapper.find('[data-test="integrity-page-link"]').exists()).toBe(false)
+  })
+})

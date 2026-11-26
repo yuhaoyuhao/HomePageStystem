@@ -403,6 +403,11 @@ def checkout_settlement(
         db, lease, checkout, period, electric_reading=electric_reading, water_adults=water_adults,
         water_children=water_children, water_amount=water_amount, operator_id=operator_id,
     )
+    # 末月电费从哪来（只用于预览 / 结果里告诉人这笔电费算了没有，不参与计算）：
+    # 这次填的终读 / 抄表页已录的读数 / 都没有（上次抄表之后的电费不收）
+    electric_source = "input" if electric_reading is not None else (
+        "recorded" if (lease.id, "electric") in water_fee.utility_amounts(db, [lease.id], period) else "none"
+    )
     # 2. 当期租金折算，落到退租账期的租金单上
     rent = _settle_rent_bill(db, lease, checkout, period, final, created)
     # 3. 作废退租日之后账期的未收出账账单
@@ -484,6 +489,9 @@ def checkout_settlement(
         "prorated_rent": float(rent.prorated),
         "water": float(final.get("water")),
         "water_source": water_source,
+        # 末月电费（终读或已录读数算出的那一笔；没有读数为 0），来源同上
+        "electric": float(final.get("electric")),
+        "electric_source": electric_source,
         "bills_created": created.bill_nos,
         "refund_bill_pending": refund > 0,
         # 本次被押金（先）与多缴（后）抵扣的全部账单与抵扣额；new = 本次结算新开的单

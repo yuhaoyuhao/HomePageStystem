@@ -1,7 +1,11 @@
 <template>
   <div v-if="error" class="load-state" role="alert">
-    <UIcon name="i-lucide-circle-alert" /><p>{{ errorDescription }}</p>
-    <UButton color="neutral" variant="outline" icon="i-lucide-rotate-cw" @click="$emit('retry')">重新加载</UButton>
+    <!-- 不存在、没权限时，页面那句「请检查网络后重试」是错的：直接说真正的原因 -->
+    <UIcon name="i-lucide-circle-alert" /><p>{{ hopeless && reason ? reason : errorDescription }}</p>
+    <p v-if="reason && !hopeless" class="load-state-reason" data-test="load-reason">{{ reason }}</p>
+    <!-- 不存在、没权限：重试一百次也一样，不摆「重新加载」，给一条回去的路 -->
+    <UButton v-if="!hopeless" color="neutral" variant="outline" icon="i-lucide-rotate-cw" @click="$emit('retry')">重新加载</UButton>
+    <slot v-else name="error-action"><UButton color="neutral" variant="outline" icon="i-lucide-arrow-left" @click="goBack">返回上一页</UButton></slot>
   </div>
   <div v-else-if="loading" class="loading-skeleton" :class="`is-${shape}`" role="status" aria-label="正在加载">
     <template v-if="shape === 'lines'"><USkeleton v-for="i in 4" :key="i" class="skeleton-line" aria-hidden="true" /></template>
@@ -19,7 +23,8 @@
   </div>
 </template>
 <script setup>
-defineProps({
+import { computed } from 'vue'
+const props = defineProps({
   error: { default: null }, loading: Boolean, empty: Boolean,
   errorDescription: { type: String, default: '数据加载失败，请重试' },
   emptyDescription: { type: String, default: '暂无记录' },
@@ -27,4 +32,11 @@ defineProps({
   shape: { type: String, default: 'lines', validator: (v) => ['lines', 'stats', 'table'].includes(v) },
 })
 defineEmits(['retry'])
+// 请求层给的中文原因（request.js 的 userMessage）；和页面自己的说明一样就不重复写
+const reason = computed(() => {
+  const text = props.error?.userMessage
+  return text && text !== props.errorDescription && !/^请求失败|网络异常/.test(text) ? text : ''
+})
+const hopeless = computed(() => [403, 404].includes(props.error?.status))
+const goBack = () => { if (window.history.length > 1) window.history.back(); else window.location.assign('/') }
 </script>

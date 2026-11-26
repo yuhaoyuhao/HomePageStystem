@@ -170,6 +170,8 @@ class BlacklistIn(BaseModel):
     is_blacklist: bool
     # 单次追加的上限；追加后总长不超过 Tenant.remark 的 500 由路由再校验
     remark: Optional[opt_text(500)] = None
+    # 撤销刚才那次拉黑时带上当时追加的原因：只从备注末尾拿掉这一段，别的不动
+    retract_remark: Optional[opt_text(500)] = None
 
 
 # ---------- 合同 ----------

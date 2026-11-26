@@ -42,3 +42,22 @@ describe('LoadState 请求结果文案', () => {
     expect(table.get('[role="status"]').attributes('aria-label')).toBe('正在加载')
   })
 })
+
+const mountWith = (error) => mount(LoadState, { props: { error, errorDescription: '合同详情加载失败，请检查网络后重试' }, global: { stubs: nuxtUIStubs() } })
+
+describe('LoadState 失败态', () => {
+  it('网络类失败：页面的说明 + 原因，给「重新加载」', () => {
+    const wrapper = mountWith({ userMessage: '服务暂时不可用', status: 503 })
+    expect(wrapper.text()).toContain('合同详情加载失败')
+    expect(wrapper.find('[data-test="load-reason"]').text()).toBe('服务暂时不可用')
+    expect(wrapper.text()).toContain('重新加载')
+  })
+
+  it('不存在 / 没权限：直接说原因，不说「检查网络」，不给没用的重试', () => {
+    const wrapper = mountWith({ userMessage: '合同不存在', status: 404 })
+    expect(wrapper.text()).toContain('合同不存在')
+    expect(wrapper.text()).not.toContain('检查网络')
+    expect(wrapper.text()).not.toContain('重新加载')
+    expect(wrapper.text()).toContain('返回上一页')
+  })
+})

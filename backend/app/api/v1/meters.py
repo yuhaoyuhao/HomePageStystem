@@ -93,6 +93,9 @@ def meter_sheet(
     }
     water_prices = water_fee.prices(db)
     warning_contexts = utility_billing.reading_warning_contexts(db, leases, "electric", period)
+    # 本账期还没录的项（口径归 utility_billing.missing_entries，与「本月要做的事」同一份）：
+    # 页面据此写「电表未录 / 水费未录」、算「未录入」户数，不再自己从格子推断
+    missing_map = utility_billing.missing_entries(db, lease_ids, period)
 
     rows = []
     for lease in leases:
@@ -112,6 +115,8 @@ def meter_sheet(
             "tenant_name": lease.tenant.name if lease.tenant else None,
             # 本段在本月的起始日：月中入住的 > 1 号，前端可据此提示「本月有上一任终读」
             "segment_start": seg_start.isoformat(),
+            "missing": missing_map.get(lease.id, []),
+            "locked": lease.id in paid_set,
             "water": _water_cell(lease, water_map.get(lease.id), current_map.get((lease.id, "water")),
                                  water_prices, paid_set, partial_month),
             "electric": _cell(room, lease, "electric", period, seg_start, current_map, chain_map, paid_set, warning_contexts.get(lease.id)),

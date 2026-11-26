@@ -14,6 +14,11 @@ from ...services.audit import client_ip, log_op
 router = APIRouter(prefix="/courtyards", tags=["院落"])
 
 
+def _deletable(room_count: int) -> bool:
+    """删除院落的护栏，唯一一份：院里还有房间就不能删。删除路由与列表的 `deletable` 共用。"""
+    return room_count == 0
+
+
 def _serialize(c: Courtyard, room_count: int = 0) -> dict:
     return {
         "id": c.id,
@@ -25,6 +30,8 @@ def _serialize(c: Courtyard, room_count: int = 0) -> dict:
         "remark": c.remark,
         "layout": c.layout,
         "room_count": room_count,
+        # 院里还有房间就不能删（delete_courtyard 的护栏）：页面据此不摆注定被拒的删除按钮
+        "deletable": _deletable(room_count),
         "created_at": str(c.created_at or ""),
     }
 
@@ -63,7 +70,8 @@ def update_courtyard(courtyard_id: int, body: CourtyardIn, request: Request, db:
     log_op(db, user.id, "院落", "编辑", {"id": c.id, "name": c.name}, ip=client_ip(request))
     db.commit()
     db.refresh(c)
-    return ok(_serialize(c))
+    # 带上真实房间数：默认 0 会让编辑后的院落看起来「能删」
+    return ok(_serialize(c, db.query(func.count(Room.id)).filter(Room.courtyard_id == c.id).scalar() or 0))
 
 
 @router.put("/{courtyard_id}/layout")
@@ -72,9 +80,10 @@ def update_layout(courtyard_id: int, body: CourtyardLayoutIn, request: Request, 
     c = db.get(Courtyard, courtyard_id)
     if c is None:
         raise AppError(404, "院落不存在", COURTYARD_NOT_FOUND)
-    room_ids = [rid for (rid,) in db.query(Room.id).filter(Room.courtyard_id == c.id).all()]
+    names = {rid: room_no for rid, room_no in db.query(Room.id, Room.room_no).filter(Room.courtyard_id == c.id).all()}
+    room_ids = list(names)
     try:
-        c.layout = floor_plan.validate(body.layout, room_ids)
+        c.layout = floor_plan.validate(body.layout, room_ids, names)
     except floor_plan.LayoutError as exc:
         raise AppError(400, str(exc), COURTYARD_LAYOUT_INVALID)
     log_op(db, user.id, "院落", "编辑平面布局", {"id": c.id, "name": c.name}, ip=client_ip(request))
@@ -88,7 +97,7 @@ def delete_courtyard(courtyard_id: int, request: Request, db: Session = Depends(
     c = db.get(Courtyard, courtyard_id)
     if c is None:
         raise AppError(404, "院落不存在", COURTYARD_NOT_FOUND)
-    if db.query(func.count(Room.id)).filter(Room.courtyard_id == c.id).scalar() > 0:
+    if not _deletable(db.query(func.count(Room.id)).filter(Room.courtyard_id == c.id).scalar()):
         raise AppError(400, "该院落下还有房间，无法删除", COURTYARD_HAS_ROOMS)
     log_op(db, user.id, "院落", "删除", {"id": c.id, "name": c.name}, ip=client_ip(request))
     db.delete(c)

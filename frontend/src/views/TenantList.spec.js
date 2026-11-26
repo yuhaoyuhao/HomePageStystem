@@ -70,13 +70,48 @@ describe('TenantList 租客档案', () => {
     const wrapper = mount(TenantList, { global: { stubs: nuxtUIStubs() } })
     await flushPromises()
 
-    expect(apiMocks.listTenants).toHaveBeenCalledWith(expect.objectContaining({ page: 1, page_size: 20 }))
+    expect(apiMocks.listTenants).toHaveBeenCalledWith(expect.objectContaining({ page: 1, page_size: 20 }), { silent: true })
     expect(wrapper.text()).toContain('110***********3218')
     expect(wrapper.text()).not.toContain('110101199001010021')
 
-    await wrapper.vm.reveal(tenant())
+    // 眼睛：第一次显示才向后端取原文（取的时候记日志）
+    await wrapper.vm.toggleIdCard(tenant())
+    await flushPromises()
+    expect(apiMocks.getTenant).toHaveBeenCalledTimes(1)
     expect(apiMocks.getTenant).toHaveBeenCalledWith(1, true)
     expect(wrapper.vm.revealed[1]).toBe('110101199001010021')
+    expect(wrapper.text()).toContain('110101199001010021')
+
+    // 再点是隐藏，回到脱敏值；再点是显示，不再重复取
+    await wrapper.vm.toggleIdCard(tenant())
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('110101199001010021')
+    expect(wrapper.text()).toContain('110***********3218')
+    await wrapper.vm.toggleIdCard(tenant())
+    await flushPromises()
+    expect(wrapper.text()).toContain('110101199001010021')
+    expect(apiMocks.getTenant).toHaveBeenCalledTimes(1)
+  })
+
+  it('眼睛按钮随显示状态换图标和无障碍文字；房管员没有这个按钮', async () => {
+    const wrapper = mount(TenantList, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    const eye = () => wrapper.findAll('button').find((b) => b.attributes('aria-label') === '显示身份证号' || b.attributes('aria-label') === '隐藏身份证号')
+    expect(eye()?.attributes('aria-label')).toBe('显示身份证号')
+    expect(wrapper.text()).not.toContain('查看原文')
+    await wrapper.vm.toggleIdCard(tenant())
+    await flushPromises()
+    expect(eye()?.attributes('aria-label')).toBe('隐藏身份证号')
+    expect(eye()?.attributes('aria-pressed')).toBe('true')
+    wrapper.unmount()
+
+    userMock.isAdmin = false
+    const staff = mount(TenantList, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    expect(staff.findAll('button').some((b) => /身份证号/.test(b.attributes('aria-label') || ''))).toBe(false)
+    expect(staff.text()).toContain('110***********3218')
+    staff.unmount()
+    userMock.isAdmin = true
   })
 
   it('没有占用合同时，真退租过显示「已退租」，从没入住过显示「未入住」（D-04）', async () => {
@@ -98,10 +133,10 @@ describe('TenantList 租客档案', () => {
     wrapper.vm.query.page = 3
     await wrapper.vm.applyFilter('in_rent')
     expect(wrapper.vm.query.page).toBe(1)
-    expect(apiMocks.listTenants).toHaveBeenLastCalledWith(expect.objectContaining({ in_rent: 1, page: 1 }))
+    expect(apiMocks.listTenants).toHaveBeenLastCalledWith(expect.objectContaining({ in_rent: 1, page: 1 }), { silent: true })
 
     await wrapper.vm.applyFilter('blacklist')
-    expect(apiMocks.listTenants).toHaveBeenLastCalledWith(expect.objectContaining({ is_blacklist: 1, page: 1 }))
+    expect(apiMocks.listTenants).toHaveBeenLastCalledWith(expect.objectContaining({ is_blacklist: 1, page: 1 }), { silent: true })
   })
 
   it('拉黑需要可取消的原因输入，解除则走确认并不额外写备注', async () => {
@@ -113,10 +148,13 @@ describe('TenantList 租客档案', () => {
     expect(feedbackMocks.promptAction).toHaveBeenCalled()
     expect(apiMocks.setBlacklist).toHaveBeenCalledWith(1, { is_blacklist: true, remark: '存在欠租' })
 
-    feedbackMocks.confirmAction.mockResolvedValue(true)
+    // 解除能随时加回去：不先问「确定吗」，提示上给撤销
     await wrapper.vm.toggleBlack(tenant({ is_blacklist: true }))
-    expect(feedbackMocks.confirmAction).toHaveBeenCalled()
+    expect(feedbackMocks.confirmAction).not.toHaveBeenCalled()
     expect(apiMocks.setBlacklist).toHaveBeenLastCalledWith(1, { is_blacklist: false })
+    const [, options] = feedbackMocks.notify.success.mock.calls.at(-1)
+    await options.undo()
+    expect(apiMocks.setBlacklist).toHaveBeenLastCalledWith(1, { is_blacklist: true })
   })
 })
 
@@ -125,9 +163,7 @@ describe('TenantList 卡片视图', () => {
     const wrapper = mount(TenantList, { global: { stubs: nuxtUIStubs() } })
     await flushPromises()
 
-    const switches = wrapper.findAll('.view-switch button')
-    expect(switches).toHaveLength(2)
-    await switches[1].trigger('click')
+    await wrapper.findComponent({ name: 'SectionTabs' }).vm.$emit('update:modelValue', 'card')
     await flushPromises()
 
     const cards = wrapper.findAll('.person')
@@ -143,8 +179,7 @@ describe('TenantList 卡片视图', () => {
   it('卡片不在 .desktop-only 里：窄屏表格读不了，卡片才是窄屏该看的样子', async () => {
     const wrapper = mount(TenantList, { global: { stubs: nuxtUIStubs() } })
     await flushPromises()
-    const switches = wrapper.findAll('.view-switch button')
-    await switches[1].trigger('click')
+    await wrapper.findComponent({ name: 'SectionTabs' }).vm.$emit('update:modelValue', 'card')
     await flushPromises()
 
     // .desktop-only 在 767px 以下是 display:none，卡片被包进去就等于窄屏一屏空白

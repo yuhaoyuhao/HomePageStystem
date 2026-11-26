@@ -53,6 +53,75 @@ export function sharedElementTransition(source, update) {
 }
 
 /**
+ * 换位置的落位（FLIP）：先记下容器里每个子元素现在「看得见」的位置（含正在拖的位移），
+ * 执行 mutate（改数据、清掉拖动时写的位移），等 Vue 重排后，把每个元素先放回旧位置，再滑到新位置。
+ * 用在清单的拖动松手、上移 / 下移按钮：读的人看得见「这一行从哪去了哪」，而不是整列一下子换了顺序。
+ * 简洁模式、减少动态效果：直接换，不滑。
+ */
+export async function flipMove(container, mutate) {
+  const quiet = document.documentElement.classList.contains('simple-mode')
+    || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  const items = [...(container?.children || [])].filter((el) => el.getBoundingClientRect)
+  if (quiet || !items.length) {
+    items.forEach((el) => { if (el.style) el.style.transform = '' })
+    mutate()
+    return
+  }
+  const before = new Map(items.map((el) => [el, el.getBoundingClientRect().top]))
+  mutate()
+  await nextTick()
+  const moved = []
+  for (const el of container.children) {
+    if (!before.has(el) || !el.style) continue
+    el.style.transition = 'none'
+    el.style.transform = ''
+    moved.push(el)
+  }
+  // 先全部量完再写回，免得边量边写反复触发排版
+  const offsets = moved.map((el) => before.get(el) - el.getBoundingClientRect().top)
+  moved.forEach((el, i) => { if (offsets[i]) el.style.transform = `translateY(${offsets[i]}px)` })
+  void container.offsetWidth
+  moved.forEach((el, i) => {
+    el.style.transition = ''
+    if (!offsets[i]) return
+    el.style.transition = 'transform var(--dur-slow) var(--ease-out)'
+    el.style.transform = ''
+    const done = (event) => {
+      if (event && event.target !== el) return
+      el.style.transition = ''
+      el.removeEventListener('transitionend', done)
+    }
+    el.addEventListener('transitionend', done)
+  })
+}
+
+/**
+ * 整页换外观（主题、字号档位、简洁模式）：新旧两张画面交叉淡化，而不是一帧里全换掉。
+ *
+ * 换主题时几百个元素各自带着颜色过渡，会一块一块地先后变色（「卡片先白、表格后白」），
+ * 所以换的那一刻先关掉全部 transition，等新画面落定两帧后再放开；
+ * 浏览器支持 View Transitions 时，再用一次整页淡化把「瞬间换掉」变成「渐变过去」。
+ * 淡化不位移，简洁模式里照样用；减少动态效果、不支持的浏览器：只关过渡、直接换。
+ */
+export function changeAppearance(update) {
+  const mute = document.createElement('style')
+  mute.textContent = '*,*::before,*::after{transition:none!important}'
+  const apply = () => {
+    document.head.append(mute)
+    update()
+    document.body.getBoundingClientRect()
+    const release = () => mute.remove()
+    if (window.requestAnimationFrame) window.requestAnimationFrame(() => window.requestAnimationFrame(release))
+    else setTimeout(release, 0)
+  }
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || !document.startViewTransition) return apply()
+  document.documentElement.classList.add('appearance-change')
+  const transition = document.startViewTransition(apply)
+  transition.ready.catch(() => {})
+  transition.finished.catch(() => {}).finally(() => document.documentElement.classList.remove('appearance-change'))
+}
+
+/**
  * 标签的选中底块：量出选中按钮的位置，写成 CSS 变量，底块（容器的 ::before）靠 transition 滑过去。
  *
  * 返回 host（挂到容器上的 ref）与 thumb（绑到容器的 class / style）。

@@ -24,7 +24,8 @@
           <div class="courtyard-card-actions" @click.stop @keydown.stop>
             <UButton color="neutral" variant="ghost" icon="i-lucide-layout-grid" aria-label="摆平面布局" title="摆平面布局" @click="openLayoutDialog(courtyard)" />
             <UButton color="neutral" variant="ghost" icon="i-lucide-pencil" aria-label="编辑院落" @click="openCourtyardDialog(courtyard)" />
-            <UButton v-if="isAdmin" color="error" variant="ghost" icon="i-lucide-trash-2" aria-label="删除院落" @click="removeCourtyard(courtyard)" />
+            <!-- 院里还有房间时后端不让删：不摆一个点了必被拒的红色垃圾桶（deletable 由后端给） -->
+            <UButton v-if="isAdmin && courtyard.deletable" color="error" variant="ghost" icon="i-lucide-trash-2" aria-label="删除院落" @click="removeCourtyard(courtyard)" />
           </div>
         </div>
         <button type="button" class="courtyard-card-details" @click="currentCourtyard = courtyard.id">
@@ -47,10 +48,12 @@
       :loading="loading"
       :empty="!courtyards.length || !current"
       error-description="房间数据加载失败，请检查网络后重试"
-      :empty-description="courtyards.length ? '该院落下暂无房间，点击右上角新增' : '请先新增院落'"
+      :empty-description="courtyards.length ? '这个院落还没有房间' : '还没有院落。先建一个院落，再往里加房间'"
       @retry="loadRooms"
     >
       <template #empty-illustration><img class="courtyard-empty-art" src="/login-courtyard.webp" alt="" width="1200" height="800" /></template>
+      <UButton v-if="courtyards.length" color="primary" icon="i-lucide-plus" @click="openRoomDialog()">新增房间</UButton>
+      <UButton v-else color="primary" icon="i-lucide-plus" @click="openCourtyardDialog()">新增院落</UButton>
     </LoadState>
     <template v-if="!loading && !loadError && courtyards.length && current">
       <div class="manage-layout">
@@ -96,8 +99,9 @@
               <div class="row-actions" @click.stop>
                 <UButton color="neutral" variant="outline" @click="viewRoom(row)">详情</UButton>
                 <UButton color="neutral" variant="ghost" @click="openRoomDialog(row)">编辑</UButton>
-                <!-- 已预订对应待生效合同：只能取消，不能退租（C-14）；两者都进合同详情办理 -->
-                <UButton v-if="['rented', 'booked'].includes(row.status) && row.current_lease" color="warning" variant="ghost" @click="router.push(`/leases/${row.current_lease.id}`)">{{ row.current_lease.status === 'pending' ? '取消预订' : '办退租' }}</UButton>
+                <!-- 有合同的房：进合同去办（已预订的只能取消、在租的退租结算，C-14），进去直接打开对应弹窗。
+                     和其他页一样叫「退租结算」、不上警示色 -->
+                <UButton v-if="['rented', 'booked'].includes(row.status) && row.current_lease" color="neutral" variant="ghost" @click="router.push(leaseActionLink(row.current_lease))">{{ row.current_lease.status === 'pending' ? '取消预订' : '退租结算' }}</UButton>
                 <UDropdownMenu v-else :items="roomMenuItems(row)" :content="{ side: 'bottom', align: 'end', collisionPadding: 8 }">
                   <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis-vertical" aria-label="更多操作" />
                 </UDropdownMenu>
@@ -148,13 +152,13 @@
         <p v-else class="text-muted drawer-none">这间房当前没有合同</p>
       </template>
       <template #footer>
-        <UButton v-if="roomDrawer?.current_lease" color="neutral" variant="outline" @click="router.push(`/leases/${roomDrawer.current_lease.id}`)">查看合同</UButton>
+        <UButton v-if="roomDrawer?.current_lease" color="neutral" variant="outline" @click="router.push(`/leases/${roomDrawer.current_lease.id}`)">打开合同</UButton>
         <UButton v-if="roomDrawer" color="neutral" variant="outline" @click="editFromDrawer">编辑档案</UButton>
         <UButton v-if="roomDrawer" color="primary" @click="viewRoom(roomDrawer)">全部记录</UButton>
       </template>
     </DialogPanel>
 
-    <DialogPanel v-model="cyVisible" :title="cyForm.id ? '编辑院落' : '新增院落'" description="院落默认电价会用于未单独覆盖的房间；水费按人每月计，单价见系统设置" :busy="saving">
+    <DialogPanel v-model="cyVisible" :title="cyForm.id ? '编辑院落' : '新增院落'" description="院落默认电价会用于未单独覆盖的房间；水费按人每月计，单价见系统设置" :busy="saving" :dirty="cyDirty">
       <div class="form-stack">
         <UFormField label="院落名称" required><UInput v-model="cyForm.name" placeholder="如：幸福小院" /></UFormField>
         <UFormField label="院落地址" required><UInput v-model="cyForm.address" placeholder="请输入地址" /></UFormField>
@@ -170,7 +174,7 @@
       </template>
     </DialogPanel>
 
-    <DialogPanel v-model="layoutVisible" :title="`${layoutCourtyard?.name || '院落'} · 平面布局`" description="房间在院子里的位置，房态看板按它画平面图" :busy="saving" width="760px">
+    <DialogPanel v-model="layoutVisible" :title="`${layoutCourtyard?.name || '院落'} · 平面布局`" description="房间在院子里的位置，房态看板按它画平面图" :busy="saving" :dirty="Boolean(layoutEditor?.dirty)" width="760px">
       <FloorLayoutEditor v-if="layoutCourtyard" ref="layoutEditor" :key="layoutCourtyard.id" :layout="layoutCourtyard.layout" :rooms="layoutRooms" />
       <template #footer>
         <UButton color="neutral" variant="outline" :disabled="saving" @click="layoutVisible = false">取消</UButton>
@@ -178,7 +182,7 @@
       </template>
     </DialogPanel>
 
-    <DialogPanel v-model="roomVisible" :title="roomForm.id ? '编辑房间' : '新增房间'" description="房间电价为空时沿用所属院落默认电价" :busy="saving" width="720px">
+    <DialogPanel v-model="roomVisible" :title="roomForm.id ? '编辑房间' : '新增房间'" description="房间电价为空时沿用所属院落默认电价" :busy="saving" :dirty="roomDirty" width="720px">
       <div class="form-stack">
         <div class="form-grid">
           <UFormField label="所属院落" required><USelect v-model="roomForm.courtyard_id" :items="courtyardOptions" value-key="value" /></UFormField>
@@ -193,7 +197,9 @@
       </div>
       <template #footer>
         <UButton color="neutral" variant="outline" :disabled="saving" @click="roomVisible = false">取消</UButton>
-        <UButton color="primary" :loading="saving" @click="saveRoom">保存</UButton>
+        <!-- 给新院子建一排房：存完接着建下一间，房号自动顺延、月租沿用这一间 -->
+        <UButton v-if="!roomForm.id" color="neutral" variant="outline" :loading="saving" data-test="save-room-next" @click="saveRoom({ next: true })">保存，再建下一间</UButton>
+        <UButton color="primary" :loading="saving" @click="saveRoom()">保存</UButton>
       </template>
     </DialogPanel>
   </div>
@@ -209,6 +215,7 @@ import { sharedElementTransition } from '../utils/motion'
 import { useUserStore } from '../stores/user'
 import { useMetaStore } from '../stores/meta'
 import { notify, confirmAction } from '../services/feedback'
+import { useFormSnapshot } from '../utils/formSnapshot'
 import PageHeader from '../components/ui/PageHeader.vue'
 import DataTable from '../components/ui/DataTable.vue'
 import DialogPanel from '../components/ui/DialogPanel.vue'
@@ -287,10 +294,18 @@ const roomColumns = [
   { key: 'actions', label: '操作', width: '190px', align: 'right' },
 ]
 
+// 选中的院落写进地址栏：进房间详情再返回、刷新，都还停在这个院落
+watch(currentCourtyard, (id) => {
+  if (id == null || !router?.replace) return
+  if (String(route.query?.courtyard_id ?? '') === String(id)) return
+  router.replace({ query: { ...route.query, courtyard_id: String(id) } }).catch(() => {})
+})
 watch(currentCourtyard, async () => {
   roomPage.value = 1
   await nextTick()
-  cyScroller.value?.querySelector('.courtyard-card.active')?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' })
+  // 脚本里写死的 smooth 不受全局 scroll-behavior 规则管：减少动态效果、简洁模式下直接到位
+  const quiet = document.documentElement.classList.contains('simple-mode') || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  cyScroller.value?.querySelector('.courtyard-card.active')?.scrollIntoView({ behavior: quiet ? 'auto' : 'smooth', inline: 'nearest', block: 'nearest' })
 })
 watch([roomKeyword, roomStatus], () => { roomPage.value = 1 })
 
@@ -323,6 +338,8 @@ const onPageChange = ({ page, pageSize } = {}) => {
   if (pageSize) roomPageSizeModel.value = pageSize
 }
 const viewRoom = (room) => router.push(`/rooms/${room.id}`)
+// 进合同直接打开要办的那件事：在租的退租结算，待生效的取消
+const leaseActionLink = (lease) => ({ path: `/leases/${lease.id}`, query: { action: lease.status === 'pending' ? 'cancel' : 'checkout' } })
 
 // 抽屉只存房间 id，内容从当前列表里取：编辑保存后列表刷新，抽屉里的数跟着变，不会留一份旧副本
 const roomDrawerId = ref(null)
@@ -366,8 +383,10 @@ const saveLayout = async () => {
 
 const cyVisible = ref(false)
 const cyForm = reactive({ id: null, name: '', address: '', water_price: 5, electric_price: 1.5, remark: '' })
+const { take: snapshotCourtyard, dirty: cyDirty } = useFormSnapshot(cyForm)
 const openCourtyardDialog = (courtyard) => {
   Object.assign(cyForm, courtyard ? { id: courtyard.id, name: courtyard.name, address: courtyard.address, water_price: courtyard.water_price, electric_price: courtyard.electric_price, remark: courtyard.remark || '' } : { id: null, name: '', address: '', water_price: 5, electric_price: 1.5, remark: '' })
+  snapshotCourtyard()
   cyVisible.value = true
 }
 const saveCourtyard = async () => {
@@ -377,7 +396,7 @@ const saveCourtyard = async () => {
   try {
     if (cyForm.id) await updateCourtyard(cyForm.id, { ...cyForm })
     else await createCourtyard({ ...cyForm })
-    notify.success('已保存')
+    notify.success(cyForm.id ? `已保存「${cyForm.name}」` : `已新增院落「${cyForm.name}」，接着往里加房间吧`)
     cyVisible.value = false
     await loadCourtyards()
   } finally {
@@ -385,52 +404,82 @@ const saveCourtyard = async () => {
   }
 }
 const removeCourtyard = async (courtyard) => {
-  if (!await confirmAction(`确定删除院落「${courtyard.name}」吗？`, { title: '删除确认', tone: 'danger', confirmLabel: '删除' })) return
+  if (!await confirmAction(`删除院落「${courtyard.name}」后不能恢复。确定删除吗？`, { title: '删除院落', tone: 'danger', confirmLabel: '删除', cancelLabel: '不删了' })) return
   await deleteCourtyard(courtyard.id)
-  notify.success('已删除')
+  notify.success(`已删除院落「${courtyard.name}」`)
   currentCourtyard.value = null
   await loadCourtyards()
 }
 
 const roomVisible = ref(false)
-const emptyRoom = () => ({ id: null, courtyard_id: currentCourtyard.value, room_no: '', rent_price: 1000, area: null, facilities: [], water_price: null, electric_price: null, remark: '' })
+// 新房间的月租默认沿用这个院落最后一间的（一个院子的房大多同价），没有房间时才用 1000
+const lastRoomOf = (courtyardId) => roomsAll.value.filter((room) => room.courtyard_id === courtyardId).at(-1)
+const emptyRoom = () => ({ id: null, courtyard_id: currentCourtyard.value, room_no: '', rent_price: lastRoomOf(currentCourtyard.value)?.rent_price ?? 1000, area: null, facilities: [], water_price: null, electric_price: null, remark: '' })
 const roomForm = reactive(emptyRoom())
+const { take: snapshotRoom, dirty: roomDirty } = useFormSnapshot(roomForm)
 const openRoomDialog = (room) => {
   Object.assign(roomForm, room ? { id: room.id, courtyard_id: room.courtyard_id, room_no: room.room_no, rent_price: room.rent_price, area: room.area, facilities: room.facilities || [], water_price: room.water_price, electric_price: room.electric_price, remark: room.remark || '' } : emptyRoom())
+  snapshotRoom()
   roomVisible.value = true
 }
-const saveRoom = async () => {
+/** 房号顺延：A101 → A102，B09 → B10；末尾没有数字时留空让人填 */
+const nextRoomNo = (no) => {
+  const match = /^(.*?)(\d+)$/.exec(String(no || ''))
+  if (!match) return ''
+  const next = String(Number(match[2]) + 1).padStart(match[2].length, '0')
+  return match[1] + next
+}
+const saveRoom = async ({ next = false } = {}) => {
   if (saving.value) return
   if (!roomForm.room_no) return notify.warning('请填写房间号')
   saving.value = true
   try {
+    const savedNo = roomForm.room_no
     if (roomForm.id) await updateRoom(roomForm.id, { ...roomForm })
     else await createRoom({ ...roomForm })
-    notify.success('已保存')
-    roomVisible.value = false
+    notify.success(roomForm.id ? `已保存 ${savedNo}` : `已新增房间 ${savedNo}`)
+    if (next && !roomForm.id) {
+      // 院落、月租、面积、设施都沿用刚建的这一间，只把房号往后顺一位
+      roomForm.room_no = nextRoomNo(savedNo)
+      roomForm.remark = ''
+      snapshotRoom()
+    } else {
+      roomVisible.value = false
+    }
     await loadRooms()
   } finally {
     saving.value = false
   }
 }
 const removeRoom = async (room) => {
-  if (!await confirmAction(`确定删除房间「${room.room_no}」吗？`, { title: '删除确认', tone: 'danger', confirmLabel: '删除' })) return
+  if (!await confirmAction(`删除房间「${room.room_no}」后不能恢复。确定删除吗？`, { title: '删除房间', tone: 'danger', confirmLabel: '删除', cancelLabel: '不删了' })) return
   await deleteRoom(room.id)
-  notify.success('已删除')
+  notify.success(`已删除房间 ${room.room_no}`)
   await loadRooms()
 }
-const canDelete = (room) => (room.lease_count ?? 0) === 0
+// 后端的删除护栏（有合同、抄表、账单、报修、状态历史都不能删）下发成 deletable：菜单里只摆删得掉的
+const canDelete = (room) => room.deletable === true
 const roomMenuItems = (room) => [[
   ...(room.status !== 'repairing' ? [{ label: '标记维修中', icon: 'i-lucide-wrench', onSelect: () => onRoomMore('repairing', room) }] : []),
   ...(room.status !== 'vacant' ? [{ label: '恢复空置', icon: 'i-lucide-house', onSelect: () => onRoomMore('vacant', room) }] : []),
   ...(room.status !== 'disabled' ? [{ label: '停用', icon: 'i-lucide-circle-pause', onSelect: () => onRoomMore('disabled', room) }] : []),
   ...(isAdmin.value && canDelete(room) ? [{ label: '删除', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => onRoomMore('delete', room) }] : []),
 ]]
+// 改房态能随时改回去：不先问「确定吗」，做完在提示上给「撤销」
 const onRoomMore = async (command, room) => {
   if (command === 'delete') return removeRoom(room)
+  const previous = room.status
   try {
     await setRoomStatus(room.id, command)
-    notify.success('状态已更新')
+    notify.success(`${room.room_no} 已改为「${ROOM_STATUS[command]?.label || command}」`, {
+      undo: async () => {
+        try {
+          await setRoomStatus(room.id, previous)
+          notify.info(`已撤销，${room.room_no} 回到「${ROOM_STATUS[previous]?.label || previous}」`)
+          await loadRooms()
+        } catch { /* 请求层已提示 */ }
+      },
+    })
     await loadRooms()
   } catch {
     // 请求层已经提示后端错误，避免在点击事件中产生未捕获 rejection。
@@ -459,8 +508,9 @@ watch(() => route.query?.courtyard_id, () => {
 .courtyard-grid { display: flex; gap: var(--sp-2); margin-bottom: var(--sp-3); overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; padding-bottom: var(--sp-1); }
 .courtyard-grid > .courtyard-card { flex: 0 0 22rem; scroll-snap-align: start; }
 .courtyard-grid > .courtyard-add { flex-basis: 11rem; }
-.courtyard-card { display: flex; min-width: 0; min-height: 164px; flex-direction: column; gap: var(--sp-1); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); padding: var(--sp-2); color: var(--text-body); text-align: left; transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
-.courtyard-card:hover { border-color: var(--primary-ink); box-shadow: var(--shadow-hover); transform: translateY(-1px); }
+.courtyard-card { display: flex; min-width: 0; min-height: 164px; flex-direction: column; gap: var(--sp-1); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); padding: var(--sp-2); color: var(--text-body); text-align: left; transition: background-color var(--dur-fast) var(--ease-out), scale var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+@media (hover: hover) { .courtyard-card:hover { border-color: var(--primary-ink); box-shadow: var(--shadow-hover); } html:not(.simple-mode) .courtyard-card:hover { transform: translateY(-1px); } }
+@media (prefers-reduced-motion: no-preference) { .courtyard-card:active { scale: .98; } }
 .courtyard-card.active { border-color: var(--primary-ink); background: var(--primary-light); }
 .courtyard-card-header { display: flex; min-width: 0; align-items: flex-start; justify-content: space-between; gap: var(--sp-1); }
 .courtyard-card-title-button, .courtyard-card-details { min-width: 0; min-height: max(var(--control-height), 44px); border: 0; background: transparent; color: inherit; padding: 0; text-align: left; }

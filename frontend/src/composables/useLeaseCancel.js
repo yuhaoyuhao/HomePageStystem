@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { cancelLease } from '../api'
 import { confirmAction, notify } from '../services/feedback'
+import { useUserStore } from '../stores/user'
 
 /**
  * 取消待生效合同（误签、选错房）。
@@ -11,19 +12,22 @@ import { confirmAction, notify } from '../services/feedback'
  */
 export function useLeaseCancel() {
   const cancelling = ref(false)
+  const userStore = useUserStore()
 
   /** 返回 true 表示已取消成功，调用方据此刷新；用户放弃或请求失败返回 false。 */
   const cancelPendingLease = async (lease) => {
     if (cancelling.value || !lease?.id || !lease.can_cancel) return false
+    // 退款登记只有管理员能做（ADR-0007）：房管员看到的是该找谁，而不是去做一件他做不了的事
+    const refundStep = userStore.isAdmin ? '退钱给租客后，到账单里登记一下' : '退钱给租客后，请管理员登记'
     const accepted = await confirmAction(
-      `确定取消合同 ${lease.lease_no || ''} 吗？取消后合同终止并释放房间；未收款的押金单会作废，已收的押金会生成押金退还单，需另行登记退款。此操作不可撤销。`,
-      { title: '取消合同', confirmLabel: '确认取消合同', cancelLabel: '再想想', tone: 'danger' },
+      `取消合同 ${lease.lease_no || ''}${lease.tenant_name ? `（${lease.tenant_name}）` : ''}：合同作废、房间空出来，没收的押金单一并作废；已经收了的押金会开一张退还单，${refundStep}。取消后不能恢复。`,
+      { title: '取消合同', confirmLabel: '取消合同', cancelLabel: '不取消了', tone: 'danger' },
     )
     if (!accepted) return false
     cancelling.value = true
     try {
       await cancelLease(lease.id)
-      notify.success('合同已取消，房间已释放')
+      notify.success(`合同 ${lease.lease_no || ''} 已取消，房间空出来了`)
       return true
     } catch {
       // 请求层已提示后端原因（例如合同已生效），这里不重复提示

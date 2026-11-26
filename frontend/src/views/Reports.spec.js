@@ -15,14 +15,19 @@ const apiMocks = vi.hoisted(() => ({
 const chartMocks = vi.hoisted(() => ({
   init: vi.fn(() => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn(), on: vi.fn() })),
 }))
-const routerMock = vi.hoisted(() => ({ push: vi.fn() }))
+const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(() => Promise.resolve()) }))
+const routeMock = vi.hoisted(() => ({ query: {} }))
 const resizeObserverMocks = vi.hoisted(() => ({ instances: [] }))
 // isAdmin 必须是响应式的：页面用 computed 派生 tab 可见性并 watch 它，
 // 纯对象 mock 不会触发更新，测试就变成假通过。
 const userStoreRef = vi.hoisted(() => ({ store: null }))
 
 vi.mock('../api', () => apiMocks)
-vi.mock('vue-router', () => ({ useRouter: () => routerMock }))
+vi.mock('vue-router', async () => {
+  const { defineComponent, h } = await import('vue')
+  const RouterLink = defineComponent({ name: 'RouterLink', props: { to: { type: [String, Object], default: '' } }, setup: (props, { slots }) => () => h('a', { 'data-to': typeof props.to === 'string' ? props.to : JSON.stringify(props.to) }, slots.default?.()) })
+  return { useRouter: () => routerMock, useRoute: () => routeMock, RouterLink }
+})
 vi.mock('../stores/meta', () => ({ useMetaStore: () => ({ courtyards: [{ id: 3, name: '东院' }, { id: 4, name: '西院' }] }) }))
 vi.mock('../stores/user', async () => {
   const { reactive } = await import('vue')
@@ -319,7 +324,7 @@ describe('Reports 押金台账副行语义', () => {
     const text = wrapper.text()
     // 数据条是「数字在上、标签在下、副行最后」：副行里的「上数」指的就是这一格顶上的主数字
     expect(text).toContain('¥1,000.00累计退还押金另有多缴退还 ¥300.00（未含在上数）')
-    expect(text).toContain('¥2,000.00待退给租客另有多缴待退 ¥300.00（未含在上数）')
+    expect(text).toContain('¥2,000.00待退押金另有多缴待退 ¥300.00（未含在上数）')
     expect(text).toContain('另有多缴退还 ¥300.00（未含在上数）')
     expect(text).toContain('另有多缴待退 ¥300.00（未含在上数）')
     // 旧文案说「含多缴」，按「累计收 − 累计退」人工核对必然对不上
@@ -528,11 +533,11 @@ describe('Reports 筛选、比上期与下钻', () => {
     expect(apiMocks.getIncomeReport).toHaveBeenCalledTimes(2)
   })
 
-  it('收缴率向下取显示（差 1 分不写成 100%）；比上期用后端给的差额', async () => {
+  it('回收率向下取显示（差 1 分不写成 100%）；比上期用后端给的差额', async () => {
     apiMocks.getIncomeReport.mockResolvedValue(incomeData())
     wrapper = mount(Reports, mountOptions)
     await flushPromises()
-    const rate = wrapper.findAll('.income-stats .stat').find((node) => node.text().includes('收缴率'))
+    const rate = wrapper.findAll('.income-stats .stat').find((node) => node.text().includes('回收率'))
     expect(rate.text()).toContain('99.99%')
     const change = wrapper.find('[data-test="income-change"]')
     expect(change.text()).toContain('2026-04 ~ 2026-06')
@@ -671,5 +676,38 @@ describe('Reports 图表与摘要', () => {
   it('没有押金收付记录时押金去向给空态', async () => {
     await openTab('deposit')
     expect(lastOption().graphic[0].style.text).toBe('还没有押金收付记录')
+  })
+})
+
+describe('Reports 地址栏与押金台账的去处', () => {
+  it('从地址栏恢复报表类型、时间范围、院落；改了写回地址栏', async () => {
+    routeMock.query = { tab: 'vacancy', range: 'y2025', courtyard_id: '4' }
+    try {
+      apiMocks.getVacancyReport.mockResolvedValue({ rows: [], window_days: 0, summary: null })
+      wrapper = mount(Reports, mountOptions)
+      await flushPromises()
+      expect(wrapper.vm.tab).toBe('vacancy')
+      expect(apiMocks.getVacancyReport).toHaveBeenCalledWith({ year: 2025, courtyard_id: 4 })
+      apiMocks.getOccupancyReport.mockResolvedValue({ rows: [] })
+      wrapper.vm.tab = 'occupancy'
+      await flushPromises()
+      expect(routerMock.replace).toHaveBeenLastCalledWith({ query: { tab: 'occupancy', range: 'y2025', courtyard_id: '4' } })
+    } finally { routeMock.query = {} }
+  })
+
+  it('有待退押金时给「去登记退款」，单据号链到账单', async () => {
+    apiMocks.getIncomeReport.mockResolvedValue({ rows: [], total: {} })
+    apiMocks.getDepositReport.mockResolvedValue({
+      summary: { collected: 2000, refunded: 0, holding: 2000, pending_refund: 500, pending_overpaid: 0 },
+      rows: [{ kind: '退还', bill_no: 'ZD20261101001', room_no: 'A1', amount_received: 0, due_date: '2026-11-01' }], total_count: 1,
+    })
+    wrapper = mount(Reports, mountOptions)
+    await flushPromises()
+    wrapper.vm.tab = 'deposit'
+    await flushPromises()
+    const link = wrapper.find('[data-test="deposit-refund-link"]')
+    expect(link.exists()).toBe(true)
+    expect(link.attributes('data-to')).toBe('/bills?status=refund_pending')
+    expect(wrapper.find('.bill-link').attributes('data-to')).toContain('ZD20261101001')
   })
 })

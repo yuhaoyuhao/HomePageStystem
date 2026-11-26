@@ -1,4 +1,5 @@
 import { getCurrentInstance, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
 /**
  * 分页列表的统一形态。
@@ -23,10 +24,16 @@ const normalize = (data) => {
 
 /**
  * @param {(params: object) => Promise<any>} fetcher 接收查询参数，返回列表数据
- * @param {object} options page_size / immediate / 其余作为查询条件初值
+ * @param {object} options page_size / immediate / syncRoute / 其余作为查询条件初值
+ *
+ * syncRoute：每次查成功后把筛选和页码写进地址栏（router.replace，不新增历史）。
+ * 点进详情再返回、刷新页面、把链接发给别人，看到的都是同一批数据，而不是回到默认第 1 页。
+ * 页面自己的 route.query 监听先问 `isOwnRouteWrite(route.query)`：是这里刚写进去的就别理它——
+ * 拿地址栏和「正在填的」筛选比会出错：查「张」的结果回来写了 keyword=张，人已经又敲了「三」，
+ * 监听一比不一样，就把框里的「张三」改回「张」。
  */
 export function useListPage(fetcher, options = {}) {
-  const { pageSize = 20, immediate = true, ...initial } = options
+  const { pageSize = 20, immediate = true, syncRoute = false, ...initial } = options
 
   const items = ref([])
   const total = ref(0)
@@ -42,6 +49,31 @@ export function useListPage(fetcher, options = {}) {
   let disposed = false
 
   const query = reactive({ page: 1, page_size: pageSize, ...initial })
+  const ownedKeys = Object.keys(query)
+  const instance = getCurrentInstance()
+  const router = syncRoute && instance ? useRouter() : null
+  const route = syncRoute && instance ? useRoute() : null
+  // 这个列表所在的页面：结果回来时人已经点去别的页面了，就别再改地址栏（会把那次跳转顶掉）
+  const ownPath = route?.path
+  const ownedOf = (source) => JSON.stringify(ownedKeys.map((key) => (source?.[key] == null ? '' : String(source[key]))))
+  let lastWritten = null
+  /** 地址栏里这一组筛选是不是这个列表自己刚写进去的 */
+  const isOwnRouteWrite = (routeQuery) => lastWritten !== null && ownedOf(routeQuery) === lastWritten
+
+  const writeRoute = (applied) => {
+    if (!router?.replace || !route || route.path !== ownPath) return
+    const next = { ...route.query }
+    for (const key of ownedKeys) {
+      const value = applied[key]
+      const isDefault = (key === 'page' && Number(value) === 1) || (key === 'page_size' && Number(value) === pageSize)
+      if (value === undefined || isDefault) delete next[key]
+      else next[key] = String(value)
+    }
+    const same = Object.keys(next).length === Object.keys(route.query).length
+      && Object.entries(next).every(([key, value]) => String(route.query[key]) === value)
+    lastWritten = ownedOf(next)
+    if (!same) router.replace({ query: next }).catch(() => {})
+  }
 
   /** 空串与 null 不发给后端，省得每个页面自己写 `|| undefined` */
   const params = () => {
@@ -59,7 +91,8 @@ export function useListPage(fetcher, options = {}) {
     loading.value = true
     error.value = null
     try {
-      const data = normalize(await fetcher({ ...requestParams }))
+      // 静默：失败由页面的 LoadState 说（带原因、给重试），不再同时弹一条红色提示
+      const data = normalize(await fetcher({ ...requestParams }, { silent: true }))
       if (disposed || currentRequest !== requestId) return
       // 删除/收款后最后一页被清空：退到实际存在的最后一页再查，不停在空页上
       const lastPage = Math.max(1, Math.ceil(data.total / (Number(query.page_size) || pageSize)))
@@ -72,6 +105,7 @@ export function useListPage(fetcher, options = {}) {
       summary.value = data.summary
       loaded.value = true
       appliedQuery.value = { ...requestParams }
+      writeRoute(requestParams)
     } catch (e) {
       if (disposed || currentRequest !== requestId) return
       error.value = e
@@ -93,7 +127,6 @@ export function useListPage(fetcher, options = {}) {
 
   // immediate:false 允许页面或测试在 setup 外显式调用 load；只有真正处在组件
   // setup 中时才注册生命周期钩子，避免外部调用收到 Vue 的生命周期警告。
-  const instance = getCurrentInstance()
   if (instance) {
     if (immediate) onMounted(load)
     onBeforeUnmount(() => {
@@ -102,5 +135,5 @@ export function useListPage(fetcher, options = {}) {
     })
   }
 
-  return { items, total, summary, loading, loaded, error, appliedQuery, query, load, reload, setQuery }
+  return { items, total, summary, loading, loaded, error, appliedQuery, query, load, reload, setQuery, isOwnRouteWrite }
 }

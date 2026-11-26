@@ -1,11 +1,19 @@
 <template>
-  <DialogPanel v-model="visible" title="登记收款" description="核对账单后登记本次收款，可分次收款。" width="54rem" :busy="saving">
-    <LoadState v-if="loadError" :error="loadError" :error-description="loadError?.message || '账单加载失败，请重试'" @retry="loadBill" />
+  <DialogPanel v-model="visible" title="登记收款" description="核对账单后登记本次收款，可分次收款。" width="54rem" :busy="saving" :dirty="formDirty">
+    <LoadState v-if="loadError" :error="loadError" error-description="账单没有取到" @retry="loadBill" />
     <LoadState v-else-if="loading" loading />
+
+    <!-- 已收清 / 已作废的单不给一个 ¥0.00 的收款表单（从别处带着旧链接回来时会撞上），直接说清楚 -->
+    <div v-else-if="bill && closedState" class="payment-closed arrive" role="status" data-test="payment-closed">
+      <UIcon :name="CLOSED_TEXT[closedState].icon" />
+      <p><strong>{{ CLOSED_TEXT[closedState].title }}</strong></p>
+      <p class="text-muted">{{ bill.courtyard_name }} · {{ bill.room_no }} · {{ bill.tenant_name }} · {{ bill.type_label }} <span class="num">{{ bill.period }}</span></p>
+      <p v-if="billOverpaid(bill) > 0" class="overpaid-note" data-test="overpaid-note">{{ overpaidNote(billOverpaid(bill)) }}</p>
+    </div>
 
     <!-- 简洁模式多一步复述：把「向谁收、收多少、怎么收」用大字再说一遍，点了才入账。
          钱收错是代价最高的错，表单里字小项多，核对不过来。完整模式不加这一步（连着收多笔时一步一停太慢）。 -->
-    <div v-else-if="bill && reviewing" ref="reviewPanel" class="payment-review" tabindex="-1" role="group" aria-label="核对本次收款" data-test="payment-review">
+    <div v-else-if="bill && reviewing" ref="reviewPanel" class="payment-review arrive" tabindex="-1" role="group" aria-label="核对本次收款" data-test="payment-review">
       <p class="review-lead">请再核对一遍，没问题再确认</p>
       <p class="review-who">向 <strong>{{ bill.tenant_name || '租客' }}</strong> 收</p>
       <p class="review-amount num" data-test="review-amount">{{ money(form.amount) }}</p>
@@ -18,7 +26,8 @@
       </dl>
     </div>
 
-    <div v-else-if="bill" class="payment-content">
+    <!-- 核对页与表单来回切、换到下一笔：新内容淡入，不是一帧换掉 -->
+    <div v-else-if="bill" class="payment-content arrive">
       <div class="bill-summary">
         <div class="summary-top"><span class="summary-title">{{ bill.courtyard_name }} · {{ bill.room_no }} · {{ bill.tenant_name }}</span></div>
         <div class="summary-tags">
@@ -54,7 +63,7 @@
         </UFormField>
       </div>
       <div class="text-muted payment-help">可分次收款，每次收款都会更新账单余额。</div>
-      <div v-if="meterWarning" class="settle-warning" role="alert" data-test="settle-warning">
+      <div v-if="meterWarning" class="settle-warning arrive" role="alert" data-test="settle-warning">
         <UIcon name="i-lucide-triangle-alert" />
         <p>{{ meterWarning }}</p>
         <UButton color="warning" variant="outline" :disabled="saving" :to="meterLink" @click="visible = false">先去抄表</UButton>
@@ -79,6 +88,9 @@
       <template v-if="bill && !loading && !loadError && reviewing">
         <UButton color="neutral" variant="outline" :disabled="saving" data-test="review-back" @click="reviewing = false">返回修改</UButton>
         <UButton color="primary" :loading="saving" :disabled="bill.id !== billId" data-test="review-confirm" @click="submit">核对无误，确认收款</UButton>
+      </template>
+      <template v-else-if="bill && closedState">
+        <UButton color="neutral" variant="outline" @click="visible = false">关闭</UButton>
       </template>
       <template v-else-if="bill && !loading && !loadError">
         <UButton color="neutral" variant="outline" :disabled="saving" @click="visible = false">取消</UButton>
@@ -109,9 +121,11 @@ import { PAY_METHOD, billOverpaid, manualPayMethodItems, money, overpaidNote, to
 import { newIdempotencyKey } from '../utils/idempotency'
 import { rememberPayMethod, rememberedPayMethod, settleWarning, settlesBill } from '../utils/collect'
 import { confirmAction, notify } from '../services/feedback'
+import { useFormSnapshot } from '../utils/formSnapshot'
 
 const props = defineProps({ billId: { type: Number, default: null }, nextBillId: { type: Number, default: null } })
-const emit = defineEmits(['success', 'next'])
+// reopen(billId)：「收错了，撤销」之后请页面把同一张单的收款表单再打开，接着收对的那笔
+const emit = defineEmits(['success', 'next', 'reopen'])
 
 const appStore = useAppStore(), userStore = useUserStore()
 const visible = defineModel({ type: Boolean, default: false })
@@ -123,6 +137,19 @@ const loading = ref(false)
 const loadError = ref(null)
 const saving = ref(false)
 const form = reactive({ amount: null, pay_method: 'cash', remark: '' })
+// 预填（待收全额、上次的收款方式）之后拍快照：没动过的表单一碰就关，改过才问
+const { take: snapshotForm, clear: clearSnapshot, dirty: formDirty } = useFormSnapshot(() => ({ amount: form.amount, pay_method: form.pay_method, remark: form.remark }))
+// 收款单状态由后端给：已结清 / 已作废的单不再摆收款表单；押金退还单是退给租客的钱，也不在这里收
+const CLOSED_TEXT = {
+  paid: { icon: 'i-lucide-circle-check', title: '这张账单已经收清了' },
+  voided: { icon: 'i-lucide-ban', title: '这张账单已作废' },
+  refund: { icon: 'i-lucide-undo-2', title: '退款单请使用登记退款：这是退给租客的钱，不在这里收' },
+}
+const closedState = computed(() => {
+  if (!bill.value) return ''
+  if (bill.value.is_refund) return 'refund'
+  return ['paid', 'voided'].includes(bill.value.status) ? bill.value.status : ''
+})
 const amountInput = ref(null)
 const amountError = ref('')
 const idempotencyKey = ref('')
@@ -169,16 +196,17 @@ const loadBill = async () => {
   idempotencyKey.value = ''
   loadError.value = null
   loading.value = false
+  clearSnapshot()
   if (!visible.value || !id) return
   loading.value = true
   try {
     const data = await getBill(id)
     if (disposed || version !== loadVersion || !visible.value || props.billId !== id) return
-    if (data.is_refund) throw new Error('退款单请使用登记退款')
     bill.value = data
     form.amount = remaining.value
     form.pay_method = rememberedPayMethod()
     form.remark = ''
+    snapshotForm()
   } catch (error) {
     if (!disposed && version === loadVersion) loadError.value = error
     return
@@ -193,7 +221,7 @@ watch([visible, () => props.billId], loadBill, { immediate: true })
 onBeforeUnmount(() => { disposed = true; ++loadVersion })
 
 const submit = async () => {
-  if (saving.value || loading.value || loadError.value || !visible.value || !bill.value || bill.value.id !== props.billId) return
+  if (saving.value || loading.value || loadError.value || closedState.value || !visible.value || !bill.value || bill.value.id !== props.billId) return
   const showAmountError = (message) => {
     amountError.value = message
     nextTick(() => {
@@ -233,6 +261,7 @@ const submit = async () => {
     } else {
       notify.success(`收款成功，收据号 ${data.payment.voucher_no}`)
     }
+    clearSnapshot()
     if (!disposed && version === loadVersion) visible.value = false
     emit('success')
     // 记下刚收的这一笔：收据弹窗上的「收错了，撤销」要知道撤的是哪一笔。
@@ -291,10 +320,12 @@ const undoPayment = async () => {
     // 钱已经退回，收据再作废。作废失败不回滚退款：把剩下的一步明确告诉用户
     try {
       if (target.code) await revokeReceipt(target.code, { reason: '收款录错，已撤销' })
-      notify.success('已撤销这笔收款，账单恢复待收')
+      notify.success('已撤销这笔收款，账单恢复待收，可以重新收')
     } catch {
       notify.warning('收款已撤销，但收据链接没有作废，请到「账单管理」里撤销这张收据')
     }
+    // 撤销是为了收对的那一笔：把同一张单的收款表单接着打开，不用再去找
+    if (!disposed) emit('reopen', target.billId)
   } catch (error) {
     if (!handledByRequestLayer(error)) notify.error(error?.message || '撤销失败，请重试')
   } finally {
@@ -304,6 +335,9 @@ const undoPayment = async () => {
 </script>
 
 <style scoped>
+.payment-closed { display: grid; justify-items: center; gap: var(--sp-1); padding: var(--sp-4) var(--sp-2); text-align: center; color: var(--text-body); }
+.payment-closed > [class*="iconify"] { font-size: var(--fs-kpi); color: var(--success); }
+.payment-closed p { margin: 0; }
 .payment-content { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; gap: var(--sp-2); }
 .payment-form { display: grid; min-width: 0; gap: var(--sp-15); }
 .section-title-bar { padding-bottom: var(--sp-05); border-bottom: 1px solid var(--line-soft); color: var(--text-title); font-size: var(--fs-sm); font-weight: 600; }

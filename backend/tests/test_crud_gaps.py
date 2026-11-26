@@ -262,3 +262,23 @@ def test_tenant_cannot_hold_two_live_leases(client, admin, base_data):
     # 列表契约：current_lease.status 供前端禁选判断
     items = client.get("/api/v1/tenants", headers=admin, params={"keyword": "张三"}).json()["data"]["items"]
     assert items[0]["current_lease"]["status"] in ("pending", "active", "expiring")
+
+
+def test_blacklist_undo_retracts_the_reason_it_appended(client, admin):
+    """页面上拉黑后点「撤销」：状态翻回去，那次追加的原因也从备注末尾收回，别的备注不动。"""
+    tid = client.post("/api/v1/tenants", headers=admin, json={"name": "王五", "phone": "13700000003", "remark": "老租客"}).json()["data"]["id"]
+    assert client.put(f"/api/v1/tenants/{tid}/blacklist", headers=admin, json={"is_blacklist": True, "remark": "欠租三个月"}).status_code == 200
+    detail = client.get(f"/api/v1/tenants/{tid}", headers=admin).json()["data"]
+    assert detail["is_blacklist"] is True and detail["remark"] == "老租客；欠租三个月"
+    # 没签过合同的档案可以删：档案接口下发 deletable，页面据此摆不摆删除
+    assert detail["deletable"] is True
+
+    r = client.put(f"/api/v1/tenants/{tid}/blacklist", headers=admin, json={"is_blacklist": False, "retract_remark": "欠租三个月"})
+    assert r.status_code == 200
+    detail = client.get(f"/api/v1/tenants/{tid}", headers=admin).json()["data"]
+    assert detail["is_blacklist"] is False and detail["remark"] == "老租客"
+
+    # 收回只认末尾那一段：对不上就不动
+    client.put(f"/api/v1/tenants/{tid}/blacklist", headers=admin, json={"is_blacklist": True, "remark": "噪音扰民"})
+    client.put(f"/api/v1/tenants/{tid}/blacklist", headers=admin, json={"is_blacklist": False, "retract_remark": "老租客"})
+    assert client.get(f"/api/v1/tenants/{tid}", headers=admin).json()["data"]["remark"] == "老租客；噪音扰民"

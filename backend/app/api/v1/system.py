@@ -49,7 +49,7 @@ from ...services.settings import (
     normalize_config_value,
 )
 from ...utils.timez import now
-from ...domain import limits
+from ...domain import enums, limits
 
 router = APIRouter(tags=["系统管理"])
 
@@ -59,8 +59,23 @@ config_router = APIRouter(prefix="/config", tags=["系统参数"])
 
 
 # ---------------- 用户管理 ----------------
-def _user_serialize(u: SysUser) -> dict:
-    return {
+# 操作人只存 ID、没有外键：删掉留过痕的用户，日志与收款流水就查不到是谁做的（ADR-0006 有关联即拒绝）
+_USER_TRACES = (
+    (OperationLog, OperationLog.user_id),
+    (PaymentRecord, PaymentRecord.operator_id),
+    (MeterReading, MeterReading.operator_id),
+    (WaterCharge, WaterCharge.operator_id),
+    (RepairOrder, RepairOrder.created_by),
+)
+
+
+def _has_traces(db: Session, user_id: int) -> bool:
+    """删除用户的护栏：留过任何操作记录就不能删。用户列表据此下发 `deletable`，页面不摆注定被拒的删除按钮。"""
+    return any(db.query(model.id).filter(column == user_id).first() is not None for model, column in _USER_TRACES)
+
+
+def _user_serialize(u: SysUser, db: Session | None = None) -> dict:
+    data = {
         "id": u.id,
         "username": u.username,
         "real_name": u.real_name,
@@ -72,12 +87,16 @@ def _user_serialize(u: SysUser) -> dict:
         "last_login_at": str(u.last_login_at) if u.last_login_at else None,
         "created_at": str(u.created_at or ""),
     }
+    if db is not None:
+        data["deletable"] = not _has_traces(db, u.id)
+    return data
 
 
 @user_router.get("")
 def list_users(db: Session = Depends(get_db), user=Depends(require_admin)):
     users = db.query(SysUser).order_by(SysUser.id).all()
-    return ok([_user_serialize(u) for u in users])
+    # 用户表很小（几个到十几个账号），逐个查有无操作记录不会慢
+    return ok([_user_serialize(u, db) for u in users])
 
 
 @user_router.post("")
@@ -175,15 +194,7 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db), u
         and not any(other.id != u.id and other.role == "admin" and other.status == 1 for other in admins)
     ):
         raise AppError(400, "至少保留一名启用状态的管理员", LAST_ADMIN)
-    # 操作人只存 ID、没有外键：删掉留过痕的用户，日志与收款流水就查不到是谁做的（ADR-0006 有关联即拒绝）
-    traces = (
-        (OperationLog, OperationLog.user_id),
-        (PaymentRecord, PaymentRecord.operator_id),
-        (MeterReading, MeterReading.operator_id),
-        (WaterCharge, WaterCharge.operator_id),
-        (RepairOrder, RepairOrder.created_by),
-    )
-    if any(db.query(model.id).filter(column == u.id).first() is not None for model, column in traces):
+    if _has_traces(db, u.id):
         raise AppError(400, "该用户已有操作记录（日志、收款、抄表等），删除后无法追溯操作人，请改为停用", USER_HAS_RECORDS)
     log_op(db, user.id, "用户", "删除用户", {"id": u.id, "username": u.username}, ip=client_ip(request))
     db.delete(u)
@@ -192,6 +203,52 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db), u
 
 
 # ---------------- 操作日志 ----------------
+# 日志明细是写日志时的原样字典；给房东看的时候翻成一句中文。键名与状态的中文都从这里 / domain 取，
+# 认不出的键原样跳过（id、url 这类只对排查有用），不影响 `detail` 原文继续下发
+_DETAIL_LABELS = {
+    "name": "名称", "room_no": "房间", "lease_no": "合同", "lease_nos": "合同", "username": "登录名",
+    "period": "账期", "bill_no": "账单", "order_no": "工单", "title": "问题", "tenant": "租客",
+    "new_tenant": "新租客", "amount": "金额", "amount_due": "应收", "old_amount": "原金额",
+    "new_amount": "新金额", "cost": "费用", "refund": "应退", "overpaid": "多缴", "due_date": "应缴日",
+    "end_date": "结束日", "reason": "原因", "remark": "备注", "status": "状态", "from": "原状态",
+    "to": "新状态", "before": "改前", "after": "改后", "old": "原值", "new": "新值", "count": "数量",
+    "created": "新增", "updated": "更新", "saved": "保存", "reading": "读数", "new_reading": "新读数",
+    "initial_electric_reading": "入住电表读数", "adults": "大人", "children": "小孩", "minutes": "分钟",
+    "filename": "文件", "code": "收据", "old_code": "原收据", "new_code": "新收据", "errors": "错误",
+    "meter_type": "表",
+}
+_DETAIL_SKIP = {"id", "room_id", "lease_id", "payment_id", "url", "bytes", "changes", "deduction_bill", "undone_bills"}
+_STATUS_BY_MODULE = {"报修": enums.REPAIR_STATUS, "房间": enums.ROOM_STATUS, "合同": enums.LEASE_STATUS, "账单": enums.BILL_STATUS}
+_METER_TYPES = {"electric": "电表", "water": "水表"}
+
+
+def _detail_text(module: str, detail) -> str:
+    """把日志明细翻成「工单：BX… · 原状态：待受理 · 新状态：已完成」这样一行；不是字典的原样转成文字。"""
+    if not isinstance(detail, dict):
+        return "" if detail in (None, "") else str(detail)
+    statuses = _STATUS_BY_MODULE.get(module, {})
+
+    def show(key, value):
+        if isinstance(value, bool):
+            return "是" if value else "否"
+        if isinstance(value, (list, tuple)):
+            return "、".join(show(key, v) for v in value)
+        if isinstance(value, dict):
+            return _detail_text(module, value)
+        if key in {"status", "from", "to"} and isinstance(value, str) and value in statuses:
+            return statuses[value]
+        if key == "meter_type":
+            return _METER_TYPES.get(value, str(value))
+        return str(value)
+
+    parts = []
+    for key, value in detail.items():
+        if key in _DETAIL_SKIP or key not in _DETAIL_LABELS or value in (None, "", [], {}):
+            continue
+        parts.append(f"{_DETAIL_LABELS[key]}：{show(key, value)}")
+    return " · ".join(parts)
+
+
 @log_router.get("")
 def list_logs(
     page: int = 1,
@@ -228,6 +285,7 @@ def list_logs(
             "module": log.module,
             "action": log.action,
             "detail": log.detail,
+            "detail_text": _detail_text(log.module, log.detail),
             "ip": log.ip,
             "created_at": str(log.created_at),
         }

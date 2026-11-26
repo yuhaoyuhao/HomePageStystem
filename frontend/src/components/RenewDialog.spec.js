@@ -95,10 +95,10 @@ describe('RenewDialog 续约表单', () => {
     expect(wrapper.vm.visible).toBe(false)
   })
 
-  it('D1：付款周期固定显示月付，不提供选择，续约提交 monthly', async () => {
+  it('D1：只有月付，不摆改不了的「付款周期」框；续约提交 monthly', async () => {
     const wrapper = await mountView()
-    expect(wrapper.find('[data-test="payment-cycle"]').text()).toBe('月付')
-    expect(wrapper.findAllComponents({ name: 'USelect' })).toHaveLength(0)
+    expect(wrapper.find('[data-test="payment-cycle"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('付款周期')
     await wrapper.vm.submit()
     expect(apiMocks.renewLease).toHaveBeenCalledWith(5, expect.objectContaining({ payment_cycle: 'monthly' }))
   })
@@ -116,7 +116,26 @@ describe('RenewDialog 续约表单', () => {
     wrapper.vm.form.rent_price = undefined
     await wrapper.vm.submit()
     expect(apiMocks.renewLease).not.toHaveBeenCalled()
-    expect(messages.warning).toHaveBeenCalledWith('请填写月租，金额需大于 0')
+    // 错误落在月租这一栏上，不是右上角一条提示
+    expect(wrapper.vm.problem).toEqual({ field: 'rent_price', message: '请填写月租，金额需大于 0' })
+    expect(messages.warning).not.toHaveBeenCalled()
+  })
+
+  it('选「续 6 个月」自动算到期日；手改到期日就转成自定义', async () => {
+    const wrapper = await mountView()
+    const select = wrapper.findAllComponents({ name: 'USelect' })[0]
+    await select.vm.$emit('update:modelValue', 6)
+    expect(wrapper.vm.form.term_months).toBe(6)
+    expect(wrapper.vm.form.end_date).toBe('2028-02-29')
+    await wrapper.find('input[type="date"]').setValue('2028-03-10')
+    expect(wrapper.vm.form.term_months).toBe(0)
+  })
+
+  it('填过内容就算改过：点外面关闭前要先问', async () => {
+    const wrapper = await mountView()
+    expect(wrapper.vm.dirty).toBe(false)
+    wrapper.vm.form.rent_price = 1500
+    expect(wrapper.vm.dirty).toBe(true)
   })
 })
 
@@ -177,12 +196,12 @@ describe('RenewDialog 电费押金与入住人数', () => {
     for (const value of [0, 21, 2.5]) {
       wrapper.vm.form.adults = value
       await wrapper.vm.submit()
+      expect(wrapper.vm.problem).toEqual({ field: 'adults', message: '入住大人数需为 1-20 的整数' })
     }
-    expect(messages.warning).toHaveBeenCalledWith('入住大人数需为 1-20 的整数')
     wrapper.vm.form.adults = 2
     wrapper.vm.form.children = 21
     await wrapper.vm.submit()
-    expect(messages.warning).toHaveBeenCalledWith('入住小孩数需为 0-20 的整数')
+    expect(wrapper.vm.problem).toEqual({ field: 'children', message: '入住小孩数需为 0-20 的整数' })
     expect(apiMocks.renewLease).not.toHaveBeenCalled()
   })
 
@@ -191,6 +210,6 @@ describe('RenewDialog 电费押金与入住人数', () => {
     wrapper.vm.form.electric_deposit = -5
     await wrapper.vm.submit()
     expect(apiMocks.renewLease).not.toHaveBeenCalled()
-    expect(messages.warning).toHaveBeenCalledWith('电费押金需在 0 到 99999999.99 元之间')
+    expect(wrapper.vm.problem).toEqual({ field: 'electric_deposit', message: '电费押金需在 0 到 99999999.99 元之间' })
   })
 })

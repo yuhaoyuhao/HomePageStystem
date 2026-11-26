@@ -2,14 +2,15 @@
   <div class="room-detail-page">
     <LoadState :error="error" :loading="loading" shape="stats" :empty="!detail.room" error-description="房间详情加载失败，请检查网络后重试" empty-description="暂无房间详情" @retry="load" />
     <template v-if="!loading && !error && detail.room">
-        <div class="detail-back"><UButton color="neutral" variant="ghost" icon="i-lucide-arrow-left" @click="router.push('/rooms')">返回房间列表</UButton></div>
+        <!-- 返回：从哪来回哪去（房态看板、账单、院落与房间都会进来），直接打开的链接回到这间房所在的院落 -->
+        <div class="detail-back"><UButton color="neutral" variant="ghost" icon="i-lucide-arrow-left" @click="goBack">返回</UButton></div>
         <PageHeader :title="detail.room.room_no" :description="detail.room.courtyard_name || '房间详情'">
           <template #actions>
             <div class="actions">
               <UButton v-if="canSignLease" color="primary" icon="i-lucide-file-plus-2" @click="goSignLease">新签合同</UButton>
-              <UButton color="neutral" variant="outline" icon="i-lucide-file-text" :disabled="!detail.room.current_lease" @click="goCurrentLease">查看合同</UButton>
-              <UButton v-if="paymentCandidates.length === 1" :color="canSignLease ? 'neutral' : 'primary'" :variant="canSignLease ? 'outline' : 'solid'" icon="i-lucide-circle-dollar-sign" @click="openPayment(paymentCandidates[0])">登记收款</UButton>
-              <UButton v-else :color="!canSignLease && paymentCandidates.length > 1 ? 'primary' : 'neutral'" :variant="!canSignLease && paymentCandidates.length > 1 ? 'solid' : 'outline'" icon="i-lucide-list-checks" @click="paymentCandidates.length > 1 ? paymentChooserVisible = true : goBills()">{{ paymentCandidates.length > 1 ? '选择待收账单' : '查看待收账单' }}</UButton>
+              <!-- 没合同就不摆「打开合同」，没欠款就不摆「收款」：灰着的按钮不说为什么，只让人疑惑 -->
+              <UButton v-if="detail.room.current_lease" color="neutral" variant="outline" icon="i-lucide-file-text" @click="goCurrentLease">打开合同</UButton>
+              <UButton v-if="paymentCandidates.length" :color="canSignLease ? 'neutral' : 'primary'" :variant="canSignLease ? 'outline' : 'solid'" icon="i-lucide-circle-dollar-sign" data-test="collect" @click="collect">{{ paymentCandidates.length > 1 ? `收款（${paymentCandidates.length} 笔）` : '收款' }}</UButton>
             </div>
           </template>
         </PageHeader>
@@ -69,7 +70,7 @@
               </div>
 
               <div v-else-if="tab === 'repairs'" class="record-section">
-                <div class="panel-header"><div><h2>报修记录</h2><p class="text-muted">仅显示最近 20 条报修记录 · 共 {{ detail.repairs_total ?? detail.repairs?.length ?? 0 }} 条</p></div><UButton color="neutral" variant="outline" @click="router.push({ path: '/repairs', query: { room_id: detail.room.id } })">查看全部报修</UButton></div>
+                <div class="panel-header"><div><h2>报修记录</h2><p class="text-muted">仅显示最近 20 条报修记录 · 共 {{ detail.repairs_total ?? detail.repairs?.length ?? 0 }} 条</p></div><div class="actions"><UButton color="neutral" variant="outline" @click="router.push({ path: '/repairs', query: { room_id: detail.room.id, room_no: detail.room.room_no } })">查看全部报修</UButton><UButton color="neutral" variant="outline" icon="i-lucide-plus" @click="router.push({ path: '/repairs', query: { room_id: detail.room.id, room_no: detail.room.room_no, create: '1' } })">登记报修</UButton></div></div>
                 <DataTable :rows="detail.repairs || []" :columns="repairColumns" empty-label="暂无报修记录">
                   <template #order_no="{ row }"><span class="num fw-600">{{ row.order_no }}</span></template>
                   <template #title="{ row }">{{ row.title || '—' }}</template>
@@ -99,7 +100,7 @@
 
           <aside class="room-side-column">
             <section class="page-card context-panel" v-if="detail.room.current_lease">
-              <div class="panel-header"><h2>{{ currentLeaseHeading }}</h2><UButton color="neutral" variant="outline" icon="i-lucide-pencil" @click="goCurrentLease">编辑</UButton></div>
+              <div class="panel-header"><h2>{{ currentLeaseHeading }}</h2><UButton color="neutral" variant="outline" icon="i-lucide-file-text" @click="goCurrentLease">打开合同</UButton></div>
               <div class="tenant-summary"><span class="tenant-avatar"><UIcon name="i-lucide-user-round" /></span><div><strong>{{ detail.room.current_lease.tenant_name || '未命名租客' }}</strong><StatusBadge :map="LEASE_STATUS" :status="detail.room.current_lease.status" /></div></div>
               <p v-if="currentLeasePending" class="lease-not-yet-live" data-test="lease-not-yet-live">合同待生效，租客尚未入住</p>
               <dl class="detail-list compact">
@@ -136,11 +137,12 @@
               </div>
               <div class="account-actions">
                 <UButton color="neutral" variant="outline" @click="goAccountBills()">查看费用明细</UButton>
-                <UButton v-if="currentRemainingTotal > 0" color="primary" @click="goAccountBills('unpaid')">去登记收款</UButton>
+                <!-- 能就地收就就地收；最近 30 张以外还有没收齐的（老欠款），才去账单管理 -->
+                <UButton v-if="currentRemainingTotal > 0" color="primary" @click="paymentCandidates.length ? collect() : goAccountBills('unpaid')">收款</UButton>
               </div>
             </section>
             <section class="page-card context-panel">
-              <div class="panel-header"><h2>房间信息</h2><UButton color="neutral" variant="ghost" icon="i-lucide-house" @click="router.push('/rooms')">返回房源</UButton></div>
+              <div class="panel-header"><h2>房间信息</h2></div>
               <dl class="detail-list compact">
                 <div class="detail-row"><dt>所属院落</dt><dd>{{ detail.room.courtyard_name || '—' }}</dd></div>
                 <div class="detail-row"><dt>房间号</dt><dd class="num">{{ detail.room.room_no }}</dd></div>
@@ -150,7 +152,7 @@
             </section>
           </aside>
         </div>
-        <DialogPanel v-model="paymentChooserVisible" title="选择待收账单" description="当前房间有多笔未结清账单，请选择要登记的账单" width="560px">
+        <DialogPanel v-model="paymentChooserVisible" title="收哪一笔" description="这间房有几笔没收齐，最早该交的排在最前面；收完一笔，收据上可以接着收下一笔" width="560px">
           <div class="payment-choices">
             <button v-for="bill in paymentCandidates" :key="bill.id" type="button" class="payment-choice" @click="openPayment(bill)">
               <span><strong class="num">{{ bill.bill_no }}</strong><small>{{ bill.period || '—' }} · {{ bill.type_label || billTypeLabelOf(bill) }}</small></span>
@@ -159,7 +161,7 @@
           </div>
           <template #footer><UButton color="neutral" variant="outline" @click="paymentChooserVisible = false">取消</UButton></template>
         </DialogPanel>
-        <PaymentDrawer v-model="payVisible" :bill-id="payTarget" @success="load({ silent: true })" />
+        <PaymentDrawer v-model="payVisible" :bill-id="payTarget" :next-bill-id="nextPayTarget" @success="load({ silent: true })" @next="(id) => openPayment({ id })" @reopen="(id) => openPayment({ id })" />
       </template>
   </div>
 </template>
@@ -271,6 +273,23 @@ const canSignLease = computed(() => {
   const rentable = detail.value.rentable ?? detail.value.room?.rentable
   return typeof rentable === 'boolean' ? rentable : detail.value.room?.status === 'vacant'
 })
+// 收款：只有一笔就直接打开，几笔就先选
+const collect = () => {
+  if (paymentCandidates.value.length === 1) openPayment(paymentCandidates.value[0])
+  else if (paymentCandidates.value.length > 1) paymentChooserVisible.value = true
+}
+// 收据上的「下一笔待收」：按最早该交的顺序往下
+// 沿着打开收款那一刻记下的顺序走：收完一张页面会刷新，收清的单从候选里掉出去，拿实时列表就找不到下一张了
+const payQueue = ref([])
+const nextPayTarget = computed(() => {
+  const at = payQueue.value.indexOf(payTarget.value)
+  return at >= 0 ? payQueue.value[at + 1] ?? null : null
+})
+const goBack = () => {
+  if (window.history.state?.back) return router.back()
+  const courtyardId = detail.value.room?.courtyard_id
+  router.push(courtyardId ? { path: '/rooms', query: { courtyard_id: String(courtyardId) } } : '/rooms')
+}
 const goSignLease = () => { if (detail.value.room?.id) router.push({ path: '/leases/create', query: { room_id: String(detail.value.room.id) } }) }
 const goCurrentLease = () => { if (detail.value.room?.current_lease?.id) router.push(`/leases/${detail.value.room.current_lease.id}`) }
 const goBills = () => router.push({ path: '/bills', query: { room_id: String(detail.value.room?.id || ''), status: 'unpaid' } })
@@ -281,6 +300,7 @@ const goAccountBills = (status = '', leaseId = detail.value.room?.current_lease?
 const openPayment = (bill) => {
   if (!bill?.id) return
   paymentChooserVisible.value = false
+  if (!payQueue.value.includes(bill.id)) payQueue.value = paymentCandidates.value.map((item) => item.id)
   payTarget.value = bill.id
   payVisible.value = true
 }

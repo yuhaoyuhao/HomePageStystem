@@ -216,3 +216,59 @@ def test_later_checkout_does_not_reclassify_a_payment_already_refunded_in_full(c
     assert checkout.status_code == 200, checkout.text
     row = client.get(f"{API}/reports/income", headers=admin, params={"months": 1}).json()["data"]["rows"][-1]
     assert [row[key] for key in ("rent_received", "utility_received", "other_received", "received")] == [0, 0, 0, 0]
+
+
+def _row(client, headers, bill_id):
+    rows = client.get(f"{API}/bills", headers=headers, params={"page_size": 100}).json()["data"]["items"]
+    return next(row for row in rows if row["id"] == bill_id)
+
+
+def test_list_tells_page_which_void_and_refund_buttons_would_be_refused(client, admin, base_data):
+    """列表下发 can_void / can_refund：口径各自只在 bill_service / payment_service，页面不摆必被拒的按钮。"""
+    bill_id, payment_id = paid_bill(client, admin, base_data)
+    row = _row(client, admin, bill_id)
+    assert row["can_refund"] is True
+    assert row["can_void"] is False  # 有收款记录不能作废
+
+    # 退回全部收款、账单回到待收：仍有过收款历史，作废照样被拒；没有可退余额，退款也不摆
+    response = client.post(f"{API}/bills/{bill_id}/payments/{payment_id}/refund", headers=admin, json={
+        "amount": "80", "pay_method": "cash", "effect": "restore_due", "idempotency_key": "refund-all",
+    })
+    assert response.status_code == 200, response.text
+    row = _row(client, admin, bill_id)
+    assert row["can_void"] is False and row["can_refund"] is False
+    assert client.post(f"{API}/bills/{bill_id}/void", headers=admin).status_code == 400
+
+    # 从没收过钱的手工单可以作废
+    lease_id = row["lease_id"]
+    fresh = client.post(f"{API}/bills", headers=admin, json={
+        "lease_id": lease_id, "type": "other", "amount_due": "50", "due_date": TODAY.isoformat(),
+    }).json()["data"]["id"]
+    assert _row(client, admin, fresh)["can_void"] is True
+
+    # 房管员两个都没有（ADR-0007）
+    staff = staff_headers(client, admin)
+    assert _row(client, staff, fresh)["can_void"] is False
+    assert _row(client, staff, bill_id)["can_refund"] is False
+
+
+def test_whole_bill_receipt_marked_stale_after_more_money_comes_in(client, admin, base_data):
+    bill_id, _ = paid_bill(client, admin, base_data)
+    code = client.post(f"{API}/bills/{bill_id}/receipt", headers=admin, json={}).json()["data"]["code"]
+    status = client.get(f"{API}/bills/{bill_id}/receipts", headers=admin).json()["data"]
+    assert [item["stale"] for item in status if item["code"] == code] == [False]
+
+    response = client.post(f"{API}/bills/{bill_id}/pay", headers=admin, json={
+        "amount": "20", "pay_method": "cash", "idempotency_key": "stale-top-up",
+    })
+    assert response.status_code == 200, response.text
+    payment_code = client.post(f"{API}/bills/{bill_id}/receipt", headers=admin, json={
+        "payment_id": response.json()["data"]["payment"]["id"],
+    }).json()["data"]["code"]
+    status = {item["code"]: item for item in client.get(f"{API}/bills/{bill_id}/receipts", headers=admin).json()["data"]}
+    assert status[code]["stale"] is True  # 整单收据还写着「部分收讫」
+    assert status[payment_code]["stale"] is False  # 单笔收据只证明那一笔
+
+    replaced = client.post(f"{API}/bills/{bill_id}/receipt/reissue", headers=admin, json={"code": code}).json()["data"]["code"]
+    status = {item["code"]: item for item in client.get(f"{API}/bills/{bill_id}/receipts", headers=admin).json()["data"]}
+    assert status[replaced]["stale"] is False and status[replaced]["active"] is True

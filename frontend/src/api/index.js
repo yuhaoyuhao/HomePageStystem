@@ -7,8 +7,8 @@ export { signFileUrl }
 export const listEnums = (config) => request.get('/meta/enums', config)
 
 // ---------- 认证 ----------
-export const login = (data) => request.post('/auth/login', data)
-export const changePassword = (data) => request.put('/auth/password', data)
+export const login = (data, config) => request.post('/auth/login', data, config)
+export const changePassword = (data, config) => request.put('/auth/password', data, config)
 // 登出即服务端吊销：后端递增令牌版本，这个账号所有已签发令牌（含其他设备）全部失效。
 // token 由调用方显式传入——store 先清本地再调用，拦截器已无从取到它。
 export const logout = (token) =>
@@ -43,7 +43,7 @@ export const deleteTenant = (id) => request.delete(`/tenants/${id}`)
 export const setBlacklist = (id, data) => request.put(`/tenants/${id}/blacklist`, data)
 
 // ---------- 合同 ----------
-export const listLeases = (params) => request.get('/leases', { params })
+export const listLeases = (params, config) => request.get('/leases', { ...config, params })
 export const getLease = (id) => request.get(`/leases/${id}`)
 export const createLease = (data) => request.post('/leases', data)
 export const renewLease = (id, data) => request.post(`/leases/${id}/renew`, data)
@@ -131,7 +131,7 @@ export const updateUser = (id, data) => request.put(`/users/${id}`, data)
 export const resetUserPassword = (id, data) => request.put(`/users/${id}/reset-password`, data)
 export const unlockUser = (id) => request.put(`/users/${id}/unlock`)
 export const deleteUser = (id) => request.delete(`/users/${id}`)
-export const listLogs = (params) => request.get('/logs', { params })
+export const listLogs = (params, config) => request.get('/logs', { ...config, params })
 export const listLogModules = () => request.get('/logs/modules')
 export const getConfig = (config) => request.get('/config', config)
 export const updateConfig = (data) => request.put('/config', data)

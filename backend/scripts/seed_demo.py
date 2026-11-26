@@ -7,7 +7,7 @@
 """
 import random
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -21,18 +21,18 @@ from app.models.models import (
     Courtyard,
     Lease,
     MeterReading,
-    PaymentRecord,
     RepairOrder,
     Room,
     SysUser,
     Tenant,
 )
+from app.services import payment_service
 from app.services.bill_service import create_deposit_bill, generate_bills, q2
 from app.services.meter_chain import attribution_date, covering_lease
 from app.services.utility_billing import unit_price
 from app.services.lease_lifecycle import sync_lease_status
 from app.utils.crypto import digest, encrypt_text
-from app.utils.timez import today as today_fn
+from app.utils.timez import now, today as today_fn
 
 FACILITIES_POOL = ["独立卫浴", "空调", "洗衣机", "床", "衣柜", "暖气", "宽带", "电磁炉"]
 
@@ -79,21 +79,16 @@ def add_meter_reading(db, room, mtype, month_start: date, value: Decimal, operat
     return amount
 
 
-def pay_bill(db, bill: Bill, amount: Decimal, method: str, paid_at: datetime, operator_id: int, seq: int):
-    bill.amount_received = Decimal(bill.amount_received) + amount
-    bill.status = "paid" if bill.amount_received >= bill.amount_due else "partial"
-    if bill.status == "paid":
-        bill.paid_at = paid_at
-    db.add(
-        PaymentRecord(
-            bill_id=bill.id,
-            amount=amount,
-            pay_method=method,
-            direction="in",
-            paid_at=paid_at,
-            operator_id=operator_id,
-            voucher_no=f"SJ{paid_at.strftime('%Y%m%d')}{seq:03d}",
-        )
+def pay_bill(db, bill: Bill, amount: Decimal, method: str, pay_day: date, operator_id: int):
+    """走正式收款入口：直接写流水会漏掉到账分摊快照，演示库一打开工作台就报几十条数据异常。"""
+    floor = payment_service.paid_at_floor(bill, "in")
+    if floor is not None:
+        pay_day = max(pay_day, floor[0])
+    paid_at =datetime.combine(pay_day, time(random.randint(9, 19), random.choice([0, 15, 30, 45])))
+    current = now().replace(tzinfo=None)
+    payment_service.receive(
+        db, bill_id=bill.id, amount=amount, pay_method=method, paid_at=min(paid_at, current),
+        operator_id=operator_id, idempotency_key=None, commit=False,
     )
 
 
@@ -298,7 +293,6 @@ def main():
         # ---------- 账单与收款（近5个月逐月出账、逐月收款） ----------
         sync_lease_status(db)
         months_to_bill = [prev_month(today, 4), prev_month(today, 3), prev_month(today, 2), prev_month(today, 1), today.replace(day=1)]
-        seq = 1
         for i, month_start in enumerate(months_to_bill):
             period = month_start.strftime("%Y-%m")
             generate_bills(db, period)
@@ -317,8 +311,7 @@ def main():
                 if pay_day > today:
                     pay_day = today
                 pay_bill(db, bill, Decimal(bill.amount_due), random.choice(["cash", "wechat", "alipay", "bank"]),
-                         datetime.combine(pay_day, datetime.min.time()), admin.id, seq)
-                seq += 1
+                         pay_day, admin.id)
 
         # 造一笔 31-60 天账龄的逾期
         current_period = months_to_bill[-1].strftime("%Y-%m")
@@ -329,19 +322,11 @@ def main():
 
         # ---------- 押金：签约当天即收讫 ----------
         deposit_bills = db.query(Bill).filter(Bill.type == "deposit", Bill.status == "unpaid").all()
-        for k, bill in enumerate(deposit_bills):
+        for bill in deposit_bills:
             pay_day = max(bill.due_date, prev_month(today, 12))
             if pay_day > today:
                 continue
-            pay_bill(
-                db,
-                bill,
-                Decimal(bill.amount_due),
-                random.choice(["cash", "wechat", "bank"]),
-                datetime.combine(pay_day, datetime.min.time()),
-                admin.id,
-                900 + k,
-            )
+            pay_bill(db, bill, Decimal(bill.amount_due), random.choice(["cash", "wechat", "bank"]), pay_day, admin.id)
         db.commit()
 
         # ---------- 报修工单 ----------

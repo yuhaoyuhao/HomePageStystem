@@ -105,7 +105,8 @@ describe('LeaseCreate 输入保护与恢复', () => {
     await wrapper.vm.submit()
     expect(await guard()).toBe(true)
     expect(confirmLeaveMock).not.toHaveBeenCalled()
-    expect(routerMock.push).toHaveBeenCalledWith('/leases/100')
+    // 签完落在「账单与收付」：押金单当场就能收
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/leases/100', query: { tab: 'bills' } })
   })
 
   it('新租客空白姓名可触发校验并聚焦姓名，步骤切换聚焦新标题', async () => {
@@ -182,7 +183,8 @@ describe('LeaseCreate 房间与附件上下文', () => {
 
     expect(wrapper.vm.form.room_id).toBe(1)
     expect(wrapper.vm.pickedRoom.id).toBe(1)
-    expect(apiMocks.listRooms).toHaveBeenLastCalledWith({ courtyard_id: 10, status: 'vacant', page: 2, page_size: 40 })
+    // 默认看全部院落：不带 courtyard_id
+    expect(apiMocks.listRooms).toHaveBeenLastCalledWith({ status: 'vacant', page: 2, page_size: 40 })
   })
 
   it('看板预选房间通过 getRoomDetail 获取完整对象并保留选择', async () => {
@@ -196,6 +198,8 @@ describe('LeaseCreate 房间与附件上下文', () => {
     expect(wrapper.vm.selectedCourtyard).toBe(10)
     expect(wrapper.vm.form.room_id).toBe(99)
     expect(wrapper.vm.pickedRoom.id).toBe(99)
+    // 房间已经选好，直接停在选租客，不用再点一次「下一步」
+    expect(wrapper.vm.step).toBe(1)
   })
 
   it('预选房间以后端 rentable 为准：已预订但可签的房也能预选', async () => {
@@ -213,7 +217,7 @@ describe('LeaseCreate 房间与附件上下文', () => {
     const wrapper = mountView()
     await flushPromises()
     expect(wrapper.vm.form.room_id).toBeNull()
-    expect(messages.info).toHaveBeenCalledWith('该房间当前为「维修中」，不能新签合同')
+    expect(messages.info).toHaveBeenCalledWith('该房间当前为「维修中」，不能新签合同，请另选一间')
   })
 
   it('附件上传未完成时不能提交，移除成功附件后提交不引用旧 URL', async () => {
@@ -399,7 +403,7 @@ describe('LeaseCreate 老租客可签约性', () => {
     await wrapper.find('[data-test="confirm-submit"]').trigger('click')
     await flushPromises()
     expect(apiMocks.createLease).toHaveBeenCalledTimes(1)
-    expect(routerMock.push).toHaveBeenCalledWith('/leases/100')
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/leases/100', query: { tab: 'bills' } })
   })
 
   it('明细里列出黑名单租客的强制签约状态与备注', async () => {
@@ -416,8 +420,55 @@ describe('LeaseCreate 老租客可签约性', () => {
     wrapper.vm.openConfirm()
     await flushPromises()
     const text = wrapper.find('[data-test="confirm-details"]').text()
-    expect(text).toContain('已勾选强制签约')
+    expect(text).toContain('已确认仍然签约')
     expect(text).toContain('押一付一')
+  })
+
+  it('黑名单租客没表态就不进核对：停在警示处，焦点在勾选框', async () => {
+    const blacklisted = { ...tenant, is_blacklist: true }
+    apiMocks.listTenants.mockResolvedValue({ items: [blacklisted], total: 1 })
+    const wrapper = mountView()
+    await flushPromises()
+    wrapper.vm.pickRoom(room(1, '101'))
+    wrapper.vm.pickTenant(blacklisted)
+    wrapper.vm.step = 2
+    await flushPromises()
+    wrapper.vm.openConfirm()
+    await flushPromises()
+    expect(wrapper.find('[data-test="confirm-details"]').exists()).toBe(false)
+    expect(wrapper.vm.validationProblem.field).toBe('force')
+    expect(wrapper.find('[data-field="force"]').text()).toContain('请先确认')
+  })
+
+  it('后端说房间被占了：关掉核对，回到选房并重新拉空房', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    wrapper.vm.pickRoom(room(1, '101'))
+    wrapper.vm.pickTenant(tenant)
+    wrapper.vm.step = 2
+    await flushPromises()
+    wrapper.vm.openConfirm()
+    await flushPromises()
+    const calls = apiMocks.listRooms.mock.calls.length
+    apiMocks.createLease.mockRejectedValueOnce({ response: { data: { error: 'room_not_rentable', message: '该房间已被出租' } } })
+    await wrapper.vm.submit()
+    await flushPromises()
+    expect(wrapper.vm.step).toBe(0)
+    expect(wrapper.vm.validationProblem).toMatchObject({ field: 'room_id', message: '该房间已被出租' })
+    expect(apiMocks.listRooms.mock.calls.length).toBeGreaterThan(calls)
+    expect(wrapper.find('[data-test="confirm-details"]').exists()).toBe(false)
+  })
+
+  it('搜不到租客时一键新建，并把输入的电话带过去', async () => {
+    apiMocks.listTenants.mockResolvedValue({ items: [], total: 0 })
+    const wrapper = mountView()
+    await flushPromises()
+    wrapper.vm.step = 1
+    wrapper.vm.tenantKeyword = '138 0000 9999'
+    await flushPromises()
+    await wrapper.find('[data-test="create-from-search"]').trigger('click')
+    expect(wrapper.vm.tenantMode).toBe('new')
+    expect(wrapper.vm.newTenant.phone).toBe('13800009999')
   })
 
   it('金额输入接后端下发的入库上限（不再让超限值进到后端）', async () => {
@@ -465,9 +516,10 @@ describe('LeaseCreate 提交前校验', () => {
   })
 
   // 规则变化（D1 只有月付 / D8 去掉固定费用）：原「固定费用半填/超限」「交租单位随周期」用例删除，改为下面两条
-  it('D1/D8：付款周期固定显示月付、没有固定费用输入，提交 monthly 且不带 fixed_fees', async () => {
+  it('D1/D8：只有月付，不再摆一个改不了的「付款周期」框；没有固定费用输入，提交 monthly 且不带 fixed_fees', async () => {
     const wrapper = await ready()
-    expect(wrapper.find('[data-test="payment-cycle"]').text()).toBe('月付')
+    expect(wrapper.find('[data-test="payment-cycle"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('付款周期')
     expect(wrapper.text()).not.toContain('固定费用')
     await wrapper.vm.submit()
     const payload = apiMocks.createLease.mock.calls[0][0]

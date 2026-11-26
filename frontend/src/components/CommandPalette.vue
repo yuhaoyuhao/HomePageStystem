@@ -1,23 +1,23 @@
 <template>
-  <DialogPanel v-model="visible" title="搜索页面与命令" description="输入页面、房号、租客姓名或单据号快速查找" width="42rem">
-    <UFormField label="搜索页面与命令" name="command-query">
-    <UInput ref="inputRef" v-model="query" autofocus icon="i-lucide-search" placeholder="搜索页面、功能或关键词" aria-label="搜索页面与命令" aria-autocomplete="list"
+  <DialogPanel v-model="visible" title="搜索" description="输入房号、姓名、手机号或账单号；输页面名能直接跳过去" width="42rem">
+    <UFormField label="找房间、租客、账单" name="command-query">
+    <UInput ref="inputRef" v-model="query" autofocus icon="i-lucide-search" placeholder="房号 / 姓名 / 手机号 / 账单号" aria-label="找房间、租客、账单" aria-autocomplete="list"
       class="w-full" role="combobox" :aria-expanded="true" :aria-activedescendant="selectedId || undefined" aria-controls="command-results"
       @keydown="onQueryKeydown" @compositionstart="onCompositionStart" @compositionend="onCompositionEnd" />
     </UFormField>
     <div id="command-results" class="command-results" role="listbox" aria-label="可用页面">
-      <div v-for="group in grouped" :key="group.name" class="command-group">
+      <div v-for="group in grouped" :key="group.name" class="command-group arrive">
         <p>{{ group.name }}</p>
         <button v-for="item in group.items" :id="item.id" :key="item.id" class="command-option" :class="{ selected: selectedId === item.id }"
           type="button" role="option" :aria-selected="selectedId === item.id" @mousemove="selectedId = item.id" @click="run(item)">
           <UIcon :name="item.icon" /><span class="command-title" v-html="highlightText(item.title, query)" /><small v-if="item.kind === 'entity'" class="command-hint">{{ item.hint }}</small><UIcon name="i-lucide-arrow-up-right" class="command-arrow" />
         </button>
       </div>
-      <p v-if="searching" class="command-status" role="status">正在查找房间、租客和账单…</p>
-      <p v-if="searchError" class="command-status">部分业务结果暂时无法加载，页面命令仍可使用</p>
-      <p v-if="!results.length && !searching" class="load-state">{{ query.trim().length < 2 ? '输入至少两个字符查找业务记录' : '没有匹配的页面或业务记录' }}</p>
+      <p v-if="searchError" class="command-status arrive">部分业务结果暂时无法加载，页面命令仍可使用</p>
+      <p v-if="!results.length && !searching" class="load-state">{{ !searchable(query) ? '再多输一个字就开始找房间、租客和账单' : '没找到匹配的房间、租客、账单或页面' }}</p>
     </div>
-    <template #footer><span class="text-muted text-12">↑↓选择 · Enter进入 · Esc关闭</span></template>
+    <!-- 「正在查找」写在页脚这一格：以前插在结果列表里，每敲一个字结果就上下跳一行 -->
+    <template #footer><span class="text-muted text-12 command-footer" role="status">{{ searching ? '正在查找房间、租客和账单…' : '↑↓选择 · Enter进入 · Esc关闭' }}</span></template>
   </DialogPanel>
 </template>
 <script setup>
@@ -34,6 +34,8 @@ const visible = ref(false), query = ref(''), selectedId = ref(''), inputRef = re
 const entityResults = ref([]), searching = ref(false), searchError = ref(false), composing = ref(false)
 let trigger = null, pendingRun = null, searchTimer = null, searchVersion = 0
 const commands = computed(() => buildNavCommands(PAGES, NAV_GROUPS, { router, userStore }))
+// 一个汉字就够认人（「王」「张」）；字母数字要两位，免得一个「1」把整库翻出来
+const searchable = (text) => { const q = String(text || '').trim(); return /[\u4e00-\u9fff]/.test(q) ? q.length >= 1 : q.length >= 2 }
 const results = computed(() => {
   const q = query.value.trim()
   if (!q) return [...commands.value.filter(item => item.default), ...commands.value.filter(item => !item.default)]
@@ -75,7 +77,7 @@ function scheduleSearch() {
   cancelSearch()
   if (!visible.value) composing.value = false
   const keyword = query.value.trim()
-  if (!visible.value || composing.value || keyword.length < 2) return
+  if (!visible.value || composing.value || !searchable(keyword)) return
   const version = searchVersion
   searching.value = true
   searchTimer = setTimeout(() => searchEntities(keyword, version), 200)
@@ -122,6 +124,8 @@ defineExpose({ open, close })
 .command-results { margin-top: var(--sp-2); max-height: 55dvh; overflow: auto; }
 .command-group > p { font-size: var(--fs-xs); color: var(--text-muted); padding: var(--sp-15) var(--sp-1) var(--sp-05); }
 .command-option { display: flex; align-items: center; gap: var(--sp-15); width: 100%; border: 0; border-radius: var(--radius-control); background: transparent; padding: var(--sp-15); min-height: var(--control-height); text-align: left; color: var(--text-body); }
+/* 选中高亮不过渡：按方向键时高亮要在按下那一刻就到，跟焦点环一样 */
+.command-option { transition: none; }
 .command-option.selected, .command-option:hover { background: var(--primary-light); color: var(--primary-ink); }
 .command-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .command-hint { max-width: 42%; overflow: hidden; color: var(--text-muted); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }

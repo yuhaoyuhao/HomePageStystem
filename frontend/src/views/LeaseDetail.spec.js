@@ -29,8 +29,8 @@ vi.mock('../stores/meta', () => ({
 }))
 vi.mock('../services/feedback', () => ({ notify: messages, confirmAction }))
 
-const routeMock = reactive({ params: { id: 'A' } })
-const routerMock = { push: vi.fn() }
+const routeMock = reactive({ params: { id: 'A' }, query: {} })
+const routerMock = { push: vi.fn(), replace: vi.fn() }
 routeHolder.value = routeMock
 routerHolder.value = routerMock
 
@@ -91,6 +91,7 @@ const mountView = (options = {}) => mount(LeaseDetail, {
 beforeEach(() => {
   vi.clearAllMocks()
   routeMock.params.id = 'A'
+  routeMock.query = {}
   userMock.isAdmin = true
   apiMocks.getLease.mockResolvedValue(leaseData())
   apiMocks.createBill.mockReset()
@@ -230,7 +231,8 @@ describe('LeaseDetail 合同与账单操作', () => {
     wrapper.vm.manualVisible = true
     await wrapper.vm.saveManual()
     expect(apiMocks.createBill).toHaveBeenCalledTimes(1)
-    expect(messages.warning).toHaveBeenCalledWith('请填写金额')
+    // 提示落在金额这一栏上
+    expect(wrapper.vm.manualError).toBe('请填写金额')
   })
 
   it('切换合同时清掉上一份合同残留的杂费表单', async () => {
@@ -261,10 +263,11 @@ describe('LeaseDetail 合同与账单操作', () => {
     expect(wrapper.vm.manualSaving).toBe(false)
   })
 
-  it('月付合同仍显示每月交租', async () => {
+  it('只有月付：不再写「月付」，直接说每月几号交租', async () => {
     const wrapper = mountView()
     await flushPromises()
-    expect(wrapper.text()).toContain('月付 · 每月 1 日交租')
+    expect(wrapper.text()).toContain('交租日每月 1 日')
+    expect(wrapper.text()).not.toContain('付款周期')
   })
 
   it('待收费用排除押金、退款和作废账单', async () => {
@@ -278,8 +281,8 @@ describe('LeaseDetail 合同与账单操作', () => {
     await flushPromises()
 
     expect(wrapper.vm.currentDue).toBe(800)
-    expect(wrapper.text()).toContain('待收费用')
-    expect(wrapper.text()).toContain('本合同未结清经营费用，押金单列')
+    expect(wrapper.text()).toContain('待收房租水电')
+    expect(wrapper.text()).toContain('押金不在这里，单独列在右边')
   })
 
   it('动态只描述真实已收经营账单，并使用 paid_at', async () => {
@@ -308,8 +311,9 @@ describe('LeaseDetail 合同与账单操作', () => {
     await wrapper.findAll('button').find((button) => button.text() === '续约条款').trigger('click')
     expect(wrapper.vm.renewVisible).toBe(true)
 
-    await wrapper.findAll('button').find((button) => button.text() === '查看档案').trigger('click')
-    expect(routerMock.push).toHaveBeenCalledWith('/tenants')
+    // 直接打开这位租客的档案，不是落在租客列表第一页再搜一遍
+    await wrapper.findAll('button').find((button) => button.text() === '打开档案').trigger('click')
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/tenants', query: { tenant_id: undefined } })
 
     const allRecords = wrapper.findAll('button').find((button) => button.text() === '全部记录')
     await allRecords.trigger('click')
@@ -338,7 +342,7 @@ describe('LeaseDetail 合同与账单操作', () => {
 
 describe('LeaseDetail 待生效合同与账单状态', () => {
   it.each([
-    { status: 'active', action: '办理退租' },
+    { status: 'active', action: '退租结算' },
     { status: 'pending', action: '取消合同' },
   ])('手机状态 $status 把 $action 放进摘要栏更多菜单，并保留原来的动作', async ({ status, action }) => {
     const media = vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
@@ -379,21 +383,21 @@ describe('LeaseDetail 待生效合同与账单状态', () => {
     await flushPromises()
     const texts = wrapper.findAll('button').map((button) => button.text())
     expect(texts).toContain('取消合同')
-    expect(texts).not.toContain('办理退租')
+    expect(texts).not.toContain('退租结算')
 
     await wrapper.findAll('button').find((button) => button.text() === '取消合同').trigger('click')
     await flushPromises()
     expect(confirmAction).toHaveBeenCalledWith(expect.stringContaining('押金'), expect.objectContaining({ title: '取消合同' }))
     expect(apiMocks.cancelLease).toHaveBeenCalledWith('A')
     expect(apiMocks.getLease).toHaveBeenCalledTimes(2)
-    expect(messages.success).toHaveBeenCalledWith('合同已取消，房间已释放')
+    expect(messages.success).toHaveBeenCalledWith('合同 HT-A 已取消，房间空出来了')
   })
 
   it('履行中合同不显示取消入口', async () => {
     const wrapper = mountView()
     await flushPromises()
     const texts = wrapper.findAll('button').map((button) => button.text())
-    expect(texts).toContain('办理退租')
+    expect(texts).toContain('退租结算')
     expect(texts).not.toContain('取消合同')
   })
 
@@ -488,12 +492,12 @@ describe('LeaseDetail 电费押金与入住人数', () => {
     for (const value of [0, 21, 1.5, null]) {
       wrapper.vm.occupantsDraft.adults = value
       await wrapper.vm.saveOccupants()
+      expect(wrapper.vm.occupantsError).toEqual({ field: 'adults', message: '大人数需为 1-20 的整数' })
     }
-    expect(messages.warning).toHaveBeenCalledWith('大人数需为 1-20 的整数')
     wrapper.vm.occupantsDraft.adults = 2
     wrapper.vm.occupantsDraft.children = 21
     await wrapper.vm.saveOccupants()
-    expect(messages.warning).toHaveBeenCalledWith('小孩数需为 0-20 的整数')
+    expect(wrapper.vm.occupantsError).toEqual({ field: 'children', message: '小孩数需为 0-20 的整数' })
     expect(apiMocks.updateLease).not.toHaveBeenCalled()
   })
 
@@ -509,7 +513,7 @@ describe('LeaseDetail 电费押金与入住人数', () => {
 })
 
 describe('LeaseDetail 欠款横幅（U-33）', () => {
-  it('横幅把经营欠款与未收押金分开显示，经营欠款与「待收费用」一致', async () => {
+  it('还没逾期：横幅把房租水电与押金分开写成「待收」，不标红、不说催缴', async () => {
     const rent = bill({ id: 51, amount_due: 1200, amount_received: 1000.1, status: 'partial' })
     const deposit = bill({ id: 52, type: 'deposit', type_label: '押金', amount_due: 1200, amount_received: 0, counts_as_income: false })
     const electric = bill({ id: 53, type: 'deposit', type_label: '电费押金', amount_due: 200, amount_received: 0, counts_as_income: false })
@@ -519,12 +523,36 @@ describe('LeaseDetail 欠款横幅（U-33）', () => {
     await flushPromises()
     expect(wrapper.vm.currentDue).toBe(199.9)
     expect(wrapper.vm.depositUnpaid).toBe(1400)
-    const banner = wrapper.find('[data-test="unpaid-banner"]').text()
-    expect(banner).toContain('经营欠款')
-    expect(banner).toContain('¥199.90')
-    expect(banner).toContain('未收押金')
-    expect(banner).toContain('¥1,400.00')
-    expect(banner).not.toContain('1,599.90')
+    const banner = wrapper.find('[data-test="unpaid-banner"]')
+    expect(banner.text()).toContain('待收房租水电')
+    expect(banner.text()).toContain('¥199.90')
+    expect(banner.text()).toContain('待收押金')
+    expect(banner.text()).toContain('¥1,400.00')
+    expect(banner.text()).not.toContain('1,599.90')
+    expect(banner.text()).not.toContain('催缴')
+    expect(banner.attributes('role')).toBeUndefined()
+  })
+
+  it('逾期才标红、才说「已逾期」，并给「去收款」直接打开最早那张单', async () => {
+    const late = bill({ id: 71, amount_due: 900, due_date: '2026-08-01' })
+    const later = bill({ id: 72, amount_due: 500, due_date: '2026-09-01' })
+    apiMocks.getLease.mockResolvedValue(leaseData('A', [later, late], { unpaid_amount: 1400, overdue_amount: 900 }))
+    const wrapper = mountView()
+    await flushPromises()
+    const banner = wrapper.find('[data-test="unpaid-banner"]')
+    expect(banner.attributes('role')).toBe('alert')
+    expect(banner.text()).toContain('已逾期')
+    expect(banner.text()).toContain('¥900.00')
+    await wrapper.find('[data-test="collect-now"]').trigger('click')
+    expect(wrapper.vm.payVisible).toBe(true)
+    expect(wrapper.vm.payTarget).toBe(71)
+    // 收据上「下一笔待收」接着收下一张
+    expect(wrapper.vm.nextUnpaidId).toBe(72)
+    // 收清 71 后页面刷新、71 从待收里掉出去：下一笔仍然是 72，不能跟着没了
+    apiMocks.getLease.mockResolvedValue(leaseData('A', [later, { ...late, status: 'paid', amount_received: late.amount_due }], { unpaid_amount: 500, overdue_amount: 0 }))
+    await wrapper.vm.load()
+    await flushPromises()
+    expect(wrapper.vm.nextUnpaidId).toBe(72)
   })
 
   it('只欠押金时横幅不出现「经营欠款」；都结清时不显示横幅', async () => {
@@ -533,8 +561,8 @@ describe('LeaseDetail 欠款横幅（U-33）', () => {
     const wrapper = mountView()
     await flushPromises()
     const banner = wrapper.find('[data-test="unpaid-banner"]').text()
-    expect(banner).not.toContain('经营欠款')
-    expect(banner).toContain('未收押金')
+    expect(banner).not.toContain('房租水电')
+    expect(banner).toContain('待收押金')
 
     apiMocks.getLease.mockResolvedValue(leaseData('A', [bill({ amount_received: 1200, status: 'paid' })]))
     await wrapper.vm.load()
@@ -582,5 +610,57 @@ describe('LeaseDetail 退租后添加杂费（B-05）', () => {
     await flushPromises()
     expect(wrapper.find('[data-test="manual-after-checkout"]').exists()).toBe(false)
     wrapper.unmount()
+  })
+})
+
+
+describe('LeaseDetail 从别处带着要办的事进来', () => {
+  it('?tab=bills 直接看账单', async () => {
+    routeMock.query = { tab: 'bills' }
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.vm.activeTab).toBe('bills')
+  })
+
+  it.each([
+    ['checkout', 'checkoutVisible'],
+    ['renew', 'renewVisible'],
+  ])('?action=%s 后端允许就直接打开，并把 action 从地址栏去掉', async (action, flag) => {
+    routeMock.query = { action, tab: 'bills' }
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.vm[flag]).toBe(true)
+    expect(routerMock.replace).toHaveBeenCalledWith({ query: { tab: 'bills' } })
+  })
+
+  it('?action=cancel 只在能取消时走取消确认；生效了的合同不弹，说明怎么办', async () => {
+    routeMock.query = { action: 'cancel' }
+    apiMocks.getLease.mockResolvedValue(leaseData('A', [], { status: 'pending' }))
+    confirmAction.mockResolvedValue(false)
+    const wrapper = mountView()
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledWith(expect.stringContaining('取消合同'), expect.objectContaining({ title: '取消合同' }))
+    expect(routerMock.replace).toHaveBeenCalledWith({ query: {} })
+    wrapper.unmount()
+
+    // 生效了的合同：不走取消，告诉人该办什么（前面用例留下的挂载实例也会响应共享路由，所以只看这一份的结果）
+    routeMock.query = { action: 'cancel' }
+    apiMocks.getLease.mockResolvedValue(leaseData('A', [], { status: 'active' }))
+    const active = mountView()
+    await flushPromises()
+    expect(active.vm.lease.can_cancel).toBe(false)
+    expect(messages.info).toHaveBeenCalledWith('这份合同已经生效，不能取消；人要走请办退租结算')
+    expect(apiMocks.cancelLease).not.toHaveBeenCalled()
+    active.unmount()
+  })
+
+  it('续约过的合同：写清续到哪份，并能直接打开新合同；在这里续约成功就去新合同', async () => {
+    apiMocks.getLease.mockResolvedValue(leaseData('A', [], { successor: { id: 'B', lease_no: 'HT-B', start_date: '2027-09-01' }, can_renew: false }))
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.find('[data-test="succession"]').text()).toContain('HT-B')
+    expect(wrapper.findAll('button').some((button) => button.text() === '续约')).toBe(false)
+    wrapper.vm.onRenewed({ id: 'C' })
+    expect(routerMock.push).toHaveBeenCalledWith('/leases/C')
   })
 })

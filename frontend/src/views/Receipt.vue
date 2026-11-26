@@ -1,15 +1,18 @@
 <template>
   <main class="receipt-page">
     <header class="receipt-toolbar">
+      <!-- 租客拿到的是免登录链接：「返回账单」会把他带到登录页，只给在系统里预览的经办人 -->
       <div class="receipt-toolbar-left">
-        <UButton color="neutral" variant="ghost" icon="i-lucide-chevron-left" to="/bills">返回账单</UButton>
-        <span class="receipt-toolbar-note"><i />纸面始终浅色，暗色模式只改变外部画布</span>
+        <UButton v-if="staffPreview" color="neutral" variant="ghost" icon="i-lucide-chevron-left" to="/bills">返回账单</UButton>
       </div>
       <BrandLogo :name="companyName" />
       <UButton color="neutral" variant="outline" icon="i-lucide-printer" :disabled="loading || !!error" @click="printReceipt">打印收据</UButton>
     </header>
-    <LoadState v-if="loading || error" :loading="loading" :error="error" :error-description="error" @retry="load" />
-    <article v-else-if="data" class="receipt-paper">
+    <LoadState v-if="loading || error" :loading="loading" :error="error" :error-description="error?.text || ''" @retry="load">
+      <!-- 打不开的收据：租客没有「上一页」可回，告诉他找谁 -->
+      <template #error-action><span /></template>
+    </LoadState>
+    <article v-else-if="data" class="receipt-paper arrive">
       <!-- 抬头：机构在左、单据号在右。收据是凭证，抬头要像凭证而不是像网页标题 -->
       <div class="receipt-head">
         <div class="receipt-org">
@@ -34,7 +37,8 @@
         <div><dt>所属账期</dt><dd class="num">{{ data.bill.period || '—' }}</dd></div>
         <div><dt>费用项目</dt><dd>{{ data.bill.type_label }}</dd></div>
         <div><dt>应缴日期</dt><dd class="num">{{ data.bill.due_date || '—' }}</dd></div>
-        <div><dt>{{ isRefund ? '退款日期' : '收款日期' }}</dt><dd class="num">{{ data.today || data.generated_at?.slice(0, 10) }}</dd></div>
+        <!-- 单笔收据写这笔钱真正收 / 退的那天；整单凭证写开具那天（不是收钱那天，补发时会差好几天） -->
+        <div><dt>{{ dateLabel }}</dt><dd class="num">{{ dateValue }}</dd></div>
       </dl>
 
       <section class="receipt-block">
@@ -51,11 +55,10 @@
         </table>
       </section>
 
-      <!-- 押金单列一块：它是负债不是收入，混在费用明细里会被当成当期收入读 -->
-      <section class="receipt-block receipt-deposit">
-        <h2>押金</h2>
-        <div class="receipt-line"><span>本期押金（应收）</span><b class="num">{{ money(depositAmount) }}</b></div>
-        <p class="receipt-tip">押金为负债，不计入经营收入。退租时按未发生费用据实结算，多缴部分原路退回。</p>
+      <!-- 有押金才说押金：金额已在上面的明细里，这里只解释它是什么，不再写一遍数，更不印「押金 ¥0.00」 -->
+      <section v-if="depositAmount > 0" class="receipt-block receipt-deposit" data-test="receipt-deposit">
+        <h2>关于押金</h2>
+        <p class="receipt-tip">上面的押金 {{ money(depositAmount) }} 是暂存在房东处的钱，不算房租。退租时扣掉没交清的费用后，剩下的退还给您。</p>
       </section>
 
       <section class="receipt-total">
@@ -106,7 +109,9 @@ import LoadState from '../components/ui/LoadState.vue'
 const route = useRoute()
 const data = ref(null)
 const loading = ref(true)
-const error = ref('')
+const error = ref(null)
+// 本机登录过的经办人（在系统里点「预览效果」打开）才显示回到系统的入口
+const staffPreview = (() => { try { return !!localStorage.getItem('token') } catch { return false } })()
 const isRefundBill = computed(() => data.value?.bill.is_refund || data.value?.bill.direction === 'out')
 const isPaymentRefund = computed(() => data.value?.is_payment_receipt && data.value?.payments?.[0]?.direction === 'out')
 const isRefund = computed(() => isRefundBill.value || isPaymentRefund.value)
@@ -118,6 +123,14 @@ const stampText = computed(() => {
 
 // 金额一律走 utils/format.js：这里以前自带一份，且空值显示 '0.00'（看着像确实零元）
 // 而全局是 '—'（无数据）。收据是要发给租客的凭证，两种说法不能混。
+const singlePayment = computed(() => (data.value?.is_payment_receipt ? data.value?.payments?.[0] : null))
+const dateLabel = computed(() => (singlePayment.value ? (isRefund.value ? '退款日期' : '收款日期') : '开具日期'))
+const dateValue = computed(() => {
+  const paidAt = singlePayment.value?.paid_at
+  if (paidAt) return String(paidAt).slice(0, 10)
+  return data.value?.today || data.value?.generated_at?.slice(0, 10) || '—'
+})
+
 const paidAmount = () => {
   const pays = data.value?.payments || []
   return data.value.is_payment_receipt && pays.length === 1 ? Math.abs(pays[0].amount) : data.value.bill.amount_received
@@ -157,12 +170,17 @@ let loadVersion = 0
 const load = async () => {
   const version = ++loadVersion
   loading.value = true
-  error.value = ''
+  error.value = null
   try {
     const result = await getPublicReceipt(route.params.code)
     if (version === loadVersion) data.value = result
   } catch (e) {
-    if (version === loadVersion) error.value = e?.response?.status === 404 ? '收据不存在或已失效' : '加载失败，请稍后重试'
+    if (version !== loadVersion) return
+    const status = e?.response?.status ?? e?.status
+    // 404：链接作废了或抄错了，重试没用，告诉租客找谁；其余是网络问题，可以重试
+    error.value = status === 404
+      ? { status: 404, text: '这张收据打不开：链接已经作废或不完整。请联系房东重新发一次链接。' }
+      : { status, text: '收据没有加载出来，请检查网络后重试' }
   } finally {
     if (version === loadVersion) {
       loading.value = false
@@ -194,8 +212,6 @@ const printReceipt = () => window.print()
 .receipt-toolbar-left { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
 /* 纸面说明：收据在暗色模式下依然是一张浅色纸。不说清的话，
    租客看到深色背景里的浅色纸会以为页面坏了。 */
-.receipt-toolbar-note { display: inline-flex; align-items: center; gap: var(--sp-05); color: var(--rc-sub); font-size: var(--fs-2xs); }
-.receipt-toolbar-note i { width: var(--sp-05); height: var(--sp-05); border-radius: 50%; background: var(--rc-brand); }
 .receipt-paper { position: relative; width: min(780px, calc(100% - var(--sp-4))); margin: var(--sp-4) auto var(--sp-0); background: var(--rc-card); border: 1px solid var(--rc-line); border-radius: var(--radius-paper); padding: var(--sp-5) var(--sp-4); box-shadow: var(--shadow-card); }
 /* 抬头：机构在左、单据号在右。收据是凭证，抬头得像凭证而不像网页标题栏 */
 .receipt-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); }
@@ -220,8 +236,6 @@ const printReceipt = () => window.print()
 .receipt-block { margin-top: var(--sp-3); }
 .receipt-block h2 { font-size: var(--fs-sm); margin-bottom: var(--sp-1); color: var(--rc-ink); }
 /* 押金单列一块：混在费用明细里会被当成当期收入读，而它是负债（ADR-0005） */
-.receipt-line { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-1) var(--sp-0); border-bottom: 1px solid var(--rc-line); }
-.receipt-line b { font-weight: 650; }
 .receipt-tip { margin-top: var(--sp-1); color: var(--rc-sub); font-size: var(--fs-2xs); }
 .receipt-fees { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }.receipt-fees td, .receipt-fees th { padding: var(--sp-15) var(--sp-2); text-align: left; border-bottom: 1px solid var(--rc-line); }.receipt-fees thead { background: var(--rc-bg); }.receipt-fees b { font-weight: 600; }
 .receipt-th-right, .receipt-td-right { text-align: right; }

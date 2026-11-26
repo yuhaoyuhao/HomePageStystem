@@ -7,13 +7,13 @@
     </PageHeader>
 
     <div class="view-bar">
-      <FilterTabs v-model="query.status" :items="statusTabs" @update:model-value="reload" />
-      <div class="view-switch" role="tablist" aria-label="视图">
-        <button type="button" role="tab" :aria-selected="viewMode === 'list'" :class="{ active: viewMode === 'list' }" @click="viewMode = 'list'">列表</button>
-        <button type="button" role="tab" :aria-selected="viewMode === 'board'" :class="{ active: viewMode === 'board' }" @click="openBoard">看板</button>
-      </div>
+      <!-- 看板的三列本身就是按状态分的：看板模式下状态页签没有用，不出现 -->
+      <FilterTabs v-if="viewMode === 'list'" v-model="query.status" :items="statusTabs" @update:model-value="reload" />
+      <span v-else class="text-muted board-note">看板按状态分三列，每列显示最新 {{ BOARD_SIZE }} 单</span>
+      <SectionTabs v-model="viewMode" :items="viewTabs" label="视图" variant="pill" />
     </div>
 
+    <!-- 筛选即时生效：选了就查，关键词停手 300ms 再查（回车立刻查），不再有「查询」按钮 -->
     <div class="filter-bar panel-card">
       <UFormField label="院落" name="courtyard_id">
         <USelect v-model="query.courtyard_id" :items="courtyardItems" value-key="value" placeholder="全部院落" @update:model-value="reload" />
@@ -22,11 +22,10 @@
         <USelect v-model="query.category" :items="categoryItems" value-key="value" placeholder="全部分类" @update:model-value="reload" />
       </UFormField>
       <UFormField label="搜索" name="keyword" class="keyword-field">
-        <UInput v-model="query.keyword" class="w-full" icon="i-lucide-search" placeholder="工单号 / 问题 / 报修人" @keydown.enter="onPlainEnter($event, reload)" />
+        <UInput v-model="query.keyword" class="w-full" icon="i-lucide-search" placeholder="工单号 / 问题 / 报修人，输入即搜" @keydown.enter="onPlainEnter($event, searchNow)" />
       </UFormField>
-      <div class="filter-actions">
-        <UButton color="neutral" variant="ghost" @click="resetFilters">重置</UButton>
-        <UButton color="primary" @click="reload">查询</UButton>
+      <div v-if="filtered" class="filter-actions">
+        <UButton color="neutral" variant="ghost" icon="i-lucide-x" @click="resetFilters">清除筛选</UButton>
       </div>
     </div>
     <div v-if="query.room_id" class="active-filter" role="status">
@@ -42,28 +41,36 @@
       shape="table"
       :empty="loaded && !loading && !items.length"
       error-description="报修工单加载失败，请检查网络后重试"
-      empty-description="暂无报修工单"
+      :empty-description="emptyDescription"
       @retry="load"
-    />
+    >
+      <UButton v-if="query.room_id || !filtered" color="primary" icon="i-lucide-plus" @click="openCreate">登记报修</UButton>
+      <UButton v-else color="neutral" variant="outline" icon="i-lucide-x" @click="resetFilters">清除筛选</UButton>
+    </LoadState>
     <template v-else>
       <!-- 看板不受 .desktop-only 约束：看板本来就有 1023px 单列规则（.kanban），
            窄屏三列会折成一列。被 .desktop-only 包住等于窄屏点「看板」一屏空白。 -->
-      <div v-if="viewMode === 'board'" class="kanban" aria-label="工单看板">
+      <div v-if="viewMode === 'board'" class="kanban arrive" aria-label="工单看板">
         <section v-for="col in boardCols" :key="col.key" class="kanban-col">
           <header class="kanban-head">
             <i class="kdot" :class="col.dot" aria-hidden="true" />
-            <h3>{{ col.label }}</h3>
+            <h3>{{ REPAIR_STATUS[col.key]?.label }}</h3>
             <span class="kcount">{{ board[col.key].total }}</span>
           </header>
-          <button v-for="row in board[col.key].rows" :key="row.id" type="button" class="kcard" @click="openHandle(row)">
+          <!-- 工单换了状态：从原来那一列滑走、在新的一列落进来；列里的其余卡片补位 -->
+          <TransitionGroup tag="div" name="list" class="list-host" @before-leave="pinLeaving">
+          <button v-for="row in board[col.key].rows" :key="row.id" type="button" class="kcard pressable" @click="openHandle(row)">
             <span class="kcard-top">
-              <span class="kcard-no">{{ row.order_no }} · {{ row.room?.room_no || row.room_no || '—' }}</span>
-              <span class="kcard-cost">{{ row.cost == null ? '待估价' : money(row.cost) }}</span>
+              <span class="kcard-no">{{ row.order_no }} · {{ row.room_no || '—' }}</span>
+              <!-- 与列表同一写法：没有费用写「—」，不写 ¥0.00 -->
+              <span class="kcard-cost">{{ Number(row.cost) > 0 ? money(row.cost) : '—' }}</span>
             </span>
             <span class="kcard-title">{{ row.title || '—' }}</span>
-            <span class="kcard-meta">{{ row.handler?.name || row.handler_name || '未指派' }} · {{ row.created_at || '—' }}</span>
+            <span class="kcard-meta">{{ row.handler_name || '未指派' }} · {{ formatDate(row.created_at) }}</span>
           </button>
+          </TransitionGroup>
           <p v-if="!board[col.key].rows.length" class="kanban-empty">{{ board[col.key].loading ? '加载中…' : '这一列是空的' }}</p>
+          <UButton v-if="board[col.key].total > board[col.key].rows.length" color="neutral" variant="ghost" size="sm" class="kanban-more" @click="showAllOf(col.key)">查看全部 {{ board[col.key].total }} 单</UButton>
         </section>
       </div>
 
@@ -98,7 +105,7 @@
       </DataTable>
       </div>
 
-      <div class="mobile-only stack-cards">
+      <div v-if="viewMode === 'list'" class="mobile-only stack-cards">
         <article v-for="row in items" :key="row.id" class="stack-card">
           <button type="button" class="mobile-card-main" @click="openHandle(row)">
             <span class="mobile-card-head">
@@ -118,11 +125,11 @@
       </div>
     </template>
 
-    <div class="list-footer">
+    <div v-if="viewMode === 'list'" class="list-footer">
       <ListPagination v-model:page="query.page" v-model:page-size="query.page_size" :total="total" @change="load" />
     </div>
 
-    <DialogPanel v-model="createVisible" title="登记报修" description="填写房间和问题信息，登记后可继续补充处理结果" width="620px" :busy="creating">
+    <DialogPanel v-model="createVisible" title="登记报修" description="填写房间和问题信息，登记后可继续补充处理结果" width="620px" :busy="creating" :dirty="createDirty">
       <div class="form-stack">
         <UFormField label="房间" name="room_id" required>
           <div class="room-picker">
@@ -134,7 +141,8 @@
                 <RoomCode :code="roomOption.room_no" /><span>{{ roomOption.courtyard_name }}<template v-if="roomOption.current_lease"> · {{ roomOption.current_lease.tenant_name }}</template></span>
               </button>
             </div>
-            <div v-else class="picker-state">暂无匹配房间</div>
+            <div v-else class="picker-state">没有匹配的房间，换个房号或租客名试试</div>
+            <p v-if="pickedOutside" class="picker-state picked-note" role="status">已选房间：<strong>{{ pickedOutside }}</strong></p>
             <div v-if="rooms.length < roomsTotal" class="picker-more"><UButton color="primary" variant="ghost" size="sm" :loading="roomsLoading" @click="loadMoreRooms">加载更多房间</UButton></div>
           </div>
         </UFormField>
@@ -151,13 +159,13 @@
       </template>
     </DialogPanel>
 
-    <DialogPanel v-model="handleVisible" title="处理工单" description="更新处理进度、费用承担方和维修结果" drawer width="480px" :busy="saving">
+    <DialogPanel v-model="handleVisible" title="处理工单" description="更新处理进度、费用承担方和维修结果" drawer width="480px" :busy="saving" :dirty="handleDirty">
       <div v-if="current" class="form-stack">
         <div class="repair-summary">
           <div class="summary-line"><strong>{{ current.room_no }} · {{ current.courtyard_name }}</strong><span class="num text-muted">{{ current.order_no }}</span></div>
           <h3>{{ current.title }}</h3>
           <p v-if="current.description">{{ current.description }}</p>
-          <small>{{ current.category_label }} · 报修人 {{ current.reporter || '—' }} · {{ (current.created_at || '').slice(0, 16) }}</small>
+          <small>{{ current.category_label }} · 报修人 {{ current.reporter || '—' }} · {{ formatDateTime(current.created_at) }}</small>
           <div v-if="current.bill_id" class="bill-note">已按租客承担生成维修费账单，可在账单管理收款。账单已生成，金额不可改。</div>
         </div>
         <UFormField label="工单状态" name="status">
@@ -192,14 +200,16 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { listRepairs, createRepair, updateRepair, deleteRepair, listRooms } from '../api'
 import { notify, confirmAction } from '../services/feedback'
-import { money, REPAIR_CATEGORY, REPAIR_STATUS, REPAIR_BEARER } from '../utils/format'
+import { formatDate, formatDateTime, money, REPAIR_CATEGORY, REPAIR_STATUS, REPAIR_BEARER } from '../utils/format'
+import { useFormSnapshot } from '../utils/formSnapshot'
 import { onPlainEnter } from '../utils/keyboard'
 import { courtyardOptions } from '../utils/options'
 import { queryId, queryText } from '../utils/routeQuery'
 import { useListPage } from '../composables/useListPage'
+import { pinLeaving } from '../utils/motion'
 import { useUserStore } from '../stores/user'
 import { useMetaStore } from '../stores/meta'
 import AmountValue from '../components/ui/AmountValue.vue'
@@ -210,9 +220,11 @@ import ListPagination from '../components/ui/ListPagination.vue'
 import LoadState from '../components/ui/LoadState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import RoomCode from '../components/ui/RoomCode.vue'
+import SectionTabs from '../components/ui/SectionTabs.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 
 const route = useRoute()
+const router = useRouter()
 const userStore = useUserStore()
 const isAdmin = computed(() => userStore.isAdmin)
 const meta = useMetaStore()
@@ -225,7 +237,8 @@ const bearerOptions = computed(() => Object.entries(REPAIR_BEARER).map(([value, 
 const statusTabs = computed(() => [
   { label: '全部', value: '', count: tabCount('') },
   // 工作台「未处理报修」跳来时 status=open：后端按 待受理+处理中 过滤
-  { label: '未处理', value: 'open', count: summary.value.open_count },
+  // 「未处理」和其余页签一样跟着筛选走（后端 filtered_open_count）；页头的「待处理 N 单」是全局数
+  { label: '未处理', value: 'open', count: summary.value.filtered_open_count ?? summary.value.open_count },
   { label: REPAIR_STATUS.pending.label, value: 'pending', count: tabCount('pending') },
   { label: REPAIR_STATUS.processing.label, value: 'processing', count: tabCount('processing') },
   { label: REPAIR_STATUS.done.label, value: 'done', count: tabCount('done') },
@@ -271,21 +284,42 @@ const loadMoreRooms = () => {
 }
 onBeforeUnmount(() => { ++roomRequest; clearTimeout(roomTimer) })
 
-// 房态看板、房间详情、工作台会带 status / keyword / room_id 跳过来，这里负责接住
+// 房态看板、房间详情、工作台会带 status / keyword / room_id（以及 room_no、create=1）跳过来，这里负责接住；
+// 筛选与页码查完写回地址栏（syncRoute），点进别处再返回还是这一批
 const filtersFromRoute = () => ({
   status: queryText(route.query.status),
   keyword: queryText(route.query.keyword),
   room_id: queryId(route.query.room_id),
+  courtyard_id: queryId(route.query.courtyard_id),
+  category: queryText(route.query.category) || null,
 })
-const { items, total, summary, loading, loaded, error, query, load, reload } = useListPage(listRepairs, { category: null, courtyard_id: null, ...filtersFromRoute() })
-watch(() => [route.query.status, route.query.keyword, route.query.room_id], () => {
+const { items, total, summary, loading, loaded, error, query, appliedQuery, load, reload, isOwnRouteWrite } = useListPage(listRepairs, { syncRoute: true, ...filtersFromRoute() })
+watch(() => [route.query.status, route.query.keyword, route.query.room_id, route.query.courtyard_id, route.query.category], () => {
+  // 列表自己刚写进地址栏的（syncRoute）不当成新的跳转：人可能还在接着打字
+  if (isOwnRouteWrite(route.query)) return
   const next = filtersFromRoute()
-  if (next.status === query.status && next.keyword === query.keyword && next.room_id === query.room_id) return
+  if (Object.entries(next).every(([key, value]) => (value ?? '') === (query[key] ?? ''))) return
   Object.assign(query, next)
   reload()
 })
-const roomFilterLabel = computed(() => items.value.find((row) => row.room_id === query.room_id)?.room_no || `编号 ${query.room_id}`)
+const routeRoomNo = computed(() => queryText(route.query.room_no))
+// 房号优先用带过来的 room_no：这间房一单都没有时，列表里找不到它的房号
+const roomFilterLabel = computed(() => items.value.find((row) => row.room_id === query.room_id)?.room_no || (routeRoomNo.value && queryId(route.query.room_id) === query.room_id ? routeRoomNo.value : `编号 ${query.room_id}`))
 const clearRoomFilter = () => { query.room_id = null; reload() }
+const filtered = computed(() => Boolean(query.status || query.category || query.courtyard_id || query.keyword || query.room_id))
+const emptyDescription = computed(() => {
+  if (query.room_id && !query.status && !query.keyword && !query.category) return '这间房还没有报修记录'
+  return filtered.value ? '没有符合条件的报修工单' : '还没有报修工单。租客报修时点「登记报修」记一笔，处理进度和费用都记在这里。'
+})
+// 关键词输入即搜：停手 300ms 再查
+let keywordTimer = null
+const searchNow = () => { clearTimeout(keywordTimer); return reload() }
+watch(() => query.keyword, (value, previous) => {
+  if ((value || '') === (previous || '')) return
+  clearTimeout(keywordTimer)
+  keywordTimer = setTimeout(reload, 300)
+})
+onBeforeUnmount(() => clearTimeout(keywordTimer))
 // 与账单页同一口径：计数没加载返回 undefined（不画徽标），加载了就显示数字，0 也显示（D-14）
 const tabCount = (key) => {
   const counts = summary.value.status_counts
@@ -293,7 +327,7 @@ const tabCount = (key) => {
   if (key === '') return Object.values(counts).reduce((sum, count) => sum + count, 0)
   return counts[key] ?? 0
 }
-const resetFilters = () => { query.status = ''; query.category = null; query.courtyard_id = null; query.keyword = ''; query.room_id = null; reload() }
+const resetFilters = () => { clearTimeout(keywordTimer); query.status = ''; query.category = null; query.courtyard_id = null; query.keyword = ''; query.room_id = null; reload() }
 const costBearerLabel = (value) => REPAIR_BEARER[value] || value || '—'
 const columns = [
   { key: 'order_no', label: '工单号', width: '140px' }, { key: 'room', label: '房间 / 租客', width: '210px' },
@@ -305,12 +339,20 @@ const columns = [
 const createVisible = ref(false)
 const creating = ref(false)
 const createForm = reactive({ room_id: null, category: 'other', title: '', description: '', reporter: '' })
-// 看板：三列各取一次（后端只给合并后的 open_count，分开计数只能各自请求）
+const { take: snapshotCreate, dirty: createDirty } = useFormSnapshot(createForm)
+// 替人选好的房间不在当前搜索结果里时，也要让人看见选的是哪间
+const pickedOutside = computed(() => {
+  if (!createForm.room_id || rooms.value.some((item) => item.id === createForm.room_id)) return ''
+  return createForm.room_id === query.room_id ? roomFilterLabel.value : ''
+})
+// 看板：三列各取一次（后端只给合并后的 open_count，分开计数只能各自请求）；带上当前的院落、分类、关键词、房间筛选
 const viewMode = ref('list')
+const viewTabs = [{ label: '列表', value: 'list' }, { label: '看板', value: 'board' }]
+const BOARD_SIZE = 8
 const boardCols = [
-  { key: 'pending', label: '待受理', dot: 'kdot--amber' },
-  { key: 'processing', label: '处理中', dot: 'kdot--blue' },
-  { key: 'done', label: '已完成', dot: 'kdot--green' },
+  { key: 'pending', dot: 'kdot--amber' },
+  { key: 'processing', dot: 'kdot--blue' },
+  { key: 'done', dot: 'kdot--green' },
 ]
 const board = reactive({
   pending: { rows: [], total: 0, loading: false },
@@ -318,30 +360,48 @@ const board = reactive({
   done: { rows: [], total: 0, loading: false },
 })
 
-async function openBoard() {
-  viewMode.value = 'board'
-  const keys = ['pending', 'processing', 'done']
-  await Promise.all(keys.map(async (key) => {
+let boardVersion = 0
+async function loadBoard() {
+  const version = ++boardVersion
+  const scope = {}
+  for (const key of ['courtyard_id', 'category', 'keyword', 'room_id']) {
+    if (query[key] !== '' && query[key] !== null && query[key] !== undefined) scope[key] = query[key]
+  }
+  await Promise.all(boardCols.map(async ({ key }) => {
     board[key].loading = true
     try {
-      const res = await listRepairs({ status: key, page: 1, page_size: 8 })
+      const res = await listRepairs({ ...scope, status: key, page: 1, page_size: BOARD_SIZE }, { silent: true })
+      if (version !== boardVersion) return
       board[key].rows = res?.items || []
       board[key].total = res?.total ?? board[key].rows.length
     } catch {
+      if (version !== boardVersion) return
       board[key].rows = []
       board[key].total = 0
     } finally {
-      board[key].loading = false
+      if (version === boardVersion) board[key].loading = false
     }
   }))
+}
+// 列表每查完一次（换筛选、保存、删除之后都会查），看板也跟着刷新
+watch(appliedQuery, () => { if (viewMode.value === 'board') loadBoard() })
+watch(viewMode, (mode) => { if (mode === 'board') loadBoard() })
+// 看板每列只放最新几单：点「查看全部」回到列表并选中这个状态
+const showAllOf = (status) => {
+  viewMode.value = 'list'
+  query.status = status
+  reload()
 }
 
 const openCreate = async () => {
   if (creating.value) return
-  Object.assign(createForm, { room_id: null, category: 'other', title: '', description: '', reporter: '' })
+  // 从某间房过来（房态看板「报修」、或正筛着这间房）：直接替人选好这间房
+  const presetRoom = query.room_id || null
+  Object.assign(createForm, { room_id: presetRoom, category: 'other', title: '', description: '', reporter: '' })
+  snapshotCreate()
   createVisible.value = true
   roomPage.value = 1
-  roomKeyword.value = ''
+  roomKeyword.value = presetRoom && roomFilterLabel.value && !roomFilterLabel.value.startsWith('编号') ? roomFilterLabel.value : ''
   rooms.value = []
   await loadRooms()
 }
@@ -351,8 +411,9 @@ const submitCreate = async () => {
   if (!createForm.title.trim()) return notify.warning('请填写问题摘要')
   creating.value = true
   try {
-    await createRepair({ ...createForm, reporter: createForm.reporter || undefined })
-    notify.success('已登记')
+    const created = await createRepair({ ...createForm, reporter: createForm.reporter || undefined })
+    const roomNo = created?.room_no || rooms.value.find((item) => item.id === createForm.room_id)?.room_no || ''
+    notify.success(`已登记${roomNo ? ` ${roomNo} 的` : ''}报修${created?.order_no ? `（${created.order_no}）` : ''}`)
     createVisible.value = false
     reload()
     window.dispatchEvent(new CustomEvent('app:repairs-changed'))
@@ -363,6 +424,8 @@ const handleVisible = ref(false)
 const saving = ref(false)
 const current = ref(null)
 const handleForm = reactive({ status: 'processing', handler_name: '', cost: 0, cost_bearer: 'landlord', result: '' })
+const { take: snapshotHandle, dirty: handleDirtyRaw } = useFormSnapshot(handleForm)
+const handleDirty = computed(() => handleVisible.value && handleDirtyRaw.value)
 const CLOSED_STATUSES = ['done', 'cancelled']
 const isClosed = computed(() => CLOSED_STATUSES.includes(current.value?.status))
 const willBill = computed(() => !isClosed.value && handleForm.status === 'done' && handleForm.cost_bearer === 'tenant' && handleForm.cost > 0 && !current.value?.bill_id && !!current.value?.lease_id)
@@ -372,47 +435,67 @@ const reopening = computed(() => isClosed.value && !CLOSED_STATUSES.includes(han
 const openHandle = (row) => {
   if (saving.value) return
   current.value = row
-  // 待受理的工单打开即视为开始处理；已结束的保留原状态
+  // 待受理的工单打开即视为开始处理；已结束的保留原状态。快照拍在预填之后：替人预填的不算「改过」
   Object.assign(handleForm, { status: row.status === 'pending' ? 'processing' : row.status, handler_name: row.handler_name || '', cost: Number(row.cost) || 0, cost_bearer: row.cost_bearer || 'landlord', result: row.result || '' })
+  snapshotHandle()
   handleVisible.value = true
 }
 const submitHandle = async () => {
   if (saving.value || !current.value) return
   if (isClosed.value && !reopening.value) return notify.info('工单已结束，如需修改请先选择重新打开')
   if (handleForm.status === 'done' && !handleForm.result.trim()) return notify.warning('完成工单请填写处理结果')
-  if (reopening.value) {
-    const label = REPAIR_STATUS[handleForm.status]?.label || handleForm.status
-    const accepted = await confirmAction(`确定重新打开工单 ${current.value.order_no} 吗？工单将回到「${label}」状态。`, { title: '重新打开工单', confirmLabel: '重新打开', tone: 'warning' })
-    if (!accepted) return
-  }
-  const statusChanged = handleForm.status !== current.value.status
+  const order = current.value
+  const statusChanged = handleForm.status !== order.status
+  // 重新打开不再先问「确定吗」（按钮已写明「重新打开并保存」）：做完在提示上给撤销。
+  // 开过维修费账单的工单不给撤销：改状态会牵动账单（repair_billing），交给人在抽屉里再改
+  const wasReopen = reopening.value
+  const label = REPAIR_STATUS[handleForm.status]?.label || handleForm.status
   saving.value = true
   try {
-    await updateRepair(current.value.id, { ...handleForm, status: statusChanged ? handleForm.status : undefined, cost: handleForm.cost ?? 0 })
-    notify.success('已保存')
+    await updateRepair(order.id, { ...handleForm, status: statusChanged ? handleForm.status : undefined, cost: handleForm.cost ?? 0 })
+    if (wasReopen && !order.bill_id) {
+      const undo = async () => {
+        await updateRepair(order.id, { status: order.status })
+        notify.info(`已撤销，工单 ${order.order_no} 回到「${REPAIR_STATUS[order.status]?.label || order.status}」`)
+        load()
+        window.dispatchEvent(new CustomEvent('app:repairs-changed'))
+      }
+      notify.success(`工单 ${order.order_no} 已重新打开为「${label}」`, { undo })
+    } else {
+      notify.success(statusChanged ? `工单 ${order.order_no} 已改为「${label}」` : `已保存工单 ${order.order_no}`)
+    }
     handleVisible.value = false
     load()
     window.dispatchEvent(new CustomEvent('app:repairs-changed'))
   } finally { saving.value = false }
 }
 const remove = async (row) => {
-  const accepted = await confirmAction(`确定删除工单 ${row.order_no} 吗？`, { title: '删除确认', confirmLabel: '删除', tone: 'danger' })
+  const accepted = await confirmAction(`删除工单 ${row.order_no}（${row.room_no || ''} ${row.title || ''}）后不能恢复。确定删除吗？只是不用处理了的话，可以把它改成「${REPAIR_STATUS.cancelled.label}」。`, { title: '删除报修工单', confirmLabel: '删除', cancelLabel: '不删了', tone: 'danger' })
   if (!accepted) return
   await deleteRepair(row.id)
-  notify.success('已删除')
+  notify.success(`已删除工单 ${row.order_no}`)
   load()
   window.dispatchEvent(new CustomEvent('app:repairs-changed'))
 }
 
-onMounted(() => meta.ensure())
-defineExpose({ items, total, summary, loading, loaded, error, query, load, reload, rooms, roomsLoading, roomsError, roomsTotal, roomPage, roomKeyword, loadRooms, searchRooms, loadMoreRooms, openCreate, createVisible, creating, createForm, submitCreate, openHandle, handleVisible, current, handleForm, saving, willBill, billBlocked, isClosed, reopening, submitHandle, remove, clearRoomFilter })
+onMounted(async () => {
+  meta.ensure()
+  // 房态看板「报修」带 create=1 进来：直接打开登记，并替人选好那间房。打开后把 create 从地址栏去掉，
+  // 返回或刷新时不会再弹一次
+  if (queryText(route.query.create) === '1') {
+    const rest = { ...route.query }
+    delete rest.create
+    router?.replace?.({ query: rest })?.catch?.(() => {})
+    await openCreate()
+  }
+})
+defineExpose({ items, total, summary, loading, loaded, error, query, load, reload, viewMode, board, loadBoard, showAllOf, resetFilters, filtered, emptyDescription, roomFilterLabel, createDirty, handleDirty, rooms, roomsLoading, roomsError, roomsTotal, roomPage, roomKeyword, loadRooms, searchRooms, loadMoreRooms, openCreate, createVisible, creating, createForm, submitCreate, openHandle, handleVisible, current, handleForm, saving, willBill, billBlocked, isClosed, reopening, submitHandle, remove, clearRoomFilter })
 </script>
 
 <style scoped>
 .view-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap; }
-.view-switch { display: inline-flex; gap: var(--sp-0); padding: var(--sp-05); border-radius: var(--radius-control); background: var(--fill); }
-.view-switch button { height: 30px; padding: var(--sp-0) var(--sp-15); border: 0; border-radius: var(--radius-sm); background: transparent; font-size: var(--fs-sm); color: var(--text-secondary); }
-.view-switch button.active { background: var(--card); color: var(--text-title); font-weight: 650; box-shadow: var(--shadow-hover); }
+.board-note { font-size: var(--fs-sm); }
+.kanban-more { margin: var(--sp-05) var(--sp-15) var(--sp-15); }
 
 .kanban { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); align-items: start; }
 .kanban-col { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
@@ -454,6 +537,7 @@ defineExpose({ items, total, summary, loading, loaded, error, query, load, reloa
 .picker-state { padding: var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); }
 .picker-state.error { color: var(--danger); }
 .picker-more { display: flex; justify-content: center; }
+.picked-note { color: var(--text-body); }
 .repair-summary { padding: var(--sp-15); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--fill); }
 .summary-line, .mobile-card-head, .mobile-card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-1); }
 .repair-summary h3 { margin: var(--sp-1) 0 var(--sp-05); color: var(--text-title); font-size: var(--fs-md); }

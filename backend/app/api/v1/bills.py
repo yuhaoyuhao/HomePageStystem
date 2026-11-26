@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from sqlalchemy import case, func, or_
-from sqlalchemy.orm import Session, aliased, joinedload
+from sqlalchemy.orm import Session, aliased, joinedload, selectinload
 
 from ...core.database import get_db
 from ...core.errors import (
@@ -246,14 +246,20 @@ def list_bills(
     ).first()
     split_keys = ("income_due", "income_received", "income_remaining", "deposit_due", "deposit_received", "refund_due", "refund_received", "refund_remaining")
 
-    result = paginate(query.order_by(Bill.due_date.desc(), Bill.id.desc()), page, page_size)
+    # 收款记录整页一次取回：can_void / can_refund 都要看流水，逐行去查就是每行多一条 SQL
+    result = paginate(query.options(selectinload(Bill.payments)).order_by(Bill.due_date.desc(), Bill.id.desc()), page, page_size)
     reopenable = refund_adjustment.settled_refunds_with_deductions(db, result["items"])
+    is_admin = user.role == "admin"
     result["items"] = [
         {
             **_serialize(b, limit),
             "can_raise_settled_refund": b.id in reopenable,
             # 改金额入口放给谁（all / admin / none），口径归 refund_adjustment，前端不重推
             "amount_edit": refund_adjustment.amount_edit_policy(b, b.id in reopenable),
+            # 作废与普通退款都只给管理员（ADR-0007）；会被拒的按钮不摆出来。
+            # 护栏各只有一份：bill_service._void_refusal、payment_service.refundable_receipts
+            "can_void": is_admin and bill_service.can_void(db, b, has_history=bool(b.payments)),
+            "can_refund": is_admin and b.amount_received > 0 and payment_service.has_refundable_receipt(b),
         }
         for b in result["items"]
     ]

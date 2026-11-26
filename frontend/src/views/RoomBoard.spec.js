@@ -1,17 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nuxtUIStubs, deferred } from '../test/nuxtUIStubs'
 
 const root = resolve(import.meta.dirname, '../..')
 
 const apiMocks = vi.hoisted(() => ({ getRoomBoard: vi.fn() }))
-const routerMock = vi.hoisted(() => ({ push: vi.fn() }))
+const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(() => Promise.resolve()) }))
 const routeMock = vi.hoisted(() => ({ path: '/board', params: {}, query: {} }))
 
 vi.mock('../api', () => apiMocks)
 vi.mock('vue-router', () => ({ useRouter: () => routerMock, useRoute: () => routeMock }))
+vi.mock('../stores/meta', () => ({ useMetaStore: () => ({ config: { reminder_days: { value: 30 } } }) }))
 
 const board = (suffix = '', layout = null) => ({
   courtyards: [{
@@ -24,7 +26,7 @@ const board = (suffix = '', layout = null) => ({
     rooms: [
       { id: 1, courtyard_id: 1, room_no: `A101${suffix}`, rent_price: 1200, area: 28, status: 'rented', remark: '',
         current_lease: { id: 9, tenant_name: '陈小兰', tenant_phone: '13800001122', start_date: '2026-08-01', end_date: '2027-07-31', rent_price: 1200, deposit: 2400, expired: false },
-        board: { arrears: 1200, arrears_overdue: 1, arrears_max_days: 18, vacant_days: null, open_repair: null } },
+        board: { arrears: 1200, arrears_overdue: 1, arrears_max_days: 18, arrears_bill_ids: [31, 32], vacant_days: null, open_repair: null } },
       { id: 2, courtyard_id: 1, room_no: `A102${suffix}`, rent_price: 980, area: 22, status: 'vacant', remark: '', current_lease: null,
         board: { arrears: 0, arrears_overdue: 0, arrears_max_days: 0, vacant_days: 46, open_repair: null } },
     ],
@@ -32,8 +34,15 @@ const board = (suffix = '', layout = null) => ({
   total: { rented: 1, vacant: 1, booked: 0, repairing: 0, disabled: 0 },
 })
 
+// 真的收款弹窗要读 pinia 里的「是否简洁模式」，这里只看看板把哪张单交给它
+const PaymentDrawerStub = defineComponent({
+  name: 'PaymentDrawer',
+  props: { billId: { type: Number, default: null }, nextBillId: { type: Number, default: null }, modelValue: Boolean },
+  emits: ['update:modelValue', 'success', 'next'],
+  setup: (props) => () => h('div', { 'data-test': 'payment-drawer', 'data-bill': props.billId, 'data-next': props.nextBillId, 'data-open': String(props.modelValue) }),
+})
 const mountBoard = async () => {
-  const wrapper = mount((await import('./RoomBoard.vue')).default, { global: { stubs: nuxtUIStubs() } })
+  const wrapper = mount((await import('./RoomBoard.vue')).default, { global: { stubs: { ...nuxtUIStubs(), PaymentDrawer: PaymentDrawerStub } } })
   await flushPromises()
   return wrapper
 }
@@ -112,13 +121,18 @@ describe('RoomBoard 平面视图', () => {
     expect(inspector.text()).toContain('13800001122')
     expect(inspector.text()).toContain('¥2,400')
     expect(inspector.text()).toContain('欠 ¥1,200')
-    expect(wrapper.vm.detailActions.map((a) => a.label)).toEqual(['收租', '抄表', '报修', '退租结算'])
-
-    await wrapper.get('.floor-room.is-vacant').trigger('click')
-    expect(wrapper.vm.detailActions[0]).toEqual({ label: '立即出租', to: { path: '/leases/create', query: { room_id: 2 } } })
+    expect(wrapper.vm.detailActions.map((a) => a.label)).toEqual(['收款（2 笔）', '抄表', '报修', '房间详情', '退租结算'])
+    // 抄表直接定位到这间房；报修带房号直接开登记；退租结算进去直接打开结算
+    expect(wrapper.vm.detailActions[1].to).toEqual({ path: '/meters', query: { courtyard_id: 1, room_id: 1 } })
+    expect(wrapper.vm.detailActions[2].to).toEqual({ path: '/repairs', query: { room_id: 1, room_no: 'A101', create: '1' } })
+    expect(wrapper.vm.detailActions[4].to).toEqual({ path: '/leases/9', query: { action: 'checkout' } })
     // 再点一次同一间，回到本月概览
-    await wrapper.get('.floor-room.is-vacant').trigger('click')
+    await wrapper.get('.floor-room.is-rented').trigger('click')
     expect(wrapper.vm.selectedRoomId).toBe(null)
+
+    // 空房方块写着「立即出租 →」：点了直接进新签合同，不只是选中
+    await wrapper.get('.floor-room.is-vacant').trigger('click')
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/leases/create', query: { room_id: 2 } })
   })
 
   it('欠费热力只给在租房上色，深浅按欠费占最多那间的比例', async () => {
@@ -219,8 +233,11 @@ describe('RoomBoard 网格视图', () => {
     expect(routerMock.push).toHaveBeenCalledWith({ path: '/leases/create', query: { room_id: 2 } })
     await wrapper.findAll('.plan-room')[1].trigger('click')
     expect(routerMock.push).toHaveBeenCalledWith({ path: '/leases/create', query: { room_id: 2 } })
+    // 在租房不跳页：和平面视图一样从右侧出抽屉
     await wrapper.findAll('.plan-room')[0].trigger('click')
-    expect(routerMock.push).toHaveBeenCalledWith('/rooms/1')
+    expect(routerMock.push).not.toHaveBeenCalledWith('/rooms/1')
+    expect(wrapper.vm.drawerOpen).toBe(true)
+    expect(wrapper.vm.selectedRoomId).toBe(1)
   })
 
   it('带 ?status=vacant 进来时直接给网格，只看空房', async () => {
@@ -309,7 +326,49 @@ describe('RoomBoard 网格视图', () => {
     expect(copies).toEqual([ROOM_STATUS.disabled.label, ROOM_STATUS.repairing.label])
     expect(wrapper.text()).not.toContain('暂停出租')
     await wrapper.findAll('.plan-room')[1].trigger('click')
-    expect(routerMock.push).toHaveBeenCalledWith('/rooms/4')
+    expect(wrapper.vm.selectedRoomId).toBe(4)
+    expect(wrapper.vm.detailActions.map((a) => a.label)).toEqual(['查看工单', '房间详情'])
+  })
+})
+
+describe('RoomBoard 就地收租', () => {
+  it('有欠款才给收租，点了在看板上打开最早那张单，收据上接着收下一张', async () => {
+    const wrapper = await mountBoard()
+    await wrapper.get('.floor-room.is-rented').trigger('click')
+    const collect = wrapper.vm.detailActions[0]
+    expect(collect.to).toBeUndefined()
+    collect.run()
+    await flushPromises()
+    const drawer = wrapper.get('[data-test="payment-drawer"]')
+    expect(drawer.attributes('data-bill')).toBe('31')
+    expect(drawer.attributes('data-next')).toBe('32')
+    expect(drawer.attributes('data-open')).toBe('true')
+    expect(routerMock.push).not.toHaveBeenCalled()
+
+    // 收完款弹窗自己关掉（收据弹窗接着出来）：「下一笔」不能跟着没了
+    wrapper.getComponent(PaymentDrawerStub).vm.$emit('update:modelValue', false)
+    await flushPromises()
+    expect(wrapper.get('[data-test="payment-drawer"]').attributes('data-open')).toBe('false')
+    expect(wrapper.get('[data-test="payment-drawer"]').attributes('data-next')).toBe('32')
+
+    wrapper.getComponent(PaymentDrawerStub).vm.$emit('next', 32)
+    await flushPromises()
+    expect(wrapper.get('[data-test="payment-drawer"]').attributes('data-bill')).toBe('32')
+    expect(wrapper.get('[data-test="payment-drawer"]').attributes('data-next')).toBe(undefined)
+
+    // 收完刷新看板
+    wrapper.getComponent(PaymentDrawerStub).vm.$emit('success')
+    await flushPromises()
+    expect(apiMocks.getRoomBoard).toHaveBeenCalledTimes(2)
+  })
+
+  it('钱收齐了不出现收租按钮', async () => {
+    const data = board()
+    data.courtyards[0].rooms[0].board = { arrears: 0, arrears_overdue: 0, arrears_max_days: 0, arrears_bill_ids: [], vacant_days: null, open_repair: null }
+    apiMocks.getRoomBoard.mockResolvedValue(data)
+    const wrapper = await mountBoard()
+    await wrapper.get('.floor-room.is-rented').trigger('click')
+    expect(wrapper.vm.detailActions.map((a) => a.label)).toEqual(['抄表', '报修', '房间详情', '退租结算'])
   })
 })
 
@@ -336,5 +395,54 @@ describe('RoomBoard 房态色条', () => {
     const source = readFileSync(resolve(root, 'src/views/RoomBoard.vue'), 'utf8')
     const base = source.match(/\.plan-room::before\s*\{[^}]*\}/)[0]
     expect(base).not.toMatch(/background:\s*var\(--success\)/)
+  })
+})
+
+describe('RoomBoard 跟进续约与地址栏', () => {
+  it('黄框只看后端的 needs_renewal（已续约的不框），网格有图例', async () => {
+    const data = board()
+    data.courtyards[0].rooms[0].board.needs_renewal = true
+    apiMocks.getRoomBoard.mockResolvedValue(data)
+    const wrapper = await mountGrid()
+    expect(wrapper.findAll('.plan-room')[0].classes()).toContain('is-soon')
+    expect(wrapper.get('[data-test="grid-legend"]').text()).toContain('提前 30 天提醒')
+
+    data.courtyards[0].rooms[0].board.needs_renewal = false
+    apiMocks.getRoomBoard.mockResolvedValue(data)
+    await wrapper.vm.load()
+    await flushPromises()
+    expect(wrapper.findAll('.plan-room')[0].classes()).not.toContain('is-soon')
+  })
+
+  it('视图、筛选、搜索写进地址栏，返回或刷新还是这一屏', async () => {
+    const wrapper = await mountGrid()
+    wrapper.vm.filterStatus = 'vacant'
+    wrapper.vm.keyword = 'A10'
+    await flushPromises()
+    expect(routerMock.replace).toHaveBeenLastCalledWith({ query: { view: 'grid', status: 'vacant', keyword: 'A10' } })
+  })
+})
+
+describe('RoomBoard 快到期的房', () => {
+  it('该跟进续约时给「续约」，直接打开续约弹窗', async () => {
+    const data = board()
+    Object.assign(data.courtyards[0].rooms[0].board, { arrears: 0, arrears_bill_ids: [], needs_renewal: true })
+    apiMocks.getRoomBoard.mockResolvedValue(data)
+    const wrapper = await mountBoard()
+    await wrapper.get('.floor-room.is-rented').trigger('click')
+    expect(wrapper.vm.detailActions[0]).toEqual({ label: '续约', to: { path: '/leases/9', query: { action: 'renew' } } })
+  })
+})
+
+describe('RoomBoard 旧合同欠款', () => {
+  it('收款只收现任的单；旧合同还欠的单另给入口，引到账单里', async () => {
+    const data = board()
+    Object.assign(data.courtyards[0].rooms[0].board, { arrears_bill_ids: [31], arrears_other_count: 2 })
+    apiMocks.getRoomBoard.mockResolvedValue(data)
+    const wrapper = await mountBoard()
+    await wrapper.get('.floor-room.is-rented').trigger('click')
+    const labels = wrapper.vm.detailActions.map((a) => a.label)
+    expect(labels.slice(0, 2)).toEqual(['收款', '旧合同欠款（2 笔）'])
+    expect(wrapper.vm.detailActions[1].to).toEqual({ path: '/bills', query: { room_id: 1, status: 'unpaid' } })
   })
 })

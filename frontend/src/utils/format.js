@@ -177,6 +177,8 @@ export const todayStr = () => {
 export const periodStr = () => todayStr().slice(0, 7)
 
 export const formatDate = (d) => (d ? String(d).slice(0, 10) : '—')
+/** 后端时间串「2026-09-29T10:20:30.123」→「2026-09-29 10:20」（seconds 为真时带秒）；空值写「—」 */
+export const formatDateTime = (value, seconds = false) => (value ? String(value).replace('T', ' ').slice(0, seconds ? 19 : 16) : '—')
 
 /**
  * 账期规范化：Safari 桌面版不支持 <input type="month">，会退化成文本框，

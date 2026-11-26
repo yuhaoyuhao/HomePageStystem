@@ -171,6 +171,7 @@ request.interceptors.response.use(
         notify.error(body.message || '请求失败')
         markNotified(body)
       }
+      if (body.message && !body.userMessage) body.userMessage = body.message
       return Promise.reject(body)
     }
     return body
@@ -182,6 +183,10 @@ request.interceptors.response.use(
     const config = error.config || {}
     // axios 自带的 message 是英文（Request failed with status code 400），只在后端没给中文时兜底
     const message = payload.message || (error.response ? `请求失败（${status}）` : '网络异常，请检查网络后重试')
+    // 页面自己的加载失败态（LoadState）要说出真正的原因，而不是一律「检查网络」：
+    // 合同被删了、没有权限，点「重新加载」是没用的
+    error.userMessage = message
+    error.status = status
 
     // 登出是带着旧 token 的尽力而为请求。它的失败不能清理当前会话，也不能
     // 触发强制改密弹窗；尤其要覆盖「退出后很快登录了另一个账号」的竞态。

@@ -163,7 +163,7 @@ describe('CommandPalette 命令搜索与执行', () => {
     expect(options()).toHaveLength(0)
     await new Promise(resolve => setTimeout(resolve, 230))
     await flushPromises()
-    expect(document.querySelector('.load-state')?.textContent).toContain('没有匹配')
+    expect(document.querySelector('.load-state')?.textContent).toContain('没找到匹配')
     wrapper.unmount()
   })
 

@@ -15,12 +15,12 @@
     <LoadState v-else-if="loading && !activeState.loaded" :loading="true" shape="stats" />
 
     <template v-else>
-      <section v-show="tab === 'income'" class="report-section">
+      <section v-show="tab === 'income'" class="report-section arrive">
         <!-- 这屏的结论单独一块面板（白底大字），其余七项留在窄带里。
              口径写在面板里：到账月 ≠ 账期，房东对账要的是「这个月实际收到多少」。 -->
         <section class="key-panel report-hero">
           <div class="report-hero-head">
-            <span class="key-label report-hero-label">实收（到账月）</span>
+            <span class="key-label report-hero-label">到账月实收</span>
             <span class="report-hero-range">{{ rangeLabel }}</span>
           </div>
           <AmountValue class="report-hero-value" :value="incomeHero.value" strong />
@@ -71,7 +71,7 @@
         </DataTable>
       </section>
 
-      <section v-show="tab === 'occupancy'" class="report-section">
+      <section v-show="tab === 'occupancy'" class="report-section arrive">
         <div v-if="occupancyStats" class="stat-strip report-stats occupancy-stats" aria-label="入住率摘要">
           <div class="stat"><span class="num report-stat-value">{{ percentText(occupancyStats.latest.rate) }}</span><span class="stat-label">{{ occupancyStats.latest.month }} 入住率</span></div>
           <div class="stat">
@@ -90,7 +90,7 @@
         </DataTable>
       </section>
 
-      <section v-show="tab === 'vacancy'" class="report-section">
+      <section v-show="tab === 'vacancy'" class="report-section arrive">
         <div class="info-callout">统计窗口：{{ rangeLabel }}（共 {{ vacancy.window_days }} 天），当月只算到今天；每间房从建档或最早起租日起计，「统计天数」可能少于窗口。空置损失 = 空置天数 × 月租 ÷ 30</div>
         <!-- 汇总读后端的 summary（Decimal 累加、按房天加权），页面不逐行相加 -->
         <div v-if="vacancy.summary" class="stat-strip report-stats vacancy-stats" aria-label="空置摘要">
@@ -119,7 +119,7 @@
         </DataTable>
       </section>
 
-      <section v-if="isAdmin" v-show="tab === 'cost'" class="report-section">
+      <section v-if="isAdmin" v-show="tab === 'cost'" class="report-section arrive">
         <div class="stat-strip report-stats cost-stats" aria-label="维修成本摘要">
           <div class="stat"><AmountValue class="report-stat-value" :value="cost.total" tone="bad" strong /><span class="stat-label">房东承担合计</span></div>
           <div class="stat"><AmountValue class="report-stat-value" :value="cost.tenant_billed" tone="default" strong /><span class="stat-label">已转租客承担</span></div>
@@ -134,14 +134,18 @@
         </DataTable>
       </section>
 
-      <section v-show="tab === 'deposit'" class="report-section">
-        <div class="info-callout">押金是押在手里的负债，不计入经营收入。「在手押金」= 累计收取 − 累计退还押金 − 抵扣欠缴；退租时押金抵扣欠缴的部分已转为收入。</div>
+      <section v-show="tab === 'deposit'" class="report-section arrive">
+        <div class="info-callout">押金是租客押在这里、退租时要还的钱，所以不算经营收入。「在手押金」= 累计收取 − 累计退还押金 − 抵扣欠缴；退租时用押金抵掉的欠款，从抵扣那天起算收入。</div>
         <div class="stat-strip report-stats deposit-stats" aria-label="押金摘要">
           <div class="stat"><AmountValue class="report-stat-value" :value="deposit.summary?.collected" tone="ok" strong /><span class="stat-label">累计收取</span></div>
           <div class="stat"><AmountValue class="report-stat-value" :value="deposit.summary?.refunded" strong /><span class="stat-label">累计退还押金</span><span v-if="deposit.summary?.refunded_overpaid" class="text-muted stat-note">另有多缴退还 {{ money(deposit.summary.refunded_overpaid) }}（未含在上数）</span></div>
           <div class="stat"><AmountValue class="report-stat-value" :value="deposit.summary?.applied ?? 0" strong /><span class="stat-label">抵扣欠缴</span><span class="text-muted stat-note">退租结算用押金核销的欠缴</span></div>
           <div class="stat"><AmountValue class="report-stat-value" :value="deposit.summary?.holding" tone="default" strong /><span class="stat-label">在手押金</span></div>
-          <div class="stat"><AmountValue class="report-stat-value" :value="deposit.summary?.pending_refund" :tone="deposit.summary?.pending_refund > 0 ? 'bad' : 'muted'" strong /><span class="stat-label">待退给租客</span><span v-if="deposit.summary?.pending_overpaid" class="text-muted stat-note">另有多缴待退 {{ money(deposit.summary.pending_overpaid) }}（未含在上数）</span></div>
+          <div class="stat">
+            <AmountValue class="report-stat-value" :value="deposit.summary?.pending_refund" :tone="deposit.summary?.pending_refund > 0 ? 'bad' : 'muted'" strong /><span class="stat-label">待退押金</span><span v-if="deposit.summary?.pending_overpaid" class="text-muted stat-note">另有多缴待退 {{ money(deposit.summary.pending_overpaid) }}（未含在上数）</span>
+            <!-- 看到要退的钱，就给去退的路（账单管理的「待退押金」页签） -->
+            <RouterLink v-if="Number(deposit.summary?.pending_refund) > 0 || Number(deposit.summary?.pending_overpaid) > 0" class="stat-link" to="/bills?status=refund_pending" data-test="deposit-refund-link">去登记退款 →</RouterLink>
+          </div>
         </div>
         <!-- 押金去向：收了多少 → 退了多少 → 抵了多少 → 还押在手里多少，一条台阶走完 -->
         <div class="report-chart-panel">
@@ -151,7 +155,7 @@
         <div v-if="deposit.total_count > deposit.rows.length" class="text-muted report-count-note">共 {{ deposit.total_count }} 条记录，当前显示最近 {{ deposit.rows.length }} 条；上方汇总为全量金额</div>
         <DataTable :rows="depositRows" :columns="depositColumns" :loading="loading" empty-label="还没有押金收付记录">
           <template #kind="{ row }"><StatusBadge :map="DEPOSIT_KIND" :status="row.kind" /></template>
-          <template #billNo="{ row }"><span class="num">{{ row.bill_no }}</span></template>
+          <template #billNo="{ row }"><RouterLink v-if="row.bill_no" class="num bill-link" :to="{ path: '/bills', query: { keyword: row.bill_no } }" :aria-label="`查看账单 ${row.bill_no}`">{{ row.bill_no }}</RouterLink><span v-else class="text-muted">—</span></template>
           <template #room="{ row }"><div class="room-stack"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.tenant_name || '—' }}</span><span class="text-muted">{{ row.courtyard_name }}</span></div></template>
           <template #overpaid="{ row }"><StatusBadge v-if="row.overpaid" :map="OVERPAID_STATUS" status="overpaid" /><span v-else class="text-muted" aria-label="无标记">—</span></template>
           <template #amount="{ row }"><AmountValue :value="row.amount_received" :tone="row.kind === '退还' ? 'bad' : 'ok'" /></template>
@@ -167,7 +171,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { getIncomeReport, getOccupancyReport, getVacancyReport, getCostReport, getDepositReport, exportIncomeReport } from '../api'
 import { useUserStore } from '../stores/user'
-import { useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useMetaStore } from '../stores/meta'
 import { money, percentText, rateText, ROOM_STATUS, SEMANTIC, toCents, todayStr } from '../utils/format'
 import { courtyardOptions } from '../utils/options'
@@ -182,7 +186,12 @@ import StatusBadge from '../components/ui/StatusBadge.vue'
 import RoomCode from '../components/ui/RoomCode.vue'
 import { baseTooltip, axisX, axisY, legend, withAlpha } from '../utils/echarts'
 
-const tab = ref('income')
+// 报表类型、时间范围、院落都进地址栏（?tab=&range=&courtyard_id=）：
+// 从收入趋势点到账单再按返回，回到的还是刚才那张表，不是默认的「收入统计 · 近 12 个月 · 全部院落」
+const route = useRoute()
+const queryValue = (key) => (Array.isArray(route?.query?.[key]) ? route.query[key][0] : route?.query?.[key])
+const REPORT_TABS = ['income', 'occupancy', 'vacancy', 'cost', 'deposit']
+const tab = ref(REPORT_TABS.includes(queryValue('tab')) ? queryValue('tab') : 'income')
 const months = ref(12)
 const reportStates = reactive({})
 const mounted = ref(false)
@@ -203,11 +212,16 @@ const monthItems = [
   { label: `${thisYear - 1} 年`, value: `y${thisYear - 1}` },
 ]
 const isYear = (range) => typeof range === 'string' && range.startsWith('y')
+{
+  const raw = queryValue('range')
+  const picked = monthItems.find((item) => String(item.value) === String(raw))
+  if (picked) months.value = picked.value
+}
 const rangeLabel = computed(() => (isYear(months.value) ? `${months.value.slice(1)} 年` : `近 ${months.value} 个月`))
 
 // 院落筛选：对收入、入住率、空置、维修成本生效；押金台账是全量历史，不筛
 const metaStore = useMetaStore()
-const courtyardId = ref(null)
+const courtyardId = ref(Number(queryValue('courtyard_id')) > 0 ? Number(queryValue('courtyard_id')) : null)
 const courtyardItems = computed(() => courtyardOptions(metaStore.courtyards || [], { all: true }))
 const courtyardName = computed(() => (metaStore.courtyards || []).find((item) => item.id === courtyardId.value)?.name || '')
 
@@ -230,8 +244,8 @@ const reportTabs = computed(() => [
 const incomeColumns = [
   { key: 'month', label: '月份', width: '7rem' },
   { key: 'due', label: '应收（元）', align: 'right' },
-  { key: 'periodReceived', label: '应收账期实收（元）', align: 'right' },
-  { key: 'received', label: '实收到账月（元）', align: 'right' },
+  { key: 'periodReceived', label: '账期实收（元）', align: 'right' },
+  { key: 'received', label: '到账月实收（元）', align: 'right' },
   { key: 'rent', label: '租金（元）', align: 'right' },
   { key: 'utility', label: '水电（元）', align: 'right' },
   { key: 'other', label: '其他（元）', align: 'right' },
@@ -314,6 +328,19 @@ const depositRows = computed(() => deposit.value.rows || [])
 
 watch(tab, (name) => onTabChange(name))
 
+const router = useRouter()
+watch([tab, months, courtyardId], () => {
+  if (!router?.replace) return
+  const query = { ...(route?.query || {}) }
+  const put = (key, value, fallback) => { if (value === fallback || value === null || value === undefined) delete query[key]; else query[key] = String(value) }
+  put('tab', tab.value, 'income')
+  put('range', months.value, 12)
+  put('courtyard_id', courtyardId.value, null)
+  const current = route?.query || {}
+  const same = Object.keys(query).length === Object.keys(current).length && Object.entries(query).every(([key, value]) => String(current[key]) === value)
+  if (!same) router.replace({ query }).catch(() => {})
+})
+
 // 权限在页面上被回收（管理员降级、令牌刷新后角色变了）时，别把选中项留在
 // 已经不存在的「维修成本」上——那会显示空白内容区。
 watch(isAdmin, (admin) => {
@@ -331,8 +358,9 @@ const incomeCards = computed(() => {
   return [
     { label: '累计应收', value: t.due || 0, color: SEMANTIC.primary },
     { label: '账期实收', value: t.period_received || 0, color: SEMANTIC.success },
-    // 收缴率 = 账期实收 ÷ 应收，后端算、向下取（收齐才显示 100%）；应收为 0 时是「—」
-    { label: '收缴率', text: rateText(t.recovery_rate), note: '账期实收 ÷ 累计应收' },
+    // 回收率 = 账期实收 ÷ 应收，后端算、向下取（收齐才显示 100%）；应收为 0 时是「—」。
+    // 与工作台同一个词（CONTEXT.md「回收率」），不另叫「收缴率」
+    { label: '回收率', text: rateText(t.recovery_rate), note: '账期实收 ÷ 累计应收' },
     { label: '租金收入', value: t.rent || 0, color: SEMANTIC.info },
     { label: '水电收入', value: t.utility || 0, color: SEMANTIC.warning },
     { label: '其他收入', value: t.other || 0, color: SEMANTIC.muted },
@@ -354,7 +382,6 @@ const incomeChange = computed(() => {
 })
 
 // 下钻：到账单页看这个账期的账单，带上当前选的院落
-const router = useRouter()
 const openBills = (month) => {
   if (!/^\d{4}-\d{2}$/.test(String(month))) return
   router.push({ path: '/bills', query: { period: month, ...(courtyardId.value ? { courtyard_id: courtyardId.value } : {}) } })
@@ -659,6 +686,8 @@ const exportIncome = async () => {
 
 onMounted(() => {
   mounted.value = true
+  // 地址栏带的是「维修成本」但当前不是管理员：回到收入统计（那个接口只给管理员）
+  if (tab.value === 'cost' && !isAdmin.value) tab.value = 'income'
   loadTab(tab.value, scope.value)
 })
 onBeforeUnmount(() => {
@@ -671,8 +700,9 @@ onBeforeUnmount(() => {
 /* 收入构成：单根堆叠条 + 下方图例。堆叠高度天然等于三项之和，
    所以不再单画一根「合计」线（原型的做法就是不用它）。零值段自动消失。 */
 .composition-bar { display: flex; height: 30px; gap: var(--sp-05); margin: var(--sp-2) 0 var(--sp-15); }
-.composition-bar i { display: block; border-radius: var(--radius-xs); min-width: 4px;
-  transform-origin: left; animation: draw var(--dur-draw) var(--ease-out) both; }
+/* 整根条从左往右一起长出来（不是三段各长各的）；之后换范围时各段宽度平滑过去 */
+.composition-bar { animation: app-draw var(--dur-draw) var(--ease-out) both; }
+.composition-bar i { display: block; border-radius: var(--radius-xs); min-width: 4px; transition: flex-grow var(--dur-draw) var(--ease-out); }
 .seg-rent { background: var(--primary); }
 /* 与趋势图的系列色板同一组（墨绿 → 蓝灰 → 中性灰）：success 和 primary 都是绿，叠在一起分不出两段 */
 .seg-utility { background: var(--info); }
@@ -681,7 +711,6 @@ onBeforeUnmount(() => {
 .composition-legend span { display: flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-xs); color: var(--text-secondary); }
 .composition-legend i { width: 9px; height: 9px; border-radius: var(--radius-xs); flex-shrink: 0; }
 .composition-legend b { margin-left: auto; color: var(--text-title); font-weight: 650; }
-@media (prefers-reduced-motion: reduce) { .composition-bar i { animation: none; transform: none; } }
 
 
 .report-tabs { margin-bottom: var(--sp-3); }
@@ -720,6 +749,9 @@ onBeforeUnmount(() => {
 /* 月份是下钻入口：看起来仍是表格里的一个数，悬停和聚焦时才露出它能点 */
 .month-link { padding: var(--sp-0); background: none; border: 0; color: var(--primary-ink); font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; transition: text-decoration-color var(--dur-fast) var(--ease-out); }
 .month-link:hover, .month-link:focus-visible { text-decoration-color: currentColor; }
+.bill-link, .stat-link { color: var(--primary-ink); text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; transition: text-decoration-color var(--dur-fast) var(--ease-out); }
+.bill-link:hover, .bill-link:focus-visible, .stat-link:hover, .stat-link:focus-visible { text-decoration-color: currentColor; }
+.stat-link { display: inline-block; margin-top: var(--sp-05); font-size: var(--fs-xs); font-weight: 600; }
 /* container-type 让金额字号可以按「卡片自己的宽度」缩放（下面的 cqi），金额再长也不会撑出方框 */
 .report-stats .stat { min-width: 0; padding: var(--sp-15) var(--sp-25); background: var(--card); border: 0; border-radius: 0; }
 /* 概览条的金额不走容器查询字号：container-type: inline-size 在 flex 子项上
@@ -757,7 +789,7 @@ onBeforeUnmount(() => {
 .info-callout { padding: var(--sp-15) var(--sp-2); color: var(--text-secondary); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius); }
 .progress-value { display: flex; align-items: center; gap: var(--sp-1); min-width: 10rem; }
 .progress-track { flex: 1; height: var(--sp-05); overflow: hidden; background: var(--fill-hover); border-radius: 999px; }
-.progress-track span { display: block; height: 100%; background: var(--primary); border-radius: inherit; }
+.progress-track span { display: block; height: 100%; background: var(--primary); border-radius: inherit; transition: width var(--dur-draw) var(--ease-out); }
 .room-stack { display: flex; flex-direction: column; gap: var(--sp-05); }
 .report-count-note { margin-bottom: var(--sp-1); }
 @media (max-width: 767px) {

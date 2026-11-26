@@ -26,7 +26,7 @@
      每档配 soft 底与 line 边，徽标才能「同色系配对」而不是拿色块糊脸。 */
   --success-on-light: #266b2c; --success: var(--success-on-light); --warning: #8a5f14; --danger: #a8432c; --info: #47698c; --neutral: #6e6a60;
   --success-soft: #eaf7ec; --warning-soft: #fef6e0; --danger-soft: #fdecea; --info-soft: #eaf0f8;
-  --on-primary: #ffffff; --danger-border: #e0bdb2; --warning-border: #e6d3a8; --info-border: #c2d0dd;
+  --on-primary: #ffffff; --danger-border: #e0bdb2; --warning-border: #e6d3a8; --info-border: #c2d0dd; --success-border: #b9d9bd;
   --footer-bg: #ffffff; --header-bg: #ffffff; --menu-text: #45433c; --menu-icon: #5d5a51; --group-label: var(--text-muted);
   --chart-axis: #d9d2c2; --chart-split: #efeade;
   /* 圆角只有两档有实际差异：卡片 16、控件 10。再往上会把「数据界面」读成「消费级 App」，
@@ -51,6 +51,8 @@
      同一个「悬停」在五个页面是 .14s / .15s / .16s 三种手感，就是这么来的（DESIGN.md「动效」）。
      fast 悬停与按下；base 淡入与换页；slow 入场与落位；draw 只给进度条 / 轨道的生长。 */
   --dur-fast: 120ms; --dur-base: 200ms; --dur-slow: 320ms; --dur-draw: 800ms;
+  /* 旧数据等新数据时淡到这一档：还读得清，但一看就知道「这是上一份」 */
+  --stale-opacity: .55;
   --ease-out: cubic-bezier(.2, .7, .3, 1);
   /* 弹簧：只给「落位」用（标签底块滑到新的一格），过冲约 4%。悬停、淡入不用它 */
   --ease-spring: linear(0, .19 6%, .52 13%, .8 20%, .96 27%, 1.03 34%, 1.045 41%, 1.03 50%, 1.008 62%, .998 75%, 1);
@@ -90,7 +92,7 @@ html.dark {
   --line: rgba(242, 239, 231, .10); --line-soft: rgba(242, 239, 231, .055); --border: rgba(242, 239, 231, .17); --table-header: #222019;
   --success: #6cc4a4; --warning: #e0a94f; --danger: #e8776a; --info: #7fa8d0; --neutral: #9a9484;
   --success-soft: rgba(108, 196, 164, .14); --warning-soft: rgba(224, 169, 79, .14); --danger-soft: rgba(232, 119, 106, .14); --info-soft: rgba(127, 168, 208, .14);
-  --on-primary: #0d1a16; --danger-border: rgba(232, 119, 106, .34); --warning-border: rgba(224, 169, 79, .34); --info-border: rgba(127, 168, 208, .34);
+  --on-primary: #0d1a16; --danger-border: rgba(232, 119, 106, .34); --warning-border: rgba(224, 169, 79, .34); --info-border: rgba(127, 168, 208, .34); --success-border: rgba(108, 196, 164, .34);
   --footer-bg: #1b1a16; --header-bg: #1b1a16; --menu-text: #d8d3c6; --menu-icon: #b3ad9e; --group-label: var(--text-muted);
   --chart-axis: #3a362c; --chart-split: #2a271f;
   --input-bg: #171613;
@@ -148,7 +150,9 @@ h3 { font-size: var(--fs-md); line-height: 1.4; }
 /* 入场动效：首屏六拍递进。只动 transform / opacity，不触发重排。
    全部写死在终态（both），reduced-motion 下直接落终态而不是空白。 */
 @keyframes app-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-@keyframes app-draw { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+/* 进度条生长：用裁切从左往右露出来，而不是 scaleX——横向压扁会把胶囊两头的圆角挤成扁片 */
+@keyframes app-draw { from { clip-path: inset(0 100% 0 0 round 999px); } }
+@keyframes app-draw-y { from { clip-path: inset(100% 0 0 0); } }
 .reveal { animation: app-rise var(--dur-slow) var(--ease-out) both; }
 @media (prefers-reduced-motion: reduce) {
   .reveal { animation: none !important; opacity: 1 !important; transform: none !important; }
@@ -178,6 +182,8 @@ html.simple-mode .route-enter { animation-name: app-fade; }
 .list-host > .list-enter-from, .list-host > .list-leave-to { opacity: 0; transform: translateX(var(--sp-3)); }
 .list-host.list-host > .list-leave-active { position: absolute; }
 html.simple-mode .list-host.list-host > .list-move { transition: none; }
+/* 成批进出（展开全部 / 收起）不逐行动：.is-bulk 期间行直接出现、直接消失 */
+.list-host.list-host.is-bulk > * { transition: none; }
 html.simple-mode .list-host > .list-enter-from, html.simple-mode .list-host > .list-leave-to { transform: none; }
 /* 行到抽屉（utils/motion 的 sharedElementTransition）：点行开抽屉时，房号和金额从行里移到抽屉里。
    起名与收尾都在脚本里，这里只定节奏。过渡期间页面照常可点（默认会被过渡层挡住）。
@@ -190,10 +196,67 @@ html.simple-mode .list-host > .list-enter-from, html.simple-mode .list-host > .l
 @keyframes app-shake { 20% { transform: translateX(-4px); } 40% { transform: translateX(4px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
 @media (prefers-reduced-motion: no-preference) {
   html:not(.simple-mode) .app-input[aria-invalid="true"], html:not(.simple-mode) .app-select[aria-invalid="true"] { animation: app-shake var(--dur-slow) var(--ease-out); }
+  /* 抄表格子不在 UFormField 里（没有 aria-invalid）：格子下面冒出错误那一刻，同一下轻抖 */
+  html:not(.simple-mode) :is(.meter-input-wrap, .water-cell):has(> .meter-error) .app-input { animation: app-shake var(--dur-slow) var(--ease-out); }
 }
 /* 成功提示的勾从左到右画出来（services/feedback 给成功提示挂这个类） */
 @keyframes app-wipe { from { clip-path: inset(0 100% 0 0); } }
 .toast-check { animation: app-wipe var(--dur-slow) var(--dur-fast) var(--ease-out) both; }
+/* 整页换外观（主题、字号、简洁模式，utils/motion 的 changeAppearance）：新旧画面交叉淡化，比换页慢一拍——
+   这一下整屏都在变，太快读起来就是「闪了一下」 */
+html.appearance-change::view-transition-old(root), html.appearance-change::view-transition-new(root) { animation-duration: var(--dur-slow); }
+/* 可点的东西变色：一律 fast + ease-out。以前没写的地方是「一帧换色」，写了的又各有各的时长。
+   放在 base 层、:where() 零特异性：组件自己写了 transition（含 Tailwind 的 transition-* 工具类）就以组件为准。 */
+@layer base {
+  :where(a, button, summary, [role="button"], [role="menuitem"], [role="option"], [role="tab"]) {
+    transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), text-decoration-color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+  }
+}
+/* 原地换内容（.arrive）：向导换步、详情换分区、表单换成结果页、提示冒出来。
+   挂在新出现的那块上：v-if 插入时播，v-show 从隐藏变显示时也会重播。默认只淡入；
+   要交代方向的（向导前进 / 后退、格子落位）在元素上设 --arrive-x / --arrive-y。简洁模式只淡入。 */
+@keyframes app-arrive { from { opacity: 0; transform: translate(var(--arrive-x, 0), var(--arrive-y, 0)); } }
+.arrive { animation: app-arrive var(--dur-base) var(--ease-out); }
+html.simple-mode .arrive { animation-name: app-fade; }
+/* 旧数据先留着（.is-stale）：换筛选、换账期、重算预览时，不清空、不换成骨架、不往上插横幅，
+   旧内容在原位淡一层；晚一拍（fast）才淡，快的请求根本看不出来。新数据到了再亮回来。 */
+.is-stale-able { transition: opacity var(--dur-base) var(--ease-out); }
+.is-stale { opacity: var(--stale-opacity); transition: opacity var(--dur-base) var(--ease-out) var(--dur-fast); pointer-events: none; }
+/* 展开 / 收起的箭头：只有一个向下的箭头，展开时转半圈，不在两个图标之间硬换 */
+.disclosure-chevron { transition: rotate var(--dur-fast) var(--ease-out); }
+[aria-expanded="true"] > .disclosure-chevron, [aria-expanded="true"] .disclosure-chevron, details[open] > summary .disclosure-chevron { rotate: 180deg; }
+/* 等待中的转圈（换账期、复查中）：一圈 = draw 一拍，匀速 */
+@keyframes app-spin { to { rotate: 360deg; } }
+/* 原地换了值（.flash-changed）：底色从浅墨绿褪回去，告诉人「这里刚换成了新的」（重新出的收据链接）。
+   挂在按值给 key 的元素上，换值即重播 */
+@keyframes app-flash { from { background-color: var(--primary-light); } }
+.flash-changed { animation: app-flash var(--dur-draw) var(--ease-out); }
+/* 不是按钮的大块可点区域（简洁首页的大按钮、看板卡片、报修卡）：悬停变色同一拍，按下轻轻一沉（.98，
+   比按钮的 .96 轻——块越大，同样的比例看起来动得越多）。简洁模式不缩放 */
+.pressable { transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), scale var(--dur-fast) var(--ease-out); }
+@media (prefers-reduced-motion: no-preference) { html:not(.simple-mode) .pressable:active { scale: .98; } }
+/* 画出来的勾（.draw-check）：成功提示、结算完成、步骤做完都用同一个勾，同一拍 */
+.draw-check { display: inline-block; animation: app-wipe var(--dur-slow) var(--dur-fast) var(--ease-out) both; }
+/* 简洁模式里弹窗与抽屉只淡入淡出，不缩放、不滑入（Nuxt UI 默认是缩放 / 从边上滑进来） */
+html.simple-mode :is(.app-modal, .app-drawer)[data-state="open"] { animation-name: fade-in; }
+html.simple-mode :is(.app-modal, .app-drawer)[data-state="closed"] { animation-name: fade-out; }
+/* 原地出现 / 消失（<Transition name="fade">）：进来 base、走得快一点（fast）——
+   看的人在等新东西，不在等旧东西走。 */
+.fade-enter-active { transition: opacity var(--dur-base) var(--ease-out); }
+.fade-leave-active { transition: opacity var(--dur-fast) var(--ease-out); }
+.fade-enter-from, .fade-leave-to { opacity: 0; }
+/* 从上面那个开关里落下来的一块（<Transition name="drop">，以及下面的校验提示、展开的明细）：
+   比 fade 多 4px 下落，交代「它是从上面那行出来的」。简洁模式只淡入。 */
+@keyframes app-drop { from { opacity: 0; transform: translateY(-4px); } }
+.drop-enter-active { transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out); }
+.drop-leave-active { transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+.drop-enter-from, .drop-leave-to { opacity: 0; transform: translateY(-4px); }
+html.simple-mode .drop-enter-from, html.simple-mode .drop-leave-to { transform: none; }
+/* 字段的校验提示出现时落下来（Nuxt UI 在有错时才插入这一行），和输入框的轻抖是同一拍 */
+.app-field-error, .meter-error { animation: app-drop var(--dur-base) var(--ease-out); }
+/* 展开 <details>：内容从摘要下面落下来；收起由浏览器直接收，不让人等 */
+details[open] > :not(summary) { animation: app-drop var(--dur-base) var(--ease-out); }
+html.simple-mode :is(.app-field-error, .meter-error), html.simple-mode details[open] > :not(summary) { animation-name: app-fade; }
 /* chip：语义标签的统一形态。soft 底 + 同色字，不靠色块糊脸 */
 .app-chip { display: inline-flex; align-items: center; gap: var(--sp-05); padding: var(--sp-05) var(--sp-1); border-radius: 999px; background: var(--fill); color: var(--text-secondary); font-size: var(--fs-xs); font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-chip-accent { background: var(--primary-light); color: var(--primary-ink); }
@@ -271,7 +334,7 @@ html.simple-mode .list-host > .list-enter-from, html.simple-mode .list-host > .l
 /* 标签与补充说明写在同一行（「未收 · 12 户」）：三行一格会把数据条撑成四张矮卡 */
 .stat-label { color: var(--text-muted); font-size: var(--fs-2xs); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stat.is-good .stat-value { color: var(--success); } .stat.is-warn .stat-value { color: var(--warning); } .stat.is-alert .stat-value { color: var(--danger); }
-.app-button { min-height: var(--control-height); border-radius: var(--radius-control); font-size: var(--fs-sm); font-weight: 550; transition: background-color var(--dur-fast), box-shadow var(--dur-fast), transform var(--dur-fast), scale var(--dur-fast) var(--ease-out); }
+.app-button { min-height: var(--control-height); border-radius: var(--radius-control); font-size: var(--fs-sm); font-weight: 550; transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out), scale var(--dur-fast) var(--ease-out); }
 .app-button > [data-slot="leadingIcon"], .app-button > [data-slot="trailingIcon"] { font-size: var(--fs-icon); }
 /* 主 CTA 是全屏唯一发光的按钮：每屏有几十个控件，发光给多了就等于没给。
    泛红/error 按钮不给 glow —— 发光是品牌的语气，不是危险的语气。 */
@@ -338,6 +401,12 @@ html.simple-mode .list-host > .list-enter-from, html.simple-mode .list-host > .l
 .has-thumb::before { content: ''; position: absolute; inset-block-start: 0; inset-inline-start: 0; width: var(--thumb-w); height: var(--thumb-h); transform: translate(var(--thumb-x), var(--thumb-y)); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); transition: transform var(--dur-slow) var(--ease-spring), width var(--dur-slow) var(--ease-spring); pointer-events: none; }
 .has-thumb button { position: relative; }
 .filter-tabs.has-thumb button.active, .section-tabs.is-pill.has-thumb button.active { background: transparent; border-color: transparent; }
+/* 下划线样式：同一个 ::before 画成 2px 的线，贴在选中格底边滑过去。悬停只给一条浅线，
+   不再和选中同色——以前悬停和选中长得一样，鼠标停在哪格就像选中了哪格。 */
+.section-tabs:not(.is-pill) { position: relative; }
+.section-tabs:not(.is-pill).has-thumb::before { height: 2px; transform: translate(var(--thumb-x), calc(var(--thumb-y) + var(--thumb-h) - 2px)); border: 0; border-radius: 1px; /* token-ok: 2px 下划线的端头，不是控件圆角 */ background: var(--primary-ink); }
+.section-tabs:not(.is-pill) button:hover:not(.active) { border-bottom-color: var(--border); color: var(--text-title); }
+.section-tabs:not(.is-pill).has-thumb button.active { border-bottom-color: transparent; }
 html.simple-mode .has-thumb::before { transition: none; }
 /* 胶囊按钮的高度规则写在上面那条触屏规则之后，特异性又更高，触屏上要在这里再抬回 44px */
 @media (pointer: coarse) { .section-tabs.is-pill button { min-height: 44px; } }
@@ -379,6 +448,8 @@ html.simple-mode .has-thumb::before { transition: none; }
 body > [data-state], body > [role="dialog"] { z-index: var(--z-overlay); }
 body > [data-reka-popper-content-wrapper] { z-index: var(--z-popper) !important; }
 body > [role="region"] > ol { z-index: var(--z-toast) !important; }
+/* 窄屏顶栏 56px 里是菜单和搜索按钮：提示从顶栏下面开始，不盖住它们 */
+@media (max-width: 1023px) { body > [role="region"] > ol { top: calc(56px + var(--sp-1)) !important; } }
 .app-modal { width: min(var(--dialog-width, 36rem), calc(100vw - var(--sp-4))) !important; max-width: none !important; background: var(--card); color: var(--text-body); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-overlay); max-height: 90dvh; display: flex; flex-direction: column; }
 .app-drawer { width: min(var(--dialog-width, 440px), 100vw) !important; max-width: none !important; background: var(--card); color: var(--text-body); box-shadow: var(--shadow-overlay); display: flex; flex-direction: column; }
 .overlay-header { padding: var(--sp-3); border-bottom: 1px solid var(--line); flex-shrink: 0; }
@@ -393,8 +464,13 @@ body > [role="region"] > ol { z-index: var(--z-toast) !important; }
 .drawer-group { margin: var(--sp-25) var(--sp-0) var(--sp-05); color: var(--text-muted); font-size: var(--fs-2xs); font-weight: 500; }
 .drawer-none { margin: var(--sp-1) var(--sp-0) var(--sp-0); font-size: var(--fs-sm); }
 .feedback-input { margin-top: var(--sp-2); }
+/* 空态与失败：淡入，不是一帧冒出来。骨架晚一拍（fast）才显形——
+   快的请求根本看不到骨架，省掉一次「闪一下骨架又闪成内容」 */
+.load-state { animation: app-fade var(--dur-base) var(--ease-out); }
+.loading-skeleton { animation: app-fade var(--dur-base) var(--dur-fast) var(--ease-out) both; }
 .load-state { display: grid; justify-items: center; gap: var(--sp-15); color: var(--text-muted); text-align: center; padding: var(--sp-5) var(--sp-3); }
 .load-state > [class*="iconify"] { font-size: var(--fs-kpi); }
+.load-state-reason { margin-top: calc(var(--sp-1) * -1); color: var(--text-body); font-size: var(--fs-sm); }
 .loading-skeleton { display: grid; gap: var(--sp-2); padding: var(--sp-3); } .skeleton-line { height: 30px; }
 /* 同形骨架：加载时占的位置就是内容到达后的位置，数据来了页面不跳。
    stats = 数据条 + 几行；table = 只有行。骨架自己不画卡片边框（它常常已经在卡片里）。 */

@@ -64,6 +64,8 @@ export function baseTooltip(tokens) {
     backgroundColor: tokens.tooltipBg,
     borderColor: tokens.tooltipBorder,
     textStyle: { color: tokens.secondary, fontSize: tokens.font },
+    // 提示框跟着指针走，不慢半拍飘过去（ECharts 默认 0.4s 缓动，在一套 120ms 的界面里显得拖）
+    transitionDuration: 0,
     extraCssText: 'box-shadow: 0 8px 24px rgba(36, 35, 31, .12); border-radius: 8px;', // taste-skill-ignore tooltip 是真浮层，投影给的是层级不是装饰
   }
 }

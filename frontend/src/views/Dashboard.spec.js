@@ -149,11 +149,11 @@ describe('Dashboard KPI 口径', () => {
     const card = wrapper.findAll('.stat-link, .task-row').find((c) => c.text().includes('入住率'))
     expect(card.text()).toContain('66.7%')
     // 分母必须是 9（10 间停用 1 间），写 10 会算出 60%，与主数字矛盾
-    expect(card.text()).toContain('在租 6 / 9 间可租')
+    expect(card.text()).toContain('在租 6 / 在用 9 间')
     expect(card.text()).not.toContain('6 / 10 间')
-    // 房态面板与入住率同一分母：停用房算进总数，不算进可租
+    // 房态面板与入住率同一分母：停用房算进总数，不算进「在用」
     const panel = wrapper.findAll('.panel-header').find((p) => p.text().includes('房态分布'))
-    expect(panel.text()).toContain('共 10 间，9 间可租')
+    expect(panel.text()).toContain('共 10 间，在用 9 间（停用的不算）')
   })
 
   it('已收与回收率跳到该账期的全部账单，不只跳已结清（C-13）', async () => {
@@ -187,12 +187,12 @@ describe('Dashboard KPI 口径', () => {
     // 后端 ledger 的 pending_refund = 2000（押金），多缴 300 独立一栏
     expect(card.text()).toContain('¥2,000')
     expect(card.text()).toContain('¥300')
-    expect(card.text()).toContain('未含在上数')
+    expect(card.text()).toContain('另有多交的房租 ¥300.00 要一起退')
     // 点进去只看还没退完的押金退还单，与卡片数字同一批单（C-13）
     expect(card.attributes('to') || card.attributes('href')).toBe('/bills?status=refund_pending')
   })
 
-  it('没有待退押金时不显示多缴说明', async () => {
+  it('没有要退的押金就不列这一项，也不算进「N 项待处理」', async () => {
     const payload = statsPayload()
     payload.kpi.deposit_refund_pending = 0
     payload.kpi.deposit_overpaid_pending = 0
@@ -200,7 +200,18 @@ describe('Dashboard KPI 口径', () => {
     await flushPromises()
 
     const card = wrapper.findAll('.stat-link, .task-row').find((c) => c.text().includes('待退押金'))
-    expect(card.text()).toContain('没有待退押金')
+    expect(card).toBeUndefined()
+    const count = Number(wrapper.find('.tasks-count b').text())
+    expect(count).toBe(wrapper.findAll('.task-row').length)
+  })
+
+  it('什么都处理完了，待办写一句「今天没有要处理的事」', async () => {
+    const payload = statsPayload()
+    Object.assign(payload.kpi, { overdue_count: 0, expired_pending: 0, expiring_30: 0, repair_open: 0, deposit_refund_pending: 0, deposit_overpaid_pending: 0 })
+    wrapper = mountView(payload)
+    await flushPromises()
+    expect(wrapper.find('[data-test="todo-empty"]').exists()).toBe(true)
+    expect(wrapper.find('.tasks-count b').text()).toBe('0')
   })
 })
 

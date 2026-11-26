@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { nuxtUIStubs, slotStub } from '../test/nuxtUIStubs'
@@ -9,6 +10,13 @@ vi.mock('../api', () => api)
 vi.mock('../stores/app', () => ({ useAppStore: () => ({ setSimpleHome: vi.fn() }) }))
 vi.mock('../stores/meta', () => ({ useMetaStore: () => ({ config: {} }) }))
 const row = (overrides = {}) => ({ lease_id: 9, room_id: 2, room_no: '102', courtyard_name: '东院', tenant_name: '李阿姨', missing: ['electric'], locked: false, bill: null, ...overrides })
+// 真的收款弹窗要读 pinia；这里只看首页把哪张单、下一张交给它
+const PaymentDrawerStub = defineComponent({
+  name: 'PaymentDrawer',
+  props: { billId: { type: Number, default: null }, nextBillId: { type: Number, default: null }, modelValue: Boolean },
+  emits: ['update:modelValue', 'success', 'next'],
+  setup: (props) => () => h('div', { 'data-test': 'payment-drawer', 'data-bill': props.billId, 'data-next': props.nextBillId, 'data-open': String(props.modelValue) }),
+})
 let wrapper
 beforeEach(() => {
   vi.clearAllMocks()
@@ -19,7 +27,7 @@ afterEach(() => wrapper?.unmount())
 async function render() {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }] })
   await router.push('/dashboard')
-  wrapper = mount(SimpleHome, { global: { plugins: [router], stubs: { ...nuxtUIStubs(), PageHeader: slotStub('PageHeader'), IntegrityAlert: true } } })
+  wrapper = mount(SimpleHome, { global: { plugins: [router], stubs: { ...nuxtUIStubs(), PageHeader: slotStub('PageHeader'), IntegrityAlert: true, PaymentDrawer: PaymentDrawerStub } } })
   await flushPromises()
   return router
 }
@@ -53,7 +61,29 @@ describe('简洁首页待办', () => {
     await render()
     expect(wrapper.find('[data-test="task-rent"]').text()).toContain('还差 ¥100.00')
     expect(wrapper.find('[data-test="task-overdue"]').exists()).toBe(false)
-    expect(wrapper.find('[data-test="task-refund"]').text()).toContain('押金 ¥800.00，多缴 ¥20.00')
+    expect(wrapper.find('[data-test="task-refund"]').text()).toContain('押金 ¥800.00，多交的房租 ¥20.00')
+  })
+
+  it('没收齐的户点「收款」就在首页收，收据上接着收下一户', async () => {
+    api.getMonthlyTasks.mockResolvedValue({ period: '2026-11', rows: [
+      row({ missing: [], bill: { id: 31, remaining: 100 } }),
+      row({ lease_id: 10, room_no: '103', missing: [], bill: { id: 32, remaining: 200 } }),
+    ] })
+    const router = await render()
+    await wrapper.find('[data-test="pay-9"]').trigger('click')
+    await flushPromises()
+    const drawer = wrapper.get('[data-test="payment-drawer"]')
+    expect(drawer.attributes('data-bill')).toBe('31')
+    expect(drawer.attributes('data-next')).toBe('32')
+    expect(router.currentRoute.value.path).toBe('/dashboard')
+  })
+
+  it('「谁还欠钱」说几笔过期，点进去就是过期的那几笔', async () => {
+    api.getDashboardStats.mockResolvedValue({ kpi: { overdue_count: 3, overdue_amount: 900 } })
+    const router = await render()
+    await wrapper.find('[data-test="big-owe"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/bills?status=overdue')
   })
 
   it('初次加载失败可重试，不显示虚假的零待办', async () => {

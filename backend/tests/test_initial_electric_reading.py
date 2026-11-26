@@ -411,7 +411,10 @@ def test_rooms_list_reads_meter_chain_in_one_query(client, admin, base_data):
     finally:
         event.remove(engine, "before_cursor_execute", count)
     assert r.status_code == 200 and len(r.json()["data"]["items"]) == 6
-    assert len(seen) == 1, f"meter_reading 查询应只有 1 条，实际 {len(seen)} 条"
+    # 最新读数一条 + 删除护栏（rooms._delete_blockers）按房间分组计数一条：都是整页一次，不随房间数增长
+    chain = [sql for sql in seen if "group by" not in sql.lower() or "count(" not in sql.lower()]
+    assert len(chain) == 1, f"取最新读数的 meter_reading 查询应只有 1 条，实际 {len(chain)} 条"
+    assert len(seen) <= 2, f"meter_reading 查询应是整页固定条数，实际 {len(seen)} 条"
 
 
 def test_meter_list_shows_baseline_as_vacant_segment(client, admin, base_data):

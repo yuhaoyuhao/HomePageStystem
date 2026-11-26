@@ -1,10 +1,10 @@
 <template>
   <div class="data-table-frame" :style="{ '--table-sticky-offset': typeof stickyOffset === 'number' ? `${stickyOffset}px` : stickyOffset }">
-  <p v-if="overflowing" :id="hintId" class="table-scroll-hint"><UIcon name="i-lucide-move-horizontal" />左右滚动可查看全部列</p>
+  <p v-if="overflowing" :id="hintId" class="table-scroll-hint arrive"><UIcon name="i-lucide-move-horizontal" />左右滚动可查看全部列</p>
   <div v-if="stickyHeader" ref="stickyAnchor" class="table-sticky-header" :class="{ active: stickyActive }" aria-hidden="true" inert>
     <div ref="stickyViewport" class="table-sticky-viewport" />
   </div>
-  <UTable ref="tableRef" :data="rows" :columns="tableColumns" :loading="loading" :empty="emptyLabel" class="data-table"
+  <UTable ref="tableRef" :data="rows" :columns="tableColumns" :loading="loading" :empty="emptyLabel" class="data-table" :class="{ 'is-refreshing': loading && rows.length }"
     :tabindex="overflowing ? 0 : undefined" :aria-label="overflowing ? '表格，可左右滚动查看全部列' : undefined" :aria-describedby="overflowing ? hintId : undefined"
     :on-select="selectable ? selectRow : undefined" :ui="{ root: 'data-table-scroll', base: 'business-table', th: 'business-th', td: 'business-td', tfoot: 'business-tfoot' }">
     <template v-for="column in leafColumns" :key="column.id" #[column.slot]="{ row }">
@@ -117,6 +117,9 @@ function selectRow(event, row) {
 .table-sticky-header { position: sticky; top: var(--table-sticky-offset, 0px); z-index: 3; height: 0; visibility: hidden; pointer-events: none; }
 .table-sticky-header.active { visibility: visible; }
 .table-sticky-viewport { overflow: hidden; background: var(--table-header); box-shadow: 0 1px 0 var(--line); }
+/* 翻页、筛选时旧行留在原位淡一层（表头那条加载进度条之外，行本身也说「这是上一份」）；晚一拍才淡，快的请求看不出 */
+:deep(.business-table tbody) { transition: opacity var(--dur-base) var(--ease-out); }
+.data-table.is-refreshing :deep(.business-table tbody) { opacity: var(--stale-opacity); transition-delay: var(--dur-fast); }
 .table-scroll-hint { display: flex; align-items: center; gap: var(--sp-1); margin-bottom: var(--sp-1); font-size: var(--fs-xs); color: var(--text-muted); }
 /* 钉住的格子自己有底色，要和所在行的悬停底色同步过渡，否则整行渐变、它硬切 */
 :deep(.table-pinned-start), :deep(.table-pinned-end) { background: var(--card); transition: background-color var(--dur-fast) var(--ease-out); }

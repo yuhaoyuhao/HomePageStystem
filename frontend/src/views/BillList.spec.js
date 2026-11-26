@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { deferred, noopStub, nuxtUIStubs, slotStub } from '../test/nuxtUIStubs'
 import UDropdownMenu from '@nuxt/ui/components/DropdownMenu.vue'
 import { confirmAction } from '../services/feedback'
@@ -23,12 +23,13 @@ const apiMocks = vi.hoisted(() => ({
   getPeriodSummary: vi.fn(),
 }))
 const routeHolder = vi.hoisted(() => ({ value: null }))
+const routerMock = vi.hoisted(() => ({ replace: vi.fn(() => Promise.resolve()) }))
 const userMock = vi.hoisted(() => ({ isAdmin: false }))
 const metaMock = vi.hoisted(() => ({ courtyards: [], ensure: vi.fn() }))
 const messages = vi.hoisted(() => ({ success: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() }))
 
 vi.mock('../api', () => apiMocks)
-vi.mock('vue-router', () => ({ useRoute: () => routeHolder.value }))
+vi.mock('vue-router', () => ({ useRoute: () => routeHolder.value, useRouter: () => routerMock }))
 vi.mock('../stores/user', () => ({ useUserStore: () => userMock }))
 vi.mock('../stores/meta', () => ({ useMetaStore: () => metaMock }))
 // 没有桩掉 PaymentDrawer 的用例会挂上真的收款弹窗，它要读「是否简洁模式」
@@ -44,6 +45,8 @@ const uiStubs = () => ({
 })
 
 const routeMock = reactive({ query: {} })
+// 每个用例结束都卸掉挂过的列表：漏卸的旧实例还在听地址栏，会把别的用例的计数搅乱
+enableAutoUnmount(afterEach)
 routeHolder.value = routeMock
 
 const { default: BillList } = await import('./BillList.vue')
@@ -65,6 +68,8 @@ const refund = {
   effective_status: 'unpaid',
   // 改金额入口放给谁，由后端按 refund_adjustment.amount_edit_policy 给：all / admin / none
   amount_edit: 'admin',
+  can_void: false,
+  can_refund: false,
 }
 const rent = {
   id: 42,
@@ -83,6 +88,9 @@ const rent = {
   status: 'unpaid',
   effective_status: 'unpaid',
   amount_edit: 'all',
+  // 作废 / 普通退款摆不摆由后端给（bill_service._void_refusal、payment_service.refundable_receipts）
+  can_void: true,
+  can_refund: false,
 }
 
 beforeEach(() => {
@@ -106,10 +114,18 @@ beforeEach(() => {
 })
 
 describe('BillList 更多菜单中的作废', () => {
-  it('只给管理员的未收普通账单提供作废，部分已收、退款和已结清账单不提供', async () => {
+  it('「更多」里的作废、退款只按后端给的 can_void / can_refund 摆，房管员两样都没有', async () => {
     apiMocks.listBills.mockResolvedValue({
-      items: [rent, refund, { ...rent, id: 43, status: 'partial' }, { ...rent, id: 44, status: 'paid' }, { ...rent, id: 45, status: 'voided' }],
-      total: 5, summary: {},
+      items: [
+        rent,
+        refund,
+        { ...rent, id: 43, status: 'partial', amount_received: 100, can_void: false, can_refund: true },
+        { ...rent, id: 44, status: 'paid', amount_received: 1200, can_void: false, can_refund: false },
+        // 收错后撤销、回到待收的单：有过收款记录，后端说不能作废，就不摆
+        { ...rent, id: 46, status: 'unpaid', can_void: false, can_refund: false },
+        { ...rent, id: 45, status: 'voided', can_void: false },
+      ],
+      total: 6, summary: {},
     })
     const staff = mount(BillList, { global: { stubs: uiStubs() } })
     await flushPromises()
@@ -119,8 +135,8 @@ describe('BillList 更多菜单中的作废', () => {
     const admin = mount(BillList, { global: { stubs: uiStubs() } })
     await flushPromises()
     const menus = admin.findAllComponents(UDropdownMenu)
-    expect(menus).toHaveLength(2)
-    expect(menus.map(menu => menu.props('items')[0].map(item => item.label))).toEqual([['作废'], ['作废']])
+    // 桌面表格与手机卡片各一份
+    expect(menus.map(menu => menu.props('items')[0].map(item => item.label))).toEqual([['作废'], ['退款'], ['作废'], ['退款']])
     admin.unmount()
   })
 
@@ -131,12 +147,12 @@ describe('BillList 更多菜单中的作废', () => {
     const action = wrapper.findAllComponents(UDropdownMenu)[0].props('items')[0][0]
     confirmAction.mockResolvedValueOnce(false)
     await action.onSelect()
-    expect(confirmAction).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ title: '作废确认', tone: 'danger' }))
+    expect(confirmAction).toHaveBeenCalledWith(expect.stringContaining('不能恢复'), expect.objectContaining({ title: '作废账单', confirmLabel: '作废', tone: 'danger' }))
     expect(apiMocks.voidBill).not.toHaveBeenCalled()
     apiMocks.voidBill.mockResolvedValueOnce({ id: 42, status: 'voided' })
     await action.onSelect()
     expect(apiMocks.voidBill).toHaveBeenCalledExactlyOnceWith(42)
-    expect(messages.success).toHaveBeenCalledWith('已作废')
+    expect(messages.success).toHaveBeenCalledWith('已作废 ZD20260907002')
     wrapper.unmount()
   })
 })
@@ -253,7 +269,7 @@ describe('BillList 汇总口径', () => {
 
     expect(apiMocks.listBills).toHaveBeenCalledWith(expect.objectContaining({
       period: '2026-08', courtyard_id: 7, room_id: 42, status: 'partial', keyword: 'A103', page: 1,
-    }))
+    }), { silent: true })
     wrapper.unmount()
   })
 
@@ -274,20 +290,19 @@ describe('BillList 汇总口径', () => {
     await wrapper.vm.$nextTick()
 
     // 只改了尚未提交的选择时，旧汇总仍描述旧查询；成功查询后才切换汇总口径。
-    // 前三格是经营口径；第四格是押金结余（负债，不计入经营收入），所以只对前三格断言口径
-    expect(wrapper.vm.billKpis.slice(0, 3).map((card) => card.label)).toEqual(['经营应收', '经营已收', '经营待收'])
-    expect(wrapper.vm.billKpis[3]).toMatchObject({ label: '押金结余（不计经营收入）', tone: 'muted' })
+    // 第一格写明统计范围：没选账期就是全部账期，别当成「本月」读
+    expect(wrapper.vm.billKpis.map((card) => card.label)).toEqual(['经营应收 · 全部账期', '经营已收', '经营待收'])
     await wrapper.vm.reload()
-    expect(wrapper.vm.billKpis.slice(0, 3).map((card) => [card.label, card.value])).toEqual([
-      ['应退金额', 500], ['已退金额', 125], ['待退金额', 375],
+    expect(wrapper.vm.billKpis.map((card) => [card.label, card.value])).toEqual([
+      ['应退金额 · 全部账期', 500], ['已退金额', 125], ['待退金额', 375],
     ])
-    // 押金结余 = 收取 1200 − 已退 125，不并入上面任何一格
-    expect(wrapper.vm.billKpis[3].value).toBe(1075)
+    // 押金不进数据条：前端不自己减出一个「押金结余」（在手押金口径归 deposit_settlement），收取 / 退还只写在说明行
+    expect(wrapper.text()).not.toContain('押金结余')
     expect(wrapper.text()).toContain('押金收取 ¥1,200.00')
-    // 「待退还」Tab（只看没退完的退还单）用同一套退款口径的汇总
+    // 「待退押金」Tab（只看没退完的退还单）用同一套退款口径的汇总
     wrapper.vm.query.status = 'refund_pending'
     await wrapper.vm.$nextTick()
-    expect(wrapper.vm.billKpis.slice(0, 3).map((card) => card.label)).toEqual(['应退金额', '已退金额', '待退金额'])
+    expect(wrapper.vm.billKpis.map((card) => card.label)).toEqual(['应退金额 · 全部账期', '已退金额', '待退金额'])
     wrapper.unmount()
   })
 })
@@ -352,7 +367,7 @@ describe('BillList 筛选回归', () => {
     apiMocks.listBills.mockResolvedValue({ items: [{ ...rent, lease_id: 7, lease_no: 'HT-当前户' }], total: 1, summary: { status_counts: {} } })
     const wrapper = mountList()
     await flushPromises()
-    expect(apiMocks.listBills).toHaveBeenCalledWith(expect.objectContaining({ lease_id: 7, status: 'unpaid' }))
+    expect(apiMocks.listBills).toHaveBeenCalledWith(expect.objectContaining({ lease_id: 7, status: 'unpaid' }), { silent: true })
     expect(wrapper.find('[data-test="lease-filter"]').text()).toContain('HT-当前户')
     apiMocks.exportBills.mockResolvedValue({ blob: new Blob(), totalCount: 1, exportedCount: 1 })
     await wrapper.findAll('button').find((button) => button.text().includes('导出')).trigger('click')
@@ -360,11 +375,11 @@ describe('BillList 筛选回归', () => {
     expect(apiMocks.exportBills).toHaveBeenCalledWith(expect.objectContaining({ lease_id: 7 }))
     routeMock.query = { lease_id: '8' }
     await flushPromises()
-    expect(apiMocks.listBills).toHaveBeenLastCalledWith(expect.objectContaining({ lease_id: 8 }))
+    expect(apiMocks.listBills).toHaveBeenLastCalledWith(expect.objectContaining({ lease_id: 8 }), { silent: true })
     await wrapper.find('[data-test="lease-filter"] button').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="lease-filter"]').exists()).toBe(false)
-    expect(apiMocks.listBills).toHaveBeenLastCalledWith(expect.not.objectContaining({ lease_id: expect.anything() }))
+    expect(apiMocks.listBills).toHaveBeenLastCalledWith(expect.not.objectContaining({ lease_id: expect.anything() }), { silent: true })
     wrapper.unmount()
   })
 
@@ -383,7 +398,7 @@ describe('BillList 筛选回归', () => {
     await wrapper.findAll('button').find((b) => b.text() === '清除房间筛选').trigger('click')
     await flushPromises()
     expect(wrapper.vm.query.room_id).toBeNull()
-    expect(apiMocks.listBills).toHaveBeenLastCalledWith(expect.not.objectContaining({ room_id: expect.anything() }))
+    expect(apiMocks.listBills).toHaveBeenLastCalledWith(expect.not.objectContaining({ room_id: expect.anything() }), { silent: true })
     expect(wrapper.find('.active-filter').exists()).toBe(false)
     wrapper.unmount()
   })
@@ -398,7 +413,7 @@ describe('BillList 筛选回归', () => {
     await select.findAll('option')[0].setSelected()
     await flushPromises()
     expect(wrapper.vm.query.courtyard_id).toBeNull()
-    expect(apiMocks.listBills).toHaveBeenLastCalledWith(expect.not.objectContaining({ courtyard_id: expect.anything() }))
+    expect(apiMocks.listBills).toHaveBeenLastCalledWith(expect.not.objectContaining({ courtyard_id: expect.anything() }), { silent: true })
     metaMock.courtyards = []
     wrapper.unmount()
   })
@@ -408,14 +423,14 @@ describe('BillList 筛选回归', () => {
     const wrapper = mountList()
     await flushPromises()
     const tabs = wrapper.vm.billTabs
-    expect(tabs.map((tab) => tab.label)).toEqual(['全部', '待收', '逾期', '部分已收', '已收', '已作废', '押金退还', '待退还'])
+    expect(tabs.map((tab) => tab.label)).toEqual(['全部', '待收', '逾期', '部分已收', '已收', '已作废', '押金退还', '待退押金'])
     expect(tabs.find((tab) => tab.value === 'refund').count).toBe(3)
     expect(tabs.find((tab) => tab.value === 'refund_pending').count).toBe(1)
     expect(tabs.find((tab) => tab.value === 'paid').count).toBeUndefined()
     wrapper.unmount()
   })
 
-  it('Safari 文本账期「2026/9」规范成 2026-09 后再查询，非法值给中文提示并恢复', async () => {
+  it('Safari 文本账期「2026/9」规范成 2026-09 后再查询，认不出的写法给中文提示、不重查', async () => {
     const wrapper = mountList()
     await flushPromises()
     // jsdom 的 month 输入框会像 Chrome 一样丢弃非法值；这里直接模拟 Safari 退化成文本框后的输入
@@ -429,11 +444,13 @@ describe('BillList 筛选回归', () => {
     }
     await type('2026/9')
     expect(wrapper.vm.query.period).toBe('2026-09')
-    expect(apiMocks.listBills).toHaveBeenLastCalledWith(expect.objectContaining({ period: '2026-09' }))
+    expect(apiMocks.listBills).toHaveBeenLastCalledWith(expect.objectContaining({ period: '2026-09' }), { silent: true })
 
-    await type('9月份')
-    expect(messages.warning).toHaveBeenCalledWith('账期格式应为 YYYY-MM，例如 2026-09')
+    const calls = apiMocks.listBills.mock.calls.length
+    await type('下个月')
+    expect(messages.warning).toHaveBeenCalledWith('请写年和月，例如 2026-09，或点右边的日历选')
     expect(wrapper.vm.query.period).toBe('2026-09')
+    expect(apiMocks.listBills.mock.calls.length).toBe(calls)
     wrapper.unmount()
   })
 })
@@ -455,34 +472,52 @@ describe('BillList 退款方式', () => {
 describe('BillList 普通账单退款', () => {
   it('管理员从原收款流水选择退款方式并提交普通退款', async () => {
     userMock.isAdmin = true
-    const paid = { ...rent, amount_received: 80, status: 'partial', effective_status: 'partial' }
+    const paid = { ...rent, amount_received: 80, status: 'partial', effective_status: 'partial', can_void: false, can_refund: true }
     apiMocks.listBills.mockResolvedValue({ items: [paid], total: 1, summary: {} })
     apiMocks.getBill.mockResolvedValue({
       ...paid,
-      payments: [{ id: 501, direction: 'in', voucher_no: 'SJ-1', paid_at: '2026-09-02 10:00:00', refundable_amount: 30, pay_method_label: '现金' }],
+      payments: [{ id: 501, direction: 'in', voucher_no: 'SJ-1', paid_at: '2026-09-02 10:00:00', amount: 80, pay_method: 'wechat', refundable_amount: 30, pay_method_label: '微信' }],
     })
     apiMocks.refundPayment.mockResolvedValue({ payment: { id: 601, amount: -20 } })
     const wrapper = mountList()
     await flushPromises()
 
-    const button = wrapper.findAll('button').find((item) => item.text() === '退款')
-    expect(button).toBeTruthy()
-    await button.trigger('click')
+    // 退款收在「更多」里，不和收款挤在一起
+    const menu = wrapper.findAllComponents(UDropdownMenu)[0]
+    const action = menu.props('items')[0].find((item) => item.label === '退款')
+    expect(action).toBeTruthy()
+    await action.onSelect()
     await flushPromises()
     expect(apiMocks.getBill).toHaveBeenCalledWith(paid.id)
     expect(wrapper.vm.ordinaryRefundVisible).toBe(true)
     expect(wrapper.vm.ordinaryRefundForm.payment_id).toBe(501)
     expect(wrapper.vm.ordinaryRefundForm.amount).toBe(30)
+    // 微信收的默认微信退；只有一笔能退时直接写出来，不让人再选
+    expect(wrapper.vm.ordinaryRefundForm.pay_method).toBe('wechat')
+    expect(wrapper.find('[data-test="refund-only-payment"]').text()).toContain('最多可退 ¥30.00')
 
+    // 多敲一个 0：不悄悄夹成全部可退，错误写在金额框上，不提交
+    wrapper.vm.ordinaryRefundForm.amount = 300
+    await wrapper.vm.submitOrdinaryRefund()
+    expect(apiMocks.refundPayment).not.toHaveBeenCalled()
+    expect(wrapper.vm.ordinaryRefundAmountError).toBe('这笔收款最多还能退 ¥30.00')
+
+    // 钱往外走先复述，取消就不退
     wrapper.vm.ordinaryRefundForm.amount = 20
     wrapper.vm.ordinaryRefundForm.effect = 'discount'
+    confirmAction.mockResolvedValueOnce(false)
+    await wrapper.vm.submitOrdinaryRefund()
+    expect(confirmAction).toHaveBeenLastCalledWith(expect.stringContaining('¥20.00'), expect.objectContaining({ title: '确认退款', tone: 'danger' }))
+    expect(apiMocks.refundPayment).not.toHaveBeenCalled()
+
     await wrapper.vm.submitOrdinaryRefund()
     expect(apiMocks.refundPayment).toHaveBeenCalledWith(42, 501, expect.objectContaining({
       amount: 20,
       effect: 'discount',
+      pay_method: 'wechat',
       idempotency_key: expect.stringContaining('ordinary-refund-42-501-'),
     }))
-    expect(messages.success).toHaveBeenCalledWith('已退款并同步减免应收')
+    expect(messages.success).toHaveBeenCalledWith('已退 ¥20.00，应收同步减少')
     wrapper.unmount()
   })
 
@@ -498,7 +533,7 @@ describe('BillList 普通账单退款', () => {
 })
 
 describe('BillList 收据撤销与重签', () => {
-  it('管理员分享后可以撤销并重新签发当前账单收据', async () => {
+  it('管理员在收据弹窗里重新出一张、作废链接；行上不再挂这两个按钮', async () => {
     userMock.isAdmin = true
     const paid = { ...rent, amount_received: 100, status: 'partial', effective_status: 'partial' }
     apiMocks.listBills.mockResolvedValue({ items: [paid], total: 1, summary: {} })
@@ -514,21 +549,72 @@ describe('BillList 收据撤销与重签', () => {
     await share.trigger('click')
     await flushPromises()
     expect(wrapper.vm.receiptCodeFor(paid.id)).toBe('old-code')
+    expect(wrapper.findAll('button').some((item) => ['重签收据', '撤销收据'].includes(item.text()))).toBe(false)
 
-    const reissue = wrapper.findAll('button').find((item) => item.text() === '重签收据')
-    expect(reissue).toBeTruthy()
-    await reissue.trigger('click')
+    const dialog = wrapper.findComponent({ name: 'ReceiptShareDialog' })
+    expect(dialog.vm.$attrs.manageable).toBe(true)
+    dialog.vm.$emit('reissue')
     await flushPromises()
-    expect(apiMocks.reissueReceipt).toHaveBeenCalledWith(paid.id, expect.any(Object))
+    expect(apiMocks.reissueReceipt).toHaveBeenCalledWith(paid.id, expect.objectContaining({ code: 'old-code' }))
     expect(wrapper.vm.receiptCodeFor(paid.id)).toBe('new-code')
 
-    const revoke = wrapper.findAll('button').find((item) => item.text() === '撤销收据')
-    expect(revoke).toBeTruthy()
-    await revoke.trigger('click')
+    dialog.vm.$emit('revoke')
     await flushPromises()
+    expect(confirmAction).toHaveBeenLastCalledWith(expect.stringContaining('不能恢复'), expect.objectContaining({ confirmLabel: '作废链接', tone: 'danger' }))
     expect(apiMocks.revokeReceipt).toHaveBeenCalledWith('new-code', expect.any(Object))
     expect(wrapper.vm.receiptCodeFor(paid.id)).toBe('')
     wrapper.unmount()
+  })
+
+  it('整单收据签发后又收过钱：照给现有链接并说明已过时；重签（会作废旧链接）由管理员自己点，不替人做', async () => {
+    const paid = { ...rent, amount_received: 1200, status: 'paid', effective_status: 'paid' }
+    apiMocks.listBills.mockResolvedValue({ items: [paid], total: 1, summary: {} })
+    apiMocks.listReceiptStatus.mockResolvedValue([{ code: 'old-code', payment_id: null, active: true, stale: true }])
+    apiMocks.reissueReceipt.mockResolvedValue({ old_code: 'old-code', code: 'fresh-code', revoked: true })
+
+    const staff = mountList()
+    await flushPromises()
+    await staff.findAll('button').find((item) => item.text() === '收据').trigger('click')
+    await flushPromises()
+    expect(apiMocks.reissueReceipt).not.toHaveBeenCalled()
+    expect(staff.vm.receiptCode).toBe('old-code')
+    expect(staff.vm.receiptHint).toContain('请让管理员重新签发')
+    staff.unmount()
+
+    userMock.isAdmin = true
+    const admin = mountList()
+    await flushPromises()
+    await admin.findAll('button').find((item) => item.text() === '收据').trigger('click')
+    await flushPromises()
+    expect(apiMocks.reissueReceipt).not.toHaveBeenCalled()
+    expect(admin.vm.receiptCode).toBe('old-code')
+    expect(admin.vm.receiptHint).toContain('重新出一张')
+    admin.unmount()
+  })
+
+  it('只剩被撤销的收据：管理员直接重签，房管员被告知找管理员，不去撞 409', async () => {
+    const paid = { ...rent, amount_received: 1200, status: 'paid', effective_status: 'paid' }
+    apiMocks.listBills.mockResolvedValue({ items: [paid], total: 1, summary: {} })
+    apiMocks.listReceiptStatus.mockResolvedValue([{ code: 'gone', payment_id: null, active: false, stale: false }])
+    apiMocks.reissueReceipt.mockResolvedValue({ old_code: 'gone', code: 'again', revoked: true })
+
+    const staff = mountList()
+    await flushPromises()
+    await staff.findAll('button').find((item) => item.text() === '收据').trigger('click')
+    await flushPromises()
+    expect(apiMocks.createReceipt).not.toHaveBeenCalled()
+    expect(messages.warning).toHaveBeenCalledWith('这张账单的收据被管理员撤销了，请联系管理员重新签发')
+    staff.unmount()
+
+    userMock.isAdmin = true
+    const admin = mountList()
+    await flushPromises()
+    await admin.findAll('button').find((item) => item.text() === '收据').trigger('click')
+    await flushPromises()
+    expect(apiMocks.createReceipt).not.toHaveBeenCalled()
+    expect(apiMocks.reissueReceipt).toHaveBeenCalledWith(paid.id, expect.not.objectContaining({ code: expect.anything() }))
+    expect(admin.vm.receiptCode).toBe('again')
+    admin.unmount()
   })
 
   it('刷新后先查询收据状态，已有整单收据时不重复签发', async () => {
@@ -581,7 +667,9 @@ describe('BillList 调整账单（D2 / D4）与多缴说明', () => {
     wrapper.vm.openEdit(paidRent)
     await flushPromises()
     expect(wrapper.vm.editAmountLocked).toBe(true)
-    expect(wrapper.find('[data-test="edit-hint"]').text()).toContain('已结清，金额不能再改')
+    expect(wrapper.find('[data-test="edit-hint"]').text()).toContain('已经收清，金额不能再改')
+    // 说明和提示不再打架：金额锁着时只说能改什么
+    expect(wrapper.vm.editDescription).toBe('这张单只能改应缴日和备注。')
     wrapper.vm.editForm.remark = '现金已交房东'
     await wrapper.vm.saveEdit()
     expect(apiMocks.updateBill).toHaveBeenCalledWith(48, expect.objectContaining({ remark: '现金已交房东', amount_due: 1200 }))
@@ -616,7 +704,8 @@ describe('BillList 调整账单（D2 / D4）与多缴说明', () => {
     wrapper.vm.editForm.amount_due = 599.99
     await wrapper.vm.saveEdit()
     expect(apiMocks.updateBill).not.toHaveBeenCalled()
-    expect(messages.warning).toHaveBeenCalledWith('新应收不能低于已收金额 ¥600.00；等于已收即结清（抹零）')
+    // 错误写在金额框上，不只是一条提示
+    expect(wrapper.vm.editAmountError).toBe('新应收不能低于已收金额 ¥600.00；等于已收即结清（抹零）')
 
     wrapper.vm.editForm.amount_due = 600
     await wrapper.vm.saveEdit()
@@ -661,7 +750,7 @@ describe('BillList 调整账单（D2 / D4）与多缴说明', () => {
     wrapper.unmount()
   })
 
-  it('U-11：出账结果里有被跳过的合同时，提示合同号与原因', async () => {
+  it('U-11：出账结果里有被跳过的合同时，结果留在弹窗里列出合同号与原因', async () => {
     userMock.isAdmin = true
     listWith([])
     apiMocks.generateBills.mockResolvedValue({
@@ -670,11 +759,25 @@ describe('BillList 调整账单（D2 / D4）与多缴说明', () => {
     })
     const wrapper = mountList()
     await flushPromises()
+    wrapper.vm.openGenerate()
     wrapper.vm.genPeriod = '2026-09'
     await wrapper.vm.doGenerate()
-    expect(messages.success).toHaveBeenCalledWith('生成完成，共 3 笔账单')
-    expect(messages.warning).toHaveBeenCalledWith(expect.stringContaining('HT-9'))
-    expect(messages.warning).toHaveBeenCalledWith(expect.stringContaining('超过单张账单金额上限'))
+    await flushPromises()
+    expect(messages.success).toHaveBeenCalledWith('已生成 3 张账单')
+    // 跳过的名单不靠 5 秒就消失的提示：弹窗不关，结果写在里面
+    expect(wrapper.vm.genVisible).toBe(true)
+    const result = wrapper.find('[data-test="gen-result"]').text()
+    expect(result).toContain('新出了 3 张账单')
+    expect(result).toContain('HT-9')
+    expect(result).toContain('超过单张账单金额上限')
+
+    // 一张都没新出：直接说之前都出过了，不写「共 0 笔」
+    apiMocks.generateBills.mockResolvedValue({ period: '2026-09', created_count: 0, skipped: [] })
+    wrapper.vm.openGenerate()
+    wrapper.vm.genPeriod = '2026-09'
+    await wrapper.vm.doGenerate()
+    await flushPromises()
+    expect(wrapper.find('[data-test="gen-result"]').text()).toContain('之前都出过了')
     wrapper.unmount()
   })
 
@@ -752,6 +855,47 @@ describe('BillList 展示与异步操作护栏', () => {
     expect(wrapper.vm.query.room_id).toBe(2)
     expect(wrapper.vm.payTarget).toBe(42)
     expect(wrapper.vm.payVisible).toBe(true)
+    // 打开后从地址栏拿掉 pay_bill_id：按返回、刷新不会对已收清的单再弹一次；别的筛选留着
+    expect(routerMock.replace).toHaveBeenCalledWith({ query: { period: '2026-10', room_id: '2' } })
+    wrapper.unmount()
+  })
+
+  it('列表自己把筛选写回地址栏时不重查、不回第一页；别处改了地址栏才按它重查', async () => {
+    const wrapper = mountList()
+    await flushPromises()
+    wrapper.vm.query.page = 3
+    await wrapper.vm.load()
+    const calls = apiMocks.listBills.mock.calls.length
+    // 模拟 syncRoute 写回的地址：值和当前查询一样
+    routeMock.query = { page: '3' }
+    await flushPromises()
+    expect(apiMocks.listBills.mock.calls.length).toBe(calls)
+    expect(wrapper.vm.query.page).toBe(3)
+    // 命令面板跳来一个新状态：按它查、回第一页
+    routeMock.query = { status: 'overdue' }
+    await flushPromises()
+    expect(apiMocks.listBills).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'overdue', page: 1 }), { silent: true })
+    wrapper.unmount()
+  })
+
+  it('登记押金退还先复述退给谁多少，登记后直接给退款收据', async () => {
+    userMock.isAdmin = true
+    apiMocks.refundBill.mockResolvedValue({ bill: { ...refund, amount_received: 500 }, payment: { id: 77, amount: 500 } })
+    apiMocks.createReceipt.mockResolvedValue({ code: 'refund-rcpt' })
+    const wrapper = mountList()
+    await flushPromises()
+    wrapper.vm.openRefund(refund)
+    await flushPromises()
+    confirmAction.mockResolvedValueOnce(false)
+    await wrapper.vm.submitRefund()
+    expect(confirmAction).toHaveBeenLastCalledWith(expect.stringContaining('张三'), expect.objectContaining({ title: '确认已退押金', tone: 'danger' }))
+    expect(apiMocks.refundBill).not.toHaveBeenCalled()
+    await wrapper.vm.submitRefund()
+    await flushPromises()
+    expect(apiMocks.refundBill).toHaveBeenCalledWith(41, expect.objectContaining({ amount: 500 }))
+    expect(apiMocks.createReceipt).toHaveBeenCalledWith(41, 77)
+    expect(wrapper.vm.receiptCode).toBe('refund-rcpt')
+    expect(wrapper.vm.receiptVisible).toBe(true)
     wrapper.unmount()
   })
 
@@ -878,7 +1022,7 @@ describe('BillList 展示与异步操作护栏', () => {
     expect(wrapper.vm.receiptVisible).toBe(false)
   })
 
-  it('手机深链的活动筛选芯片始终可见，更多表单可折叠，未提交关键词仍保留', async () => {
+  it('手机深链的活动筛选芯片始终可见，更多表单可折叠，搜索输入即搜', async () => {
     metaMock.courtyards = [{ id: 7, name: '南门院' }]
     routeMock.query = { status: 'refund_pending', period: '2026-08', courtyard_id: '7', room_id: '42', keyword: 'A103' }
     apiMocks.listBills.mockResolvedValue({ items: [{ ...rent, room_id: 42 }], total: 1, summary: { status_counts: {} } })
@@ -887,7 +1031,7 @@ describe('BillList 展示与异步操作护栏', () => {
 
     expect(wrapper.vm.mobileMoreVisible).toBe(false)
     expect(wrapper.find('.mobile-more-filters').exists()).toBe(false)
-    expect(wrapper.find('.mobile-active-filters').text()).toContain('待退还')
+    expect(wrapper.find('.mobile-active-filters').text()).toContain('待退押金')
     expect(wrapper.find('.mobile-active-filters').text()).toContain('2026-08')
     expect(wrapper.find('.mobile-active-filters').text()).toContain('A103')
     expect(wrapper.vm.mobileBillTabs.map((tab) => tab.value)).toContain('refund_pending')
@@ -904,14 +1048,16 @@ describe('BillList 展示与异步操作护栏', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.find('.mobile-more-filters').exists()).toBe(false)
 
-    // 未提交的搜索草稿保留在 query 中，并在折叠表单外明确标成待查询。
+    // 搜索输入即搜：不再有「待查询」这一层，停手一会儿就按新关键词查
+    vi.useFakeTimers()
     wrapper.vm.query.keyword = 'draft-keyword'
     await wrapper.vm.$nextTick()
-    expect(wrapper.find('.mobile-pending-filters').text()).toContain('待查询：搜索 draft-keyword')
-    expect(wrapper.find('.mobile-active-filters').text()).toContain('A103')
-    await wrapper.find('.mobile-pending-filters button[aria-label="清除待查询搜索"]').trigger('click')
+    expect(wrapper.find('.mobile-pending-filters').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(350)
+    vi.useRealTimers()
     await flushPromises()
-    expect(wrapper.vm.query.keyword).toBe('')
+    expect(apiMocks.listBills).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: 'draft-keyword', page: 1 }), { silent: true })
+    expect(wrapper.find('.mobile-active-filters').text()).toContain('draft-keyword')
 
     await wrapper.find('.mobile-active-filters button[aria-label="清除状态筛选"]').trigger('click')
     await flushPromises()
@@ -939,6 +1085,15 @@ describe('BillList 账期月柱', () => {
     // 填充按已收占应收的比例：400/1000 = 40%，2000/2000 = 100%
     expect(bars[0].find('.mb-fill').attributes('style')).toContain('height: 40%')
     expect(bars[1].find('.mb-fill').attributes('style')).toContain('height: 100%')
+    // 没选账期时没有柱子是「选中」的：列表看的是全部账期，别标得像在看本月
+    expect(wrapper.findAll('.mb-col.is-active')).toHaveLength(0)
+    await bars[0].trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.mb-col.is-active').map((bar) => bar.text())).toEqual(['09'])
+    // 再点一次回到全部账期
+    await bars[0].trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.query.period).toBe('')
     wrapper.unmount()
   })
 

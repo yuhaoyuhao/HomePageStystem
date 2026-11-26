@@ -38,8 +38,10 @@
                 <!-- 自己的账号不给停用 / 删除：后端一律拒绝（不能管理或删除自己），点了必然 400（C-19） -->
                 <template v-if="!isSelf(row)">
                   <UButton v-if="row.locked" color="warning" variant="ghost" @click="unlock(row)">解除锁定</UButton>
-                  <UButton v-else color="neutral" variant="ghost" @click="toggleUser(row)">{{ row.status === 1 ? '停用' : '启用' }}</UButton>
-                  <UButton color="error" variant="ghost" @click="removeUser(row)">删除</UButton>
+                  <UButton v-else color="neutral" variant="ghost" :loading="togglingUserId === row.id" @click="toggleUser(row)">{{ row.status === 1 ? '停用' : '启用' }}</UButton>
+                  <!-- 用过系统的账号后端不让删（ADR-0006：日志、收款记着它的 ID），按钮点了必被拒，就不摆 -->
+                  <UButton v-if="row.deletable" color="error" variant="ghost" @click="removeUser(row)">删除</UButton>
+                  <span v-else-if="row.deletable === false" class="text-muted self-note" title="用过系统的账号要留着对账，只能停用">只能停用</span>
                 </template>
                 <span v-else class="text-muted self-note">当前登录</span>
               </div>
@@ -52,10 +54,10 @@
         <section class="page-card summary-card">
           <div class="panel-header"><div><h2>业务参数</h2><p class="text-muted">设置与租赁相关的业务规则</p></div><UButton color="neutral" variant="outline" @click="tab = 'config'">编辑参数</UButton></div>
           <div class="summary-list">
-            <div><UIcon name="i-lucide-clock-3" /><span><strong>到期提前提醒</strong><small>在合同到期前提醒</small></span><b class="num">{{ configForm.reminder_days }} 天</b></div>
-            <div><UIcon name="i-lucide-calendar-days" /><span><strong>逾期宽限天数</strong><small>逾期后仍视为正常的宽限期</small></span><b class="num">{{ configForm.overdue_grace_days }} 天</b></div>
-            <div><UIcon name="i-lucide-droplets" /><span><strong>每月水费单价</strong><small>大人 / 小孩分开计价</small></span><b class="num">{{ money(configForm.water_fee_per_adult) }} / {{ money(configForm.water_fee_per_child) }}</b></div>
-            <div><UIcon name="i-lucide-zap" /><span><strong>新签电费押金默认</strong><small>签约页电费押金的默认值</small></span><b class="num">{{ money(configForm.electric_deposit_default) }}</b></div>
+            <div><UIcon name="i-lucide-clock-3" /><span><strong>到期提前提醒</strong><small>在合同到期前提醒</small></span><b class="num">{{ savedConfig.reminder_days }} 天</b></div>
+            <div><UIcon name="i-lucide-calendar-days" /><span><strong>逾期宽限天数</strong><small>逾期后仍视为正常的宽限期</small></span><b class="num">{{ savedConfig.overdue_grace_days }} 天</b></div>
+            <div><UIcon name="i-lucide-droplets" /><span><strong>每月水费单价</strong><small>大人 / 小孩分开计价</small></span><b class="num">{{ money(savedConfig.water_fee_per_adult) }} / {{ money(savedConfig.water_fee_per_child) }}</b></div>
+            <div><UIcon name="i-lucide-zap" /><span><strong>新签电费押金默认</strong><small>签约页电费押金的默认值</small></span><b class="num">{{ money(savedConfig.electric_deposit_default) }}</b></div>
           </div>
         </section>
         <section class="page-card summary-card">
@@ -115,7 +117,11 @@
               <p>应缴日后第 <b class="num">{{ Number(configForm.overdue_grace_days) + 1 }}</b> 天仍未收齐，账单转为「逾期」（宽限 <b class="num">{{ configForm.overdue_grace_days }}</b> 天，宽限期内的账单不算逾期）。</p>
               <p>按现在的单价，3 位大人 + 1 位小孩每月水费 <b class="num">{{ money(Number(configForm.water_fee_per_adult) * 3 + Number(configForm.water_fee_per_child)) }}</b>。</p>
             </div>
-            <div class="form-footer"><UButton color="primary" :loading="configSaving" @click="saveConfig">保存参数</UButton></div>
+            <div class="form-footer">
+              <UButton color="primary" :loading="configSaving" :disabled="!configDirty" @click="saveConfig">{{ configDirty ? '保存参数' : '参数已保存' }}</UButton>
+              <UButton v-if="configDirty" color="neutral" variant="ghost" :disabled="configSaving" @click="discardConfig">放弃修改</UButton>
+              <span v-if="configDirty" class="text-muted config-dirty-note" role="status">有改动还没保存</span>
+            </div>
           </template>
         </section>
 
@@ -149,12 +155,15 @@
           <UFormField label="日志模块"><USelect v-model="logModuleFilter" :items="logModuleOptions" value-key="value" @update:model-value="onLogModuleChange" /></UFormField>
           <div class="date-range"><UFormField label="开始日期"><UInput v-model="logDateStart" type="date" @change="onLogDateChange" /></UFormField><UFormField label="结束日期"><UInput v-model="logDateEnd" type="date" @change="onLogDateChange" /></UFormField></div>
         </div>
-        <LoadState :error="logError" :loading="logLoading" shape="table" :empty="!logs.length" error-description="日志加载失败，请检查网络后重试" empty-description="暂无日志" @retry="loadLogs" />
+        <LoadState :error="logError" :loading="logLoading" shape="table" :empty="!logs.length" error-description="日志加载失败，请检查网络后重试" :empty-description="logFiltered ? '这个范围内没有日志' : '还没有操作日志'" @retry="loadLogs">
+          <UButton v-if="logFiltered" color="neutral" variant="outline" icon="i-lucide-x" @click="clearLogFilters">清除筛选</UButton>
+        </LoadState>
         <template v-if="!logLoading && !logError && logs.length">
           <DataTable :rows="logs" :columns="logColumns" :loading="logLoading" empty-label="暂无日志">
             <template #created_at="{ row }"><span class="num">{{ formatDateTime(row.created_at, true) }}</span></template>
             <template #module="{ row }"><span class="module-chip">{{ row.module }}</span></template>
-            <template #detail="{ row }"><span class="log-detail num">{{ JSON.stringify(row.detail) }}</span></template>
+            <!-- 后端翻好的一句中文（detail_text）；旧接口没有时才退回原文 -->
+            <template #detail="{ row }"><span class="log-detail">{{ (row.detail_text ?? (row.detail ? JSON.stringify(row.detail) : '')) || '—' }}</span></template>
             <template #ip="{ row }"><span class="num">{{ row.ip || '—' }}</span></template>
           </DataTable>
         </template>
@@ -195,30 +204,32 @@
     <template v-else>
       <section class="page-card section-card">
         <div class="panel-header"><div><h2>数据自检</h2><p class="text-muted">检查账务、房态等核心数据的一致性，只报告不自动修改数据</p></div><UButton color="primary" icon="i-lucide-refresh-cw" :loading="integrityLoading" @click="recheckIntegrity">重新检查</UButton></div>
-        <LoadState :error="integrityError" :loading="integrityLoading" :empty="false" error-description="数据自检失败，请重试" @retry="runIntegrity" />
-        <template v-if="!integrityLoading && !integrityError && integrity">
-          <div class="integrity-banner" :class="integrity.ok ? 'healthy' : 'broken'"><UIcon :name="integrity.ok ? 'i-lucide-circle-check' : 'i-lucide-circle-alert'" /><div><strong>{{ integrity.ok ? '数据状态正常' : `发现 ${integrityIssueCount} 项异常` }}</strong><span>检查时间：{{ formatDateTime(integrity.checked_at, true) }}</span></div></div>
+        <!-- 骨架只给第一次。重算一间房、重新检查时清单留在原位淡一层：几十毫秒的请求不该让整页闪一下、滚动位置归零 -->
+        <LoadState :error="integrityError" :loading="integrityLoading && !integrity" :empty="false" error-description="数据自检失败，请重试" @retry="runIntegrity" />
+        <div v-if="!integrityError && integrity" class="is-stale-able" :class="{ 'is-stale': integrityLoading }" :aria-busy="integrityLoading || undefined">
+          <div :key="String(integrity.ok)" class="integrity-banner arrive" :class="integrity.ok ? 'healthy' : 'broken'"><UIcon :name="integrity.ok ? 'i-lucide-circle-check' : 'i-lucide-circle-alert'" /><div><strong>{{ integrity.ok ? '数据状态正常' : `发现 ${integrityIssueCount} 项异常` }}</strong><span>检查时间：{{ formatDateTime(integrity.checked_at, true) }}</span></div></div>
           <div v-if="integrityIssues.length" class="integrity-issues">
             <article v-for="issue in integrityIssues" :key="issue.key" class="integrity-issue">
               <div class="panel-header"><h3>{{ issue.title || issue.label || issue.key }}</h3><StatusBadge :map="INTEGRITY_STATUS" status="error" :label="`${issue.violations ?? issue.samples?.length ?? 0} 项`" strong /></div>
               <p v-if="issue.advice" class="text-muted">建议：{{ issue.advice }}</p>
-              <ul v-if="issue.samples?.length"><li v-for="(sample, index) in issue.samples" :key="index">
+              <!-- 重算好的那一条滑走、下面的补上来；按内容给 key，滑走的才是修好的那条，不是最后一条 -->
+              <TransitionGroup v-if="issue.samples?.length" tag="ul" name="list" class="list-host" @before-leave="pinLeaving"><li v-for="(sample, index) in issue.samples" :key="issue.key + ':' + sample">
                 <span>{{ sample }}</span>
                 <!-- 去哪儿处理由后端按条给（targets 与 samples 一一对应）；自检只报告，改数据在对应页面做 -->
                 <span class="integrity-actions">
                   <UButton v-if="canFixRoom(issue, issue.targets?.[index])" size="xs" color="primary" variant="soft" :loading="fixingRoomId === issue.targets[index].room_id" @click="fixRoom(issue.targets[index])">按合同重算房态</UButton>
-                  <UButton v-if="issueLink(issue.targets?.[index])" size="xs" color="neutral" variant="outline" trailing-icon="i-lucide-arrow-right" @click="router.push(issueLink(issue.targets[index]).to)">{{ issueLink(issue.targets[index]).label }}</UButton>
+                  <UButton v-if="issueLink(issue.targets?.[index])" size="xs" color="neutral" variant="outline" trailing-icon="i-lucide-arrow-right" :to="issueLink(issue.targets[index]).to">{{ issueLink(issue.targets[index]).label }}</UButton>
                 </span>
-              </li></ul>
+              </li></TransitionGroup>
               <p v-if="issue.has_more" class="text-muted integrity-more">条数太多，这里列出前 {{ issue.samples.length }} 条，共 {{ issue.violations }} 条。</p>
             </article>
           </div>
-          <div v-else class="empty-copy">未发现异常数据，可以继续正常操作。</div>
-        </template>
+          <div v-else class="empty-copy arrive">未发现异常数据，可以继续正常操作。</div>
+        </div>
       </section>
     </template>
 
-    <DialogPanel v-model="userVisible" :title="userForm.id ? '编辑用户' : '新增用户'" description="管理员创建的初始密码仅用于首次登录" :busy="userSaving" width="560px">
+    <DialogPanel v-model="userVisible" :title="userForm.id ? '编辑用户' : '新增用户'" description="管理员创建的初始密码仅用于首次登录" :busy="userSaving" :dirty="userDirty" width="560px">
       <div class="form-stack">
         <UFormField label="登录名" required><UInput v-model="userForm.username" :disabled="!!userForm.id" /></UFormField>
         <UFormField label="姓名" required><UInput v-model="userForm.real_name" /></UFormField>
@@ -235,15 +246,19 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { pinLeaving } from '../utils/motion'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { listUsers, createUser, updateUser, resetUserPassword, unlockUser, deleteUser, listLogs, listLogModules, getConfig, updateConfig, downloadImportTemplate, importPreview, importCommit, getSystemInvariants, fixRoomStatus, backfillElectricDeposit } from '../api'
 import { handledByRequestLayer } from '../api/request'
 import { useListPage } from '../composables/useListPage'
 import { useMetaStore } from '../stores/meta'
 import { useUserStore } from '../stores/user'
 import { notify, confirmAction, promptAction } from '../services/feedback'
-import { money } from '../utils/format'
+import { formatDateTime, money } from '../utils/format'
+import { issueLink } from '../utils/integrityLinks'
+import { useFormSnapshot } from '../utils/formSnapshot'
+import { registerUnsaved } from '../utils/unsaved'
 import { saveBlob } from '../utils/download'
 import PageHeader from '../components/ui/PageHeader.vue'
 import DataTable from '../components/ui/DataTable.vue'
@@ -255,7 +270,8 @@ import SectionTabs from '../components/ui/SectionTabs.vue'
 
 const meta = useMetaStore()
 const userStore = useUserStore()
-const tab = ref('users')
+const route = useRoute()
+const router = useRouter()
 const tabs = [
   { label: '用户管理', value: 'users', icon: 'i-lucide-users' },
   { label: '业务参数', value: 'config', icon: 'i-lucide-sliders-horizontal' },
@@ -263,6 +279,32 @@ const tabs = [
   { label: '数据导入', value: 'imports', icon: 'i-lucide-file-up' },
   { label: '数据自检', value: 'integrity', icon: 'i-lucide-shield-check' },
 ]
+// 页签进地址栏：从自检页点「查看账单」处理完按返回，回到的还是自检页；工作台也能直接链到这里
+const tabFromRoute = () => {
+  const value = Array.isArray(route?.query?.tab) ? route.query.tab[0] : route?.query?.tab
+  return tabs.some((item) => item.value === value) ? value : 'users'
+}
+const shownTab = ref(tabFromRoute())
+// 业务参数改了没保存就切走：先问一句，免得以为改好了
+const tab = computed({
+  get: () => shownTab.value,
+  set: async (value) => {
+    if (value === shownTab.value) return
+    if (shownTab.value === 'config' && configDirty.value && !(await confirmLeaveConfig())) return
+    shownTab.value = value
+  },
+})
+watch(shownTab, (value) => {
+  if (!router?.replace || tabFromRoute() === value) return
+  const query = { ...(route?.query || {}) }
+  if (value === 'users') delete query.tab
+  else query.tab = value
+  router.replace({ query }).catch(() => {})
+})
+watch(() => route?.query?.tab, () => {
+  const next = tabFromRoute()
+  if (next !== shownTab.value) shownTab.value = next
+})
 const ROLE_STATUS = { admin: { label: '管理员', type: 'primary' }, staff: { label: '房管员', type: 'info' } }
 const USER_STATUS = {
   enabled: { label: '启用', type: 'success' }, disabled: { label: '停用', type: 'danger' },
@@ -279,6 +321,7 @@ const usersError = ref(null)
 const userSaving = ref(false)
 const userVisible = ref(false)
 const userForm = reactive({ id: null, username: '', real_name: '', password: '', phone: '', role: 'staff' })
+const { take: snapshotUser, dirty: userDirty } = useFormSnapshot(userForm)
 const userColumns = [
   { key: 'username', label: '登录名', width: '132px' }, { key: 'real_name', label: '姓名', width: '132px' },
   { key: 'role', label: '角色', width: '112px' }, { key: 'phone', label: '手机', width: '148px' },
@@ -303,6 +346,7 @@ const loadUsers = async () => {
 const openUserDialog = (row) => {
   if (userSaving.value) return
   Object.assign(userForm, row ? { id: row.id, username: row.username, real_name: row.real_name, password: '', phone: row.phone || '', role: row.role } : { id: null, username: '', real_name: '', password: '', phone: '', role: 'staff' })
+  snapshotUser()
   userVisible.value = true
 }
 const saveUser = async () => {
@@ -313,7 +357,7 @@ const saveUser = async () => {
   try {
     if (userForm.id) await updateUser(userForm.id, { real_name: userForm.real_name, phone: userForm.phone, ...(editingSelf.value ? {} : { role: userForm.role }) })
     else await createUser({ ...userForm })
-    notify.success('已保存')
+    notify.success(userForm.id ? `已保存 ${userForm.real_name} 的账号` : `已新增账号 ${userForm.username}，首次登录要改密码`)
     userVisible.value = false
     await loadUsers()
   } finally { userSaving.value = false }
@@ -321,28 +365,60 @@ const saveUser = async () => {
 const isSelf = (row) => row?.id != null && row.id === userStore.user?.id
 const editingSelf = computed(() => userForm.id != null && userForm.id === userStore.user?.id)
 const resetPwd = async (row) => {
-  const value = await promptAction(`为「${row.real_name}」设置新密码（至少 8 位）`, { title: '重置密码', inputType: 'password' })
+  const value = await promptAction(`给「${row.real_name}」设一个临时密码。把它告诉对方，对方下次登录后要改成自己的密码。`, {
+    title: `重置 ${row.real_name} 的密码`, inputType: 'password', confirmLabel: '下一步',
+    inputLabel: '临时密码（至少 8 位）', placeholder: '至少 8 位', inputHint: '下一步要再输一遍确认',
+  })
   if (value === null) return
-  if (!value || value.length < 8) return notify.warning('密码至少 8 位')
+  if (!value || value.length < 8) return notify.warning('密码至少 8 位，没有重置')
   // 密码框是掩码，只输一次输错了只能再重置一遍：再输一次确认（C-19）
-  const again = await promptAction('请再输入一次新密码', { title: '确认新密码', inputType: 'password' })
+  const again = await promptAction('把刚才的临时密码再输一遍，确认没打错。', {
+    title: '再输一遍临时密码', inputType: 'password', confirmLabel: '重置密码', inputLabel: '再输一遍临时密码',
+  })
   if (again === null) return
   if (again !== value) return notify.warning('两次输入的密码不一致，未重置')
   await resetUserPassword(row.id, { new_password: value })
-  notify.success('已重置，该用户下次登录需自行修改密码')
+  notify.success(`已重置 ${row.real_name} 的密码，对方下次登录要改成自己的密码`)
   await loadUsers()
 }
-const toggleUser = async (row) => { await updateUser(row.id, { status: row.status === 1 ? 0 : 1 }); notify.success('已更新'); await loadUsers() }
-const unlock = async (row) => { await unlockUser(row.id); notify.success('已解除登录锁定'); await loadUsers() }
+// 停用 / 启用随时能改回去：不先问「确定吗」，提示上给「撤销」
+const togglingUserId = ref(null)
+const toggleUser = async (row) => {
+  if (togglingUserId.value !== null) return
+  const next = row.status === 1 ? 0 : 1
+  togglingUserId.value = row.id
+  try {
+    await updateUser(row.id, { status: next })
+  } finally {
+    togglingUserId.value = null
+  }
+  const undo = async () => {
+    await updateUser(row.id, { status: row.status })
+    notify.info(`已撤销，${row.real_name} 的账号${row.status === 1 ? '恢复启用' : '仍是停用'}`)
+    await loadUsers()
+  }
+  notify.success(next === 1 ? `已启用 ${row.real_name} 的账号` : `已停用 ${row.real_name} 的账号，对方不能再登录`, { undo })
+  await loadUsers()
+}
+const unlock = async (row) => { await unlockUser(row.id); notify.success(`已解除 ${row.real_name} 的登录锁定`); await loadUsers() }
 const removeUser = async (row) => {
-  if (!await confirmAction(`确定删除用户「${row.real_name}」吗？`, { title: '删除确认', tone: 'danger', confirmLabel: '删除' })) return
+  if (!await confirmAction(`删除账号「${row.real_name}」（${row.username}）后不能恢复。确定删除吗？`, { title: '删除账号', tone: 'danger', confirmLabel: '删除', cancelLabel: '不删了' })) return
   await deleteUser(row.id)
-  notify.success('已删除')
+  notify.success(`已删除账号 ${row.real_name}`)
   await loadUsers()
 }
 
 // ---------------- 业务参数 ----------------
 const configForm = reactive({ company_name: '', reminder_days: 30, overdue_grace_days: 0, water_fee_per_adult: null, water_fee_per_child: null, electric_deposit_default: null })
+// 已保存的那一份：用户管理页签上的摘要卡读它，不读正在编辑的表单（改了没存，摘要卡不该先变）
+const savedConfig = reactive({ ...configForm })
+const { take: snapshotConfig, dirty: configDirtyRaw } = useFormSnapshot(configForm)
+const configDirty = computed(() => !configLoading.value && !configError.value && configDirtyRaw.value)
+const markConfigSaved = () => { Object.assign(savedConfig, configForm); snapshotConfig() }
+const discardConfig = () => { Object.assign(configForm, savedConfig) }
+const confirmLeaveConfig = () => confirmAction('业务参数改了还没保存，离开后这些改动会丢掉。', {
+  title: '参数还没保存', confirmLabel: '不保存，离开', cancelLabel: '回去保存', tone: 'warning',
+})
 const configLoading = ref(false)
 const configError = ref(null)
 const configSaving = ref(false)
@@ -360,6 +436,7 @@ const loadConfig = async () => {
     configForm.water_fee_per_adult = configMoney(cfg.water_fee_per_adult?.value)
     configForm.water_fee_per_child = configMoney(cfg.water_fee_per_child?.value)
     configForm.electric_deposit_default = configMoney(cfg.electric_deposit_default?.value)
+    markConfigSaved()
   } catch (error) { configError.value = error }
   finally { configLoading.value = false }
 }
@@ -416,10 +493,11 @@ const saveConfig = async () => {
       water_fee_per_child: String(Number(configForm.water_fee_per_child)),
       electric_deposit_default: String(Number(configForm.electric_deposit_default)),
     } })
+    markConfigSaved()
     meta.setConfig(await getConfig())
     // 后端在合同写入锁忙时仍会保存参数，只是状态稍后推进：如实告诉用户（B-19）
     if (saved?.warning) notify.warning(saved.warning)
-    else notify.success('已保存')
+    else notify.success('业务参数已保存，全站立即生效')
   } finally { configSaving.value = false }
 }
 
@@ -474,6 +552,14 @@ const logColumns = [
 ]
 const onLogModuleChange = (value) => { logQuery.module = value === 'all' ? '' : value; reloadLogs() }
 const onLogDateChange = () => { logQuery.start_date = logDateStart.value; logQuery.end_date = logDateEnd.value; reloadLogs() }
+const logFiltered = computed(() => Boolean(logQuery.module || logQuery.start_date || logQuery.end_date))
+const clearLogFilters = () => {
+  logModuleFilter.value = 'all'
+  logDateStart.value = ''
+  logDateEnd.value = ''
+  Object.assign(logQuery, { module: '', start_date: '', end_date: '' })
+  reloadLogs()
+}
 
 // ---------------- 数据导入 ----------------
 const importKinds = [
@@ -565,10 +651,9 @@ const loadAllSamples = async (data) => {
 // 其余各项都涉及钱和收退款流水，只给跳转，由人到对应页面核对后处理
 const fixingRoomId = ref(null)
 const canFixRoom = (issue, target) => issue.key === 'room_status' && target?.type === 'room' && Boolean(target.room_id)
+// 不再先问「确定吗」：重算只是让房态回到合同说的样子（维修中、停用不会被覆盖），没有要人判断的地方
 const fixRoom = async (target) => {
   if (fixingRoomId.value !== null) return
-  const confirmed = await confirmAction('按这间房的合同记录重算房间状态（维修中、停用不会被覆盖）。确定吗？', { title: '按合同重算房态', confirmLabel: '重算', cancelLabel: '取消' })
-  if (!confirmed) return
   fixingRoomId.value = target.room_id
   try {
     const result = await fixRoomStatus(target.room_id)
@@ -578,15 +663,7 @@ const fixRoom = async (target) => {
     if (!handledByRequestLayer(error)) notify.error(error?.message || '重算失败，请重试')
   } finally { fixingRoomId.value = null }
 }
-// 一条异常去哪儿处理：后端说是哪张单 / 哪间房 / 哪份合同 / 哪个账期的抄表，这里只负责拼成页面地址
-const router = useRouter()
-const issueLink = (target) => {
-  if (target?.type === 'bill' && target.bill_no) return { label: '查看账单', to: { path: '/bills', query: { keyword: target.bill_no } } }
-  if (target?.type === 'room' && target.room_id) return { label: '查看房间', to: `/rooms/${target.room_id}` }
-  if (target?.type === 'lease' && target.lease_id) return { label: '查看合同', to: `/leases/${target.lease_id}` }
-  if (target?.type === 'meter' && target.period) return { label: '去抄表页', to: { path: '/meters', query: { period: target.period } } }
-  return null
-}
+// 一条异常去哪儿处理：拼地址的规则在 utils/integrityLinks（工作台的异常提醒用同一份）
 // 手动点「重新自检 / 重新检查」：自检通常几十毫秒就回来，数据正常时前后两次的结论一字不差，
 // 页面看起来像没点着。跑完说一声结论；进页面时自动跑的那一次不提示
 const recheckIntegrity = async () => {
@@ -596,13 +673,12 @@ const recheckIntegrity = async () => {
   if (integrity.value.ok) notify.success('自检完成，未发现异常数据')
   else notify.warning(`自检完成，发现 ${integrityIssueCount.value} 项异常`)
 }
-watch(tab, (value) => { if (value === 'integrity' && !integrity.value && !integrityLoading.value) runIntegrity() })
+watch(shownTab, (value) => { if (value === 'integrity' && !integrity.value && !integrityLoading.value) runIntegrity() })
 
-const formatDateTime = (value, seconds = false) => {
-  if (!value) return '—'
-  const text = String(value).replace('T', ' ')
-  return text.slice(0, seconds ? 19 : 16)
-}
+// 参数改了没存：离开页面、刷新、版本更新前都问一句（与抄表页同一套）
+const unregisterUnsaved = registerUnsaved(() => configDirty.value)
+onBeforeUnmount(() => unregisterUnsaved())
+onBeforeRouteLeave(async () => (configDirty.value ? confirmLeaveConfig() : true))
 
 onMounted(async () => {
   loadUsers(); loadConfig(); loadLogs(); runIntegrity()
@@ -656,7 +732,8 @@ onMounted(async () => {
 .integrity-summary div { display: grid; gap: var(--sp-05); }
 .integrity-summary strong { color: currentColor; font-size: var(--fs-title); }
 .integrity-summary span { color: var(--text-muted); font-size: var(--fs-sm); }
-.form-footer { margin-top: var(--sp-3); }
+.form-footer { display: flex; align-items: center; gap: var(--sp-1); flex-wrap: wrap; margin-top: var(--sp-3); }
+.config-dirty-note { font-size: var(--fs-xs); }
 .log-filters { display: flex; align-items: flex-end; flex-wrap: wrap; margin-bottom: var(--sp-2); }
 .log-filters > :deep(*) { min-width: 180px; }
 .date-range { display: flex; align-items: flex-end; gap: var(--sp-1); }

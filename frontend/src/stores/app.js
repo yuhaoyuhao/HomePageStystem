@@ -1,9 +1,10 @@
 import { defineStore } from 'pinia'
 import { nextTick } from 'vue'
 
-// 字号四档：sm 标准 / lg 大字（默认，适老）/ xl 特大 / max 最大
+// 字号四档：sm 紧凑 / lg 大字（默认，适老）/ xl 特大 / max 最大。
+// sm 比默认还小，叫「标准」会被读成默认档，所以叫「紧凑」
 const TIERS = ['sm', 'lg', 'xl', 'max']
-const LABELS = { sm: '标准', lg: '大字', xl: '特大', max: '最大' }
+const LABELS = { sm: '紧凑', lg: '大字', xl: '特大', max: '最大' }
 
 const applyClass = (tier) => {
   const el = document.documentElement
@@ -24,6 +25,9 @@ export const useAppStore = defineStore('app', {
   },
   getters: {
     label: (s) => LABELS[s.font],
+    // 顶栏字号菜单列出全部档位并勾上当前档：循环切换会从「最大」一下跳到最小
+    tiers: () => TIERS,
+    labels: () => LABELS,
   },
   actions: {
     toggleSidebar() {

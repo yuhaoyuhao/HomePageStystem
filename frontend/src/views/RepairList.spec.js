@@ -21,7 +21,8 @@ const confirmAction = vi.hoisted(() => vi.fn())
 
 const routeHolder = vi.hoisted(() => ({ value: null }))
 vi.mock('../api', () => apiMocks)
-vi.mock('vue-router', () => ({ useRoute: () => routeHolder.value }))
+const routerMock = vi.hoisted(() => ({ replace: vi.fn(() => Promise.resolve()) }))
+vi.mock('vue-router', () => ({ useRoute: () => routeHolder.value, useRouter: () => routerMock }))
 vi.mock('../stores/meta', () => ({ useMetaStore: () => metaMock }))
 vi.mock('../stores/user', () => ({ useUserStore: () => userMock }))
 vi.mock('../services/feedback', () => ({ notify: messages, confirmAction }))
@@ -139,7 +140,7 @@ describe('RepairList 处理抽屉', () => {
     expect(confirmAction).not.toHaveBeenCalled()
   })
 
-  it('明确选择重开时二次确认，确认后才提交 status', async () => {
+  it('明确选择重开时不再先问「确定吗」，提交后提示上给撤销', async () => {
     apiMocks.updateRepair.mockResolvedValue({})
     const wrapper = await mountList()
     wrapper.vm.openHandle(order({ status: 'done', result: '已修好' }))
@@ -149,15 +150,14 @@ describe('RepairList 处理抽屉', () => {
     expect(wrapper.vm.reopening).toBe(true)
     expect(wrapper.text()).toContain('重新打开为「处理中」')
 
-    confirmAction.mockResolvedValueOnce(false)
-    await wrapper.vm.submitHandle()
-    expect(apiMocks.updateRepair).not.toHaveBeenCalled()
-
-    confirmAction.mockResolvedValueOnce(true)
     await wrapper.vm.submitHandle()
     await flushPromises()
-    expect(confirmAction).toHaveBeenLastCalledWith(expect.stringContaining('BX-0001'), expect.objectContaining({ title: '重新打开工单' }))
+    expect(confirmAction).not.toHaveBeenCalled()
     expect(apiMocks.updateRepair).toHaveBeenCalledWith(1, expect.objectContaining({ status: 'processing' }))
+    const [text, options] = messages.success.mock.calls.at(-1)
+    expect(text).toContain('已重新打开')
+    await options.undo()
+    expect(apiMocks.updateRepair).toHaveBeenLastCalledWith(1, { status: 'done' })
   })
 
   it('处理中的工单只改处理人时不提交 status', async () => {
@@ -230,13 +230,13 @@ describe('RepairList 跳转筛选', () => {
     routeHolder.value = reactive({ query: { status: 'open', keyword: 'BX-9', room_id: '12' } })
     apiMocks.listRepairs.mockResolvedValue({ items: [order({ room_id: 12, room_no: 'A12' })], total: 1, summary: { status_counts: { pending: 1 }, open_count: 1 } })
     const wrapper = await mountList()
-    expect(apiMocks.listRepairs).toHaveBeenCalledWith({ page: 1, page_size: 20, status: 'open', keyword: 'BX-9', room_id: 12 })
+    expect(apiMocks.listRepairs).toHaveBeenCalledWith({ page: 1, page_size: 20, status: 'open', keyword: 'BX-9', room_id: 12 }, { silent: true })
     expect(wrapper.find('.active-filter').text()).toContain('A12')
     expect(wrapper.vm.query.status).toBe('open')
 
     await wrapper.findAll('button').find((button) => button.text() === '清除房间筛选').trigger('click')
     await flushPromises()
-    expect(apiMocks.listRepairs).toHaveBeenLastCalledWith({ page: 1, page_size: 20, status: 'open', keyword: 'BX-9' })
+    expect(apiMocks.listRepairs).toHaveBeenLastCalledWith({ page: 1, page_size: 20, status: 'open', keyword: 'BX-9' }, { silent: true })
     expect(wrapper.find('.active-filter').exists()).toBe(false)
   })
 
@@ -245,7 +245,7 @@ describe('RepairList 跳转筛选', () => {
     routeHolder.value.query = { room_id: '5' }
     await flushPromises()
     expect(wrapper.vm.query.room_id).toBe(5)
-    expect(apiMocks.listRepairs).toHaveBeenLastCalledWith(expect.objectContaining({ room_id: 5 }))
+    expect(apiMocks.listRepairs).toHaveBeenLastCalledWith(expect.objectContaining({ room_id: 5 }), { silent: true })
   })
 })
 
@@ -255,9 +255,7 @@ describe('RepairList 看板视图', () => {
     const wrapper = await mountList()
     apiMocks.listRepairs.mockClear()
 
-    const switches = wrapper.findAll('.view-switch button')
-    expect(switches).toHaveLength(2)
-    await switches[1].trigger('click')
+    await wrapper.findComponent({ name: 'SectionTabs' }).vm.$emit('update:modelValue', 'board')
     await flushPromises()
 
     // 三列分开取数：后端只给合并后的 open_count，看板要的是每列自己的计数
@@ -272,8 +270,7 @@ describe('RepairList 看板视图', () => {
   it('看板不在 .desktop-only 里：窄屏点「看板」不能一屏空白', async () => {
     apiMocks.listRepairs.mockResolvedValue({ items: [], total: 0, summary: { status_counts: {} } })
     const wrapper = await mountList()
-    const switches = wrapper.findAll('.view-switch button')
-    await switches[1].trigger('click')
+    await wrapper.findComponent({ name: 'SectionTabs' }).vm.$emit('update:modelValue', 'board')
     await flushPromises()
 
     // .desktop-only 在 767px 以下是 display:none，看板被包进去等于窄屏点「看板」什么都没有。
@@ -282,5 +279,70 @@ describe('RepairList 看板视图', () => {
     expect(board.exists()).toBe(true)
     expect(board.element.closest('.desktop-only')).toBeNull()
     wrapper.unmount()
+  })
+})
+
+describe('RepairList 看板跟筛选、深链与空态', () => {
+  it('看板带上院落、分类、关键词、房间筛选；列表查完看板跟着刷新；每列可以查看全部', async () => {
+    apiMocks.listRepairs.mockResolvedValue({ items: [], total: 12, summary: { status_counts: {} } })
+    const wrapper = await mountList()
+    wrapper.vm.query.courtyard_id = 1
+    wrapper.vm.viewMode = 'board'
+    await flushPromises()
+    const boardCalls = apiMocks.listRepairs.mock.calls.filter((call) => call[0].page_size === 8)
+    expect(boardCalls).toHaveLength(3)
+    expect(boardCalls.every((call) => call[0].courtyard_id === 1)).toBe(true)
+
+    apiMocks.listRepairs.mockClear()
+    await wrapper.vm.reload()
+    await flushPromises()
+    expect(apiMocks.listRepairs.mock.calls.filter((call) => call[0].page_size === 8)).toHaveLength(3)
+
+    wrapper.vm.showAllOf('processing')
+    await flushPromises()
+    expect(wrapper.vm.viewMode).toBe('list')
+    expect(wrapper.vm.query.status).toBe('processing')
+    wrapper.unmount()
+  })
+
+  it('看板费用为 0 写「—」，不写 ¥0.00', async () => {
+    apiMocks.listRepairs.mockImplementation((params) => Promise.resolve(params.status === 'pending'
+      ? { items: [order({ cost: 0 })], total: 1 }
+      : { items: [], total: 0, summary: { status_counts: {} } }))
+    const wrapper = await mountList()
+    wrapper.vm.viewMode = 'board'
+    await flushPromises()
+    expect(wrapper.find('.kcard-cost').text()).toBe('—')
+    wrapper.unmount()
+  })
+
+  it('房态看板带 room_id、room_no、create=1 进来：横幅写房号、直接打开登记并选好这间房、地址栏去掉 create', async () => {
+    routeHolder.value = reactive({ query: { room_id: '12', room_no: 'A12', create: '1' } })
+    const wrapper = await mountList()
+    expect(wrapper.vm.roomFilterLabel).toBe('A12')
+    expect(wrapper.vm.createVisible).toBe(true)
+    expect(wrapper.vm.createForm.room_id).toBe(12)
+    expect(routerMock.replace).toHaveBeenCalledWith({ query: { room_id: '12', room_no: 'A12' } })
+    expect(wrapper.vm.emptyDescription).toBe('这间房还没有报修记录')
+    // 预选的房间不算用户填过，点外面关掉不用问
+    expect(wrapper.vm.createDirty).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('关键词输入即搜：停手 300ms 后查一次', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = await mountList()
+      apiMocks.listRepairs.mockClear()
+      wrapper.vm.query.keyword = '漏'
+      await nextTick()
+      wrapper.vm.query.keyword = '漏水'
+      await nextTick()
+      expect(apiMocks.listRepairs).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(300)
+      expect(apiMocks.listRepairs).toHaveBeenCalledTimes(1)
+      expect(apiMocks.listRepairs.mock.calls[0][0]).toMatchObject({ keyword: '漏水', page: 1 })
+      wrapper.unmount()
+    } finally { vi.useRealTimers() }
   })
 })

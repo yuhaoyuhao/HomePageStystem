@@ -48,6 +48,8 @@ const confirmMock = vi.hoisted(() => vi.fn())
 vi.mock('../services/feedback', () => ({ notify: messages, confirmAction: confirmMock }))
 // CheckoutDialog 从 meta 取金额上限
 vi.mock('../stores/meta', () => ({ useMetaStore: () => ({ limits: { moneyMax: 99999999.99 } }) }))
+// CheckoutDialog 结算后要给「去登记退款 / 去收款」的跳转
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 
 const { default: PaymentDrawer } = await import('./PaymentDrawer.vue')
 const { default: CheckoutDialog } = await import('./CheckoutDialog.vue')
@@ -533,6 +535,8 @@ describe('PaymentDrawer 收错了，撤销', () => {
     // 列表要再刷新一次；撤过的这一笔不能再撤
     expect(w.emitted('success')).toHaveLength(2)
     expect(receiptDialog(w).props('undoable')).toBe(false)
+    // 撤销是为了收对的那一笔：请页面把同一张单的收款表单接着打开
+    expect(w.emitted('reopen')).toEqual([[5]])
     w.unmount()
   })
 
@@ -615,6 +619,8 @@ describe('CheckoutDialog（退租结算）', () => {
       props: { lease, modelValue: false },
     })
     await w.setProps({ modelValue: true })
+    // 预览算完之前「确认退租结算」是灰的（显示「正在计算…」），不能拿旧数字提交；等预览落定
+    await new Promise((resolve) => setTimeout(resolve, 450))
     await flushPromises()
     return w
   }
@@ -675,5 +681,41 @@ describe('PaymentDrawer 月中退租多缴', () => {
     expect(w.find('[data-test="overpaid-note"]').text()).toBe('多缴 ¥642.86，已随押金退还/抵扣欠款')
     expect(w.vm.remaining ?? 0).toBe(0)
     expect(w.text()).not.toContain('−¥642.86')
+  })
+})
+
+
+describe('PaymentDrawer 已收清 / 已作废 / 没改过', () => {
+  it('已收清的单不摆 ¥0.00 的收款表单，直接说收清了', async () => {
+    apiMocks.getBill.mockResolvedValue({ ...bill, amount_received: 1500, status: 'paid' })
+    const w = mount(PaymentDrawer, { ...mountOptions, props: { billId: 5, modelValue: false } })
+    await w.setProps({ modelValue: true })
+    await flushPromises()
+    expect(w.find('[data-test="payment-closed"]').text()).toContain('已经收清了')
+    expect(w.findAll('button').some((b) => b.text() === '确认收款')).toBe(false)
+    expect(w.findAll('button').some((b) => b.text() === '关闭')).toBe(true)
+    w.unmount()
+  })
+
+  it('作废的单同样不给收款表单', async () => {
+    apiMocks.getBill.mockResolvedValue({ ...bill, amount_received: 0, status: 'voided' })
+    const w = mount(PaymentDrawer, { ...mountOptions, props: { billId: 5, modelValue: false } })
+    await w.setProps({ modelValue: true })
+    await flushPromises()
+    expect(w.find('[data-test="payment-closed"]').text()).toContain('已作废')
+    expect(w.findAll('button').some((b) => b.text() === '确认收款')).toBe(false)
+    w.unmount()
+  })
+
+  it('预填没动过时一碰就关，改过金额才算有没保存的内容', async () => {
+    apiMocks.getBill.mockResolvedValue({ ...bill })
+    const w = mount(PaymentDrawer, { ...mountOptions, props: { billId: 5, modelValue: false } })
+    await w.setProps({ modelValue: true })
+    await flushPromises()
+    expect(w.vm.formDirty).toBe(false)
+    w.vm.form.amount = 200
+    await flushPromises()
+    expect(w.vm.formDirty).toBe(true)
+    w.unmount()
   })
 })

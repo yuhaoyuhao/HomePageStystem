@@ -16,8 +16,9 @@ vi.mock('../stores/user', () => ({ useUserStore: () => userMock }))
 const { default: MonthlyTasks } = await import('./MonthlyTasks.vue')
 
 const PaymentDrawerStub = defineComponent({
-  name: 'PaymentDrawer', props: { billId: { type: Number, default: null }, modelValue: Boolean },
-  setup: (props) => () => h('div', { 'data-test': 'drawer', 'data-bill': props.billId ?? '' }),
+  name: 'PaymentDrawer', props: { billId: { type: Number, default: null }, nextBillId: { type: Number, default: null }, modelValue: Boolean },
+  emits: ['next', 'success', 'update:modelValue'],
+  setup: (props) => () => h('div', { 'data-test': 'drawer', 'data-bill': props.billId ?? '', 'data-next': props.nextBillId ?? '' }),
 })
 const rows = () => [
   { lease_id: 1, room_id: 1, room_no: 'A101', courtyard_name: '东院', tenant_name: '陈小兰', missing: ['electric'], locked: false, bill: { id: 11, status: 'unpaid', remaining: 1200 } },
@@ -88,23 +89,49 @@ describe('MonthlyTasks 本月要做的事', () => {
     expect(wrapper.find('[data-test="drawer"]').attributes('data-bill')).toBe('11')
   })
 
-  it('管理员确认后生成本月账单并重新取数；都生成过时说明', async () => {
+  it('出账幂等：点了直接生成，不再问「确定吗」，然后重新取数；都生成过时说明', async () => {
     const wrapper = await mountPage()
-    confirmMock.mockResolvedValue(true)
     apiMocks.generateBills.mockResolvedValue({ created_count: 0, skipped_count: 0 })
     await wrapper.find('[data-test="generate-bills"]').trigger('click')
     await flushPromises()
+    expect(confirmMock).not.toHaveBeenCalled()
     expect(apiMocks.generateBills).toHaveBeenCalledWith('2026-10')
-    expect(messages.info).toHaveBeenCalledWith('2026-10 的账单之前都生成过了')
+    expect(messages.info).toHaveBeenCalledWith('2026-10 的账单之前都出好了，这次没有新生成的')
     expect(apiMocks.getMonthlyTasks).toHaveBeenCalledTimes(2)
   })
 
-  it('取消确认就不生成', async () => {
+  it('被跳过的合同写进常驻提示，不让它 5 秒就消失', async () => {
     const wrapper = await mountPage()
-    confirmMock.mockResolvedValue(false)
+    apiMocks.generateBills.mockResolvedValue({ created_count: 1, skipped_count: 1, skipped: [{ lease_no: 'HT20260001' }] })
     await wrapper.find('[data-test="generate-bills"]').trigger('click')
     await flushPromises()
-    expect(apiMocks.generateBills).not.toHaveBeenCalled()
+    expect(messages.error).toHaveBeenCalledWith(expect.stringContaining('HT20260001'))
+  })
+
+  it('做完的步骤不再摆按钮', async () => {
+    const wrapper = await mountPage([
+      { lease_id: 1, room_id: 1, room_no: 'A101', courtyard_name: '东院', tenant_name: '张三', missing: [], locked: false, bill: { id: 11, remaining: 300 } },
+    ])
+    expect(wrapper.find('[data-test="generate-bills"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="step-meter"]').text()).not.toContain('去抄表')
+  })
+
+  it('抄表这步每户能直接去抄；收租那步「还没抄表」也点得进去', async () => {
+    const wrapper = await mountPage([{ ...rows()[0], courtyard_id: 3 }])
+    const link = wrapper.get('[data-test="step-meter"] [data-test="meter-row-link"]')
+    expect(link.exists()).toBe(true)
+    expect(wrapper.vm.meterLink({ ...rows()[0], courtyard_id: 3 })).toEqual({ path: '/meters', query: { period: '2026-10', courtyard_id: 3, room_id: 1, lease_id: 1 } })
+  })
+
+  it('收款时把下一户的单交给收据弹窗，收完接着收', async () => {
+    const two = [rows()[0], { ...rows()[0], lease_id: 3, room_id: 3, room_no: 'A103', bill: { id: 13, status: 'unpaid', remaining: 900 } }]
+    const wrapper = await mountPage(two)
+    const pay = wrapper.find('[data-test="step-rent"]').findAll('button').find((button) => button.text() === '收款')
+    await pay.trigger('click')
+    expect(wrapper.find('[data-test="drawer"]').attributes('data-next')).toBe('13')
+    wrapper.getComponent(PaymentDrawerStub).vm.$emit('next', 13)
+    await flushPromises()
+    expect(wrapper.find('[data-test="drawer"]').attributes('data-bill')).toBe('13')
   })
 
   it('房管员看不到生成按钮，提示找管理员', async () => {

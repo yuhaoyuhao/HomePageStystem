@@ -27,7 +27,8 @@ from ...services import room_status_history
 from ...services.utility_billing import unit_price
 from ...services import overdue as overdue_service
 from ...services.household_account import household_account
-from ...services.settings import grace_days, overdue_limit
+from ...services.settings import grace_days, overdue_limit, reminder_days
+from ...services.succession import needs_renewal_follow_up
 from ...utils.text import LIKE_ESCAPE, like_contains
 from ...utils.timez import today
 
@@ -50,6 +51,39 @@ def _lease_counts(db: Session, room_ids: list[int]) -> dict[int, int]:
         .all()
     )
     return {room_id: count for room_id, count in rows}
+
+
+def _delete_blockers(db: Session, room_ids: list[int]) -> dict[int, tuple[str, str]]:
+    """删除护栏（ADR-0006）：{房间: (错误码, 说明)}，能删的房间不在结果里。
+
+    有合同、状态历史、抄表、报修、账单的房间不能删（外键 1451 会把删除炸成 500）。
+    delete_room 拿它拒绝；房间接口拿它下发 `deletable`，页面不摆注定被拒的删除按钮。一条规则一处。
+    """
+    if not room_ids:
+        return {}
+
+    def count_by_room(model) -> dict[int, int]:
+        rows = db.query(model.room_id, func.count(model.id)).filter(model.room_id.in_(room_ids)).group_by(model.room_id)
+        return {room_id: count for room_id, count in rows}
+
+    leases = count_by_room(Lease)
+    history = {
+        room_id for (room_id,) in
+        db.query(RoomStatusHistory.room_id).filter(RoomStatusHistory.room_id.in_(room_ids)).distinct()
+    }
+    others = [(label, count_by_room(model)) for label, model in (("抄表记录", MeterReading), ("报修工单", RepairOrder), ("账单", Bill))]
+    result: dict[int, tuple[str, str]] = {}
+    for room_id in room_ids:
+        if leases.get(room_id):
+            result[room_id] = (ROOM_HAS_LEASES, "该房间存在租约记录，建议改为停用而非删除")
+            continue
+        if room_id in history:
+            result[room_id] = (ROOM_HAS_RECORDS, "该房间存在状态历史，不能删除，建议改为停用")
+            continue
+        related = [f"{label} {counts[room_id]} 条" for label, counts in others if counts.get(room_id)]
+        if related:
+            result[room_id] = (ROOM_HAS_RECORDS, f"该房间存在{'、'.join(related)}，不能删除，建议改为停用")
+    return result
 
 
 def _last_electric(db: Session, room_ids: list[int]) -> dict[int, dict]:
@@ -149,8 +183,12 @@ def list_rooms(
     lease_map = _current_leases(db, [r.id for r in result["items"]])
     counts = _lease_counts(db, [r.id for r in result["items"]])
     last_reads = _last_electric(db, [r.id for r in result["items"]])
+    blockers = _delete_blockers(db, [r.id for r in result["items"]])
     result["items"] = [
-        _serialize_room(r, lease_map.get(r.id), lease_count=counts.get(r.id, 0), last_electric_reading=last_reads.get(r.id))
+        {
+            **_serialize_room(r, lease_map.get(r.id), lease_count=counts.get(r.id, 0), last_electric_reading=last_reads.get(r.id)),
+            "deletable": r.id not in blockers,
+        }
         for r in result["items"]
     ]
     return ok(result)
@@ -173,15 +211,32 @@ def board(db: Session = Depends(get_db), user=Depends(get_current_user)):
     outstanding = overdue_service.outstanding_by_room(db, today_, grace_days(db))
     empty_since = occupancy_service.vacant_since(db, [r for r in rooms if r.status == "vacant"])
     repairs = _open_repairs(db, room_ids)
+    blockers = _delete_blockers(db, room_ids)
+    # 该跟进续约的合同：口径归 succession.needs_renewal_follow_up（提醒天数取系统参数、已续约的不算），
+    # 与工作台「N 天内到期」同一份；看板以前在前端写死 120 天，已续约的也框上
+    current_ids = [lease.id for lease in lease_map.values()]
+    remind = reminder_days(db)
+    renewal_due = {
+        lease_id for (lease_id,) in
+        db.query(Lease.id).filter(Lease.id.in_(current_ids), *needs_renewal_follow_up(today_, remind))
+    } if current_ids else set()
 
     def board_info(room: Room) -> dict:
         owed = outstanding.get(room.id)
         repair = repairs.get(room.id)
         since = empty_since.get(room.id)
+        # 「收款」只收现任租客的单：前任退租后还在追缴的单也挂在这间房下，
+        # 混进来就会把现任交的钱记到前任的单上。前任的另给一个数，页面引到账单里去处理
+        current = lease_map.get(room.id)
+        bills = owed["bills"] if owed else []
+        mine = [bill_id for bill_id, lease_id in bills if current is not None and lease_id == current.id]
         return {
             "arrears": float(owed["amount"]) if owed else 0.0,
             "arrears_overdue": owed["overdue"] if owed else 0,
             "arrears_max_days": owed["max_days"] if owed else 0,
+            "arrears_bill_ids": mine,
+            "arrears_other_count": len(bills) - len(mine),
+            "needs_renewal": bool(lease_map.get(room.id) and lease_map[room.id].id in renewal_due),
             # 模拟日期（domain/clock）早于建档日时不出负数
             "vacant_days": max((today_ - since).days, 0) if since else None,
             "open_repair": {
@@ -214,13 +269,15 @@ def board(db: Session = Depends(get_db), user=Depends(get_current_user)):
                             last_electric_reading=last_reads.get(r.id),
                         ),
                         "board": board_info(r),
+                        "deletable": r.id not in blockers,
                     }
                     for r in c_rooms
                 ],
                 "status_count": count,
             }
         )
-    return ok({"courtyards": data, "total": overall})
+    # 提醒天数随数据一起给：图例写的天数就是黄框真正用的那个，不靠页面另取一次参数
+    return ok({"courtyards": data, "total": overall, "reminder_days": remind})
 
 
 @router.post("")
@@ -291,18 +348,10 @@ def delete_room(room_id: int, request: Request, db: Session = Depends(get_db), u
     room = locks.lock_room(db, room_id)
     if room is None:
         raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
-    if db.query(Lease).filter(Lease.room_id == room.id).count() > 0:
-        raise AppError(400, "该房间存在租约记录，建议改为停用而非删除", ROOM_HAS_LEASES)
-    # 没有合同也可能有抄表、报修、账单（外键 1451 会把删除炸成 500）。有关联数据即拒绝（ADR-0006）
-    related = [
-        (label, db.query(func.count(model.id)).filter(model.room_id == room.id).scalar() or 0)
-        for label, model in (("抄表记录", MeterReading), ("报修工单", RepairOrder), ("账单", Bill))
-    ]
-    if db.query(RoomStatusHistory.id).filter(RoomStatusHistory.room_id == room.id).first() is not None:
-        raise AppError(400, "该房间存在状态历史，不能删除，建议改为停用", ROOM_HAS_RECORDS)
-    related = [f"{label} {count} 条" for label, count in related if count]
-    if related:
-        raise AppError(400, f"该房间存在{'、'.join(related)}，不能删除，建议改为停用", ROOM_HAS_RECORDS)
+    blocker = _delete_blockers(db, [room.id]).get(room.id)
+    if blocker is not None:
+        code, message = blocker
+        raise AppError(400, message, code)
     log_op(db, user.id, "房间", "删除", {"id": room.id, "name": room.room_no}, ip=client_ip(request))
     db.delete(room)
     db.commit()
@@ -372,6 +421,7 @@ def room_detail(room_id: int, db: Session = Depends(get_db), user=Depends(get_cu
         lease_count=_lease_counts(db, [room.id]).get(room.id, 0),
         last_electric_reading=_last_electric(db, [room.id]).get(room.id),
     )
+    room_data["deletable"] = room.id not in _delete_blockers(db, [room.id])
     if current_lease is not None:
         room_data["current_lease"]["account_summary"] = household_account(
             db, current_lease, today().strftime("%Y-%m")

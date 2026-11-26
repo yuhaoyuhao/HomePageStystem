@@ -5,10 +5,14 @@ import { nuxtUIStubs } from '../test/nuxtUIStubs'
 const messages = vi.hoisted(() => ({ success: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() }))
 vi.mock('../services/feedback', () => ({ notify: messages }))
 
-const apiMocks = vi.hoisted(() => ({ checkoutLease: vi.fn(), previewCheckout: vi.fn(), listWaterCharges: vi.fn() }))
+const apiMocks = vi.hoisted(() => ({ checkoutLease: vi.fn(), previewCheckout: vi.fn(), listWaterCharges: vi.fn(), getRoomDetail: vi.fn() }))
 vi.mock('../api', () => apiMocks)
 const metaMock = vi.hoisted(() => ({ limits: { moneyMax: 99999999.99 } }))
 vi.mock('../stores/meta', () => ({ useMetaStore: () => metaMock }))
+const userMock = vi.hoisted(() => ({ isAdmin: true }))
+vi.mock('../stores/user', () => ({ useUserStore: () => userMock }))
+const routerMock = vi.hoisted(() => ({ push: vi.fn() }))
+vi.mock('vue-router', () => ({ useRouter: () => routerMock }))
 
 const { default: CheckoutDialog } = await import('./CheckoutDialog.vue')
 const { money, todayStr } = await import('../utils/format')
@@ -37,15 +41,22 @@ const open = async (lease) => {
 
 const settle = async (w, result) => {
   apiMocks.checkoutLease.mockResolvedValue(result)
+  // 预览算完才能提交（算的时候按钮是「正在计算…」）
+  await vi.advanceTimersByTimeAsync(500)
+  await flushPromises()
   await w.findAll('button').find((b) => b.text() === '确认退租结算').trigger('click')
   await flushPromises()
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  userMock.isAdmin = true
   apiMocks.previewCheckout.mockResolvedValue(null)
   apiMocks.listWaterCharges.mockResolvedValue([])
+  apiMocks.getRoomDetail.mockResolvedValue({ room: { last_electric_reading: { reading: 1234.5, reading_date: '2026-09-01' } } })
 })
+afterEach(() => { vi.useRealTimers() })
 
 describe('CheckoutDialog 押金口径', () => {
   // 押金是实收口径：续约/接续链上合同数字与实收不同，
@@ -177,7 +188,21 @@ describe('CheckoutDialog 结算结果呈现', () => {
     expect(formula.text()).toContain('−欠费 ¥200.00')
     expect(formula.text()).toContain('−赔偿 ¥100.00')
     expect(formula.text()).toContain('＝应退 ¥1,250.00')
-    expect(w.find('[data-test="refund-status"]').text()).toContain('实际退款还需到“账单与收付”登记')
+    // 管理员：说清楚下一步，并给「去登记退款」直达这份合同的待退还单
+    expect(w.find('[data-test="refund-status"]').text()).toContain('去登记退款')
+    expect(w.vm.nextStep.label).toBe('去登记退款')
+    w.vm.goNext()
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/bills', query: { status: 'refund_pending', lease_id: 7 } })
+    w.unmount()
+  })
+
+  it('房管员不被指去做登记退款（只有管理员能做），只说找管理员', async () => {
+    userMock.isAdmin = false
+    const w = await open(listRow)
+    await settle(w, { lease_no: 'HT5', deposit: 1500, unpaid_total: 0, compensation: 0, overpaid: 0, refund: 1500, refund_bill_pending: true, occupied_days: 10, prorated_rent: 1, bills_created: [] })
+    expect(w.find('[data-test="refund-status"]').text()).toContain('请管理员登记退款')
+    expect(w.vm.nextStep).toBe(null)
+    expect(w.find('[data-test="checkout-next"]').exists()).toBe(false)
     w.unmount()
   })
 
@@ -187,7 +212,7 @@ describe('CheckoutDialog 结算结果呈现', () => {
       deposit: 1000, unpaid_total: 1500, compensation: 0, overpaid: 0, refund: -500,
       offset_bills: [], manual_offset_bills: [],
     })
-    await new Promise((resolve) => setTimeout(resolve, 450))
+    await vi.advanceTimersByTimeAsync(450)
     await flushPromises()
     expect(w.find('[data-test="settlement-formula"]').text()).toContain('结算差额 −¥500.00；需补缴 ¥500.00')
     expect(w.text()).toContain('确认退租后将用押金抵扣，差额仍需收取')
@@ -286,19 +311,22 @@ describe('CheckoutDialog 电费押金与本月水费', () => {
     w.unmount()
   })
 
-  it('人数非法或金额为空时中文提示不提交', async () => {
+  it('人数非法或金额为空时提示落在水费这一栏，不提交', async () => {
     const w = await open(detail)
     w.vm.waterAdults = 0
-    await settle(w, result)
+    await vi.advanceTimersByTimeAsync(500)
+    await w.vm.submit()
     expect(apiMocks.checkoutLease).not.toHaveBeenCalled()
-    expect(messages.warning).toHaveBeenCalledWith('本月水费大人数需为 1-20 的整数；不另录请选「不另录」')
+    expect(w.vm.problem).toEqual({ field: 'water', message: '本月水费大人数需为 1-20 的整数；不另录请选「不另录」' })
     w.vm.waterAdults = 2
     w.vm.waterChildren = 21
-    await settle(w, result)
-    expect(messages.warning).toHaveBeenCalledWith('本月水费小孩数需为 0-20 的整数；不另录请选「不另录」')
+    await vi.advanceTimersByTimeAsync(500)
+    await w.vm.submit()
+    expect(w.vm.problem.message).toBe('本月水费小孩数需为 0-20 的整数；不另录请选「不另录」')
     w.vm.waterMode = 'amount'
-    await settle(w, result)
-    expect(messages.warning).toHaveBeenCalledWith('请填写本月水费金额；不另录请选「不另录」')
+    await vi.advanceTimersByTimeAsync(500)
+    await w.vm.submit()
+    expect(w.vm.problem.message).toBe('请填写本月水费金额；不另录请选「不另录」')
     expect(apiMocks.checkoutLease).not.toHaveBeenCalled()
     w.unmount()
   })
@@ -445,6 +473,8 @@ describe('CheckoutDialog 退租预览（D3）', () => {
   it('结算结果页同样展示押金抵扣明细与已扣除的手工账单', async () => {
     const w = await openNow()
     apiMocks.checkoutLease.mockResolvedValue(preview({ dry_run: false, offset_bills: [rent, manual], manual_offset_bills: [manual] }))
+    await elapse()
+    const previews = apiMocks.previewCheckout.mock.calls.length
     await w.find('[data-test="checkout-submit"]').trigger('click')
     await flushPromises()
     expect(w.text()).toContain('退租结算完成')
@@ -454,7 +484,7 @@ describe('CheckoutDialog 退租预览（D3）', () => {
     expect(w.find('[data-test="offset-bills"]').text()).toContain(money(300))
     // 结算完成后不再发预览
     await elapse()
-    expect(apiMocks.previewCheckout).not.toHaveBeenCalled()
+    expect(apiMocks.previewCheckout.mock.calls.length).toBe(previews)
     w.unmount()
   })
 })
@@ -464,6 +494,8 @@ describe('CheckoutDialog 退租月水费不覆盖已录金额（C-03）', () => 
   const lease = { ...listRow, adults: 2, children: 1 }
   const submitPayload = async (w) => {
     apiMocks.checkoutLease.mockResolvedValue({ deposit: 0, refund: 0, offset_bills: [] })
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
     await w.findAll('button').find((b) => b.text() === '确认退租结算').trigger('click')
     await flushPromises()
     return apiMocks.checkoutLease.mock.calls.at(-1)?.[1] || {}
@@ -490,7 +522,7 @@ describe('CheckoutDialog 退租月水费不覆盖已录金额（C-03）', () => 
     apiMocks.listWaterCharges.mockResolvedValue([{ id: 9, lease_id: 7, billing_month: todayStr().slice(0, 7), amount: 7.5, mode: 'amount' }])
     apiMocks.previewCheckout.mockResolvedValue({ deposit: 0, refund: 0, unpaid_total: 0, overpaid: 0, compensation: 0, offset_bills: [], manual_offset_bills: [], water: 7.5, water_source: 'recorded' })
     const w = await open(lease)
-    await new Promise((r) => setTimeout(r, 450))
+    await vi.advanceTimersByTimeAsync(450)
     await flushPromises()
     const text = w.find('[data-test="checkout-preview"]').text()
     expect(text).toContain('本月水费')
@@ -502,7 +534,7 @@ describe('CheckoutDialog 退租月水费不覆盖已录金额（C-03）', () => 
 
 describe('CheckoutDialog 预览失败不留旧数字（C-07）', () => {
   const okPreview = { deposit: 1000, refund: 800, unpaid_total: 200, overpaid: 0, compensation: 0, offset_bills: [], manual_offset_bills: [], water: 0, water_source: 'none' }
-  const waitPreview = async () => { await new Promise((r) => setTimeout(r, 450)); await flushPromises() }
+  const waitPreview = async () => { await vi.advanceTimersByTimeAsync(450); await flushPromises() }
 
   it('先算出应退，之后预览请求失败：旧的应退金额不再显示', async () => {
     apiMocks.previewCheckout.mockResolvedValueOnce(okPreview)
@@ -523,11 +555,55 @@ describe('CheckoutDialog 欠缴口径（C-06）', () => {
     apiMocks.previewCheckout.mockResolvedValue({ deposit: 1000, refund: 850, unpaid_total: 150, overpaid: 0, compensation: 0, offset_bills: [], manual_offset_bills: [] })
     const w = await open({ ...listRow, unpaid_amount: 2150 })
     expect(w.find('[data-test="summary-arrears"]').text()).toContain('按退租日计算')
-    await new Promise((r) => setTimeout(r, 450))
+    await vi.advanceTimersByTimeAsync(450)
     await flushPromises()
     const text = w.find('[data-test="summary-arrears"]').text()
     expect(text).toContain(money(150))
     expect(text).not.toContain(money(2150))
+    w.unmount()
+  })
+})
+
+
+describe('CheckoutDialog 别让人误碰、别让人猜', () => {
+  it('预览还在算时提交按钮不能点，写着「正在计算…」', async () => {
+    const w = await open(listRow)
+    const button = w.find('[data-test="checkout-submit"]')
+    expect(button.text()).toBe('正在计算…')
+    expect(button.attributes('disabled')).toBeDefined()
+    await w.vm.submit()
+    expect(apiMocks.checkoutLease).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    expect(w.find('[data-test="checkout-submit"]').text()).toBe('确认退租结算')
+    w.unmount()
+  })
+
+  it('电表读数说清留空的后果，预览单列末月电费；没算时用警示色', async () => {
+    apiMocks.previewCheckout.mockResolvedValue({ deposit: 0, refund: 0, unpaid_total: 0, overpaid: 0, compensation: 0, offset_bills: [], manual_offset_bills: [], electric: 0, electric_source: 'none' })
+    const w = await open({ ...listRow, room_id: 3 })
+    expect(apiMocks.getRoomDetail).toHaveBeenCalledWith(3)
+    expect(w.vm.electricHint).toBe('上次抄表 1234.5 度（2026-09-01）。留空的话，这之后用的电不收电费')
+    await vi.advanceTimersByTimeAsync(450)
+    await flushPromises()
+    const line = w.find('[data-test="preview-electric"]')
+    expect(line.text()).toContain('上次抄表之后用的电不收电费')
+    expect(line.classes()).toContain('result-warning')
+    w.unmount()
+  })
+
+  it('填过东西就算改过（点外面关闭会先问），刚打开不算', async () => {
+    const w = await open(listRow)
+    expect(w.vm.dirty).toBe(false)
+    w.vm.form.compensation = 200
+    expect(w.vm.dirty).toBe(true)
+    w.unmount()
+  })
+
+  it('需补缴时，结果页给「去收款」直达这份合同的账单', async () => {
+    const w = await open(listRow)
+    await settle(w, { lease_no: 'HT6', deposit: 1000, unpaid_total: 1500, compensation: 0, overpaid: 0, refund: -500, occupied_days: 10, prorated_rent: 1, bills_created: [] })
+    expect(w.vm.nextStep).toEqual({ label: '去收款', to: { path: '/leases/7', query: { tab: 'bills' } } })
     w.unmount()
   })
 })

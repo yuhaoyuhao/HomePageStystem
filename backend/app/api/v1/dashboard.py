@@ -90,6 +90,9 @@ def stats(
             "kpi": {
                 "month_due": float(month_due),
                 "month_received": float(month_received),
+                # 「本月还差」：账期口径的应收减封顶实收（每张单已收不超过应收），所以不会为负。
+                # 后端给结论，页面不拿两个数自己减（DESIGN「比上期、差额由后端给」）
+                "month_outstanding": float(q2(month_due - month_received)),
                 "recovery_rate": recovery_rate(month_received, month_due),
                 "occupancy_rate": occupancy_rate,
                 "vacant_rooms": room_counts.get("vacant", 0),

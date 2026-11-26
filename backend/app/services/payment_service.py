@@ -376,6 +376,11 @@ def refundable_receipts(bill: Bill) -> dict[int, Decimal]:
     }
 
 
+def has_refundable_receipt(bill: Bill) -> bool:
+    """这张单上有没有能从「普通退款」退的原收款：口径就是 refundable_receipts，列表据此下发 can_refund。"""
+    return any(amount > 0 for amount in refundable_receipts(bill).values())
+
+
 def reserve_checkout_cash(db: Session, lease_id: int | None, used: dict[int, Decimal]) -> None:
     """在已有账单锁内标明退租或续约使用的原收款。超出部分先归较晚收款。"""
     scope = Bill.id.in_(used)

@@ -8,22 +8,29 @@
       <IntegrityAlert v-if="stats.integrity" :integrity="stats.integrity" @checked="stats.integrity = $event" />
       <section class="page-card today-tasks" aria-labelledby="today-tasks-title">
         <div class="panel-header"><h2 id="today-tasks-title">今天要办什么</h2><span class="text-muted">{{ tasks.length }} 类待办</span></div>
-        <p v-if="loadError" role="alert">待办更新失败，当前保留上次数据。请点“刷新待办”重试。</p>
-        <p v-if="!tasks.length" data-test="tasks-empty">当前没有待处理的事项。</p>
+        <p v-if="loadError" role="alert" class="arrive">待办更新失败，当前保留上次数据。请点“刷新待办”重试。</p>
+        <p v-if="!tasks.length" data-test="tasks-empty" class="arrive">当前没有待处理的事项。</p>
         <article v-for="task in tasks" :key="task.key" class="today-task" :data-test="'task-' + task.key">
           <RouterLink :to="task.to" class="today-task-link">
             <span><strong>{{ task.title }}</strong><small>{{ task.detail }}</small></span>
             <span class="task-go">去处理 <UIcon name="i-lucide-chevron-right" /></span>
           </RouterLink>
-          <ul v-if="task.rows?.length" class="task-rooms">
+          <!-- 收完的那户滑走、后面的补上来（简洁模式里只淡出淡入，不位移） -->
+          <TransitionGroup v-if="task.rows?.length" tag="ul" name="list" class="task-rooms list-host" @before-leave="pinLeaving">
             <li v-for="row in task.rows.slice(0, 3)" :key="row.lease_id">
-              <RouterLink :to="task.key === 'meter' ? { path: '/meters', query: { period: loadedPeriod, lease_id: row.lease_id } } : '/rooms/' + row.room_id">{{ row.courtyard_name }} {{ row.room_no }} · {{ row.tenant_name || '未填租客' }}<template v-if="task.key === 'rent'"> · 还差 {{ money(row.bill.remaining) }}</template></RouterLink>
+              <!-- 收房租这一类：点了就在这里收，不再绕到房间页去找「登记收款」 -->
+              <button v-if="task.key === 'rent'" type="button" class="task-room-pay" :data-test="'pay-' + row.lease_id" @click="collect(row.bill.id, task.rows)">
+                <span>{{ row.courtyard_name }} {{ row.room_no }} · {{ row.tenant_name || '未填租客' }} · 还差 {{ money(row.bill.remaining) }}</span>
+                <span class="task-room-pay-go"><UIcon name="i-lucide-circle-dollar-sign" />收款</span>
+              </button>
+              <RouterLink v-else :to="{ path: '/meters', query: { period: loadedPeriod, lease_id: row.lease_id } }">{{ row.courtyard_name }} {{ row.room_no }} · {{ row.tenant_name || '未填租客' }}</RouterLink>
             </li>
-          </ul>
+          </TransitionGroup>
         </article>
       </section>
-      <RouterLink to="/monthly" class="month-banner" :class="{ 'is-done': !step }" data-test="month-banner">
-        <span class="banner-icon"><UIcon :name="step ? 'i-lucide-list-checks' : 'i-lucide-check'" /></span>
+      <RouterLink to="/monthly" class="month-banner pressable" :class="{ 'is-done': !step }" data-test="month-banner">
+        <!-- 本月走完是这一屏最大的好消息：底色慢慢转绿，勾画出来 -->
+        <span class="banner-icon"><UIcon :name="step ? 'i-lucide-list-checks' : 'i-lucide-check'" :class="{ 'draw-check': !step }" /></span>
         <span class="banner-text">
           <strong>{{ step ? `本月第 ${step.no} 步：${step.title}` : (hasRooms ? '本月抄表、出账和收租已完成' : '本月没有在租的房间') }}</strong>
           <small>{{ step ? step.status : '点这里查看本月三步的明细' }}</small>
@@ -31,17 +38,19 @@
         <UIcon name="i-lucide-chevron-right" class="banner-arrow" />
       </RouterLink>
       <nav class="big-buttons" aria-label="常用操作">
-        <RouterLink v-for="item in buttons" :key="item.label" :to="item.to" class="big-button" :class="'tone-' + item.tone" :data-test="'big-' + item.key">
+        <RouterLink v-for="item in buttons" :key="item.label" :to="item.to" class="big-button pressable" :class="'tone-' + item.tone" :data-test="'big-' + item.key">
           <UIcon :name="item.icon" class="big-icon" />
           <strong>{{ item.label }}</strong>
           <small>{{ item.sub }}</small>
         </RouterLink>
       </nav>
     </template>
+    <PaymentDrawer v-model="paymentOpen" :bill-id="paymentBill" :next-bill-id="nextPaymentBill" @success="load" @next="openPayment" @reopen="openPayment" />
   </div>
 </template>
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { pinLeaving } from '../utils/motion'
 import { getDashboardStats, getMonthlyTasks } from '../api'
 import { money, periodStr, todayStr } from '../utils/format'
 import { currentStep, monthlySteps } from '../utils/monthlyTasks'
@@ -49,6 +58,7 @@ import { useMetaStore } from '../stores/meta'
 import PageHeader from '../components/ui/PageHeader.vue'
 import LoadState from '../components/ui/LoadState.vue'
 import IntegrityAlert from '../components/IntegrityAlert.vue'
+import PaymentDrawer from '../components/PaymentDrawer.vue'
 
 const stats = ref({}), rows = ref([])
 const loadedPeriod = ref('')
@@ -57,6 +67,7 @@ const loaded = ref(false), loading = ref(false), loadError = ref(null)
 const meta = useMetaStore()
 const todayText = computed(() => {
   void meta.config
+  void nowTick.value
   const [y, m, d] = todayStr().split('-').map(Number)
   return `${y} 年 ${m} 月 ${d} 日`
 })
@@ -74,7 +85,7 @@ const tasks = computed(() => {
     { key: 'rent', show: rent.pending.length > 0, title: `${rent.pending.length} 户本月房租还没收齐`, detail: rent.status, rows: rent.pending, to: { path: '/monthly', query: { period: loadedPeriod.value } } },
     { key: 'expiring', show: k.expiring_30 > 0, title: `${k.expiring_30} 份合同快到期`, detail: `${k.reminder_days ?? 30} 天内到期，请联系租客确认安排`, to: `/leases?expiring_within=${k.reminder_days ?? 30}` },
     { key: 'repair', show: k.repair_open > 0, title: `${k.repair_open} 项报修还没处理完`, detail: '查看问题并跟进维修', to: '/repairs?status=open' },
-    { key: 'refund', show: k.deposit_refund_pending > 0 || k.deposit_overpaid_pending > 0, title: '有结算好的钱还没退', detail: `押金 ${money(k.deposit_refund_pending ?? 0)}，多缴 ${money(k.deposit_overpaid_pending ?? 0)}`, to: '/bills?status=refund_pending' },
+    { key: 'refund', show: k.deposit_refund_pending > 0 || k.deposit_overpaid_pending > 0, title: '有押金还没退给租客', detail: `押金 ${money(k.deposit_refund_pending ?? 0)}，多交的房租 ${money(k.deposit_overpaid_pending ?? 0)}`, to: '/bills?status=refund_pending' },
   ].filter((task) => task.show)
 })
 
@@ -83,14 +94,32 @@ const buttons = computed(() => {
   const vacant = stats.value.room_status?.vacant ?? 0
   const overdueCount = k.overdue_count ?? 0
   return [
-    { key: 'meter', label: '抄电表', icon: 'i-lucide-clipboard-check', to: '/meters', tone: 'primary', sub: hasRooms.value ? stepOf('meter').status : '没有要抄的房间' },
-    { key: 'rent', label: '收房租', icon: 'i-lucide-hand-coins', to: '/board', tone: 'primary', sub: stepOf('rent').status },
-    { key: 'owe', label: '谁还欠钱', icon: 'i-lucide-circle-alert', to: '/bills?status=unpaid', tone: overdueCount ? 'danger' : 'neutral', sub: overdueCount ? `${overdueCount} 笔过了交钱的日子，共 ${money(k.overdue_amount)}` : '查看全部还没收齐的账单' },
+    { key: 'meter', label: '抄表', icon: 'i-lucide-clipboard-check', to: { path: '/meters', query: { period: loadedPeriod.value } }, tone: 'primary', sub: hasRooms.value ? stepOf('meter').status : '没有要抄的房间' },
+    // 收房租去本月待办：那里每户一个「收款」，点了就收（看板是找房间用的，从那里收要多走几步）
+    { key: 'rent', label: '收房租', icon: 'i-lucide-hand-coins', to: { path: '/monthly', query: { period: loadedPeriod.value } }, tone: 'primary', sub: stepOf('rent').status },
+    // 按钮上说几笔，点进去就是那几笔：有过期的看过期的，没有再看全部没收齐的
+    { key: 'owe', label: '谁还欠钱', icon: 'i-lucide-circle-alert', to: overdueCount ? '/bills?status=overdue' : '/bills?status=unpaid', tone: overdueCount ? 'danger' : 'neutral', sub: overdueCount ? `${overdueCount} 笔过了交钱的日子，共 ${money(k.overdue_amount)}` : '没有过期的，看看还没收齐的' },
     { key: 'vacant', label: '哪间房空着', icon: 'i-lucide-house', to: '/board?status=vacant', tone: 'neutral', sub: vacant ? `${vacant} 间空着，可以出租` : '没有空房' },
   ]
 })
 
+// 「开着」和「收哪张」分开：收完款弹窗关了，收据上的「下一笔待收」还要知道刚收的是哪一张
+const paymentBill = ref(null)
+const paymentQueue = ref([])
+const paymentOpen = ref(false)
+const openPayment = (id) => { paymentBill.value = id; paymentOpen.value = true }
+const nextPaymentBill = computed(() => {
+  const at = paymentQueue.value.indexOf(paymentBill.value)
+  return at >= 0 ? paymentQueue.value[at + 1] ?? null : null
+})
+// 收完一户，收据上直接「下一笔待收」接着收这一类里的下一户
+function collect(billId, rows) {
+  paymentQueue.value = rows.map((row) => row.bill?.id).filter(Boolean)
+  openPayment(billId)
+}
+
 let loadVersion = 0
+let loadedAt = 0
 async function load() {
   const version = ++loadVersion
   loading.value = true
@@ -102,14 +131,22 @@ async function load() {
     rows.value = monthly?.rows || []
     loadedPeriod.value = monthly?.period || periodStr()
     loaded.value = true
+    loadedAt = Date.now()
   } catch (error) {
     if (version === loadVersion) loadError.value = error
   } finally {
     if (version === loadVersion) loading.value = false
   }
 }
-onMounted(load)
-onBeforeUnmount(() => { ++loadVersion })
+// 手机把页面放在后台，第二天再打开时页面不会重新挂载：回到前台且隔了一阵，就自己刷新待办和日期
+const nowTick = ref(Date.now())
+function onVisible() {
+  if (document.visibilityState !== 'visible') return
+  nowTick.value = Date.now()
+  if (!loading.value && Date.now() - loadedAt > 5 * 60 * 1000) load()
+}
+onMounted(() => { load(); document.addEventListener('visibilitychange', onVisible) })
+onBeforeUnmount(() => { ++loadVersion; document.removeEventListener('visibilitychange', onVisible) })
 </script>
 <style scoped>
 .simple-home { display: grid; gap: var(--sp-2); }
@@ -122,8 +159,13 @@ onBeforeUnmount(() => { ++loadVersion })
 .task-go { display: inline-flex; align-items: center; gap: var(--sp-05); white-space: nowrap; }
 .task-rooms { margin: 0 0 var(--sp-1); padding: 0; list-style: none; }
 .task-rooms a { display: flex; align-items: center; min-height: var(--control-height); padding-block: var(--sp-1); overflow-wrap: anywhere; }
+.task-room-pay { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-15); width: 100%; min-height: var(--control-height); padding-block: var(--sp-1); color: var(--text-body); text-align: start; cursor: pointer; }
+.task-room-pay > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.task-room-pay-go { display: inline-flex; flex: none; align-items: center; gap: var(--sp-05); min-height: var(--control-height); padding: 0 var(--sp-15); border-radius: var(--radius-control); background: var(--primary); color: var(--on-primary); font-weight: 600; }
+.task-room-pay:hover .task-room-pay-go { background: var(--primary-hover); }
 .month-banner { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-25); border: 2px solid var(--primary); border-radius: var(--radius); background: var(--primary-light); color: var(--text-title); }
 .month-banner:hover { text-decoration: none; box-shadow: var(--shadow-hover); }
+.month-banner, .banner-icon { transition: background-color var(--dur-slow) var(--ease-out), border-color var(--dur-slow) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), scale var(--dur-fast) var(--ease-out); }
 .month-banner.is-done { border-color: var(--success); background: var(--success-soft); }
 .banner-icon { display: grid; place-items: center; width: 52px; height: 52px; flex-shrink: 0; border-radius: 50%; background: var(--primary); color: var(--on-primary); font-size: var(--fs-section); }
 .is-done .banner-icon { background: var(--success); }

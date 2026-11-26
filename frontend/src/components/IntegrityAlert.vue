@@ -16,24 +16,29 @@
       </div>
       <!-- 样本和建议默认收起：异常多时整块会把工作台的数字挤出首屏，每类的标题和数量已够判断轻重 -->
       <template v-if="expanded">
-        <ul v-if="issue.samples.length" class="integrity-samples">
-          <li v-for="(sample, index) in issue.samples" :key="`${issue.key}-${index}`">{{ sample }}</li>
+        <ul v-if="issue.samples.length" class="integrity-samples arrive">
+          <li v-for="(sample, index) in issue.samples" :key="`${issue.key}-${index}`">
+            <span>{{ sample }}</span>
+            <!-- 同一条异常在这里和「数据自检」页是同一个跳转（utils/integrityLinks）；只给「去看」，不给改账入口 -->
+            <UButton v-if="issueLink(issue.targets[index])" size="xs" color="neutral" variant="outline" trailing-icon="i-lucide-arrow-right" :to="issueLink(issue.targets[index]).to" data-test="issue-link">{{ issueLink(issue.targets[index]).label }}</UButton>
+          </li>
         </ul>
-        <div v-if="remainingCount(issue)" class="integrity-more">另外 {{ remainingCount(issue) }} 项异常，{{ isAdmin && canInspect(issue) ? '点击“查看异常明细”查看。' : '请联系管理员查看完整明细。' }}</div>
-        <div class="integrity-advice">建议：{{ issue.advice }}</div>
+        <div v-if="remainingCount(issue)" class="integrity-more arrive">另外 {{ remainingCount(issue) }} 项异常，{{ isAdmin && canInspect(issue) ? '点击“查看异常明细”查看。' : '请联系管理员查看完整明细。' }}</div>
+        <div class="integrity-advice arrive">建议：{{ issue.advice }}</div>
       </template>
     </div>
     <div v-if="!isAdmin && expanded" class="integrity-contact">如需查看完整异常明细，请联系管理员。</div>
     <div class="integrity-actions">
       <UButton v-if="isAdmin" color="primary" :loading="checking" @click="recheck">重新检查</UButton>
-      <UButton color="neutral" variant="ghost" :trailing-icon="expanded ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '收起样本与建议' : '展开样本与建议' }}</UButton>
-      <span v-if="checkError" class="integrity-error">{{ checkErrorMessage }}</span>
+      <UButton v-if="isAdmin" color="neutral" variant="outline" trailing-icon="i-lucide-arrow-right" :to="INTEGRITY_PAGE" data-test="integrity-page-link">去数据自检处理</UButton>
+      <UButton color="neutral" variant="ghost" :trailing-icon="'i-lucide-chevron-down'" :ui="{ trailingIcon: 'disclosure-chevron' }" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '收起样本与建议' : '展开样本与建议' }}</UButton>
+      <span v-if="checkError" class="integrity-error arrive">{{ checkErrorMessage }}</span>
       <UButton v-if="isAdmin && checkError" color="error" variant="ghost" @click="recheck">重试</UButton>
     </div>
   </section>
 
   <section v-else-if="recoveredVisible" class="integrity-recovered panel-card" title="数据已恢复">
-    <span class="recovered-mark">✓</span>
+    <span class="recovered-mark"><span class="draw-check">✓</span></span>
     <div><strong>数据已恢复</strong><p>本次检查未发现数据异常，可以继续正常操作。</p></div>
   </section>
 
@@ -46,12 +51,18 @@
     <div v-if="detailError" class="detail-error" role="alert">
       <strong>异常明细加载失败</strong><span>{{ detailErrorMessage }}</span><UButton color="primary" variant="ghost" size="sm" @click="retryDetail">重试</UButton>
     </div>
-    <div v-else-if="detailLoading" class="detail-loading" role="status">正在加载异常明细…</div>
-    <template v-else-if="detailCheck">
+    <div v-else-if="detailLoading && !detailCheck" class="detail-loading arrive" role="status">正在加载异常明细…</div>
+    <!-- 换类别、翻页时上一份明细留在原位淡一层，不先塌成一行「正在加载」再撑开（分页也不会从指针底下跳走） -->
+    <div v-else-if="detailCheck" class="is-stale-able" :class="{ 'is-stale': detailLoading }" :aria-busy="detailLoading || undefined">
       <h3 class="integrity-detail-title">{{ detailCheck.title }}</h3>
       <section v-if="detailCheck.ok === true" class="detail-recovered" title="该类别已恢复"><strong>该类别已恢复</strong><p>本次检查未发现该类别的数据异常。</p></section>
       <template v-else>
-        <ul v-if="detailCheck.samples.length" class="integrity-detail-samples"><li v-for="(sample, index) in detailCheck.samples" :key="`${detailCheck.key}-${index}`">{{ sample }}</li></ul>
+        <ul v-if="detailCheck.samples.length" class="integrity-detail-samples">
+          <li v-for="(sample, index) in detailCheck.samples" :key="`${detailCheck.key}-${index}`">
+            <span>{{ sample }}</span>
+            <UButton v-if="issueLink(detailCheck.targets[index])" size="xs" color="neutral" variant="outline" trailing-icon="i-lucide-arrow-right" :to="issueLink(detailCheck.targets[index]).to" data-test="issue-link" @click="drawerVisible = false">{{ issueLink(detailCheck.targets[index]).label }}</UButton>
+          </li>
+        </ul>
         <div v-else class="detail-empty">该类别暂无异常明细</div>
         <div class="integrity-detail-advice">建议：{{ detailCheck.advice }}</div>
       </template>
@@ -59,7 +70,7 @@
         <span class="text-muted">共 {{ detailTotal }} 项异常</span>
         <ListPagination v-if="detailTotal > pageSize" v-model:page="detailPage" :page-size="pageSize" :total="detailTotal" @change="onPageChange" />
       </div>
-    </template>
+    </div>
   </DialogPanel>
 </template>
 
@@ -67,6 +78,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { getSystemInvariants } from '../api'
 import { useUserStore } from '../stores/user'
+import { INTEGRITY_PAGE, issueLink } from '../utils/integrityLinks'
 import DialogPanel from './ui/DialogPanel.vue'
 import ListPagination from './ui/ListPagination.vue'
 
@@ -80,9 +92,11 @@ const fallbackAdvice = '请联系管理员核查后再进行收款、退租等�
 const normalizeIssue = (issue, index = 0, legacy = false, sampleLimit = null) => {
   const violations = Number(issue?.violations)
   const samples = Array.isArray(issue?.samples) ? issue.samples.map((sample) => String(sample)) : []
+  // 处理目标与样本一一对应（后端 invariants 的 targets）；截样本时一起截，对不上的位置当没有目标
+  const targets = samples.map((_, i) => (Array.isArray(issue?.targets) ? issue.targets[i] ?? null : null))
   return {
     key: String(issue?.key || `legacy-${index}`), label: String(issue?.label || issue?.title || '数据一致性异常'), title: String(issue?.title || issue?.label || '数据一致性异常'),
-    violations: Number.isFinite(violations) ? violations : null, samples: sampleLimit == null ? samples : samples.slice(0, sampleLimit), advice: String(issue?.advice || fallbackAdvice), has_more: Boolean(issue?.has_more), checked_at: issue?.checked_at || null, legacy, ok: issue?.ok,
+    violations: Number.isFinite(violations) ? violations : null, samples: sampleLimit == null ? samples : samples.slice(0, sampleLimit), targets: sampleLimit == null ? targets : targets.slice(0, sampleLimit), advice: String(issue?.advice || fallbackAdvice), has_more: Boolean(issue?.has_more), checked_at: issue?.checked_at || null, legacy, ok: issue?.ok,
   }
 }
 const rawIssues = (value) => Array.isArray(value?.issues) ? value.issues : Array.isArray(value?.checks) ? value.checks : []
@@ -154,7 +168,6 @@ const loadDetail = async (key = selectedKey.value, page = detailPage.value) => {
   detailPage.value = page
   detailLoading.value = true
   detailError.value = null
-  detailCheck.value = null
   try {
     const result = await getSystemInvariants({ check_key: key, page, page_size: pageSize })
     if (version !== detailVersion || !drawerVisible.value) return
@@ -200,6 +213,10 @@ defineExpose({ issues, expanded, showAlert, overviewTitle, isAdmin, checking, ch
 .issue-count { padding: var(--sp-05) var(--sp-1); border-radius: 999px; background: var(--danger-soft); color: var(--danger); font-size: var(--fs-xs); }
 .integrity-samples, .integrity-detail-samples { margin: var(--sp-05) 0; padding-left: var(--sp-3); color: var(--text-secondary); font-size: var(--fs-sm); }
 .integrity-samples li, .integrity-detail-samples li { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 有跳转按钮的样本：说明在左、按钮在右，说明太长时换行，按钮不被挤走 */
+.integrity-samples li:has(> span), .integrity-detail-samples li:has(> span) { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-1); }
+.integrity-samples li > span, .integrity-detail-samples li > span { min-width: 0; }
+.integrity-samples li > :not(span), .integrity-detail-samples li > :not(span) { flex-shrink: 0; }
 .integrity-more, .integrity-advice, .integrity-detail-advice, .integrity-contact { color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.6; }
 .integrity-actions, .integrity-detail-toolbar, .integrity-detail-footer { display: flex; align-items: center; gap: var(--sp-1); flex-wrap: wrap; }
 .integrity-actions { margin-top: var(--sp-1); }

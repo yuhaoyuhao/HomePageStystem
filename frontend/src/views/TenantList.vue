@@ -8,26 +8,29 @@
       <section class="page-card tenant-list-panel">
         <div class="filter-bar tenant-filters">
           <UFormField label="搜索租客" name="tenant-keyword" class="tenant-search-field">
-            <UInput v-model="query.keyword" icon="i-lucide-search" placeholder="姓名或手机号" class="tenant-search" @keydown.enter="onPlainEnter($event, reload)" />
+            <UInput v-model="query.keyword" icon="i-lucide-search" placeholder="姓名或手机号，输入即搜" class="tenant-search" aria-label="搜索租客" @keydown.enter="onPlainEnter($event, searchNow)">
+              <template v-if="query.keyword" #trailing><UButton color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="清除搜索" @click="clearSearch" /></template>
+            </UInput>
           </UFormField>
           <FilterTabs v-model="tenantFilter" :items="filterItems" @update:model-value="applyFilter" />
-          <div class="view-switch" role="tablist" aria-label="视图">
-            <button type="button" role="tab" :aria-selected="viewMode === 'list'" :class="{ active: viewMode === 'list' }" @click="viewMode = 'list'">列表</button>
-            <button type="button" role="tab" :aria-selected="viewMode === 'card'" :class="{ active: viewMode === 'card' }" @click="viewMode = 'card'">卡片</button>
-          </div>
+          <SectionTabs v-model="viewMode" :items="viewTabs" label="视图" variant="pill" />
         </div>
 
-        <LoadState :error="error" :loading="loading" shape="table" :empty="!items.length" error-description="租客加载失败，请重试" :empty-description="query.keyword || tenantFilter ? '没有符合条件的租客' : '暂无租客'" @retry="load" />
-        <template v-if="!loading && !error && items.length">
+        <!-- 已有数据时搜索 / 筛选不把整块换成骨架（D-17）：旧名单留在原位淡一层，新名单到了再亮回来 -->
+        <LoadState :error="error" :loading="loading && !items.length" shape="table" :empty="!loading && !items.length" error-description="租客加载失败，请重试" :empty-description="query.keyword || tenantFilter ? '没有符合条件的租客' : '还没有租客档案。签合同时可以顺手建档，也可以先在这里新增。'" @retry="load">
+          <UButton v-if="query.keyword || tenantFilter" color="neutral" variant="outline" icon="i-lucide-x" @click="clearAllFilters">清除搜索和筛选</UButton>
+          <UButton v-else color="primary" icon="i-lucide-plus" @click="openDialog()">新增租客</UButton>
+        </LoadState>
+        <div v-if="!error && items.length" class="is-stale-able" :class="{ 'is-stale': loading }" :aria-busy="loading || undefined">
           <!-- 卡片视图不受 .desktop-only 约束：窄屏表格读不了，卡片才是窄屏该看的样子。
                原来卡片被包在 .desktop-only 里，窄屏切到「卡片」会一屏空白。 -->
-          <div v-if="viewMode === 'card'" class="people">
+          <div v-if="viewMode === 'card'" class="people arrive">
             <button v-for="row in items" :key="row.id" type="button" class="person" @click="openTenantDrawer(row)">
               <span class="person-top">
                 <span class="person-avatar" aria-hidden="true">{{ (row.name || '？').slice(0, 1) }}</span>
                 <span class="person-id">
                   <span class="person-name">{{ row.name }}</span>
-                  <span class="person-room">{{ row.room?.room_no || row.room_no || '无在租房间' }}</span>
+                  <span class="person-room">{{ row.current_lease ? [row.current_lease.courtyard_name, row.current_lease.room_no].filter(Boolean).join(' · ') : '无在租房间' }}</span>
                 </span>
                 <StatusBadge v-if="row.is_blacklist" :map="BLACKLIST_STATUS" status="blacklist" strong />
               </span>
@@ -46,8 +49,8 @@
             <template #gender="{ row }">{{ genderLabel(row.gender) }}</template>
             <template #phone="{ row }"><span class="num">{{ row.phone || '—' }}</span></template>
             <template #id_card="{ row }">
-              <span class="id-card-cell num" :title="revealed[row.id] || row.id_card_masked || '—'">{{ revealed[row.id] || row.id_card_masked || '—' }}</span>
-              <UButton v-if="isAdmin && row.has_id_card && !revealed[row.id]" color="neutral" variant="ghost" @click.stop="reveal(row)">查看原文</UButton>
+              <span class="id-card-cell num" :title="idCardText(row)">{{ idCardText(row) }}</span>
+              <UButton v-if="isAdmin && row.has_id_card" color="neutral" variant="ghost" :icon="isShowing(row) ? 'i-lucide-eye-off' : 'i-lucide-eye'" :aria-label="isShowing(row) ? '隐藏身份证号' : '显示身份证号'" :aria-pressed="isShowing(row)" @click.stop="toggleIdCard(row)" />
             </template>
             <template #room="{ row }">
               <template v-if="row.current_lease">
@@ -67,7 +70,7 @@
           </DataTable>
           </div>
           <!-- 手机卡片（D-11）：姓名、状态、电话、在住房间，点卡片看档案 -->
-          <div class="mobile-only stack-cards">
+          <div v-if="viewMode === 'list'" class="mobile-only stack-cards">
             <button v-for="row in items" :key="row.id" type="button" class="stack-card tenant-card" @click="openTenantDrawer(row)">
               <span class="flex-between"><strong>{{ row.name }}</strong><StatusBadge v-bind="tenantBadge(row)" /></span>
               <span class="flex-between">
@@ -76,7 +79,7 @@
               </span>
             </button>
           </div>
-        </template>
+        </div>
 
         <div class="tenant-footer">
           <!-- 页数、每页条数和总量统一由分页组件负责（DESIGN）。以前总数不足一页时换成纯文本，
@@ -93,18 +96,18 @@
             <div><h2 :title="selectedTenant.name">{{ selectedTenant.name }}</h2><StatusBadge v-bind="tenantBadge(selectedTenant)" /></div>
           </div>
           <section class="drawer-section">
-            <div class="panel-header"><h3>基本信息</h3><UButton color="neutral" variant="ghost" icon="i-lucide-pencil" @click="openDialog(selectedTenant)">编辑</UButton></div>
+            <div class="panel-header"><h3>基本信息</h3><UButton color="neutral" variant="ghost" icon="i-lucide-pencil" @click="editFromDrawer(selectedTenant)">编辑</UButton></div>
             <dl class="detail-list compact">
               <div class="detail-row"><dt>性别</dt><dd>{{ genderLabel(selectedTenant.gender) }}</dd></div>
               <div class="detail-row"><dt>手机号</dt><dd class="num">{{ selectedTenant.phone || '—' }}</dd></div>
-              <div class="detail-row"><dt>身份证号</dt><dd><span class="num">{{ revealed[selectedTenant.id] || selectedTenant.id_card_masked || '—' }}</span><UButton v-if="isAdmin && selectedTenant.has_id_card && !revealed[selectedTenant.id]" color="neutral" variant="ghost" size="sm" @click="reveal(selectedTenant)">查看原文</UButton></dd></div>
+              <div class="detail-row"><dt>身份证号</dt><dd><span class="num">{{ idCardText(selectedTenant) }}</span><UButton v-if="isAdmin && selectedTenant.has_id_card" color="neutral" variant="ghost" size="sm" :icon="isShowing(selectedTenant) ? 'i-lucide-eye-off' : 'i-lucide-eye'" :aria-label="isShowing(selectedTenant) ? '隐藏身份证号' : '显示身份证号'" :aria-pressed="isShowing(selectedTenant)" @click="toggleIdCard(selectedTenant)" /></dd></div>
               <div class="detail-row"><dt>紧急联系人</dt><dd>{{ selectedTenant.emergency_contact || '—' }}</dd></div>
               <div class="detail-row"><dt>职业 / 来源</dt><dd>{{ [selectedTenant.occupation, selectedTenant.source].filter(Boolean).join(' · ') || '—' }}</dd></div>
               <div class="detail-row"><dt>备注</dt><dd>{{ selectedTenant.remark || '—' }}</dd></div>
             </dl>
           </section>
           <section v-if="selectedTenant.current_lease" class="drawer-section">
-            <div class="panel-header"><h3>当前租约</h3><UButton color="neutral" variant="outline" @click="router.push(`/leases/${selectedTenant.current_lease.id}`)">查看合同</UButton></div>
+            <div class="panel-header"><h3>当前租约</h3><UButton color="neutral" variant="outline" @click="router.push(`/leases/${selectedTenant.current_lease.id}`)">打开合同</UButton></div>
             <dl class="detail-list compact">
               <div class="detail-row"><dt>房间</dt><dd><RoomCode :code="selectedTenant.current_lease.room_no" /> {{ selectedTenant.current_lease.courtyard_name || '' }}</dd></div>
               <div class="detail-row"><dt>合同期限</dt><dd class="num">{{ selectedTenant.current_lease.start_date }} 至 {{ selectedTenant.current_lease.end_date }}</dd></div>
@@ -113,13 +116,15 @@
           <section v-else class="drawer-empty"><UIcon name="i-lucide-house" /><p>当前没有在租合同</p></section>
         </template>
         <template #footer>
-          <UButton v-if="selectedTenant" color="neutral" variant="outline" @click="toggleBlack(selectedTenant)">{{ selectedTenant.is_blacklist ? '解除黑名单' : '加入黑名单' }}</UButton>
-          <UButton v-if="selectedTenant && isAdmin" color="error" variant="outline" icon="i-lucide-trash-2" @click="remove(selectedTenant)">删除档案</UButton>
+          <UButton v-if="selectedTenant" color="neutral" variant="outline" :loading="blacklisting" @click="toggleBlack(selectedTenant)">{{ selectedTenant.is_blacklist ? '解除黑名单' : '加入黑名单' }}</UButton>
+          <!-- 签过合同的档案后端不让删（ADR-0006），按钮点了必被拒，就不摆出来，改说能做什么 -->
+          <UButton v-if="selectedTenant && isAdmin && selectedTenant.deletable" color="error" variant="ghost" icon="i-lucide-trash-2" class="drawer-danger" @click="remove(selectedTenant)">删除档案</UButton>
+          <p v-else-if="selectedTenant && isAdmin && selectedTenant.deletable === false" class="drawer-note">签过合同的档案要留着对账，不能删除；不再往来可以加入黑名单。</p>
         </template>
       </DialogPanel>
     </div>
 
-    <DialogPanel v-model="visible" :title="form.id ? '编辑租客' : '新增租客'" description="身份证号会加密保存，列表默认脱敏" :busy="saving" width="720px">
+    <DialogPanel v-model="visible" :title="form.id ? '编辑租客' : '新增租客'" description="身份证号会加密保存，列表默认脱敏" :busy="saving" :dirty="formDirty" width="720px">
       <div class="form-stack">
         <div class="form-grid">
           <UFormField label="姓名" required><UInput v-model="form.name" /></UFormField>
@@ -141,7 +146,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listTenants, getTenant, createTenant, updateTenant, deleteTenant, setBlacklist } from '../api'
 import { useListPage } from '../composables/useListPage'
@@ -157,6 +162,8 @@ import ListPagination from '../components/ui/ListPagination.vue'
 import LoadState from '../components/ui/LoadState.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import RoomCode from '../components/ui/RoomCode.vue'
+import SectionTabs from '../components/ui/SectionTabs.vue'
+import { useFormSnapshot } from '../utils/formSnapshot'
 
 const router = useRouter()
 const route = useRoute()
@@ -182,6 +189,24 @@ const tenantBadge = (t) => {
   return { map: NO_LEASE_STATUS, status: 'none' }
 }
 const viewMode = ref('list')
+const viewTabs = [{ label: '列表', value: 'list' }, { label: '卡片', value: 'card' }]
+
+// 输入即搜：停手 300ms 再查，不必找回车或「查询」按钮；回车仍然立刻查
+let searchTimer = null
+const searchNow = () => { clearTimeout(searchTimer); return reload() }
+watch(() => query.keyword, () => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(reload, 300)
+})
+onBeforeUnmount(() => clearTimeout(searchTimer))
+const clearSearch = () => { query.keyword = ''; searchNow() }
+const clearAllFilters = () => {
+  query.keyword = ''
+  tenantFilter.value = ''
+  query.in_rent = ''
+  query.is_blacklist = ''
+  searchNow()
+}
 
 const tenantColumns = [
   { key: 'name', label: '姓名', width: '124px' },
@@ -200,14 +225,32 @@ const applyFilter = (value) => {
   reload()
 }
 
+// 证件号原文：第一次点眼睛才向后端取（取的时候记一条操作日志），之后只切换显示和隐藏，不再重复取
 const revealed = reactive({})
-watch(items, () => Object.keys(revealed).forEach((key) => delete revealed[key]))
-const reveal = async (row) => {
+const showingIdCard = reactive({})
+watch(items, () => {
+  Object.keys(revealed).forEach((key) => delete revealed[key])
+  Object.keys(showingIdCard).forEach((key) => delete showingIdCard[key])
+})
+const isShowing = (row) => Boolean(showingIdCard[row.id] && revealed[row.id])
+const idCardText = (row) => (isShowing(row) ? revealed[row.id] : row.id_card_masked) || '—'
+const fetchIdCard = async (row) => {
   const data = await getTenant(row.id, true)
-  if (data.id_card_no) {
-    revealed[row.id] = data.id_card_no
-    if (selectedTenant.value?.id === row.id) selectedTenant.value = { ...selectedTenant.value, ...data }
-  } else notify.info('该租客未登记身份证号')
+  if (!data.id_card_no) {
+    notify.info('该租客未登记身份证号')
+    return false
+  }
+  revealed[row.id] = data.id_card_no
+  if (selectedTenant.value?.id === row.id) selectedTenant.value = { ...selectedTenant.value, ...data }
+  return true
+}
+const toggleIdCard = async (row) => {
+  if (isShowing(row)) {
+    showingIdCard[row.id] = false
+    return
+  }
+  if (!revealed[row.id] && !(await fetchIdCard(row))) return
+  showingIdCard[row.id] = true
 }
 
 const drawerVisible = ref(false)
@@ -216,7 +259,9 @@ const tenantDetailLoading = ref(false)
 let tenantDetailVersion = 0
 const openTenantDrawer = async (row) => {
   const version = ++tenantDetailVersion
-  selectedTenant.value = row.name ? row : null
+  // 重开同一个人（编辑、拉黑之后）时先留着旧内容，换成新数据时不闪一下骨架
+  const keep = selectedTenant.value?.id === row.id ? selectedTenant.value : null
+  selectedTenant.value = row.name ? row : keep
   drawerVisible.value = true
   tenantDetailLoading.value = true
   try {
@@ -238,11 +283,26 @@ watch(() => route.query?.tenant_id, value => {
 const visible = ref(false)
 const emptyForm = () => ({ id: null, name: '', gender: null, phone: '', id_card_no: '', occupation: '', source: '', emergency_contact: '', remark: '' })
 const form = reactive(emptyForm())
+const { take: snapshotForm, dirty: formDirty } = useFormSnapshot(form)
+// 从档案抽屉点「编辑」：先收起抽屉（两个浮层不叠），编辑框关掉后再把抽屉开回来、内容是新的
+let returnToTenant = null
 const openDialog = (row) => {
   if (saving.value) return
   Object.assign(form, row ? { id: row.id, name: row.name, gender: row.gender, phone: row.phone, id_card_no: '', occupation: row.occupation || '', source: row.source || '', emergency_contact: row.emergency_contact || '', remark: row.remark || '' } : emptyForm())
+  snapshotForm()
   visible.value = true
 }
+const editFromDrawer = (row) => {
+  returnToTenant = row.id
+  drawerVisible.value = false
+  openDialog(row)
+}
+watch(visible, (open) => {
+  if (open || !returnToTenant) return
+  const id = returnToTenant
+  returnToTenant = null
+  openTenantDrawer({ id })
+})
 const save = async () => {
   if (saving.value) return
   if (!form.name || !form.phone) return notify.warning('请填写姓名和电话')
@@ -252,7 +312,7 @@ const save = async () => {
     if (form.id && !payload.id_card_no) delete payload.id_card_no
     if (form.id) await updateTenant(form.id, payload)
     else await createTenant(payload)
-    notify.success('已保存')
+    notify.success(form.id ? `已保存 ${form.name} 的档案` : `已新增租客 ${form.name}`)
     visible.value = false
     await load()
   } finally {
@@ -260,33 +320,52 @@ const save = async () => {
   }
 }
 
+const blacklisting = ref(false)
 const toggleBlack = async (row) => {
+  if (blacklisting.value) return
+  let payload
   if (row.is_blacklist) {
-    if (!await confirmAction(`确定解除 ${row.name} 的黑名单吗？`, { title: '解除黑名单', tone: 'info', confirmLabel: '解除' })) return
-    await setBlacklist(row.id, { is_blacklist: false })
+    payload = { is_blacklist: false }
   } else {
-    const reason = await promptAction('拉黑原因（可选）', { title: '加入黑名单', inputType: 'text' })
+    const reason = await promptAction(`以后给 ${row.name} 签约时，系统会先拦下来提醒。`, { title: `把 ${row.name} 加入黑名单`, inputType: 'text', inputLabel: '拉黑原因（选填）', placeholder: '例如：欠租三个月', confirmLabel: '加入黑名单' })
     if (reason === null) return
-    await setBlacklist(row.id, { is_blacklist: true, remark: reason || undefined })
+    payload = { is_blacklist: true, remark: reason || undefined }
   }
-  notify.success('已更新')
-  drawerVisible.value = false
-  await load()
+  blacklisting.value = true
+  try {
+    await setBlacklist(row.id, payload)
+  } finally {
+    blacklisting.value = false
+  }
+  // 解除黑名单不再先问一遍：它随时能再加回去，提示上直接给「撤销」
+  const refresh = () => {
+    if (drawerVisible.value && selectedTenant.value?.id === row.id) openTenantDrawer({ id: row.id })
+    return load()
+  }
+  const undo = async () => {
+    // 撤销拉黑时把那次写进备注的原因一起收回，备注回到拉黑前的样子
+    await setBlacklist(row.id, payload.is_blacklist && payload.remark
+      ? { is_blacklist: false, retract_remark: payload.remark }
+      : { is_blacklist: !payload.is_blacklist })
+    notify.info(payload.is_blacklist ? `已撤销，${row.name} 不在黑名单了` : `已撤销，${row.name} 回到黑名单`)
+    await refresh()
+  }
+  notify.success(payload.is_blacklist ? `已把 ${row.name} 加入黑名单` : `已解除 ${row.name} 的黑名单`, { undo })
+  await refresh()
 }
 
 const remove = async (row) => {
-  if (!await confirmAction(`确定删除租客「${row.name}」吗？`, { title: '删除确认', tone: 'danger', confirmLabel: '删除' })) return
+  if (!await confirmAction(`删除「${row.name}」的档案后不能恢复。确定删除吗？`, { title: '删除租客档案', tone: 'danger', confirmLabel: '删除', cancelLabel: '不删了' })) return
   await deleteTenant(row.id)
-  notify.success('已删除')
+  notify.success(`已删除 ${row.name} 的档案`)
   drawerVisible.value = false
   await load()
 }
 </script>
 
 <style scoped>
-.view-switch { display: inline-flex; gap: var(--sp-0); padding: var(--sp-05); border-radius: var(--radius-control); background: var(--fill); }
-.view-switch button { height: 30px; padding: var(--sp-0) var(--sp-15); border: 0; border-radius: var(--radius-sm); background: transparent; font-size: var(--fs-sm); color: var(--text-secondary); }
-.view-switch button.active { background: var(--card); color: var(--text-title); font-weight: 650; box-shadow: var(--shadow-hover); }
+.drawer-danger { margin-left: auto; }
+.drawer-note { flex: 1 1 12rem; margin: 0; color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.5; }
 
 .people { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-15); padding: var(--sp-2); }
 .person { display: flex; flex-direction: column; gap: var(--sp-15); padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--card); text-align: start; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
@@ -324,7 +403,7 @@ const remove = async (row) => {
 .drawer-section { margin-top: var(--sp-2); border: 1px solid var(--line-soft); border-radius: var(--radius-control); padding: var(--sp-15); }
 .drawer-section .panel-header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-1); margin-bottom: var(--sp-1); }
 .drawer-section h3 { margin: 0; color: var(--text-title); font-size: var(--fs-md); text-wrap: balance; }
-/* 明细行样式在全局 .detail-list.compact；这里只让值一栏能放下「证件号 + 查看原文」按钮 */
+/* 明细行样式在全局 .detail-list.compact；这里只让值一栏能放下「证件号 + 眼睛按钮」 */
 .detail-row dd { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-1); }
 .drawer-empty { display: grid; place-items: center; padding: var(--sp-5) 0; color: var(--text-muted); text-align: center; }
 .drawer-empty p { margin: var(--sp-1) 0 0; }

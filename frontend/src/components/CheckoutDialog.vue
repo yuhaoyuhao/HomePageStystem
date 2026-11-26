@@ -6,11 +6,12 @@
     width="680px"
     :busy="saving"
     :closable="!saving"
+    :dirty="!result && dirty"
   >
     <template v-if="lease && !result">
       <div class="checkout-warning" role="alert">
         <span class="warning-icon" aria-hidden="true">!</span>
-        <span>请确认电表终读、本月水费和赔偿扣款。该合同所有未结清的应付账单（含退租前手工开的赔偿、其他、报修收费单）都会从押金中扣除，请先核对下方预览。提交后合同会终止，系统会更新房间状态。</span>
+        <span>填好退租日期、电表读数、本月水费和赔偿，下面会算出该退多少。这份合同所有没交的钱（含之前手工开的赔偿、报修费）都先从押金里扣。确认后合同结束、房间空出来，不能撤回。</span>
       </div>
       <div class="checkout-summary">
         <div class="summary-person">
@@ -19,7 +20,7 @@
           <span class="text-muted">{{ lease.courtyard_name || '—' }} · {{ lease.room_no || '—' }}</span>
         </div>
         <div class="summary-money">
-          <span class="summary-label">押金实收合计</span>
+          <span class="summary-label">实收押金合计</span>
           <span class="summary-value"><AmountValue :value="depositTotalPaid" strong /></span>
           <small class="text-muted deposit-split">房屋 {{ money(houseDepositPaid) }} + 电费 {{ money(electricDepositPaid) }}</small>
         </div>
@@ -32,14 +33,14 @@
         </div>
       </div>
 
-      <div class="checkout-form">
-        <UFormField label="退租日期" name="checkout_date" required>
-          <UInput v-model="form.checkout_date" type="date" />
+      <div ref="formRoot" class="checkout-form">
+        <UFormField label="退租日期" name="checkout_date" data-field="checkout_date" required :error="fieldError('checkout_date')" hint="最早是起租日，最晚是今天">
+          <UInput v-model="form.checkout_date" type="date" :min="lease.start_date" :max="todayStr()" />
         </UFormField>
-        <UFormField label="电表终读" name="electric_reading" hint="可留空；有终读数据时按读数结算末月电费">
-          <UInputNumber v-model="form.electric_reading" aria-label="电表终读" :min="0" :step="0.1" :step-snapping="false" :format-options="{ maximumFractionDigits: 2 }" placeholder="电表读数" />
+        <UFormField label="电表读数（搬走这天）" name="electric_reading" data-field="electric_reading" :hint="electricHint">
+          <UInputNumber v-model="form.electric_reading" aria-label="电表终读" :min="0" :step="0.1" :step-snapping="false" :format-options="{ maximumFractionDigits: 2 }" placeholder="看一眼电表填上" />
         </UFormField>
-        <UFormField label="本月水费" name="water" :hint="waterHint">
+        <UFormField label="本月水费" name="water" data-field="water" :hint="waterHint" :error="fieldError('water')">
           <div class="water-fields">
             <div class="segmented-control" role="group" aria-label="本月水费录入方式">
               <button v-for="option in waterModes" :key="option.value" type="button" :class="{ active: waterMode === option.value }" :aria-pressed="waterMode === option.value" :disabled="saving" @click="waterMode = option.value; waterTouched = true">{{ option.label }}</button>
@@ -65,7 +66,7 @@
           <h3>结算预览</h3>
           <span v-if="previewLoading" class="text-muted">正在计算…</span>
         </div>
-        <p v-if="previewHint" class="preview-hint" data-test="preview-hint">{{ previewHint }}</p>
+        <p v-if="previewHint" class="preview-hint arrive" data-test="preview-hint">{{ previewHint }}</p>
         <template v-if="preview">
           <div class="settle-card preview-card" :class="{ stale: previewLoading }">
             <div class="settle-row"><span>实收押金合计</span><b class="num">{{ money(preview.deposit) }}</b></div>
@@ -78,7 +79,8 @@
             <div class="settle-divider"></div>
             <div class="settle-row total" data-test="preview-refund">
               <span>{{ preview.refund >= 0 ? '应退租客' : '租客需补缴' }}</span>
-              <b class="num" :class="preview.refund >= 0 ? 'tone-ok' : 'tone-danger'">{{ money(Math.abs(preview.refund)) }}</b>
+              <!-- 结论数字：改赔偿、改水费后原地滚到新数，看得出「变了多少」 -->
+              <b class="num" :class="preview.refund >= 0 ? 'tone-ok' : 'tone-danger'"><RollingNumber :text="money(Math.abs(preview.refund))" /></b>
             </div>
             <div class="settlement-formula" data-test="settlement-formula">
               <span>实收押金 {{ money(preview.deposit) }}</span>
@@ -89,8 +91,12 @@
               <strong v-else>结算差额 −{{ money(Math.abs(preview.refund)) }}；需补缴 {{ money(Math.abs(preview.refund)) }}</strong>
             </div>
             <div v-if="preview.water !== undefined && preview.water !== null" class="text-muted result-note" data-test="preview-water">本月水费 {{ money(preview.water) }} · {{ WATER_SOURCE_LABELS[preview.water_source] || '' }}</div>
+            <!-- 末月电费单列：读数留空时这笔电费不收，要让人在确认前看见，而不是退完押金才发现少收了 -->
+            <div v-if="preview.electric !== undefined && preview.electric !== null" class="result-note" :class="preview.electric_source === 'none' ? 'result-warning' : 'text-muted'" data-test="preview-electric">
+              末月电费 {{ money(preview.electric) }} · {{ ELECTRIC_SOURCE_LABELS[preview.electric_source] || '' }}
+            </div>
             <div v-if="preview.occupied_days !== undefined && preview.occupied_days !== null" class="text-muted result-note">当期租金按日折算：{{ preview.occupied_days }} 天 = {{ money(preview.prorated_rent) }}</div>
-            <div v-if="preview.refund > 0" class="result-note result-action">确认后会开押金退还单，实际退款还需到“账单与收付”登记。</div>
+            <div v-if="preview.refund > 0" class="result-note result-action">{{ isAdmin ? '确认后会开一张押金退还单，把钱退给租客后再登记一下。' : '确认后会开一张押金退还单，退钱后请管理员登记。' }}</div>
             <div v-else-if="preview.refund < 0" class="result-note result-action">确认退租后将用押金抵扣，差额仍需收取。</div>
             <div v-if="preview.note" class="result-warning">{{ preview.note }}</div>
           </div>
@@ -99,8 +105,8 @@
       </section>
     </template>
 
-    <div v-else-if="result" class="settlement-result">
-      <div class="result-mark" aria-hidden="true">✓</div>
+    <div v-else-if="result" class="settlement-result arrive">
+      <div class="result-mark" aria-hidden="true"><span class="draw-check">✓</span></div>
       <h2>退租结算完成</h2>
       <p>合同 {{ result.lease_no }} 已终止，房间已释放</p>
       <div class="settle-card">
@@ -131,7 +137,7 @@
           <template v-if="result.bills_created?.length">，已生成账单 {{ result.bills_created.length }} 笔</template>
         </div>
         <div class="text-muted result-note">电费押金与房屋押金一并抵扣欠款后退还</div>
-        <div v-if="result.refund_bill_pending !== false && result.refund > 0" class="result-note result-action" data-test="refund-status">已开押金退还单，实际退款还需到“账单与收付”登记。</div>
+        <div v-if="result.refund_bill_pending !== false && result.refund > 0" class="result-note result-action" data-test="refund-status">{{ isAdmin ? '已开押金退还单。把钱退给租客后，点下面「去登记退款」。' : '已开押金退还单。退钱后请管理员登记退款。' }}</div>
         <div v-else-if="result.refund > 0" class="result-note result-action" data-test="refund-status">押金退还单已处理。</div>
         <div v-else-if="result.refund < 0" class="result-note result-action" data-test="refund-status">押金已优先抵扣欠费，仍需向租客收取差额。</div>
         <div v-else class="text-muted result-note">押金与多缴已抵扣欠费，当前无需退款。</div>
@@ -145,22 +151,30 @@
     <template #footer>
       <template v-if="lease && !result">
         <UButton color="neutral" variant="outline" :disabled="saving" @click="visible = false">取消</UButton>
-        <UButton color="error" :loading="saving" data-test="checkout-submit" @click="submit">{{ submitLabel }}</UButton>
+        <!-- 预览还在算时不让提交：看到的应退还是旧数，提交的却是新数，而退租撤不回 -->
+        <UButton color="error" :loading="saving" :disabled="previewLoading" data-test="checkout-submit" @click="submit">{{ previewLoading ? '正在计算…' : submitLabel }}</UButton>
       </template>
-      <UButton v-else color="primary" @click="visible = false">完成</UButton>
+      <template v-else>
+        <UButton color="neutral" variant="outline" data-test="checkout-done" @click="visible = false">完成</UButton>
+        <UButton v-if="nextStep" color="primary" data-test="checkout-next" @click="goNext">{{ nextStep.label }}</UButton>
+      </template>
     </template>
   </DialogPanel>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { checkoutLease, listWaterCharges, previewCheckout } from '../api'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { checkoutLease, getRoomDetail, listWaterCharges, previewCheckout } from '../api'
 import { notify } from '../services/feedback'
 import { money, todayStr } from '../utils/format'
+import { useFormSnapshot } from '../utils/formSnapshot'
+import { useUserStore } from '../stores/user'
 import { sumAmounts } from '../utils/meterMoney'
 import { headcountLimits, childrenOrZero, headcountError } from '../utils/headcount'
 import { useMetaStore } from '../stores/meta'
 import AmountValue from './ui/AmountValue.vue'
+import RollingNumber from './ui/RollingNumber.vue'
 import CheckoutOffsetBills from './CheckoutOffsetBills.vue'
 import DialogPanel from './ui/DialogPanel.vue'
 
@@ -175,6 +189,18 @@ const result = ref(null)
 const meta = useMetaStore()
 const limits = computed(() => meta.limits || {})
 const form = reactive({ checkout_date: todayStr(), compensation: 0, electric_reading: null, remark: '' })
+const router = useRouter()
+const userStore = useUserStore()
+// 登记退款只有管理员能做（ADR-0007）：房管员只告诉他该找谁，不摆一个点了会被拒的按钮
+const isAdmin = computed(() => Boolean(userStore.isAdmin))
+const problem = ref(null)
+const formRoot = ref(null)
+const fieldError = (field) => (problem.value?.field === field ? problem.value.message : undefined)
+const showProblem = async (field, message) => {
+  problem.value = { field, message }
+  await nextTick()
+  formRoot.value?.querySelector(`[data-field="${field}"] input, [data-field="${field}"] button`)?.focus()
+}
 
 // 预览与结果都沿用后端退租公式：实收押金 − 欠缴 − 赔偿 + 多缴。
 const settlementArrears = (settlement) => Math.max(Number(settlement?.unpaid_total) || 0, 0)
@@ -197,6 +223,14 @@ const waterMode = ref('persons')
 // 用户自己点过录入方式之后，换退租日期不再按「当月已录没录」改默认
 const waterTouched = ref(false)
 const WATER_SOURCE_LABELS = { input: '按本次填写', recorded: '抄表页已录', none: '本月未录水费' }
+const ELECTRIC_SOURCE_LABELS = { input: '按这次填的读数', recorded: '抄表页已录', none: '没算：上次抄表之后用的电不收电费' }
+// 上次抄表的读数（后端 room.last_electric_reading）：告诉人留空的后果是哪一段电不收
+const lastReading = ref(null)
+const electricHint = computed(() => {
+  const last = lastReading.value
+  if (last) return `上次抄表 ${Number(last.reading)} 度（${last.reading_date}）。留空的话，这之后用的电不收电费`
+  return '留空的话，本月抄表页没录到的电费不收'
+})
 const waterAdults = ref(null)
 const waterChildren = ref(0)
 const waterAmount = ref(null)
@@ -204,8 +238,20 @@ const waterHint = computed(() => (waterMode.value === 'none'
   ? '本月不另录水费；抄表页已录的本月水费仍计入结算'
   : '按人数 = 大人数 × 大人单价 + 小孩数 × 小孩单价；不满一个月可改按金额。填写会覆盖抄表页已录的本月水费'))
 
+const dirtySource = () => ({ ...form, a: waterAdults.value, c: waterChildren.value, m: waterAmount.value, t: waterTouched.value })
+const { take: snapshot, dirty } = useFormSnapshot(dirtySource)
+watch(() => JSON.stringify(dirtySource()), () => { problem.value = null }, { flush: 'sync' })
+
 watch(visible, (open) => {
   if (!open) return
+  problem.value = null
+  lastReading.value = null
+  if (props.lease?.room_id) {
+    const roomId = props.lease.room_id
+    getRoomDetail(roomId).then((data) => {
+      if (visible.value && props.lease?.room_id === roomId) lastReading.value = data?.room?.last_electric_reading || null
+    }).catch(() => {})
+  }
   result.value = null
   preview.value = null
   previewError.value = ''
@@ -220,6 +266,7 @@ watch(visible, (open) => {
   waterMode.value = waterAdults.value ? 'persons' : 'none'
   waterAmount.value = null
   waterTouched.value = false
+  snapshot()
   applyRecordedWaterDefault()
 })
 
@@ -352,13 +399,15 @@ const submitLabel = computed(() => (previewManualBills.value.length
   : '确认退租结算'))
 
 const submit = async () => {
-  if (saving.value || !props.lease?.id) return
+  if (saving.value || previewLoading.value || !props.lease?.id) return
+  if (!form.checkout_date) return showProblem('checkout_date', '请选择退租日期')
   const built = buildPayload()
-  if (built.error) return notify.warning(built.error)
+  if (built.error) return showProblem('water', built.error)
   cancelPreview()
   saving.value = true
   try {
     result.value = await checkoutLease(props.lease.id, built.payload)
+    resultLeaseId.value = props.lease.id
     notify.success('退租结算完成')
     emit('success')
   } finally {
@@ -366,7 +415,24 @@ const submit = async () => {
   }
 }
 
-defineExpose({ visible, saving, result, form, submit, preview, previewLoading, previewHint, submitLabel, schedulePreview, waterMode, waterAdults, waterChildren, waterAmount, houseDepositPaid, electricDepositPaid, depositTotalPaid, resultHouseDeposit })
+// 退完租的下一步：要退钱的去登记退款（管理员），要补钱的去收款；什么都不欠就只有「完成」
+const resultLeaseId = ref(null)
+const nextStep = computed(() => {
+  const done = result.value
+  if (!done || !resultLeaseId.value) return null
+  if (done.refund > 0 && done.refund_bill_pending !== false && isAdmin.value) {
+    return { label: '去登记退款', to: { path: '/bills', query: { status: 'refund_pending', lease_id: resultLeaseId.value } } }
+  }
+  if (done.refund < 0) return { label: '去收款', to: { path: `/leases/${resultLeaseId.value}`, query: { tab: 'bills' } } }
+  return null
+})
+const goNext = () => {
+  const target = nextStep.value?.to
+  visible.value = false
+  if (target) router.push(target)
+}
+
+defineExpose({ visible, saving, result, form, submit, problem, dirty, nextStep, goNext, lastReading, electricHint, preview, previewLoading, previewHint, submitLabel, schedulePreview, waterMode, waterAdults, waterChildren, waterAmount, houseDepositPaid, electricDepositPaid, depositTotalPaid, resultHouseDeposit })
 </script>
 
 <style scoped>
@@ -404,7 +470,9 @@ defineExpose({ visible, saving, result, form, submit, preview, previewLoading, p
 .preview-heading span { font-size: var(--fs-xs); }
 .preview-hint { margin: 0; padding: var(--sp-1) var(--sp-15); border: 1px solid var(--warning-border); border-radius: var(--radius-control); background: var(--warning-soft); color: var(--warning); font-size: var(--fs-xs); line-height: 1.6; }
 .preview-card { width: 100%; padding: var(--sp-15) var(--sp-2); }
-.preview-card.stale { opacity: .6; }
+/* 重算时旧预览淡一层：晚一拍才淡（快的请求看不出），回来时同一拍亮回去 */
+.preview-card { transition: opacity var(--dur-base) var(--ease-out); }
+.preview-card.stale { opacity: var(--stale-opacity); transition-delay: var(--dur-fast); }
 .result-offsets { display: flex; flex-direction: column; gap: var(--sp-1); width: min(100%, 520px); margin-top: var(--sp-15); }
 .result-warning { color: var(--warning); }
 

@@ -148,12 +148,11 @@ describe('MeterSheet 抄表上下文与批量保存', () => {
     wrapper.vm.rows[0].electric.edit = 21
     await flushPromises()
 
-    expect(wrapper.find('.context-status').text()).toContain('1 项未保存')
-    expect(wrapper.find('.context-status').text()).toContain('1 项预填待确认')
-    expect(wrapper.find('.context-status').text()).toContain('2 个水电项已锁定')
+    expect(wrapper.find('.context-status').text()).toContain('1 项还没保存')
+    expect(wrapper.find('.context-status').text()).toContain('1 户水费按合同人数算好了，保存即可')
     expect(wrapper.findAll('.desktop-only .meter-status')[0].text()).toContain('未保存')
-    expect(wrapper.findAll('.desktop-only .meter-status')[0].text()).toContain('预填待确认')
-    expect(wrapper.findAll('.desktop-only .meter-status')[1].text()).toContain('已锁定')
+    expect(wrapper.findAll('.desktop-only .meter-status')[0].text()).toContain('水费已算好，待保存')
+    expect(wrapper.findAll('.desktop-only .meter-status')[1].text()).toContain('已收齐，不能改')
     expect(wrapper.vm.saveCount).toBe(2)
     // 顶部四格与表格同一优先级：锁定的房间只计「已结算锁定」，不再落进已录入
     expect(wrapper.find('.ct.locked .num').text()).toBe('1')
@@ -171,7 +170,7 @@ describe('MeterSheet 抄表上下文与批量保存', () => {
 
     wrapper.vm.rows[0].electric.edit = 21
     await flushPromises()
-    expect(wrapper.find('.meter-save-bar').text()).toContain('已修改 1 项')
+    expect(wrapper.find('.meter-save-bar').text()).toContain('改了 1 项')
     wrapper.unmount()
   })
 
@@ -469,7 +468,7 @@ describe('MeterSheet 深链与提示', () => {
     expect(wrapper.vm.visibleRows.map((row) => row.room_id)).toEqual([2])
     expect(wrapper.find('.active-filter').text()).toContain('102')
     expect(wrapper.vm.saveCount).toBe(1)
-    expect(wrapper.find('.context-status').text()).toContain('1 项预填待确认')
+    expect(wrapper.find('.context-status').text()).toContain('1 户水费按合同人数算好了，保存即可')
 
     await wrapper.findAll('button').find((b) => b.text() === '显示全部房间').trigger('click')
     expect(wrapper.vm.visibleRows).toHaveLength(2)
@@ -588,8 +587,8 @@ describe('MeterSheet 水费按大人、小孩计', () => {
     expect(wrapper.vm.dirtyCount).toBe(0)
     expect(wrapper.vm.saveCount).toBe(1)
     // 提示收进状态列（不再挂在输入框下面把一行撑成两三行）
-    expect(wrapper.find('.desktop-only .meter-status').text()).toContain('预填待确认')
-    expect(wrapper.find('.meter-save-bar').text()).toContain('1 项水费预填待确认，确认后随本页一起保存')
+    expect(wrapper.find('.desktop-only .meter-status').text()).toContain('水费已算好，待保存')
+    expect(wrapper.find('.meter-save-bar').text()).toContain('1 户水费按合同人数算好了，保存即可')
   })
 
   it('小孩缺省按 0，且为 0 时输入框弱化显示', async () => {
@@ -621,7 +620,7 @@ describe('MeterSheet 水费按大人、小孩计', () => {
     const cell = wrapper.vm.rows[0].water
     expect(cell.charge_id).toBe(900)
     expect(wrapper.vm.saveCount).toBe(0)
-    expect(messages.success).toHaveBeenCalledWith('抄表完成：已保存 2 项')
+    expect(messages.success).toHaveBeenCalledWith('已保存 2 项')
   })
 
   it('真实输入框改大人、小孩数：实时定点预览并提交 adults + children', async () => {
@@ -746,13 +745,14 @@ describe('MeterSheet 水费按大人、小孩计', () => {
   })
 
   it('清空大人数即本月不录水费，不进入保存', async () => {
-    apiMocks.getMeterSheet.mockResolvedValue([freshRow()])
+    // 后端说这户本月水费还没录（missing 口径归 utility_billing）
+    apiMocks.getMeterSheet.mockResolvedValue([freshRow({ missing: ['water'] })])
     const wrapper = mount(MeterSheet, mountOptions)
     await flushPromises()
     wrapper.vm.rows[0].water.editAdults = null
     await flushPromises()
     expect(wrapper.vm.saveCount).toBe(0)
-    expect(wrapper.find('.desktop-only .meter-status').text()).toContain('本月不录水费')
+    expect(wrapper.find('.desktop-only .meter-status').text()).toContain('水费未录')
   })
 
   it('取消改动恢复到记录值或预填值', async () => {
@@ -830,5 +830,167 @@ describe('MeterSheet 水费按大人、小孩计', () => {
     expect(prices).toContain('大人 ¥15.00')
     expect(prices).toContain('小孩 ¥5.00')
     expect(prices).not.toContain('/吨')
+  })
+})
+
+describe('MeterSheet 录没录完以后端 missing 为准', () => {
+  const missingRow = (overrides = {}) => ({
+    ...sheet()[0], room_id: 2, lease_id: 12, room_no: '102', missing: ['electric'],
+    water: savedWater(), electric: { reading: null, previous_reading: 30, unit_price: 0.6, locked: false }, ...overrides,
+  })
+
+  it('水费存了、电表没抄的户算「还没录」，状态写电表未录；能只看没录的户', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([{ ...sheet()[0], missing: [] }, missingRow()])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    expect(wrapper.find('.ct.done .num').text()).toBe('1')
+    expect(wrapper.find('.ct.blank .num').text()).toBe('1')
+    expect(wrapper.findAll('.desktop-only .meter-status')[1].text()).toContain('电表未录')
+
+    await wrapper.get('[data-test="only-missing"]').trigger('click')
+    expect(wrapper.vm.visibleRows.map((row) => row.room_no)).toEqual(['102'])
+    wrapper.unmount()
+  })
+
+  it('逐户模式进来停在第一户没录完的；全录完了给出账单入口', async () => {
+    localStorage.setItem('meter-entry-mode', 'guided')
+    apiMocks.getMeterSheet.mockResolvedValue([{ ...sheet()[0], missing: [] }, missingRow()])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    expect(wrapper.vm.guidedIndex).toBe(1)
+    expect(wrapper.find('[data-test="meter-all-done"]').exists()).toBe(false)
+    wrapper.unmount()
+
+    apiMocks.getMeterSheet.mockResolvedValue([{ ...sheet()[0], missing: [] }])
+    const done = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    expect(done.find('[data-test="meter-all-done"]').text()).toContain('都录完了')
+    done.unmount()
+  })
+
+  it('走访顺序清单：整体列出全部户，当前户高亮，点一行跳过去；挪顺序后仍停在原来看的那一户', async () => {
+    localStorage.setItem('meter-entry-mode', 'guided')
+    const row = (id, no, missing) => missingRow({ room_id: id, lease_id: 10 + id, room_no: no, tenant_name: `租客${no}`, missing })
+    apiMocks.getMeterSheet.mockResolvedValue([row(1, '101', []), row(2, '102', ['electric']), row(3, '103', ['electric'])])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+
+    const names = () => wrapper.findAll('[data-test="order-list"] li .order-tenant').map((n) => n.text())
+    expect(names()).toEqual(['租客101', '租客102', '租客103'])
+    // 状态一眼能看出哪户没录，当前户高亮
+    expect(wrapper.findAll('.order-state').map((n) => n.text())).toEqual(['已录', '没录', '没录'])
+    expect(wrapper.vm.guidedRow.room_no).toBe('102')
+    expect(wrapper.get('[data-test="order-1"]').classes()).toContain('is-current')
+
+    // 点清单里的一户直接跳过去
+    await wrapper.get('[data-test="order-2"] .order-jump').trigger('click')
+    expect(wrapper.vm.guidedRow.room_no).toBe('103')
+
+    // 清单里把 101 往下挪一格：整体顺序变了，仍停在 103 这一户
+    await wrapper.get('[data-test="order-0"] button[aria-label="101下移"]').trigger('click')
+    await flushPromises()
+    expect(names()).toEqual(['租客102', '租客101', '租客103'])
+    expect(wrapper.vm.guidedRow.room_no).toBe('103')
+    expect(JSON.parse(localStorage.getItem('meter-room-order:v1'))).toEqual(['2:12', '1:11', '3:13'])
+    wrapper.unmount()
+  })
+
+  // jsdom 的 MouseEvent 不让改 clientY：用普通 Event，再把需要的字段挂上去
+  const fire = async (wrapper, type, props = {}) => {
+    wrapper.element.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), props))
+    await flushPromises()
+  }
+
+  it('走访顺序清单：按住拖柄拖到别处，松手后整体顺序变了，仍停在原来看的那一户', async () => {
+    localStorage.setItem('meter-entry-mode', 'guided')
+    const row = (id, no, missing) => missingRow({ room_id: id, lease_id: 10 + id, room_no: no, tenant_name: `租客${no}`, missing })
+    apiMocks.getMeterSheet.mockResolvedValue([row(1, '101', []), row(2, '102', ['electric']), row(3, '103', ['electric'])])
+    const wrapper = mount(MeterSheet, { ...mountOptions, attachTo: document.body })
+    await flushPromises()
+    // jsdom 没有排版：把三行各撑成 40 高、依次往下排
+    const rows = wrapper.findAll('[data-test="order-list"] li')
+    rows.forEach((li, i) => { li.element.getBoundingClientRect = () => ({ top: i * 40, bottom: i * 40 + 40 }) })
+    const box = wrapper.get('[data-test="order-list"] ol').element
+    box.getBoundingClientRect = () => ({ top: 0, bottom: 120 })
+    const names = () => wrapper.findAll('[data-test="order-list"] li .order-tenant').map((n) => n.text())
+    expect(wrapper.vm.guidedRow.room_no).toBe('102')
+
+    // 把第 1 户（101）拖到第 3 行：拖的过程中这一行跟着指针走、落点之前的行往上让位，松手才真正移动
+    const grip = rows[0].get('[data-test="order-grip"]')
+    await fire(grip, 'pointerdown', { button: 0, pointerId: 1, clientY: 20 })
+    await fire(grip, 'pointermove', { clientY: 90 }) // 不进底边 24px 的自动滚动区
+    await new Promise((resolve) => setTimeout(resolve, 32)) // 位移按帧写
+    expect(rows[0].element.style.transform).toBe('translateY(70px)')
+    expect(rows[1].element.style.transform).toBe('translateY(-40px)')
+    expect(rows[2].element.style.transform).toBe('translateY(-40px)')
+    expect(wrapper.get('[data-test="order-0"]').classes()).toContain('is-dragging')
+    expect(names()).toEqual(['租客101', '租客102', '租客103'])
+    await fire(grip, 'pointerup')
+    await flushPromises()
+
+    expect(names()).toEqual(['租客102', '租客103', '租客101'])
+    expect(JSON.parse(localStorage.getItem('meter-room-order:v1'))).toEqual(['2:12', '3:13', '1:11'])
+    expect(wrapper.vm.guidedRow.room_no).toBe('102')
+    expect(wrapper.find('.is-dragging').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('走访顺序清单：这户改过没保存时不能挪、不能跳', async () => {
+    localStorage.setItem('meter-entry-mode', 'guided')
+    apiMocks.getMeterSheet.mockResolvedValue([{ ...sheet()[0], missing: [] }, missingRow()])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    wrapper.vm.guidedRow.electric.edit = 41
+    await flushPromises()
+    expect(wrapper.get('[data-test="order-0"] button[aria-label="101下移"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="order-0"] .order-jump').trigger('click')
+    expect(messages.warning).toHaveBeenCalled()
+    expect(wrapper.vm.guidedRow.room_no).toBe('102')
+    // 拖也一样：按下拖柄不开始，提示同一句
+    messages.warning.mockClear()
+    await fire(wrapper.get('[data-test="order-0"] [data-test="order-grip"]'), 'pointerdown', { button: 0, pointerId: 1, clientY: 10 })
+    expect(messages.warning).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.is-dragging').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('逐户 + 只看没录的：存完一户落到紧挨着的下一户，不漏一户', async () => {
+    localStorage.setItem('meter-entry-mode', 'guided')
+    const row = (id, no, missing) => missingRow({ room_id: id, lease_id: 10 + id, room_no: no, missing })
+    apiMocks.getMeterSheet
+      .mockResolvedValueOnce([row(1, '101', ['electric']), row(2, '102', ['electric']), row(3, '103', ['electric'])])
+      .mockResolvedValue([row(1, '101', []), row(2, '102', ['electric']), row(3, '103', ['electric'])])
+    apiMocks.batchMeter.mockResolvedValue({ created: 1, updated: 0, errors: [] })
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    await wrapper.get('[data-test="only-missing"]').trigger('click')
+    expect(wrapper.vm.guidedRow.room_no).toBe('101')
+    wrapper.vm.guidedRow.electric.edit = 40
+    await wrapper.vm.save()
+    await flushPromises()
+    expect(wrapper.vm.visibleRows.map((r) => r.room_no)).toEqual(['102', '103'])
+    expect(wrapper.vm.guidedRow.room_no).toBe('102')
+    wrapper.unmount()
+  })
+
+  it('有没保存的输入时，重新加载先问；撤销一大片改动也先问', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([{ ...sheet()[0], missing: [] }, missingRow()])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    wrapper.vm.rows[0].electric.edit = 21
+    wrapper.vm.rows[1].electric.edit = 35
+    await flushPromises()
+    feedback.confirmAction.mockResolvedValue(false)
+
+    await wrapper.vm.reloadSheet()
+    expect(apiMocks.getMeterSheet).toHaveBeenCalledTimes(1)
+    await wrapper.vm.askDiscard()
+    expect(wrapper.vm.rows[0].electric.edit).toBe(21)
+    expect(feedback.confirmAction).toHaveBeenCalledTimes(2)
+
+    feedback.confirmAction.mockResolvedValue(true)
+    await wrapper.vm.askDiscard()
+    expect(wrapper.vm.rows[0].electric.edit).toBe(20)
+    wrapper.unmount()
   })
 })

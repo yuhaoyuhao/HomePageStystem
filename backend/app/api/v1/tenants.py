@@ -139,6 +139,7 @@ def tenant_detail(
     # 与列表中的当前占用合同一致；证件原文仍只由reveal权限控制。
     current = occupancy.pick_current(leases)
     data = _serialize(t, current, id_card_plain=plain, moved_out=any(lease.status == "terminated" and occupancy.checked_out(lease) for lease in leases))
+    data["deletable"] = not _has_leases(db, t.id)
     data["leases"] = [
         {
             "id": lease.id,
@@ -181,12 +182,17 @@ def update_tenant(tenant_id: int, body: TenantIn, request: Request, db: Session 
     return ok(_serialize(t))
 
 
+def _has_leases(db: Session, tenant_id: int) -> bool:
+    """删除护栏（ADR-0006）：签过合同的租客不能删。档案接口据此下发 `deletable`，页面不摆注定被拒的删除按钮。"""
+    return db.query(Lease.id).filter(Lease.tenant_id == tenant_id).first() is not None
+
+
 @router.delete("/{tenant_id}")
 def delete_tenant(tenant_id: int, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     t = db.get(Tenant, tenant_id)
     if t is None:
         raise AppError(404, "租客不存在", TENANT_NOT_FOUND)
-    if db.query(Lease).filter(Lease.tenant_id == t.id).count() > 0:
+    if _has_leases(db, t.id):
         raise AppError(400, "该租客存在租约记录，建议加入黑名单而非删除", TENANT_HAS_LEASES)
     log_op(db, user.id, "租客", "删除", {"id": t.id, "name": t.name}, ip=client_ip(request))
     db.delete(t)
@@ -209,6 +215,12 @@ def set_blacklist(tenant_id: int, body: BlacklistIn, request: Request, db: Sessi
                 TENANT_REMARK_TOO_LONG,
             )
         t.remark = merged
+    if body.retract_remark and t.remark:
+        # 页面上点「撤销」拉黑：把那次追加的原因收回去，撤销后备注和拉黑前一样（只认末尾那一段）
+        if t.remark == body.retract_remark:
+            t.remark = None
+        elif t.remark.endswith("；" + body.retract_remark):
+            t.remark = t.remark[: -len(body.retract_remark) - 1]
     t.is_blacklist = 1 if body.is_blacklist else 0
     log_op(
         db,

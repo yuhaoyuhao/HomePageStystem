@@ -30,3 +30,22 @@ describe('反馈提示的可阅读时长', () => {
     } finally { disconnect() }
   })
 })
+
+describe('提示上的「撤销」', () => {
+  it('能撤回的操作给一个撤销按钮，多停留几秒，只响应一次', () => {
+    const entries = []
+    const disconnect = connectToasts(entry => entries.push(entry))
+    try {
+      let undone = 0
+      notify.success('已解除 张三 的黑名单', { undo: () => { undone += 1 } })
+      const [entry] = entries
+      expect(entry.duration).toBe(8000)
+      expect(entry.actions.map(action => action.label)).toEqual(['撤销'])
+      entry.actions[0].onClick()
+      entry.actions[0].onClick()
+      expect(undone).toBe(1)
+      notify.success('已保存')
+      expect(entries[1].actions).toBeUndefined()
+    } finally { disconnect() }
+  })
+})

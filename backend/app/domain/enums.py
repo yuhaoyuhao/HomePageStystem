@@ -32,6 +32,14 @@ LEASE_STATUS = {
     "terminated": "已退租",
 }
 
+# 已退租合同是怎么结束的：同一个「已退租」状态底下其实有三种情况，页面要分开说，
+# 否则续约接续的老合同会被读成「租客退过租、押金结算过」
+LEASE_END_REASON = {
+    "checked_out": "已退租",
+    "cancelled": "已取消",
+    "renewed": "已续约",
+}
+
 BILL_STATUS = {
     "unpaid": "待收",
     "partial": "部分已收",

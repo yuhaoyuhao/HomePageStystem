@@ -103,7 +103,11 @@ def list_receipts(
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    """认证查询收据状态，不签发、不刷新、不产生公开链接副作用。"""
+    """认证查询收据状态，不签发、不刷新、不产生公开链接副作用。
+
+    `stale`：整单收据签发后账单金额又变了（口径在 receipt_service.is_stale），
+    管理员端据此自动重签，房管员端提示找管理员——别把一张写着「部分收讫」的旧凭证再发一遍。
+    """
     return ok([
         {
             "id": receipt.id,
@@ -113,8 +117,9 @@ def list_receipts(
             "revoked_at": str(receipt.revoked_at) if receipt.revoked_at else None,
             "replacement_id": receipt.replacement_id,
             "snapshot_status": receipt.snapshot.get("snapshot_status"),
+            "stale": stale,
         }
-        for receipt in receipt_service.list_for_bill(db, bill_id, payment_id)
+        for receipt, stale in receipt_service.list_for_bill(db, bill_id, payment_id)
     ])
 
 

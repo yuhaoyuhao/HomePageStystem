@@ -242,14 +242,30 @@ def reissue_by_code(
     )
 
 
-def list_for_bill(db: Session, bill_id: int, payment_id: int | None) -> list[Receipt]:
-    """只读查询某账单的收据（新的在前），不签发、不产生公开链接副作用。"""
-    if db.query(Bill.id).filter(Bill.id == bill_id).first() is None:
+def is_stale(receipt: Receipt, bill: Bill | None) -> bool:
+    """整单收据签发后账单的应收或已收又变了（补收、调整）：快照冻结在签发那一刻，
+    发出去的仍是旧数。单笔收款的收据只证明那一笔，不算过期。"""
+    if bill is None or receipt.payment_id is not None or receipt.revoked_at is not None:
+        return False
+    frozen = (receipt.snapshot or {}).get("bill") or {}
+    try:
+        return (
+            q2(frozen.get("amount_received", 0)) != q2(bill.amount_received)
+            or q2(frozen.get("amount_due", 0)) != q2(bill.amount_due)
+        )
+    except Exception:  # noqa: BLE001 —— 快照字段异常时宁可提示重签，也不说它是新的
+        return True
+
+
+def list_for_bill(db: Session, bill_id: int, payment_id: int | None) -> list[tuple[Receipt, bool]]:
+    """只读查询某账单的收据（新的在前）与各自是否过期，不签发、不产生公开链接副作用。"""
+    bill = db.get(Bill, bill_id)
+    if bill is None:
         raise AppError(404, "账单不存在", RECEIPT_NOT_FOUND)
     query = db.query(Receipt).filter(Receipt.bill_id == bill_id)
     if payment_id is not None:
         query = query.filter(Receipt.payment_id == payment_id)
-    return query.order_by(Receipt.id.desc()).all()
+    return [(receipt, is_stale(receipt, bill)) for receipt in query.order_by(Receipt.id.desc()).all()]
 
 
 def public_snapshot(db: Session, code: str) -> dict:

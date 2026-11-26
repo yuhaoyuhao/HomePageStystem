@@ -47,6 +47,8 @@ const rooms = Array.from({ length: 205 }, (_, index) => ({
   status: index % 5 === 0 ? 'rented' : 'vacant',
   current_lease: null,
   lease_count: index % 5 === 0 ? 1 : 0,
+  // 删除护栏由后端判（rooms._delete_blockers）：有合同、抄表、账单等就不能删
+  deletable: index % 5 !== 0,
 }))
 
 beforeEach(() => {
@@ -120,7 +122,7 @@ describe('RoomManage 房态数据完整性', () => {
     expect(wrapper.vm.roomForm.id).toBe(1)
   })
 
-  it('有任何租约记录（含已退租）的房间不给删除入口', async () => {
+  it('后端说删不掉的房间不给删除入口（不在前端重推护栏）', async () => {
     const wrapper = mount(RoomManage, { global: { stubs: nuxtUIStubs() } })
     await flushPromises()
 
@@ -130,8 +132,8 @@ describe('RoomManage 房态数据完整性', () => {
     expect(vacant.status).toBe('vacant')
     expect(wrapper.vm.canDelete(rented)).toBe(false)
     expect(wrapper.vm.canDelete(vacant)).toBe(true)
-    // 曾退租过的空置房：后端 ROOM_HAS_LEASES 护栏同样拒删，入口必须一起收掉
-    expect(wrapper.vm.canDelete({ status: 'vacant', lease_count: 2 })).toBe(false)
+    // 没有合同但有抄表/账单的空置房：后端照样拒删，deletable=false 时入口一起收掉
+    expect(wrapper.vm.canDelete({ status: 'vacant', lease_count: 0, deletable: false })).toBe(false)
   })
 
   it('房间更多操作通过下拉菜单保留状态权限与删除护栏', async () => {
@@ -142,6 +144,23 @@ describe('RoomManage 房态数据完整性', () => {
     expect(items.map((item) => item.label)).toEqual(['标记维修中', '停用', '删除'])
     await items[0].onSelect(new Event('select'))
     expect(apiMocks.setRoomStatus).toHaveBeenCalledWith(rooms[1].id, 'repairing')
+    // 改房态不先问「确定吗」，提示上给撤销，撤销改回原来的状态
+    const [, options] = messages.success.mock.calls.at(-1)
+    await options.undo()
+    expect(apiMocks.setRoomStatus).toHaveBeenLastCalledWith(rooms[1].id, 'vacant')
+  })
+
+  it('建一排新房：存完接着建下一间，房号顺延、月租沿用', async () => {
+    const wrapper = mount(RoomManage, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    wrapper.vm.openRoomDialog()
+    wrapper.vm.roomForm.room_no = 'A109'
+    wrapper.vm.roomForm.rent_price = 1350
+    await wrapper.vm.saveRoom({ next: true })
+    expect(apiMocks.createRoom).toHaveBeenCalledWith(expect.objectContaining({ room_no: 'A109', rent_price: 1350 }))
+    expect(wrapper.vm.roomForm.room_no).toBe('A110')
+    expect(wrapper.vm.roomForm.rent_price).toBe(1350)
+    expect(wrapper.vm.roomVisible).toBe(true)
   })
 
   it('setRoomStatus 被拒时不产生未捕获的 rejection', async () => {

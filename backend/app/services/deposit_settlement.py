@@ -38,7 +38,7 @@
 **不 import bill_service**。建单是 bill_service 的事，取数与算账是这里的事。
 """
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 from decimal import Decimal
 
 from sqlalchemy import and_, func, or_, tuple_
@@ -49,6 +49,7 @@ from ..domain.charges import Charges, q2
 from ..domain.ledger_keys import offset_key
 from ..domain.limits import MONEY_MAX
 from ..domain.overpaid import overpaid
+from ..domain.succession import predecessor_end
 from ..models.models import Bill, Lease, PaymentRecord
 from ..utils.text import append_remark
 from . import ledger as flows, locks, payment_service
@@ -211,10 +212,12 @@ class DepositIndex:
         predecessor_of: dict[int, int] = {}
         for l in leases:
             # 入口已限日期范围（limits.DATE_MIN），但库里若有历史脏数据（起租日 0001-01-01），
-            # 减一天会 OverflowError 把合同列表/工作台/自检整页 500 掉——这种合同不可能有前驱
-            if l.start_date <= date.min:
+            # 减一天会 OverflowError 把合同列表/工作台/自检整页 500 掉——这种合同不可能有前驱。
+            # 前驱的结束日只由 domain/succession 算（与合同详情的「接续自」同一口径）
+            prev_end = predecessor_end(l.start_date)
+            if prev_end is None:
                 continue
-            cands = [c for c in by_end.get((l.room_id, l.tenant_id, l.start_date - timedelta(days=1)), [])
+            cands = [c for c in by_end.get((l.room_id, l.tenant_id, prev_end), [])
                      if c != l.id]
             if cands:
                 predecessor_of[l.id] = max(cands)

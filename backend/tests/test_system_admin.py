@@ -82,3 +82,30 @@ def test_reminder_days_applies_today_and_validated(client, admin, base_data):
     assert r.status_code == 400
     cfg = client.get(f"{API}/config", headers=h).json()["data"]
     assert cfg["reminder_days"]["value"] == "60"
+
+
+def test_user_list_says_which_accounts_can_be_deleted(client, admin, base_data):
+    """用户列表下发 deletable，与删除接口同一个护栏：留过痕的为 False，删除照样被拒；没用过的为 True。"""
+    uid, _ = _staff(client, admin, username="used_once")
+    fresh = client.post(f"{API}/users", headers=admin, json={
+        "username": "brand_new", "real_name": "新来的", "password": STAFF_PASSWORD, "role": "staff",
+    }).json()["data"]["id"]
+    users = {u["id"]: u for u in client.get(f"{API}/users", headers=admin).json()["data"]}
+    assert users[uid]["deletable"] is False
+    assert users[fresh]["deletable"] is True
+    assert client.delete(f"{API}/users/{uid}", headers=admin).json()["error"] == "user_has_records"
+    assert client.delete(f"{API}/users/{fresh}", headers=admin).status_code == 200
+
+
+def test_log_detail_text_is_readable_chinese(client, admin, base_data):
+    """操作日志带一句中文明细：键名翻成中文，状态值按模块取 domain 的中文标签，id 这类排查用的键不显示。"""
+    order = client.post(f"{API}/repairs", headers=admin, json={"room_id": base_data["room1"], "title": "灯不亮"}).json()["data"]
+    client.put(f"{API}/repairs/{order['id']}", headers=admin, json={"status": "cancelled"})
+    items = client.get(f"{API}/logs", headers=admin, params={"module": "报修"}).json()["data"]["items"]
+    update = next(item for item in items if item["action"] == "更新工单")
+    assert update["detail"]["to"] == "cancelled", "原始明细照样下发"
+    assert f"工单：{order['order_no']}" in update["detail_text"]
+    assert "原状态：待受理" in update["detail_text"] and "新状态：已取消" in update["detail_text"]
+    assert "cancelled" not in update["detail_text"]
+    created = next(item for item in client.get(f"{API}/logs", headers=admin, params={"module": "房间"}).json()["data"]["items"] if item["action"] == "新建")
+    assert created["detail_text"] in ("名称：101", "名称：102"), created["detail_text"]

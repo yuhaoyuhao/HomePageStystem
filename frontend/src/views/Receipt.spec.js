@@ -120,8 +120,59 @@ describe('Receipt 押金块', () => {
     const wrapper = mount(Receipt, { global: { stubs: nuxtUIStubs() } })
     await flushPromises()
     const block = wrapper.find('.receipt-deposit').text()
-    expect(block).toContain('本期押金（应收）')
+    // 押金块只解释押金是什么，金额在明细里写一次
     expect(block).toContain('¥1,500.00')
+    expect(block).toContain('退租时')
     expect(block).not.toContain('实收')
+  })
+
+  it('房租收据不印「押金 ¥0.00」', async () => {
+    const data = refundReceipt('paid', 1200, 0)
+    Object.assign(data.bill, {
+      bill_no: 'ZD1', type_label: '租金', direction: 'in', is_refund: false, amount_due: 1200, status: '已收',
+      charge_lines: [{ code: 'rent', label: '租金', amount: 1200 }],
+    })
+    apiMocks.getPublicReceipt.mockResolvedValue(data)
+    const wrapper = mount(Receipt, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    expect(wrapper.find('.receipt-deposit').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('押金')
+  })
+})
+
+describe('Receipt 给租客看的细节', () => {
+  it('单笔收据写真正收钱那天，整单凭证写开具日期', async () => {
+    const single = refundReceipt('paid', 800, 0, [{ voucher_no: 'TK1', amount: -800, direction: 'out', method: '现金', paid_at: '2026-09-28 16:20' }])
+    single.is_payment_receipt = true
+    single.today = '2026-10-03'
+    apiMocks.getPublicReceipt.mockResolvedValue(single)
+    let wrapper = mount(Receipt, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('退款日期2026-09-28')
+    wrapper.unmount()
+
+    const whole = refundReceipt('paid', 800, 0)
+    whole.today = '2026-10-03'
+    apiMocks.getPublicReceipt.mockResolvedValue(whole)
+    wrapper = mount(Receipt, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('开具日期2026-10-03')
+  })
+
+  it('租客打开时没有「返回账单」，也没有给开发看的说明', async () => {
+    localStorage.removeItem('token')
+    apiMocks.getPublicReceipt.mockResolvedValue(refundReceipt('paid', 800, 0))
+    const wrapper = mount(Receipt, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('返回账单')
+    expect(wrapper.text()).not.toContain('暗色模式')
+  })
+
+  it('链接作废时告诉租客找谁，不摆重试', async () => {
+    apiMocks.getPublicReceipt.mockRejectedValue({ response: { status: 404 } })
+    const wrapper = mount(Receipt, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('请联系房东重新发一次链接')
+    expect(wrapper.text()).not.toContain('重新加载')
   })
 })

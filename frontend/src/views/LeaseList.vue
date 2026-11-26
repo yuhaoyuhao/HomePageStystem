@@ -1,6 +1,6 @@
 <template>
   <section class="lease-list page-stack">
-    <PageHeader title="合同管理" description="跟踪租期、付款周期与到期处理">
+    <PageHeader title="合同管理" description="谁住哪间、住到哪天、还差多少钱">
       <template #actions>
         <UButton color="primary" icon="i-lucide-plus" @click="router.push('/leases/create')">新签合同</UButton>
       </template>
@@ -9,7 +9,8 @@
     <FilterTabs v-model="query.status" :items="statusTabs" @update:model-value="reload" />
 
     <!-- 到期时间轴：横轴是未来 12 个月，条越长剩得越久。只取到期窗口内的合同，不受分页影响 -->
-    <section v-if="timeline.length" class="gantt" aria-label="合同到期时间轴">
+    <!-- 只在看「全部 / 履行中 / 即将到期」且没搜关键词时出现：筛到别的状态时它答的不是这屏的问题；手机上不占首屏 -->
+    <section v-if="timeline.length && showTimeline" class="gantt" aria-label="合同到期时间轴">
       <div class="gantt-head">
         <div class="gantt-cap">合同 / 租客</div>
         <div class="gantt-months">
@@ -22,13 +23,13 @@
         class="gantt-row"
         role="button"
         tabindex="0"
-        @click="router.push(`/leases/${row.id}`)"
-        @keydown.enter="router.push(`/leases/${row.id}`)"
-        @keydown.space.prevent="router.push(`/leases/${row.id}`)"
+        @click="openTimelineRow(row)"
+        @keydown.enter="openTimelineRow(row)"
+        @keydown.space.prevent="openTimelineRow(row)"
       >
         <div class="gantt-label">
           <strong>{{ row.lease_no }} · {{ row.tenant_name || '—' }}</strong>
-          <small>{{ row.room_no || '—' }} · {{ row.end_date }} · {{ row.daysLeft }} 天</small>
+          <small>{{ row.room_no || '—' }} · {{ row.end_date }} · {{ row.daysLeft > 0 ? `还剩 ${row.daysLeft} 天` : '今天到期' }}</small>
         </div>
         <div class="gantt-track">
           <i class="gantt-grid" aria-hidden="true"><i v-for="n in 12" :key="n" /></i>
@@ -53,9 +54,9 @@
         <UInput
           v-model="query.keyword"
           class="w-full"
-          placeholder="搜索房间号、租客姓名或合同号"
+          placeholder="房间号、租客姓名、电话或合同号，输入即搜"
           icon="i-lucide-search"
-          @keydown.enter="onPlainEnter($event, reload)"
+          @keydown.enter="onPlainEnter($event, searchNow)"
         />
       </UFormField>
       <UFormField label="到期范围" name="expiring_within">
@@ -68,23 +69,23 @@
         />
       </UFormField>
       <div class="filter-actions">
-        <UButton color="neutral" variant="ghost" @click="resetFilters">重置</UButton>
-        <UButton color="primary" @click="reload">查询</UButton>
+        <UButton v-if="hasFilters" color="neutral" variant="ghost" icon="i-lucide-x" @click="resetFilters">清除筛选</UButton>
       </div>
     </div>
 
     <!-- 数据条：数的是下面这张列表。0 不上色——「到期待退租 0」标红是假警报 -->
     <div class="stat-strip" aria-label="合同摘要">
       <div class="stat">
-        <strong class="stat-value num">{{ activeCount }}<small>份</small></strong>
+        <strong class="stat-value num"><RollingNumber :text="activeCount" /><small>份</small></strong>
         <span class="stat-label">履行中 · 当前列表</span>
       </div>
-      <div class="stat" :class="{ 'is-warn': expiringCount > 0 }">
-        <strong class="stat-value num">{{ expiringCount }}<small>份</small></strong>
-        <span class="stat-label">{{ reminderDays }}天内到期 · 当前列表</span>
+      <!-- 要跟进续约的：已经续约的不算（后端 succession 口径，与工作台同数） -->
+      <div class="stat" :class="{ 'is-warn': followUpCount > 0 }">
+        <strong class="stat-value num"><RollingNumber :text="followUpCount" /><small>份</small></strong>
+        <span class="stat-label">{{ reminderDays }} 天内到期、还没续约</span>
       </div>
       <div class="stat" :class="{ 'is-alert': expiredCount > 0 }">
-        <strong class="stat-value num">{{ expiredCount }}<small>份</small></strong>
+        <strong class="stat-value num"><RollingNumber :text="expiredCount" /><small>份</small></strong>
         <span class="stat-label">到期待退租 · 仍占用房间</span>
       </div>
     </div>
@@ -98,9 +99,12 @@
       shape="table"
       :empty="loaded && !loading && !items.length"
       error-description="合同加载失败，请重试"
-      :empty-description="query.status ? '该状态下暂无合同' : '暂无合同，先签一份新合同吧'"
+      :empty-description="hasFilters ? '没有符合条件的合同' : '还没有合同，先签一份吧'"
       @retry="load"
-    />
+    >
+      <UButton v-if="hasFilters" color="neutral" variant="outline" icon="i-lucide-x" @click="resetFilters">清除筛选</UButton>
+      <UButton v-else color="primary" icon="i-lucide-plus" @click="router.push('/leases/create')">新签合同</UButton>
+    </LoadState>
     <template v-else>
     <div class="desktop-only">
     <DataTable
@@ -132,36 +136,32 @@
         <template #rent="{ row }">
           <AmountValue :value="row.rent_price" strong data-shared="amount" />
         </template>
+        <!-- 只把逾期的那部分标红叫「逾期」；还没到交租日的是「待收」，不是欠款 -->
         <template #unpaid="{ row }">
-          <AmountValue v-if="Number(row.unpaid_amount) > 0" :value="row.unpaid_amount" tone="bad" strong />
-          <span v-else class="text-muted">—</span>
-        </template>
-        <template #cycle="{ row }">
-          <span>{{ row.payment_cycle_label || PAY_CYCLE[row.payment_cycle] || row.payment_cycle || '—' }}</span>
+          <div class="owed-cell">
+            <template v-if="Number(row.overdue_amount) > 0">
+              <AmountValue :value="row.overdue_amount" tone="bad" strong />
+              <small class="tone-danger">逾期</small>
+            </template>
+            <template v-else-if="Number(row.unpaid_amount) > 0">
+              <AmountValue :value="row.unpaid_amount" />
+              <small class="text-muted">待收</small>
+            </template>
+            <span v-else class="text-muted">—</span>
+          </div>
         </template>
         <template #status="{ row }">
           <div class="status-cell">
-            <StatusBadge :map="LEASE_STATUS" :status="row.status" />
-            <span v-if="row.status === 'expired'" class="text-danger">仍占用</span>
+            <StatusBadge :map="LEASE_STATUS" :status="row.status" :label="row.end_reason_label || undefined" />
+            <span v-if="row.successor" class="text-muted successor-note">已续约 → {{ row.successor.lease_no }}</span>
+            <span v-else-if="row.status === 'expired'" class="text-danger">仍占用</span>
           </div>
         </template>
         <template #actions="{ row }">
           <div class="row-actions" @click.stop>
-            <UButton color="neutral" variant="outline" size="sm" @click="openDetail(row)">详情</UButton>
-            <UButton
-              v-if="canRenew(row)"
-              color="primary"
-              variant="solid"
-              size="sm"
-              @click="openRenew(row)"
-            >续约</UButton>
-            <UButton
-              v-if="canCheckout(row)"
-              color="error"
-              variant="ghost"
-              size="sm"
-              @click="openCheckout(row)"
-            >退租</UButton>
+            <UButton color="neutral" variant="outline" size="sm" @click="openDetail(row)">打开合同</UButton>
+            <UButton v-if="canRenew(row)" color="primary" variant="solid" size="sm" @click="openRenew(row)">续约</UButton>
+            <UButton v-if="canCheckout(row)" color="neutral" variant="ghost" size="sm" @click="openCheckout(row)">退租结算</UButton>
             <UButton
               v-if="canCancel(row)"
               color="error"
@@ -181,18 +181,20 @@
         <button type="button" class="lease-card-main" @click="openLeaseDrawer(row)">
           <span class="flex-between">
             <span class="room-cell-inline"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.courtyard_name || '—' }}</span></span>
-            <StatusBadge :map="LEASE_STATUS" :status="row.status" />
+            <StatusBadge :map="LEASE_STATUS" :status="row.status" :label="row.end_reason_label || undefined" />
           </span>
           <span class="flex-between">
             <strong>{{ row.tenant_name || '—' }}</strong>
             <AmountValue :value="row.rent_price" strong />
           </span>
           <span class="num text-muted">{{ row.start_date }} → {{ row.end_date }}</span>
-          <span v-if="Number(row.unpaid_amount) > 0" class="flex-between"><span class="text-muted">待缴</span><AmountValue :value="row.unpaid_amount" tone="bad" strong /></span>
+          <span v-if="row.successor" class="text-muted">已续约 → {{ row.successor.lease_no }}</span>
+          <span v-if="Number(row.overdue_amount) > 0" class="flex-between"><span class="tone-danger">逾期</span><AmountValue :value="row.overdue_amount" tone="bad" strong /></span>
+          <span v-else-if="Number(row.unpaid_amount) > 0" class="flex-between"><span class="text-muted">待收</span><AmountValue :value="row.unpaid_amount" /></span>
         </button>
         <div class="row-actions">
           <UButton v-if="canRenew(row)" color="primary" variant="solid" size="sm" @click="openRenew(row)">续约</UButton>
-          <UButton v-if="canCheckout(row)" color="error" variant="ghost" size="sm" @click="openCheckout(row)">退租</UButton>
+          <UButton v-if="canCheckout(row)" color="neutral" variant="ghost" size="sm" @click="openCheckout(row)">退租结算</UButton>
           <UButton v-if="canCancel(row)" color="error" variant="ghost" size="sm" :loading="cancelling && cancelTarget === row.id" @click="cancelPending(row)">取消合同</UButton>
         </div>
       </article>
@@ -204,10 +206,10 @@
     </div>
 
     <!-- 点行出抽屉：这份合同的要点都在行数据里，看一眼不用跳页；要办续约、退租或看账单再进合同页 -->
-    <DialogPanel v-model="leaseDrawerVisible" :title="leaseDrawer ? `合同 ${leaseDrawer.lease_no}` : '合同'" description="租客、房间、租期与欠款" drawer width="424px">
+    <DialogPanel v-model="leaseDrawerVisible" :title="leaseDrawer ? `合同 ${leaseDrawer.lease_no}` : '合同'" description="租客、房间、租期与还差的钱" drawer width="424px">
       <template v-if="leaseDrawer">
         <div class="drawer-head" data-test="lease-drawer">
-          <StatusBadge :map="LEASE_STATUS" :status="leaseDrawer.status" />
+          <StatusBadge :map="LEASE_STATUS" :status="leaseDrawer.status" :label="leaseDrawer.end_reason_label || undefined" />
           <span v-if="leaseDrawer.status === 'expired'" class="text-danger">仍占用</span>
           <AmountValue :value="leaseDrawer.rent_price" strong data-shared-target="amount" /><span class="text-muted">/ 月</span>
         </div>
@@ -217,30 +219,33 @@
           <div class="detail-row"><dt>电话</dt><dd class="num">{{ leaseDrawer.tenant_phone || '—' }}</dd></div>
           <div class="detail-row"><dt>房间</dt><dd><RoomCode :code="leaseDrawer.room_no" data-shared-target="code" /> {{ leaseDrawer.courtyard_name || '' }}</dd></div>
         </dl>
-        <h3 class="drawer-group">租期与欠款</h3>
+        <h3 class="drawer-group">租期与钱</h3>
         <dl class="detail-list compact">
           <div class="detail-row"><dt>起租日</dt><dd class="num">{{ leaseDrawer.start_date }}</dd></div>
           <div class="detail-row"><dt>到期日</dt><dd class="num">{{ leaseDrawer.end_date }}</dd></div>
-          <div class="detail-row"><dt>待缴</dt><dd><AmountValue v-if="Number(leaseDrawer.unpaid_amount) > 0" :value="leaseDrawer.unpaid_amount" tone="bad" strong /><span v-else class="text-muted">没有欠款</span></dd></div>
+          <div v-if="leaseDrawer.successor" class="detail-row"><dt>续约</dt><dd><UButton color="primary" variant="link" size="sm" @click="openDetail(leaseDrawer.successor)">{{ leaseDrawer.successor.lease_no }}（{{ leaseDrawer.successor.start_date }} 起）</UButton></dd></div>
+          <div v-if="Number(leaseDrawer.overdue_amount) > 0" class="detail-row"><dt>逾期</dt><dd><AmountValue :value="leaseDrawer.overdue_amount" tone="bad" strong /></dd></div>
+          <div class="detail-row"><dt>待收合计</dt><dd><AmountValue v-if="Number(leaseDrawer.unpaid_amount) > 0" :value="leaseDrawer.unpaid_amount" strong /><span v-else class="text-muted">都收齐了</span></dd></div>
         </dl>
       </template>
       <template #footer>
-        <UButton v-if="leaseDrawer && canCheckout(leaseDrawer)" color="error" variant="ghost" @click="fromDrawer(openCheckout)">退租</UButton>
+        <!-- 退租结算放最左、不上色：常用的「打开合同」「续约」在右边，手一滑点不到它 -->
+        <UButton v-if="leaseDrawer && canCheckout(leaseDrawer)" color="neutral" variant="ghost" class="drawer-checkout" @click="fromDrawer(openCheckout)">退租结算</UButton>
         <UButton v-if="leaseDrawer && canRenew(leaseDrawer)" color="neutral" variant="outline" @click="fromDrawer(openRenew)">续约</UButton>
         <UButton v-if="leaseDrawer" color="primary" @click="openDetail(leaseDrawer)">打开合同</UButton>
       </template>
     </DialogPanel>
 
-    <CheckoutDialog v-model="checkoutVisible" :lease="checkoutTarget" @success="load" />
-    <RenewDialog v-model="renewVisible" :lease="renewTarget" @success="load" />
+    <CheckoutDialog v-model="checkoutVisible" :lease="checkoutTarget" @success="refresh" />
+    <RenewDialog v-model="renewVisible" :lease="renewTarget" @success="refresh" />
   </section>
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listLeases } from '../api'
-import { LEASE_STATUS, PAY_CYCLE, daysBetween, todayStr } from '../utils/format'
+import { LEASE_STATUS, daysBetween, todayStr } from '../utils/format'
 import { sharedElementTransition } from '../utils/motion'
 import { onPlainEnter } from '../utils/keyboard'
 import { courtyardOptions } from '../utils/options'
@@ -248,6 +253,7 @@ import { useListPage } from '../composables/useListPage'
 import { useMetaStore } from '../stores/meta'
 import CheckoutDialog from '../components/CheckoutDialog.vue'
 import RenewDialog from '../components/RenewDialog.vue'
+import RollingNumber from '../components/ui/RollingNumber.vue'
 import AmountValue from '../components/ui/AmountValue.vue'
 import DataTable from '../components/ui/DataTable.vue'
 import DialogPanel from '../components/ui/DialogPanel.vue'
@@ -298,7 +304,7 @@ const timelineMonths = computed(() => {
 
 async function loadTimeline() {
   try {
-    const res = await listLeases({ expiring_within: 365, page: 1, page_size: 200 })
+    const res = await listLeases({ expiring_within: 365, page: 1, page_size: 200 }, { silent: true })
     // 用 todayStr() 取业务时区的今天（与 LeaseDetail 等处一致），别直接 new Date()：
     // new Date('YYYY-MM-DD') 按 UTC 零点解析，和本地时间差一个时区偏移，
     // 「今天到期」的合同在非 UTC+8 浏览器上会显示成 -1 天。
@@ -308,6 +314,7 @@ async function loadTimeline() {
         const daysLeft = daysBetween(today, row.end_date)
         return {
           id: row.id,
+          raw: row,
           lease_no: row.lease_no,
           tenant_name: row.tenant_name,
           room_no: row.room_no,
@@ -334,30 +341,46 @@ const {
   query,
   load,
   reload,
+  isOwnRouteWrite,
 } = useListPage(listLeases, {
+  // 筛选和页码写进地址栏：进合同再返回、刷新，看到的还是这一批
+  syncRoute: true,
   status: route.query.status || '',
   keyword: route.query.keyword || '',
   courtyard_id: route.query.courtyard_id ? Number(route.query.courtyard_id) : null,
   expiring_within: route.query.expiring_within ? Number(route.query.expiring_within) : null,
+  ...(Number(route.query.page) > 1 ? { page: Number(route.query.page) } : {}),
 })
+const hasFilters = computed(() => Boolean(query.status || query.keyword || query.courtyard_id || query.expiring_within))
+const showTimeline = computed(() => !query.keyword && ['', 'active', 'expiring'].includes(query.status || ''))
+
+// 输入即搜：停手 300ms 再查；回车立刻查
+let searchTimer = null
+const searchNow = () => { clearTimeout(searchTimer); return reload() }
+watch(() => query.keyword, (value, old) => {
+  if (value === old) return
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(reload, 300)
+})
+onBeforeUnmount(() => clearTimeout(searchTimer))
 
 const statusCounts = computed(() => summary.value.status_counts || {})
 const reminderDays = computed(() => summary.value.reminder_days || 30)
 
+// 不再有「付款周期」列：只有月付，一整列都是同一个字（D1）
 const columns = [
   { key: 'lease_no', label: '合同编号', width: '150px' },
   { key: 'room', label: '院落 · 房间', width: '150px' },
   { key: 'tenant', label: '租客', width: '150px' },
   { key: 'term', label: '租期', width: '235px' },
   { key: 'rent', label: '月租（元）', align: 'right', width: '120px' },
-  { key: 'unpaid', label: '欠款', align: 'right', width: '110px' },
-  { key: 'cycle', label: '付款周期', width: '110px' },
-  { key: 'status', label: '状态', width: '140px' },
-  { key: 'actions', label: '操作', align: 'right', width: '190px' },
+  { key: 'unpaid', label: '未收', align: 'right', width: '120px' },
+  { key: 'status', label: '状态', width: '160px' },
+  { key: 'actions', label: '操作', align: 'right', width: '250px' },
 ]
 
 const activeCount = computed(() => statusCounts.value.active || 0)
-const expiringCount = computed(() => statusCounts.value.expiring || 0)
+const followUpCount = computed(() => summary.value.renewal_follow_up ?? statusCounts.value.expiring ?? 0)
 const expiredCount = computed(() => statusCounts.value.expired || 0)
 
 const checkoutVisible = ref(false)
@@ -383,13 +406,16 @@ const { cancelling, cancelPendingLease } = useLeaseCancel()
 const cancelTarget = ref(null)
 const cancelPending = async (row) => {
   cancelTarget.value = row.id
-  if (await cancelPendingLease(row)) load()
+  if (await cancelPendingLease(row)) refresh()
 }
 const openDetail = (row) => router.push(`/leases/${row.id}`)
 
-// 抽屉只存合同 id，内容从当前列表里取：续约、退租后列表刷新，抽屉里不会留一份旧副本
+// 抽屉只存合同 id，内容从当前列表里取：续约、退租后列表刷新，抽屉里不会留一份旧副本。
+// 时间轴上的合同不一定在这一页，就从时间轴那份取
 const leaseDrawerId = ref(null)
-const leaseDrawer = computed(() => items.value.find((row) => row.id === leaseDrawerId.value) || null)
+const leaseDrawer = computed(() => items.value.find((row) => row.id === leaseDrawerId.value)
+  || timeline.value.find((row) => row.id === leaseDrawerId.value)?.raw
+  || null)
 const leaseDrawerVisible = computed({
   get: () => leaseDrawer.value !== null,
   set: (open) => { if (!open) leaseDrawerId.value = null },
@@ -402,17 +428,21 @@ const fromDrawer = (action) => {
   leaseDrawerId.value = null
   if (row) action(row)
 }
+// 时间轴的行和表格行一样从右侧出抽屉，不跳页（DESIGN 原则 3）
+const openTimelineRow = (row) => openLeaseDrawer(row.raw || row)
 const resetFilters = () => {
   query.status = ''
   query.courtyard_id = null
   query.keyword = ''
   query.expiring_within = null
-  reload()
+  searchNow()
 }
 
 watch(
   () => [route.query.status, route.query.keyword, route.query.courtyard_id, route.query.expiring_within],
   ([status, keyword, courtyardId, expiringWithin]) => {
+    // 列表自己刚写进地址栏的（syncRoute）不当成新的跳转：人可能还在接着打字
+    if (isOwnRouteWrite(route.query)) return
     const next = {
       status: status || '',
       keyword: keyword || '',
@@ -426,13 +456,17 @@ watch(
 )
 
 onMounted(loadTimeline)
+// 续约、退租、取消之后时间轴也要跟着变
+const refresh = () => { load(); loadTimeline() }
 onMounted(() => meta.ensure())
 
-defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRenew, canRenew, canCheckout, openLeaseDrawer, leaseDrawer })
+defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRenew, canRenew, canCheckout, openLeaseDrawer, leaseDrawer, openTimelineRow, showTimeline, hasFilters, followUpCount, resetFilters })
 </script>
 
 <style scoped>
 .gantt { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); overflow: hidden; }
+/* 手机上 12 个月挤不下，时间轴还会把要处理的列表推到半屏以下：不显示，状态页签已经能筛到期的 */
+@media (max-width: 767px) { .gantt { display: none; } }
 .gantt-head { display: grid; grid-template-columns: 236px minmax(0, 1fr); border-bottom: 1px solid var(--line); }
 .gantt-cap { padding: var(--sp-1) var(--sp-2); font-size: var(--fs-2xs); color: var(--text-muted); }
 .gantt-months { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); }
@@ -446,7 +480,8 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
 .gantt-track { position: relative; min-height: 44px; }
 .gantt-grid { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); pointer-events: none; }
 .gantt-grid i { display: block; border-left: 1px solid var(--line-soft); }
-.gantt-bar { position: absolute; top: var(--sp-15); display: block; height: 18px; border-radius: var(--radius-xs); background: var(--success); opacity: .9; }
+/* 剩余天数条：第一次画出来时从左往右长，之后换范围宽度平滑过去（叶子元素，只重排自己） */
+.gantt-bar { position: absolute; top: var(--sp-15); display: block; height: 18px; border-radius: var(--radius-xs); background: var(--success); opacity: .9; animation: app-draw var(--dur-draw) var(--ease-out) both; transition: width var(--dur-draw) var(--ease-out), background-color var(--dur-base) var(--ease-out); }
 .gantt-bar.is-soon { background: var(--warning); }
 .gantt-bar.is-urgent { background: var(--danger); }
 @media (max-width: 1023px) {
@@ -454,7 +489,7 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
 }
 </style>
 <style scoped>
-.filter-bar { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(240px, 1.6fr) minmax(150px, 1fr) auto; align-items: end; gap: var(--sp-15); padding: var(--sp-2) var(--sp-25); }
+.filter-bar { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(240px, 1.6fr) minmax(150px, 1fr) minmax(7rem, auto); align-items: end; gap: var(--sp-15); padding: var(--sp-2) var(--sp-25); }
 .filter-keyword { min-width: 0; }
 .filter-actions, .row-actions { display: flex; align-items: center; gap: var(--sp-05); }
 .filter-actions { justify-content: flex-end; }
@@ -467,6 +502,9 @@ defineExpose({ loaded, items, total, query, load, reload, openCheckout, openRene
    这里只把左右内边距对齐上面的筛选条。 */
 .filter-summary .stat { padding-inline: var(--sp-25); }
 .room-cell, .tenant-cell, .status-cell { display: flex; flex-direction: column; gap: var(--sp-05); }
+.owed-cell { display: inline-flex; flex-direction: column; align-items: flex-end; gap: var(--sp-0); }
+.owed-cell small, .successor-note { font-size: var(--fs-xs); }
+.drawer-checkout { margin-right: auto; }
 .tenant-cell strong, .lease-no { color: var(--text-title); }
 .status-cell { align-items: flex-start; }
 .text-danger { font-size: var(--fs-xs); }

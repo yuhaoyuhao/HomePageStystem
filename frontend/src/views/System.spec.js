@@ -38,7 +38,12 @@ vi.mock('../api', () => apiMocks)
 vi.mock('../stores/meta', () => ({ useMetaStore: () => storeMocks.meta }))
 vi.mock('../stores/user', () => ({ useUserStore: () => storeMocks.user }))
 vi.mock('../services/feedback', () => feedback)
-vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/system', query: {} }), useRouter: () => ({ push: vi.fn() }) }))
+const routerMocks = vi.hoisted(() => ({ route: { path: '/system', query: {} }, push: vi.fn(), replace: vi.fn(() => Promise.resolve()), leaveGuard: null }))
+vi.mock('vue-router', () => ({
+  useRoute: () => routerMocks.route,
+  useRouter: () => ({ push: routerMocks.push, replace: routerMocks.replace }),
+  onBeforeRouteLeave: (guard) => { routerMocks.leaveGuard = guard },
+}))
 
 const { default: System } = await import('./System.vue')
 
@@ -91,13 +96,13 @@ describe('System 用户、参数与日志', () => {
     await flushPromises()
     wrapper.vm.tab = 'logs'
     await flushPromises()
-    expect(wrapper.text().match(/暂无日志/g)).toHaveLength(1)
+    expect(wrapper.text().match(/还没有操作日志/g)).toHaveLength(1)
     expect(wrapper.text()).not.toContain('日志加载失败')
     apiMocks.listLogs.mockRejectedValueOnce(new Error('offline'))
     await wrapper.vm.loadLogs()
     await flushPromises()
     expect(wrapper.text()).toContain('日志加载失败，请检查网络后重试')
-    expect(wrapper.text()).not.toContain('暂无日志')
+    expect(wrapper.text()).not.toContain('还没有操作日志')
   })
   it('保留用户角色编辑、重置密码、解锁与删除确认边界', async () => {
     const row = { id: 2, username: 'staff01', real_name: '小王', role: 'staff', status: 1, locked: true, phone: '13800000000', must_change_password: false }
@@ -126,8 +131,10 @@ describe('System 用户、参数与日志', () => {
   it('C-19：自己那一行不给停用 / 删除 / 改角色；两次密码不一致不重置；导入落库前二次确认', async () => {
     storeMocks.user.user = { id: 1 }
     const me = { id: 1, username: 'admin', real_name: '房东', role: 'admin', status: 1, locked: false }
-    const other = { id: 2, username: 'staff01', real_name: '小王', role: 'staff', status: 1, locked: false }
-    apiMocks.listUsers.mockResolvedValue([me, other])
+    const other = { id: 2, username: 'staff01', real_name: '小王', role: 'staff', status: 1, locked: false, deletable: true }
+    // 用过系统的账号后端不让删：不摆删除按钮，说只能停用
+    const veteran = { id: 3, username: 'staff02', real_name: '老李', role: 'staff', status: 1, locked: false, deletable: false }
+    apiMocks.listUsers.mockResolvedValue([me, other, veteran])
     apiMocks.updateUser.mockResolvedValue({})
     try {
       const wrapper = mountView()
@@ -136,6 +143,8 @@ describe('System 用户、参数与日志', () => {
       expect(rowText('房东')).toContain('当前登录')
       expect(rowText('房东')).not.toContain('删除')
       expect(rowText('小王')).toContain('删除')
+      expect(rowText('老李')).not.toContain('删除')
+      expect(rowText('老李')).toContain('只能停用')
 
       wrapper.vm.openUserDialog(me)
       wrapper.vm.userForm.role = 'staff'
@@ -177,11 +186,11 @@ describe('System 用户、参数与日志', () => {
     expect(storeMocks.meta.setConfig).toHaveBeenCalled()
 
     await wrapper.vm.onLogModuleChange('用户')
-    expect(apiMocks.listLogs).toHaveBeenLastCalledWith(expect.objectContaining({ module: '用户', page: 1 }))
+    expect(apiMocks.listLogs).toHaveBeenLastCalledWith(expect.objectContaining({ module: '用户', page: 1 }), { silent: true })
     wrapper.vm.logDateStart = '2026-10-01'
     wrapper.vm.logDateEnd = '2026-10-02'
     await wrapper.vm.onLogDateChange()
-    expect(apiMocks.listLogs).toHaveBeenLastCalledWith(expect.objectContaining({ start_date: '2026-10-01', end_date: '2026-10-02' }))
+    expect(apiMocks.listLogs).toHaveBeenLastCalledWith(expect.objectContaining({ start_date: '2026-10-01', end_date: '2026-10-02' }), { silent: true })
   })
 
   it('进入数据自检 tab 后只调用报告接口，不触发任何写操作', async () => {
@@ -247,7 +256,7 @@ describe('System 用户、参数与日志', () => {
     expect(wrapper.text()).not.toContain('条数太多')
   })
 
-  it('房态不一致可以直接处理：确认后按合同重算，然后重新自检', async () => {
+  it('房态不一致可以直接处理：点了就按合同重算，然后重新自检', async () => {
     apiMocks.getSystemInvariants.mockResolvedValue({ ok: false, checked_at: '2026-10-02 09:10:00', checks: [
       { key: 'room_status', title: '房态', ok: false, violations: 1, samples: ['房间 101'], targets: [{ type: 'room', room_id: 7 }] },
     ] })
@@ -255,12 +264,10 @@ describe('System 用户、参数与日志', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    feedback.confirmAction.mockResolvedValueOnce(false)
+    // 重算只是让房态回到合同说的样子，不再先问「确定吗」
+    feedback.confirmAction.mockClear()
     await wrapper.vm.fixRoom({ type: 'room', room_id: 7 })
-    expect(apiMocks.fixRoomStatus).not.toHaveBeenCalled()
-
-    feedback.confirmAction.mockResolvedValueOnce(true)
-    await wrapper.vm.fixRoom({ type: 'room', room_id: 7 })
+    expect(feedback.confirmAction).not.toHaveBeenCalled()
     expect(apiMocks.fixRoomStatus).toHaveBeenCalledWith(7)
     expect(feedback.notify.success).toHaveBeenLastCalledWith('房间 101 的状态已按合同重算')
     expect(apiMocks.getSystemInvariants).toHaveBeenCalledTimes(2)
@@ -560,5 +567,78 @@ describe('System 导入说明（D1 / D8）', () => {
     const card = wrapper.findAll('.import-card').find((node) => node.text().includes('导入合同'))
     expect(card.text()).toContain('只支持月付')
     expect(card.text()).toContain('不再支持固定费用')
+  })
+})
+
+describe('System 页签、参数快照、日志与停用撤销', () => {
+  it('页签跟地址栏走：?tab=integrity 直接打开自检页，切页签写回地址栏', async () => {
+    routerMocks.route.query = { tab: 'integrity' }
+    try {
+      const wrapper = mountView()
+      await flushPromises()
+      expect(wrapper.vm.tab).toBe('integrity')
+      wrapper.vm.tab = 'logs'
+      await flushPromises()
+      expect(routerMocks.replace).toHaveBeenLastCalledWith({ query: { tab: 'logs' } })
+    } finally { routerMocks.route.query = {} }
+  })
+
+  it('参数改了没保存：摘要卡仍显示已保存的值，切走页签和离开页面都先问', async () => {
+    apiMocks.getConfig.mockResolvedValue(fullConfig())
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.vm.configDirty).toBe(false)
+    wrapper.vm.tab = 'config'
+    await flushPromises()
+    const saved = wrapper.vm.savedConfig.reminder_days
+    wrapper.vm.configForm.reminder_days = saved + 5
+    await flushPromises()
+    expect(wrapper.vm.configDirty).toBe(true)
+    expect(wrapper.vm.savedConfig.reminder_days).toBe(saved)
+
+    feedback.confirmAction.mockResolvedValueOnce(false)
+    wrapper.vm.tab = 'users'
+    await flushPromises()
+    expect(wrapper.vm.tab).toBe('config')
+    feedback.confirmAction.mockResolvedValueOnce(false)
+    expect(await routerMocks.leaveGuard()).toBe(false)
+
+    wrapper.vm.discardConfig()
+    await flushPromises()
+    expect(wrapper.vm.configDirty).toBe(false)
+    expect(await routerMocks.leaveGuard()).toBe(true)
+  })
+
+  it('日志详情显示后端翻好的中文；有筛选时空态说范围内没有', async () => {
+    apiMocks.listLogs.mockResolvedValue({ items: [{ id: 1, user_name: '房东', module: '报修', action: '更新工单', detail: { from: 'pending' }, detail_text: '工单：BX1 · 原状态：待受理', created_at: '2026-10-02T09:00:00' }], total: 1 })
+    const wrapper = mountView()
+    await flushPromises()
+    wrapper.vm.tab = 'logs'
+    await flushPromises()
+    expect(wrapper.text()).toContain('工单：BX1 · 原状态：待受理')
+    expect(wrapper.text()).not.toContain('"from"')
+
+    apiMocks.listLogs.mockResolvedValue({ items: [], total: 0 })
+    wrapper.vm.onLogModuleChange('报修')
+    await flushPromises()
+    expect(wrapper.text()).toContain('这个范围内没有日志')
+    wrapper.vm.clearLogFilters()
+    await flushPromises()
+    expect(wrapper.text()).toContain('还没有操作日志')
+  })
+
+  it('停用账号不先问，提示上给撤销', async () => {
+    const row = { id: 2, username: 'staff01', real_name: '小王', role: 'staff', status: 1, locked: false, deletable: false }
+    apiMocks.listUsers.mockResolvedValue([row])
+    apiMocks.updateUser.mockResolvedValue({})
+    const wrapper = mountView()
+    await flushPromises()
+    feedback.confirmAction.mockClear()
+    await wrapper.vm.toggleUser(row)
+    expect(feedback.confirmAction).not.toHaveBeenCalled()
+    expect(apiMocks.updateUser).toHaveBeenLastCalledWith(2, { status: 0 })
+    const [, options] = feedback.notify.success.mock.calls.at(-1)
+    await options.undo()
+    expect(apiMocks.updateUser).toHaveBeenLastCalledWith(2, { status: 1 })
   })
 })
