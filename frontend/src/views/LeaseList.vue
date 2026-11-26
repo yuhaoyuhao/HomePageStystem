@@ -242,8 +242,9 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, onMounted, ref } from 'vue'
+import { queryId, queryText } from '../utils/routeQuery'
+import { useRouter } from 'vue-router'
 import { listLeases } from '../api'
 import { LEASE_STATUS, daysBetween, todayStr } from '../utils/format'
 import { sharedElementTransition } from '../utils/motion'
@@ -265,7 +266,6 @@ import RoomCode from '../components/ui/RoomCode.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import { useLeaseCancel } from '../composables/useLeaseCancel'
 
-const route = useRoute()
 const router = useRouter()
 const meta = useMetaStore()
 const courtyards = computed(() => meta.courtyards || [])
@@ -341,28 +341,21 @@ const {
   query,
   load,
   reload,
-  isOwnRouteWrite,
 } = useListPage(listLeases, {
   // 筛选和页码写进地址栏：进合同再返回、刷新，看到的还是这一批
   syncRoute: true,
-  status: route.query.status || '',
-  keyword: route.query.keyword || '',
-  courtyard_id: route.query.courtyard_id ? Number(route.query.courtyard_id) : null,
-  expiring_within: route.query.expiring_within ? Number(route.query.expiring_within) : null,
-  ...(Number(route.query.page) > 1 ? { page: Number(route.query.page) } : {}),
+  routeFilters: (params) => ({
+    status: queryText(params.status),
+    keyword: queryText(params.keyword),
+    courtyard_id: queryId(params.courtyard_id),
+    expiring_within: queryId(params.expiring_within),
+  }),
 })
 const hasFilters = computed(() => Boolean(query.status || query.keyword || query.courtyard_id || query.expiring_within))
 const showTimeline = computed(() => !query.keyword && ['', 'active', 'expiring'].includes(query.status || ''))
 
 // 输入即搜：停手 300ms 再查；回车立刻查
-let searchTimer = null
-const searchNow = () => { clearTimeout(searchTimer); return reload() }
-watch(() => query.keyword, (value, old) => {
-  if (value === old) return
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(reload, 300)
-})
-onBeforeUnmount(() => clearTimeout(searchTimer))
+const searchNow = reload
 
 const statusCounts = computed(() => summary.value.status_counts || {})
 const reminderDays = computed(() => summary.value.reminder_days || 30)
@@ -437,23 +430,6 @@ const resetFilters = () => {
   query.expiring_within = null
   searchNow()
 }
-
-watch(
-  () => [route.query.status, route.query.keyword, route.query.courtyard_id, route.query.expiring_within],
-  ([status, keyword, courtyardId, expiringWithin]) => {
-    // 列表自己刚写进地址栏的（syncRoute）不当成新的跳转：人可能还在接着打字
-    if (isOwnRouteWrite(route.query)) return
-    const next = {
-      status: status || '',
-      keyword: keyword || '',
-      courtyard_id: courtyardId ? Number(courtyardId) : null,
-      expiring_within: expiringWithin ? Number(expiringWithin) : null,
-    }
-    if (query.status === next.status && query.keyword === next.keyword && query.courtyard_id === next.courtyard_id && query.expiring_within === next.expiring_within) return
-    Object.assign(query, next)
-    reload()
-  },
-)
 
 onMounted(loadTimeline)
 // 续约、退租、取消之后时间轴也要跟着变

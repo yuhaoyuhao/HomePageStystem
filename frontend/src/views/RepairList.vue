@@ -286,21 +286,15 @@ onBeforeUnmount(() => { ++roomRequest; clearTimeout(roomTimer) })
 
 // 房态看板、房间详情、工作台会带 status / keyword / room_id（以及 room_no、create=1）跳过来，这里负责接住；
 // 筛选与页码查完写回地址栏（syncRoute），点进别处再返回还是这一批
-const filtersFromRoute = () => ({
-  status: queryText(route.query.status),
-  keyword: queryText(route.query.keyword),
-  room_id: queryId(route.query.room_id),
-  courtyard_id: queryId(route.query.courtyard_id),
-  category: queryText(route.query.category) || null,
-})
-const { items, total, summary, loading, loaded, error, query, appliedQuery, load, reload, isOwnRouteWrite } = useListPage(listRepairs, { syncRoute: true, ...filtersFromRoute() })
-watch(() => [route.query.status, route.query.keyword, route.query.room_id, route.query.courtyard_id, route.query.category], () => {
-  // 列表自己刚写进地址栏的（syncRoute）不当成新的跳转：人可能还在接着打字
-  if (isOwnRouteWrite(route.query)) return
-  const next = filtersFromRoute()
-  if (Object.entries(next).every(([key, value]) => (value ?? '') === (query[key] ?? ''))) return
-  Object.assign(query, next)
-  reload()
+const { items, total, summary, loading, loaded, error, query, appliedQuery, load, reload } = useListPage(listRepairs, {
+  syncRoute: true,
+  routeFilters: (params) => ({
+    status: queryText(params.status),
+    keyword: queryText(params.keyword),
+    room_id: queryId(params.room_id),
+    courtyard_id: queryId(params.courtyard_id),
+    category: queryText(params.category) || null,
+  }),
 })
 const routeRoomNo = computed(() => queryText(route.query.room_no))
 // 房号优先用带过来的 room_no：这间房一单都没有时，列表里找不到它的房号
@@ -312,14 +306,7 @@ const emptyDescription = computed(() => {
   return filtered.value ? '没有符合条件的报修工单' : '还没有报修工单。租客报修时点「登记报修」记一笔，处理进度和费用都记在这里。'
 })
 // 关键词输入即搜：停手 300ms 再查
-let keywordTimer = null
-const searchNow = () => { clearTimeout(keywordTimer); return reload() }
-watch(() => query.keyword, (value, previous) => {
-  if ((value || '') === (previous || '')) return
-  clearTimeout(keywordTimer)
-  keywordTimer = setTimeout(reload, 300)
-})
-onBeforeUnmount(() => clearTimeout(keywordTimer))
+const searchNow = reload
 // 与账单页同一口径：计数没加载返回 undefined（不画徽标），加载了就显示数字，0 也显示（D-14）
 const tabCount = (key) => {
   const counts = summary.value.status_counts
@@ -327,7 +314,7 @@ const tabCount = (key) => {
   if (key === '') return Object.values(counts).reduce((sum, count) => sum + count, 0)
   return counts[key] ?? 0
 }
-const resetFilters = () => { clearTimeout(keywordTimer); query.status = ''; query.category = null; query.courtyard_id = null; query.keyword = ''; query.room_id = null; reload() }
+const resetFilters = () => { query.status = ''; query.category = null; query.courtyard_id = null; query.keyword = ''; query.room_id = null; reload() }
 const costBearerLabel = (value) => REPAIR_BEARER[value] || value || '—'
 const columns = [
   { key: 'order_no', label: '工单号', width: '140px' }, { key: 'room', label: '房间 / 租客', width: '210px' },

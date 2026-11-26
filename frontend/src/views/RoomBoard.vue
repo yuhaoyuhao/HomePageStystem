@@ -257,9 +257,11 @@ import FloorDetail from '../components/FloorDetail.vue'
 import { useMetaStore } from '../stores/meta'
 import PaymentDrawer from '../components/PaymentDrawer.vue'
 import RollingNumber from '../components/ui/RollingNumber.vue'
+import { querySnapshot } from '../utils/routeQuery'
 
 const router = useRouter()
 const route = useRoute()
+const ownPath = route?.path
 const meta = useMetaStore()
 const courtyards = ref([])
 const boardReminderDays = ref(null)
@@ -271,7 +273,6 @@ const statusFromQuery = () => {
 }
 const queryText = (key) => (typeof route?.query?.[key] === 'string' ? route.query[key] : '')
 const filterStatus = ref(statusFromQuery())
-watch(() => route?.query?.status, () => { filterStatus.value = statusFromQuery() })
 const media = (query) => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query) : null)
 // 两种情况直接给网格：带房态筛选进来（工作台「空置 N 间」）要的是一张清单；
 // 手机上平面图一格只有六七十像素，只放得下房号和月租，位置关系不如清单好用。平面图仍可手动切过去。
@@ -284,6 +285,45 @@ const keyword = ref(queryText('keyword'))
 const activeCourtyardId = ref(Number(queryText('court')) || null)
 const selectedRoomId = ref(null)
 const heatOn = ref(false)
+
+let ownRouteWrite = ''
+
+// 地址栏是看板状态的可分享入口：浏览器前进 / 后退或其他页面改写查询参数时，
+// 要把整组筛选恢复回来。状态写回地址栏的 watcher 会自行跳过相同值，避免来回触发。
+const defaultView = () => statusFromQuery() || media('(max-width: 767px)')?.matches ? 'grid' : 'plan'
+watch(() => [
+  route?.query?.view,
+  route?.query?.court,
+  route?.query?.status,
+  route?.query?.courtyard,
+  route?.query?.keyword,
+], () => {
+  const incoming = querySnapshot(route?.query)
+  if (route?.path !== ownPath) return
+  if (ownRouteWrite && ownRouteWrite === incoming) {
+    ownRouteWrite = ''
+    return
+  }
+  ownRouteWrite = ''
+  const routeView = queryText('view')
+  const nextView = ['plan', 'grid'].includes(routeView) ? routeView : defaultView()
+  if (view.value !== nextView) view.value = nextView
+
+  const rawCourt = queryText('court')
+  const parsedCourt = rawCourt && Number.isSafeInteger(Number(rawCourt)) && Number(rawCourt) > 0 ? Number(rawCourt) : null
+  // 平面视图没有 court 时与首次进入保持一致，选中第一座院落；网格视图不需要平面选中项。
+  const nextCourt = parsedCourt || (nextView === 'plan' ? courtyards.value[0]?.id ?? null : null)
+  if (activeCourtyardId.value !== nextCourt) activeCourtyardId.value = nextCourt
+
+  const nextStatus = statusFromQuery()
+  if (filterStatus.value !== nextStatus) filterStatus.value = nextStatus
+
+  const nextCourtyard = queryText('courtyard') || 'all'
+  if (selectedCourtyard.value !== nextCourtyard) selectedCourtyard.value = nextCourtyard
+
+  const nextKeyword = queryText('keyword')
+  if (keyword.value !== nextKeyword) keyword.value = nextKeyword
+})
 
 // 1280 以下检视器排到平面图下面：房间详情改走抽屉，否则点了房间要往下翻才看得到
 const narrowQuery = media('(max-width: 1279px)')
@@ -633,7 +673,7 @@ const openRoom = (room) => {
 
 // 视图、院落、筛选、搜索写进地址栏（replace，不新增历史）：点进详情再返回、刷新，都还是这一屏
 watch([view, activeCourtyardId, filterStatus, selectedCourtyard, keyword], () => {
-  if (!router?.replace) return
+  if (!router?.replace || route?.path !== ownPath) return
   const next = { ...(route?.query || {}) }
   const put = (key, value) => { if (value) next[key] = String(value); else delete next[key] }
   put('view', view.value)
@@ -643,7 +683,10 @@ watch([view, activeCourtyardId, filterStatus, selectedCourtyard, keyword], () =>
   put('keyword', view.value === 'grid' ? keyword.value.trim() : null)
   const same = Object.keys(next).length === Object.keys(route?.query || {}).length
     && Object.entries(next).every(([key, value]) => String(route.query[key]) === value)
-  if (!same) router.replace({ query: next }).catch(() => {})
+  if (!same) {
+    ownRouteWrite = querySnapshot(next)
+    router.replace({ query: next }).catch(() => { ownRouteWrite = '' })
+  }
 })
 
 let loadVersion = 0

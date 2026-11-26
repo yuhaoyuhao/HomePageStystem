@@ -21,10 +21,14 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useToast } from '@nuxt/ui/composables'
 import { connectToasts, feedbackState, settleRequest } from '../../services/feedback'
 import DialogPanel from './DialogPanel.vue'
+import { useUserStore } from '../../stores/user'
 // 删除 / 作废等不可逆操作传 danger；warning 用于有副作用但可撤回的操作（批量开单、丢弃修改）
 const CONFIRM_COLOR = { danger: 'error', warning: 'warning' }
 const toast = useToast()
-const disconnect = connectToasts(entry => toast.add(entry))
+const user = useUserStore()
+// 撤销按钮会发起业务写入，退出或切换账号时一并收起旧会话的提示。
+watch(() => user.sessionVersion, () => toast.clear(), { flush: 'sync' })
+const disconnect = connectToasts(entry => toast.add(entry), () => user.sessionVersion)
 onBeforeUnmount(disconnect)
 const request = computed(() => feedbackState.requests[0])
 // 正在显示的那一条：请求答完后弹窗还在退场，内容留着，不在退场途中变空

@@ -80,12 +80,20 @@ def predecessor_of(db: Session, lease: Lease) -> Lease | None:
     end = predecessor_end(lease.start_date)
     if end is None:
         return None
-    return (
+    candidates = (
         db.query(Lease)
-        .filter(Lease.id != lease.id, Lease.room_id == lease.room_id, Lease.tenant_id == lease.tenant_id, Lease.end_date == end)
+        .filter(
+            Lease.id != lease.id,
+            Lease.room_id == lease.room_id,
+            Lease.tenant_id == lease.tenant_id,
+            Lease.end_date == end,
+        )
         .order_by(Lease.id.desc())
-        .first()
+        .all()
     )
+    # 取消合同的 checkout_date 记在起租日前一天。沿用 occupancy.never_occupied
+    # 的唯一判定，避免在查询层复制「是否实际入住」规则。
+    return next((candidate for candidate in candidates if not occupancy.never_occupied(candidate)), None)
 
 
 def end_reason(lease: Lease, successor: Lease | None) -> str | None:

@@ -102,6 +102,28 @@ def test_end_reason_tells_cancel_from_checkout(client, admin, base_data):
     assert _detail(client, admin, pending["id"])["can_renew"] is False
 
 
+def test_cancelled_contract_is_not_reported_as_predecessor(client, admin, base_data):
+    """只有日期连续不代表续约，取消的待生效合同不能成为新合同的前驱。"""
+    cancelled = _sign(
+        client,
+        admin,
+        base_data,
+        TODAY + timedelta(days=30),
+        TODAY + timedelta(days=60),
+    )
+    response = client.post(f"/api/v1/leases/{cancelled['id']}/cancel", headers=admin)
+    assert response.status_code == 200, response.text
+
+    successor = _sign(
+        client,
+        admin,
+        base_data,
+        TODAY + timedelta(days=61),
+        TODAY + timedelta(days=120),
+    )
+    assert _detail(client, admin, successor["id"])["predecessor"] is None
+
+
 def test_checkout_preview_reports_last_month_electric(client, admin, base_data):
     lease = _sign(client, admin, base_data, TODAY - timedelta(days=40), TODAY + timedelta(days=300))
     for bill in (deposit_bill_of(client, admin, lease["id"]), electric_deposit_bill_of(client, admin, lease["id"])):

@@ -185,13 +185,18 @@ import AmountValue from '../components/ui/AmountValue.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import RoomCode from '../components/ui/RoomCode.vue'
 import { baseTooltip, axisX, axisY, legend, withAlpha } from '../utils/echarts'
+import { querySnapshot } from '../utils/routeQuery'
 
 // 报表类型、时间范围、院落都进地址栏（?tab=&range=&courtyard_id=）：
 // 从收入趋势点到账单再按返回，回到的还是刚才那张表，不是默认的「收入统计 · 近 12 个月 · 全部院落」
 const route = useRoute()
+const ownPath = route?.path
 const queryValue = (key) => (Array.isArray(route?.query?.[key]) ? route.query[key][0] : route?.query?.[key])
 const REPORT_TABS = ['income', 'occupancy', 'vacancy', 'cost', 'deposit']
-const tab = ref(REPORT_TABS.includes(queryValue('tab')) ? queryValue('tab') : 'income')
+const userStore = useUserStore()
+const isAdmin = computed(() => userStore.isAdmin)
+const requestedTab = () => REPORT_TABS.includes(queryValue('tab')) ? queryValue('tab') : 'income'
+const tab = ref(requestedTab() === 'cost' && !userStore.isAdmin ? 'income' : requestedTab())
 const months = ref(12)
 const reportStates = reactive({})
 const mounted = ref(false)
@@ -199,9 +204,6 @@ const mounted = ref(false)
 // 「维修成本」是管理员接口（reports/cost 带 require_admin）。tab 不加 v-if 时，
 // 房管员一点就 403 → loadError → 整页变「网络失败」，而每个 pane 都 v-show
 // "当前 tab && !loadError"，另外四个 tab 一起被藏，「重新加载」必然再 403 死循环。
-const userStore = useUserStore()
-const isAdmin = computed(() => userStore.isAdmin)
-
 // 时间范围：数字是「最近 N 个月」，'y2026' 是自然年（当年只到当月）。变量沿用 months 这个名字
 const thisYear = Number(todayStr().slice(0, 4))
 const monthItems = [
@@ -212,11 +214,8 @@ const monthItems = [
   { label: `${thisYear - 1} 年`, value: `y${thisYear - 1}` },
 ]
 const isYear = (range) => typeof range === 'string' && range.startsWith('y')
-{
-  const raw = queryValue('range')
-  const picked = monthItems.find((item) => String(item.value) === String(raw))
-  if (picked) months.value = picked.value
-}
+const rangeFromRoute = () => monthItems.find((item) => String(item.value) === String(queryValue('range')))?.value ?? 12
+months.value = rangeFromRoute()
 const rangeLabel = computed(() => (isYear(months.value) ? `${months.value.slice(1)} 年` : `近 ${months.value} 个月`))
 
 // 院落筛选：对收入、入住率、空置、维修成本生效；押金台账是全量历史，不筛
@@ -240,6 +239,32 @@ const reportTabs = computed(() => [
   ...(isAdmin.value ? [{ label: '维修成本', value: 'cost' }] : []),
   { label: '押金台账', value: 'deposit' },
 ])
+
+let ownRouteWrite = ''
+
+// 地址栏是报表状态的可恢复入口：浏览器前进 / 后退时同步整组筛选，
+// 与下面把用户操作写回地址栏的 watcher 配对。
+watch(() => [route?.query?.tab, route?.query?.range, route?.query?.courtyard_id], () => {
+  const incoming = querySnapshot(route?.query)
+  if (route?.path !== ownPath) return
+  if (ownRouteWrite && ownRouteWrite === incoming) {
+    ownRouteWrite = ''
+    return
+  }
+  ownRouteWrite = ''
+  const requested = requestedTab()
+  const nextTab = requested === 'cost' && !isAdmin.value ? 'income' : requested
+  const nextRange = rangeFromRoute()
+  const rawCourtyard = queryValue('courtyard_id')
+  const nextCourtyard = Number(rawCourtyard) > 0 ? Number(rawCourtyard) : null
+  const tabChanged = tab.value !== nextTab
+  const rangeChanged = months.value !== nextRange
+  const courtyardChanged = courtyardId.value !== nextCourtyard
+  if (tabChanged) tab.value = nextTab
+  if (rangeChanged) months.value = nextRange
+  if (courtyardChanged) courtyardId.value = nextCourtyard
+  if ((rangeChanged || courtyardChanged) && !tabChanged && mounted.value) nextTick(() => loadAll())
+})
 
 const incomeColumns = [
   { key: 'month', label: '月份', width: '7rem' },
@@ -330,7 +355,7 @@ watch(tab, (name) => onTabChange(name))
 
 const router = useRouter()
 watch([tab, months, courtyardId], () => {
-  if (!router?.replace) return
+  if (!router?.replace || route?.path !== ownPath) return
   const query = { ...(route?.query || {}) }
   const put = (key, value, fallback) => { if (value === fallback || value === null || value === undefined) delete query[key]; else query[key] = String(value) }
   put('tab', tab.value, 'income')
@@ -338,7 +363,10 @@ watch([tab, months, courtyardId], () => {
   put('courtyard_id', courtyardId.value, null)
   const current = route?.query || {}
   const same = Object.keys(query).length === Object.keys(current).length && Object.entries(query).every(([key, value]) => String(current[key]) === value)
-  if (!same) router.replace({ query }).catch(() => {})
+  if (!same) {
+    ownRouteWrite = querySnapshot(query)
+    router.replace({ query }).catch(() => { ownRouteWrite = '' })
+  }
 })
 
 // 权限在页面上被回收（管理员降级、令牌刷新后角色变了）时，别把选中项留在

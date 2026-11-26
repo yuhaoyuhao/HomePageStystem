@@ -23,7 +23,7 @@ from tests.lease_helpers import (
 from app.core.database import SessionLocal
 from app.domain import clock as clock_module
 from app.domain.clock import FrozenClock
-from app.models.models import Bill, PaymentRecord
+from app.models.models import Bill, Lease, PaymentRecord
 from app.services import deposit_settlement
 
 API = "/api/v1"
@@ -178,6 +178,40 @@ def _overstay_expiry_month(client, admin, base_data, room_no, paid):
 
 def _rent_line(bill):
     return next(line["amount"] for line in bill["charge_lines"] if line["code"] == "rent")
+
+
+def test_cancelled_contract_is_not_an_accounting_predecessor(client, admin, base_data):
+    """取消合同的已作废押金单不能沿日期连续关系结转到后来的合同。"""
+    start = TODAY + timedelta(days=30)
+    end = TODAY + timedelta(days=60)
+    cancelled = _lease_f1(
+        client,
+        admin,
+        base_data,
+        room="room2",
+        start=start.isoformat(),
+        end=end.isoformat(),
+        deposit="1200",
+        pay_deposit=False,
+    )
+    response = client.post(f"{API}/leases/{cancelled['id']}/cancel", headers=admin)
+    assert response.status_code == 200, response.text
+
+    successor = _lease_f1(
+        client,
+        admin,
+        base_data,
+        room="room2",
+        start=(end + timedelta(days=1)).isoformat(),
+        end=(end + timedelta(days=60)).isoformat(),
+        deposit="0",
+        pay_deposit=False,
+    )
+    with SessionLocal() as db:
+        lease = db.get(Lease, successor["id"])
+        index = deposit_settlement.index(db, for_leases=[lease])
+        assert index.predecessor_of.get(lease.id) is None
+        assert index.carry_sources(lease) == []
 
 
 def _lease_p2(client, admin, lease_id):

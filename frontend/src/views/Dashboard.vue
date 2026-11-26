@@ -126,6 +126,7 @@ const appStore = useAppStore()
 // 进简洁首页是整页换外观：交叉淡化过去，不是一帧里全换掉
 const enterSimple = () => changeAppearance(() => appStore.setSimpleHome(true))
 const route = useRoute(), router = useRouter()
+const ownPath = route?.path
 // 选的账期写进地址栏：点 KPI 去账单再返回，还是刚才那个月，不会跳回本月
 const periodFromRoute = () => (/^20\d{2}-(0[1-9]|1[0-2])$/.test(route?.query?.period || '') ? route.query.period : periodStr())
 
@@ -246,12 +247,19 @@ async function retryLoad(period = selectedPeriod.value || periodStr()) {
   }
 }
 watch(selectedPeriod, period => {
+  if (route?.path !== ownPath) return
   retryLoad(period)
   if (!route || !router) return
   const query = { ...route.query }
   if (period && period !== periodStr()) query.period = period
   else delete query.period
   if ((route.query.period || '') !== (query.period || '')) router.replace({ query }).catch(() => {})
+})
+// 浏览器前进 / 后退或其他页面改写账期时，工作台也要跟着恢复筛选。
+watch(() => route?.query?.period, () => {
+  if (route?.path !== ownPath) return
+  const next = periodFromRoute()
+  if (selectedPeriod.value !== next) selectedPeriod.value = next
 })
 watch(trendMode, () => renderCharts())
 function resize() { charts.forEach(chart => chart.resize()) }

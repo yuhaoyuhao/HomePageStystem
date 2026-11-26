@@ -8,7 +8,7 @@
       <BrandLogo :name="companyName" />
       <UButton color="neutral" variant="outline" icon="i-lucide-printer" :disabled="loading || !!error" @click="printReceipt">打印收据</UButton>
     </header>
-    <LoadState v-if="loading || error" :loading="loading" :error="error" :error-description="error?.text || ''" @retry="load">
+    <LoadState v-if="loading || error" :loading="loading" :error="error" :error-description="error?.userMessage" @retry="load">
       <!-- 打不开的收据：租客没有「上一页」可回，告诉他找谁 -->
       <template #error-action><span /></template>
     </LoadState>
@@ -179,9 +179,12 @@ const load = async () => {
     if (version !== loadVersion) return
     const status = e?.response?.status ?? e?.status
     // 404：链接作废了或抄错了，重试没用，告诉租客找谁；其余是网络问题，可以重试
-    error.value = status === 404
-      ? { status: 404, text: '这张收据打不开：链接已经作废或不完整。请联系房东重新发一次链接。' }
-      : { status, text: '收据没有加载出来，请检查网络后重试' }
+    const message = status === 404
+      ? '这张收据打不开：链接已经作废或不完整。请联系房东重新发一次链接。'
+      : status === 403
+        ? '你没有权限查看这张收据，请联系房东。'
+        : '收据没有加载出来，请检查网络后重试'
+    error.value = { status, userMessage: message }
   } finally {
     if (version === loadVersion) {
       loading.value = false

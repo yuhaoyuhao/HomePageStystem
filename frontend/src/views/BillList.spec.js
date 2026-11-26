@@ -470,6 +470,20 @@ describe('BillList 退款方式', () => {
 })
 
 describe('BillList 普通账单退款', () => {
+  it('再次打开退款时已无可退流水，空表单可以直接关闭', async () => {
+    userMock.isAdmin = true
+    const paid = { ...rent, can_refund: true }
+    apiMocks.getBill.mockResolvedValueOnce({ payments: [{ id: 501, direction: 'in', amount: 30, refundable_amount: 30 }] })
+      .mockResolvedValueOnce({ payments: [] })
+    const wrapper = mountList()
+    await flushPromises()
+    await wrapper.vm.openOrdinaryRefund(paid)
+    wrapper.vm.ordinaryRefundVisible = false
+    await wrapper.vm.openOrdinaryRefund(paid)
+    expect(wrapper.vm.ordinaryRefundVisible).toBe(true)
+    expect(wrapper.vm.ordinaryRefundDirty).toBe(false)
+  })
+
   it('管理员从原收款流水选择退款方式并提交普通退款', async () => {
     userMock.isAdmin = true
     const paid = { ...rent, amount_received: 80, status: 'partial', effective_status: 'partial', can_void: false, can_refund: true }
@@ -778,6 +792,24 @@ describe('BillList 调整账单（D2 / D4）与多缴说明', () => {
     await wrapper.vm.doGenerate()
     await flushPromises()
     expect(wrapper.find('[data-test="gen-result"]').text()).toContain('之前都出过了')
+    wrapper.unmount()
+  })
+
+  it('提交出账前会校验 PeriodInput 的草稿，不会按上一次有效账期出账', async () => {
+    userMock.isAdmin = true
+    listWith([])
+    const wrapper = mountList()
+    await flushPromises()
+    wrapper.vm.openGenerate()
+    await flushPromises()
+
+    const periodInput = wrapper.findAllComponents({ name: 'PeriodInput' }).at(-1)
+    const input = periodInput.findComponent({ name: 'Input' })
+    input.vm.$emit('update:modelValue', '下个月')
+    await wrapper.vm.doGenerate()
+
+    expect(apiMocks.generateBills).not.toHaveBeenCalled()
+    expect(messages.warning).toHaveBeenCalledWith('请写年和月，例如 2026-09，或点右边的日历选')
     wrapper.unmount()
   })
 

@@ -103,15 +103,17 @@ const commit = () => {
   const normalized = monthOnly(draft.value) ?? normalizePeriod(draft.value)
   if (normalized === null || (normalized === '' && !props.clearable)) {
     // 写错了不清掉：留着让人看见自己输了什么、改一个字就行，框标成红色
+    if (!invalid.value) notify.warning(normalized === null ? '请写年和月，例如 2026-09，或点右边的日历选' : '请填写账期')
     invalid.value = true
-    notify.warning(normalized === null ? '请写年和月，例如 2026-09，或点右边的日历选' : '请填写账期')
-    return
+    return false
   }
   invalid.value = false
   draft.value = normalized
-  if (normalized === (props.modelValue || '')) return
-  emit('update:modelValue', normalized)
-  emit('change', normalized)
+  if (normalized !== (props.modelValue || '')) {
+    emit('update:modelValue', normalized)
+    emit('change', normalized)
+  }
+  return true
 }
 
 defineExpose({ commit })

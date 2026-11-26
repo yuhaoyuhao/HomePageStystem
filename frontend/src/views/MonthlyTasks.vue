@@ -1,7 +1,7 @@
 <template>
   <div>
     <PageHeader title="本月要做的事" description="每个月按顺序做三步：先抄表，再出账单，最后收房租。">
-      <template #actions><PeriodInput v-model="period" aria-label="哪个月" /></template>
+      <template #actions><PeriodInput ref="periodInput" v-model="period" aria-label="哪个月" /></template>
     </PageHeader>
     <!-- 换月份时旧月份的内容先撤下：新数据回来前还摆着上个月的待办，会被当成这个月的 -->
     <LoadState v-if="!loaded || switching" :error="loadError" :loading="loading" error-description="数据没取到，请检查网络后点重试" @retry="load" />
@@ -88,6 +88,7 @@ const PREVIEW = 5
 const userStore = useUserStore()
 const route = useRoute()
 const period = ref(/^20\d{2}-(0[1-9]|1[0-2])$/.test(route.query.period || '') ? route.query.period : periodStr())
+const periodInput = ref(null)
 const loadedPeriod = ref('')
 const rows = ref([])
 const loaded = ref(false), loading = ref(false), loadError = ref(null), generating = ref(false)
@@ -148,6 +149,12 @@ async function load() {
 // 出账是幂等的（已出过的不会重出），按钮上又写明了是哪个月：点了就做，不再问一遍「确定吗」
 async function generate() {
   if (generating.value) return
+  // 输入框里的无效草稿不会更新 period，但仍可能让人误以为按钮会按它出账。
+  if (periodInput.value?.commit && !periodInput.value.commit()) return
+  if (!loaded.value || loading.value || loadedPeriod.value !== period.value) {
+    notify.warning('账期数据正在加载，请稍候再操作')
+    return
+  }
   const target = loadedPeriod.value
   generating.value = true
   try {

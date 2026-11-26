@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { nextTick, reactive } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import { money } from '../utils/format'
+import { money, todayStr } from '../utils/format'
 import { nuxtUIStubs } from '../test/nuxtUIStubs'
 
 const apiMocks = vi.hoisted(() => ({
@@ -69,6 +69,7 @@ const deferred = () => {
 let wrapper
 beforeEach(() => {
   vi.clearAllMocks()
+  routeMock.query = reactive({})
   userStoreRef.store.isAdmin = true
   apiMocks.getVacancyReport.mockResolvedValue({ rows: [], window_days: 0 })
   apiMocks.getCostReport.mockResolvedValue({ by_category: [], by_month: [], months: [], total: 0, tenant_billed: 0, order_count: 0 })
@@ -174,6 +175,22 @@ describe('Reports 维修成本 tab 的管理员可见性', () => {
     expect(labels).toHaveLength(4)
     expect(labels).not.toContain('维修成本')
     expect(apiMocks.getCostReport).not.toHaveBeenCalled()
+  })
+
+  it('房管员初次进入或外部导航到 cost 都回到收入统计', async () => {
+    userStoreRef.store.isAdmin = false
+    routeMock.query = reactive({ tab: 'cost' })
+    apiMocks.getIncomeReport.mockResolvedValue({ rows: [], total: {} })
+    wrapper = mount(Reports, mountOptions)
+    await flushPromises()
+    expect(wrapper.vm.tab).toBe('income')
+
+    routeMock.query.tab = 'vacancy'
+    await flushPromises()
+    expect(wrapper.vm.tab).toBe('vacancy')
+    routeMock.query.tab = 'cost'
+    await flushPromises()
+    expect(wrapper.vm.tab).toBe('income')
   })
 
   it('管理员仍能看到维修成本 tab 并正常取数', async () => {
@@ -681,18 +698,33 @@ describe('Reports 图表与摘要', () => {
 
 describe('Reports 地址栏与押金台账的去处', () => {
   it('从地址栏恢复报表类型、时间范围、院落；改了写回地址栏', async () => {
-    routeMock.query = { tab: 'vacancy', range: 'y2025', courtyard_id: '4' }
+    const previousYear = Number(todayStr().slice(0, 4)) - 1
+    routeMock.query = { tab: 'vacancy', range: `y${previousYear}`, courtyard_id: '4' }
     try {
       apiMocks.getVacancyReport.mockResolvedValue({ rows: [], window_days: 0, summary: null })
       wrapper = mount(Reports, mountOptions)
       await flushPromises()
       expect(wrapper.vm.tab).toBe('vacancy')
-      expect(apiMocks.getVacancyReport).toHaveBeenCalledWith({ year: 2025, courtyard_id: 4 })
+      expect(apiMocks.getVacancyReport).toHaveBeenCalledWith({ year: previousYear, courtyard_id: 4 })
       apiMocks.getOccupancyReport.mockResolvedValue({ rows: [] })
       wrapper.vm.tab = 'occupancy'
       await flushPromises()
-      expect(routerMock.replace).toHaveBeenLastCalledWith({ query: { tab: 'occupancy', range: 'y2025', courtyard_id: '4' } })
+      expect(routerMock.replace).toHaveBeenLastCalledWith({ query: { tab: 'occupancy', range: `y${previousYear}`, courtyard_id: '4' } })
     } finally { routeMock.query = {} }
+  })
+
+  it('浏览器前进后退改了地址栏时恢复报表筛选', async () => {
+    const previousYear = Number(todayStr().slice(0, 4)) - 1
+    routeMock.query = reactive({})
+    apiMocks.getIncomeReport.mockResolvedValue({ rows: [], total: {} })
+    wrapper = mount(Reports, mountOptions)
+    await flushPromises()
+    Object.assign(routeMock.query, { tab: 'vacancy', range: `y${previousYear}`, courtyard_id: '4' })
+    await flushPromises()
+    expect(wrapper.vm.tab).toBe('vacancy')
+    expect(wrapper.vm.months).toBe(`y${previousYear}`)
+    expect(wrapper.vm.courtyardId).toBe(4)
+    expect(apiMocks.getVacancyReport).toHaveBeenCalledWith({ year: previousYear, courtyard_id: 4 })
   })
 
   it('有待退押金时给「去登记退款」，单据号链到账单', async () => {

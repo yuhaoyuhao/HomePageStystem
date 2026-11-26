@@ -79,6 +79,17 @@ beforeEach(() => {
 })
 
 describe('MeterSheet 抄表上下文与批量保存', () => {
+  it('账期框保留非法月份时不把读数写回旧月份', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue(sheet())
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    wrapper.vm.rows[0].electric.edit = 21
+    wrapper.getComponent({ name: 'PeriodInput' }).getComponent({ name: 'Input' }).vm.$emit('update:modelValue', '下个月')
+    await wrapper.vm.save()
+    expect(apiMocks.batchMeter).not.toHaveBeenCalled()
+    expect(apiMocks.batchWaterCharges).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
   it('切换账期加载期间清空旧 rows，保存不会把旧读数写入新账期', async () => {
     const nextSheet = deferred()
     apiMocks.getMeterSheet
@@ -918,14 +929,14 @@ describe('MeterSheet 录没录完以后端 missing 为准', () => {
     // 把第 1 户（101）拖到第 3 行：拖的过程中这一行跟着指针走、落点之前的行往上让位，松手才真正移动
     const grip = rows[0].get('[data-test="order-grip"]')
     await fire(grip, 'pointerdown', { button: 0, pointerId: 1, clientY: 20 })
-    await fire(grip, 'pointermove', { clientY: 90 }) // 不进底边 24px 的自动滚动区
+    await fire(grip, 'pointermove', { pointerId: 1, clientY: 90 }) // 不进底边 24px 的自动滚动区
     await new Promise((resolve) => setTimeout(resolve, 32)) // 位移按帧写
     expect(rows[0].element.style.transform).toBe('translateY(70px)')
     expect(rows[1].element.style.transform).toBe('translateY(-40px)')
     expect(rows[2].element.style.transform).toBe('translateY(-40px)')
     expect(wrapper.get('[data-test="order-0"]').classes()).toContain('is-dragging')
     expect(names()).toEqual(['租客101', '租客102', '租客103'])
-    await fire(grip, 'pointerup')
+    await fire(grip, 'pointerup', { pointerId: 1 })
     await flushPromises()
 
     expect(names()).toEqual(['租客102', '租客103', '租客101'])

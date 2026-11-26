@@ -1,8 +1,8 @@
 <template>
   <div v-if="error" class="load-state" role="alert">
     <!-- 不存在、没权限时，页面那句「请检查网络后重试」是错的：直接说真正的原因 -->
-    <UIcon name="i-lucide-circle-alert" /><p>{{ hopeless && reason ? reason : errorDescription }}</p>
-    <p v-if="reason && !hopeless" class="load-state-reason" data-test="load-reason">{{ reason }}</p>
+    <UIcon name="i-lucide-circle-alert" /><p>{{ hopeless ? (reason || statusMessage) : errorDescription }}</p>
+    <p v-if="reason && !hopeless && reason !== errorDescription" class="load-state-reason" data-test="load-reason">{{ reason }}</p>
     <!-- 不存在、没权限：重试一百次也一样，不摆「重新加载」，给一条回去的路 -->
     <UButton v-if="!hopeless" color="neutral" variant="outline" icon="i-lucide-rotate-cw" @click="$emit('retry')">重新加载</UButton>
     <slot v-else name="error-action"><UButton color="neutral" variant="outline" icon="i-lucide-arrow-left" @click="goBack">返回上一页</UButton></slot>
@@ -35,8 +35,9 @@ defineEmits(['retry'])
 // 请求层给的中文原因（request.js 的 userMessage）；和页面自己的说明一样就不重复写
 const reason = computed(() => {
   const text = props.error?.userMessage
-  return text && text !== props.errorDescription && !/^请求失败|网络异常/.test(text) ? text : ''
+  return text && !/^(请求失败|网络异常)/.test(text) ? text : ''
 })
-const hopeless = computed(() => [403, 404].includes(props.error?.status))
+const statusMessage = computed(() => ({ 403: '没有查看权限', 404: '记录不存在' })[props.error?.status])
+const hopeless = computed(() => Boolean(statusMessage.value))
 const goBack = () => { if (window.history.length > 1) window.history.back(); else window.location.assign('/') }
 </script>

@@ -46,6 +46,11 @@ describe('LoadState 请求结果文案', () => {
 const mountWith = (error) => mount(LoadState, { props: { error, errorDescription: '合同详情加载失败，请检查网络后重试' }, global: { stubs: nuxtUIStubs() } })
 
 describe('LoadState 失败态', () => {
+  it.each([[403, '没有查看权限'], [404, '记录不存在']])('没有服务端说明时按 HTTP %i 提示', (status, message) => {
+    const wrapper = mountWith({ userMessage: `请求失败（${status}）`, status })
+    expect(wrapper.text()).toContain(message)
+    expect(wrapper.text()).not.toContain('检查网络')
+  })
   it('网络类失败：页面的说明 + 原因，给「重新加载」', () => {
     const wrapper = mountWith({ userMessage: '服务暂时不可用', status: 503 })
     expect(wrapper.text()).toContain('合同详情加载失败')

@@ -1,5 +1,6 @@
-import { getCurrentInstance, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { getCurrentInstance, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { queryId } from '../utils/routeQuery'
 
 /**
  * 分页列表的统一形态。
@@ -28,12 +29,10 @@ const normalize = (data) => {
  *
  * syncRoute：每次查成功后把筛选和页码写进地址栏（router.replace，不新增历史）。
  * 点进详情再返回、刷新页面、把链接发给别人，看到的都是同一批数据，而不是回到默认第 1 页。
- * 页面自己的 route.query 监听先问 `isOwnRouteWrite(route.query)`：是这里刚写进去的就别理它——
- * 拿地址栏和「正在填的」筛选比会出错：查「张」的结果回来写了 keyword=张，人已经又敲了「三」，
- * 监听一比不一样，就把框里的「张三」改回「张」。
+ * routeFilters 把当前地址转成该页面的筛选条件，分页和地址回写由列表统一处理。
  */
 export function useListPage(fetcher, options = {}) {
-  const { pageSize = 20, immediate = true, syncRoute = false, ...initial } = options
+  const { pageSize = 20, immediate = true, syncRoute = false, routeFilters, ...initial } = options
 
   const items = ref([])
   const total = ref(0)
@@ -48,11 +47,22 @@ export function useListPage(fetcher, options = {}) {
   let requestId = 0
   let disposed = false
 
-  const query = reactive({ page: 1, page_size: pageSize, ...initial })
-  const ownedKeys = Object.keys(query)
   const instance = getCurrentInstance()
   const router = syncRoute && instance ? useRouter() : null
   const route = syncRoute && instance ? useRoute() : null
+  const readRoute = () => {
+    const page = queryId(route?.query.page)
+    const size = queryId(route?.query.page_size)
+    return {
+      ...routeFilters?.(route?.query || {}),
+      page: Number.isSafeInteger(page) ? page : 1,
+      page_size: size && size <= 200 ? size : pageSize,
+    }
+  }
+  const query = reactive({ page: 1, page_size: pageSize, ...initial, ...(route ? readRoute() : {}) })
+  const ownedKeys = Object.keys(query)
+  let requestedKeyword
+  let keywordTimer
   // 这个列表所在的页面：结果回来时人已经点去别的页面了，就别再改地址栏（会把那次跳转顶掉）
   const ownPath = route?.path
   const ownedOf = (source) => JSON.stringify(ownedKeys.map((key) => (source?.[key] == null ? '' : String(source[key]))))
@@ -71,8 +81,10 @@ export function useListPage(fetcher, options = {}) {
     }
     const same = Object.keys(next).length === Object.keys(route.query).length
       && Object.entries(next).every(([key, value]) => String(route.query[key]) === value)
-    lastWritten = ownedOf(next)
-    if (!same) router.replace({ query: next }).catch(() => {})
+    if (!same) {
+      lastWritten = ownedOf(next)
+      router.replace({ query: next }).catch(() => {})
+    }
   }
 
   /** 空串与 null 不发给后端，省得每个页面自己写 `|| undefined` */
@@ -86,8 +98,10 @@ export function useListPage(fetcher, options = {}) {
 
   const load = async () => {
     if (disposed) return
+    clearTimeout(keywordTimer)
     const currentRequest = ++requestId
     const requestParams = params()
+    requestedKeyword = requestParams.keyword
     loading.value = true
     error.value = null
     try {
@@ -128,8 +142,25 @@ export function useListPage(fetcher, options = {}) {
   // immediate:false 允许页面或测试在 setup 外显式调用 load；只有真正处在组件
   // setup 中时才注册生命周期钩子，避免外部调用收到 Vue 的生命周期警告。
   if (instance) {
+    if (route && routeFilters) {
+      watch(() => query.keyword, (keyword) => {
+        clearTimeout(keywordTimer)
+        if ((keyword || '') !== (requestedKeyword || '')) keywordTimer = setTimeout(reload, 300)
+      })
+      watch(() => ownedOf(route.query), () => {
+        if (route.path !== ownPath) return
+        const own = isOwnRouteWrite(route.query)
+        lastWritten = null
+        if (own) return
+        const restored = readRoute()
+        if (ownedOf(restored) === ownedOf(query)) return
+        Object.assign(query, restored)
+        load()
+      })
+    }
     if (immediate) onMounted(load)
     onBeforeUnmount(() => {
+      clearTimeout(keywordTimer)
       disposed = true
       requestId += 1
     })

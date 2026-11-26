@@ -217,8 +217,10 @@ class DepositIndex:
             prev_end = predecessor_end(l.start_date)
             if prev_end is None:
                 continue
-            cands = [c for c in by_end.get((l.room_id, l.tenant_id, prev_end), [])
-                     if c != l.id]
+            cands = [
+                c for c in by_end.get((l.room_id, l.tenant_id, prev_end), [])
+                if c != l.id and not occupancy.never_occupied(lease_by_id[c])
+            ]
             if cands:
                 predecessor_of[l.id] = max(cands)
 

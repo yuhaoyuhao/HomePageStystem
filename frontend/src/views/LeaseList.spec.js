@@ -58,6 +58,25 @@ beforeEach(() => {
 })
 
 describe('LeaseList 深链筛选与服务端摘要', () => {
+  it('刷新和同页导航都从地址恢复分页，筛选变化不会随后跳回第一页', async () => {
+    vi.useFakeTimers()
+    routeMock.query = { page: '3', page_size: '50' }
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      expect(apiMocks.listLeases).toHaveBeenCalledWith({ page: 3, page_size: 50 }, { silent: true })
+      routeMock.query = { keyword: '张', page: '2', page_size: '100' }
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(350)
+      expect(apiMocks.listLeases).toHaveBeenLastCalledWith({ keyword: '张', page: 2, page_size: 100 }, { silent: true })
+      routeMock.query = { ...routeMock.query, page: '4' }
+      await flushPromises()
+      expect(wrapper.vm.query.page).toBe(4)
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
   it('请求失败不会冒充成功空列表，重试后才显示空合同文案', async () => {
     apiMocks.listLeases.mockRejectedValueOnce(new Error('offline'))
     const wrapper = mountView()

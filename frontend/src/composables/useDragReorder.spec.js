@@ -17,7 +17,7 @@ describe('useDragReorder 拖动排序', () => {
     start(down, 0)
     expect(drag).toMatchObject({ from: 0, over: 0 })
     expect(down.currentTarget.setPointerCapture).toHaveBeenCalledWith(1)
-    move({ clientY: 100 }) // 第三行（80–120）
+    move({ pointerId: 1, clientY: 100 }) // 第三行（80–120）
     expect(drag.over).toBe(2)
     end()
     expect(onMove).toHaveBeenCalledWith(0, 2)
@@ -32,11 +32,25 @@ describe('useDragReorder 拖动排序', () => {
     expect(onMove).not.toHaveBeenCalled()
 
     start(press(60), 1)
-    move({ clientY: 500 })
+    move({ pointerId: 1, clientY: 500 })
     expect(drag.over).toBe(2)
     cancel()
     end()
     expect(onMove).not.toHaveBeenCalled()
+  })
+
+  it('第二根手指不能接管或提前结束第一根手指的拖动', () => {
+    const onMove = vi.fn()
+    const { drag, start, move, end, cancel } = useDragReorder({ listEl: listOf(4), onMove })
+    start(press(20), 0)
+    start({ ...press(60), pointerId: 2 }, 1)
+    move({ pointerId: 2, clientY: 145 })
+    cancel({ pointerId: 2 })
+    end({ pointerId: 2 })
+    expect(drag).toMatchObject({ from: 0, over: 0 })
+    move({ pointerId: 1, clientY: 100 })
+    end({ pointerId: 1 })
+    expect(onMove).toHaveBeenCalledWith(0, 2)
   })
 
   it('不让拖时（有没保存的改动）：不开始、说明原因；非主键也不开始', () => {
@@ -45,7 +59,7 @@ describe('useDragReorder 拖动排序', () => {
     const { drag, start, move, end } = useDragReorder({ listEl: listOf(3), canDrag: () => false, onBlocked, onMove })
     start(press(10), 0)
     expect(onBlocked).toHaveBeenCalledTimes(1)
-    move({ clientY: 100 })
+    move({ pointerId: 1, clientY: 100 })
     end()
     expect(drag.from).toBe(-1)
     expect(onMove).not.toHaveBeenCalled()
@@ -59,9 +73,9 @@ describe('useDragReorder 拖动排序', () => {
     const list = listOf(10)
     const { start, move } = useDragReorder({ listEl: list })
     start(press(100), 2)
-    move({ clientY: 390 }) // 离底边（400）不到 24
+    move({ pointerId: 1, clientY: 390 }) // 离底边（400）不到 24
     expect(list.value.scrollTop).toBe(8)
-    move({ clientY: 10 }) // 离顶边不到 24
+    move({ pointerId: 1, clientY: 10 }) // 离顶边不到 24
     expect(list.value.scrollTop).toBe(0)
   })
 })

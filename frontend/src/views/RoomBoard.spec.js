@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, reactive } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nuxtUIStubs, deferred } from '../test/nuxtUIStubs'
 
@@ -55,7 +55,7 @@ const mountGrid = async () => {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  routeMock.query = {}
+  routeMock.query = reactive({})
   apiMocks.getRoomBoard.mockResolvedValue(board())
 })
 
@@ -420,6 +420,40 @@ describe('RoomBoard 跟进续约与地址栏', () => {
     wrapper.vm.keyword = 'A10'
     await flushPromises()
     expect(routerMock.replace).toHaveBeenLastCalledWith({ query: { view: 'grid', status: 'vacant', keyword: 'A10' } })
+  })
+
+  it('浏览器前进后退改了地址栏时恢复整组视图筛选', async () => {
+    const wrapper = await mountBoard()
+    Object.assign(routeMock.query, { view: 'grid', status: 'vacant', courtyard: '1', keyword: 'A10' })
+    await flushPromises()
+    expect(wrapper.vm.view).toBe('grid')
+    expect(wrapper.vm.filterStatus).toBe('vacant')
+    expect(wrapper.vm.selectedCourtyard).toBe('1')
+    expect(wrapper.vm.keyword).toBe('A10')
+    expect(wrapper.findAll('.plan-room')).toHaveLength(1)
+  })
+
+  it('视图切换清理查询参数时保留平面图选中的院落', async () => {
+    routeMock.query = reactive({ view: 'plan', court: '1' })
+    const wrapper = await mountBoard()
+    expect(wrapper.vm.activeCourtyardId).toBe(1)
+    wrapper.vm.view = 'grid'
+    await flushPromises()
+    wrapper.vm.view = 'plan'
+    await flushPromises()
+    expect(wrapper.vm.activeCourtyardId).toBe(1)
+  })
+
+  it('平面路由去掉 court 后仍选中首个院落页签', async () => {
+    const payload = board()
+    payload.courtyards.push({ id: 2, name: '榆树院', status_count: {}, rooms: [] })
+    routeMock.query = reactive({ view: 'plan', court: '2' })
+    apiMocks.getRoomBoard.mockResolvedValue(payload)
+    const wrapper = await mountBoard()
+    expect(wrapper.vm.activeCourtyardId).toBe(2)
+    delete routeMock.query.court
+    await flushPromises()
+    expect(wrapper.vm.activeCourtyardId).toBe(1)
   })
 })
 

@@ -30,7 +30,7 @@ export function useOrdinaryRefund({ isAdmin, onDone }) {
     idempotency_key: '',
     remark: '',
   })
-  const { take: snapshotRefund, dirty: ordinaryRefundDirty } = useFormSnapshot(() => ({
+  const { take: snapshotRefund, clear: clearRefundSnapshot, dirty: ordinaryRefundDirty } = useFormSnapshot(() => ({
     payment_id: ordinaryRefundForm.payment_id, amount: ordinaryRefundForm.amount, pay_method: ordinaryRefundForm.pay_method,
     effect: ordinaryRefundForm.effect, remark: ordinaryRefundForm.remark,
   }))
@@ -76,6 +76,7 @@ export function useOrdinaryRefund({ isAdmin, onDone }) {
     ordinaryRefundForm.pay_method = rememberedPayMethod()
     ordinaryRefundForm.remark = ''
     ordinaryRefundAmountError.value = ''
+    clearRefundSnapshot()
     ordinaryRefundLoading.value = true
     ordinaryRefundVisible.value = true
     try {
@@ -83,10 +84,10 @@ export function useOrdinaryRefund({ isAdmin, onDone }) {
       const first = ordinaryRefundPaymentItems.value[0]
       if (first) {
         ordinaryRefundForm.payment_id = first.value
-        // 预填写完后再拍快照：没动过就照常一碰就关，改过才问
-        await nextTick()
-        snapshotRefund()
       }
+      // 预填写完后再拍快照，即使没有可退流水也要清掉上一次弹窗的快照。
+      await nextTick()
+      snapshotRefund()
     } catch (error) {
       ordinaryRefundVisible.value = false
       if (!handledByRequestLayer(error)) notify.error(error?.message || '读取账单收款失败，请重试')

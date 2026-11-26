@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 import { flipMove } from '../utils/motion'
 
 /**
@@ -17,6 +17,7 @@ import { flipMove } from '../utils/motion'
  */
 export function useDragReorder({ listEl, canDrag = () => true, onBlocked, onMove }) {
   const drag = reactive({ from: -1, over: -1 })
+  let pointerId = null
   // 按下时量一次：各行在容器内容里的位置（不随拖动重量——别的行让位后它们的矩形已经被位移改过了）
   let rows = [], slots = [], listTop = 0, grab = 0, step = 0, lastY = 0, frame = 0, edgeFrame = 0
 
@@ -25,11 +26,13 @@ export function useDragReorder({ listEl, canDrag = () => true, onBlocked, onMove
   const contentY = (clientY) => clientY - listTop + (box()?.scrollTop || 0)
 
   const reset = () => {
+    pointerId = null
     drag.from = -1; drag.over = -1
     if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
     if (edgeFrame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(edgeFrame)
     frame = 0; edgeFrame = 0
   }
+  watch(listEl, reset)
 
   // 拖着的那一行的中心落在哪一行的范围里，就落在哪一行；拖过了最后一行就算最后一行
   const overAt = () => {
@@ -70,7 +73,7 @@ export function useDragReorder({ listEl, canDrag = () => true, onBlocked, onMove
   }
 
   const start = (event, index) => {
-    if (event.button) return // 只认主键（鼠标左键、手指、笔尖）
+    if (event.button || drag.from >= 0) return
     if (!canDrag()) { onBlocked?.(); return }
     event.preventDefault?.() // 免得拖的时候把文字选中
     const el = box()
@@ -89,12 +92,13 @@ export function useDragReorder({ listEl, canDrag = () => true, onBlocked, onMove
     grab = contentY(lastY) - slots[index].top
     rows.forEach((row) => { if (row.style) row.style.transition = '' })
     drag.from = index
+    pointerId = event.pointerId
     drag.over = index
     event.currentTarget?.setPointerCapture?.(event.pointerId) // 指针移出拖柄也继续收到事件
   }
 
   const move = (event) => {
-    if (drag.from < 0) return
+    if (drag.from < 0 || event.pointerId !== pointerId) return
     lastY = event.clientY
     // 先顺着滚一步（同步：手在动时每次移动都滚），再按滚过之后的位置算落点
     const scrolled = edgeStep()
@@ -112,12 +116,14 @@ export function useDragReorder({ listEl, canDrag = () => true, onBlocked, onMove
     flipMove(el, () => { clear(); if (moving) onMove?.(from, over) })
   }
 
-  const end = () => {
+  const end = (event) => {
+    if (event && event.pointerId !== pointerId) return
     const { from, over } = drag
     reset()
     if (from >= 0) settle(from, over)
   }
-  const cancel = () => {
+  const cancel = (event) => {
+    if (event && event.pointerId !== pointerId) return
     const { from } = drag
     reset()
     if (from >= 0) settle(from, from)

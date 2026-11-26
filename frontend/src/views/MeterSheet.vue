@@ -13,7 +13,7 @@
     <summary v-if="entryMode === 'guided'">{{ period }} · {{ courtyardItems.find(item => item.value === courtyardId)?.label || '全部院落' }} · 切换账期或抄表方式</summary>
     <div class="context-panel" role="group" aria-label="抄表筛选与状态">
       <USelect v-model="courtyardId" :items="courtyardItems" value-key="value" placeholder="全部院落" aria-label="院落" :disabled="saving" @update:model-value="onContextChange" />
-      <PeriodInput v-model="period" aria-label="账期" :disabled="saving" @change="onContextChange" />
+      <PeriodInput ref="periodInput" v-model="period" aria-label="账期" :disabled="saving" @change="onContextChange" />
       <div class="meter-entry-mode" role="group" aria-label="抄表方式">
         <span class="mode-label">抄表方式</span>
         <button type="button" class="mode-button" :class="{ active: entryMode === 'guided' }" :aria-pressed="entryMode === 'guided'" :disabled="saving" @click="setEntryMode('guided')">逐户抄表</button>
@@ -96,6 +96,7 @@
                 @pointermove="dragMove"
                 @pointerup="dragEnd"
                 @pointercancel="dragCancel"
+                @lostpointercapture="dragCancel"
               ><UIcon name="i-lucide-grip-vertical" /></span>
               <button type="button" class="order-jump" :aria-current="i === guidedIndex ? 'step' : undefined" @click="jumpGuided(i)">
                 <span class="order-no num">{{ i + 1 }}</span>
@@ -244,6 +245,7 @@ const courtyardItems = computed(() => courtyardOptions(courtyards.value, { all: 
 const courtyardId = ref(queryId(route?.query?.courtyard_id))
 // 从「本月要做的事」或收款提醒跳来时带着账期
 const period = ref(normalizePeriod(Array.isArray(route?.query?.period) ? route.query.period[0] : route?.query?.period) || periodStr())
+const periodInput = ref(null)
 const rows = ref([])
 // 抄表接口按院落取整页，没有房间参数；筛选房间后只保存可见项目，避免写入隐藏房间的预填水费。
 const roomFilter = ref(queryId(route?.query?.room_id))
@@ -622,6 +624,7 @@ const load = async () => {
 // 「重新加载」会清掉页面上的输入：有没保存的改动时先问，和切换账期同一个确认
 const reloadSheet = async () => {
   if (saving.value) return
+  if (periodInput.value?.commit && !periodInput.value.commit()) return
   if (await confirmDiscard()) load()
 }
 
@@ -711,6 +714,8 @@ const applyWater = (items, result) => {
 }
 
 const save = async () => {
+  // PeriodInput 的草稿可能尚未触发 blur。先提交一次，避免无效草稿仍把旧账期的数据保存出去。
+  if (periodInput.value?.commit && !periodInput.value.commit()) return
   if (saving.value || loading.value) return
   if (!contextMatchesLoaded.value) {
     notify.warning('抄表数据正在切换，请等待新账期加载完成')

@@ -229,7 +229,7 @@
     <ReceiptShareDialog v-model="receiptVisible" :code="receiptCode" :hint="receiptHint" :manageable="isAdmin" :managing="receiptManaging" @revoke="revokeCurrentReceipt" @reissue="reissueCurrentReceipt" />
 
     <DialogPanel v-model="genVisible" title="生成月度账单" description="给这个账期在租的合同出账单。已经出过的不会重复出。" :busy="generating" width="32rem">
-      <UFormField v-if="!genResult" label="账期" name="gen-period" :error="genPeriodError || undefined"><PeriodInput v-model="genPeriod" aria-label="生成账期" /></UFormField>
+      <UFormField v-if="!genResult" label="账期" name="gen-period" :error="genPeriodError || undefined"><PeriodInput ref="genPeriodInput" v-model="genPeriod" aria-label="生成账期" /></UFormField>
       <!-- 结果留在弹窗里看清楚，跳过了哪几份、为什么，不靠一条 5 秒就消失的提示 -->
       <div v-else class="gen-result arrive" role="status" data-test="gen-result">
         <p class="gen-result-lead">{{ genResult.created ? `${genResult.period} 新出了 ${genResult.created} 张账单` : `${genResult.period} 的账单之前都出过了，这次没有新出` }}</p>
@@ -326,7 +326,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { listBills, getPeriodSummary, generateBills, voidBill, exportBills } from '../api'
 import { money, normalizePeriod, periodStr, billOverpaid, billRemaining, overpaidNote, BILL_STATUS, BILL_TYPE, SEMANTIC, manualPayMethodItems } from '../utils/format'
 import { courtyardOptions } from '../utils/options'
-import { queryId } from '../utils/routeQuery'
+import { queryId, queryText } from '../utils/routeQuery'
 import { pinLeaving, sharedElementTransition } from '../utils/motion'
 import { saveBlob } from '../utils/download'
 import { useListPage } from '../composables/useListPage'
@@ -369,17 +369,18 @@ const courtyardItems = computed(() => courtyardOptions(courtyards.value, { all: 
 const payMethodItems = computed(() => manualPayMethodItems())
 
 // syncRoute：筛选和页码写进地址栏，点进别处再返回、刷新，看到的还是这一批
-const { items, total, summary, loading, loaded, error, appliedQuery, query, load, reload, isOwnRouteWrite } = useListPage(listBills, {
+const { items, total, summary, loading, loaded, error, appliedQuery, query, load, reload } = useListPage(listBills, {
   syncRoute: true,
-  status: route.query.status || '',
-  period: route.query.period || '',
-  courtyard_id: queryId(route.query.courtyard_id),
-  room_id: queryId(route.query.room_id),
-  lease_id: queryId(route.query.lease_id),
-  keyword: route.query.keyword || '',
+  routeFilters: (params) => ({
+    status: queryText(params.status),
+    period: queryText(params.period),
+    courtyard_id: queryId(params.courtyard_id),
+    room_id: queryId(params.room_id),
+    lease_id: queryId(params.lease_id),
+    keyword: queryText(params.keyword),
+  }),
 })
 function resetFilters() {
-  clearTimeout(searchTimer)
   Object.assign(query, { status: '', period: '', courtyard_id: null, room_id: null, lease_id: null, keyword: '' })
   mobileFiltersOpen.value = false
   reload()
@@ -387,13 +388,7 @@ function resetFilters() {
 const hasFilters = computed(() => !!(query.status || query.period || query.courtyard_id || query.room_id || query.lease_id || query.keyword))
 
 // 输入即搜：停手 300ms 再查，不用找「查询」按钮；回车立刻查
-let searchTimer = null
-const searchNow = () => { clearTimeout(searchTimer); return reload() }
-watch(() => query.keyword, (value) => {
-  clearTimeout(searchTimer)
-  if ((value || '') === (appliedQuery.value?.keyword || '')) return
-  searchTimer = setTimeout(reload, 300)
-})
+const searchNow = reload
 
 // Tab 徽标数量（来自后端 status_counts；无数据时显示空白）
 const tabCount = (key) => {
@@ -618,6 +613,7 @@ const {
 
 const genVisible = ref(false)
 const genPeriod = ref(periodStr())
+const genPeriodInput = ref(null)
 const genPeriodError = ref('')
 const genResult = ref(null)
 const generating = ref(false)
@@ -630,6 +626,9 @@ const openGenerate = () => {
 watch(genPeriod, () => { genPeriodError.value = '' })
 const doGenerate = async () => {
   if (generating.value) return
+  // PeriodInput 保留无效草稿而不覆盖 modelValue。提交前先让它提交草稿，避免输入
+  // 「下个月」后仍按上一次有效月份出账。
+  if (genPeriodInput.value?.commit?.() === false) return
   const period = normalizePeriod(genPeriod.value)
   if (!period) { genPeriodError.value = '请写年和月，例如 2026-09，或点右边的日历选'; return }
   generating.value = true
@@ -747,30 +746,8 @@ onMounted(() => meta.ensure())
 onMounted(loadPeriodSummary)
 onBeforeUnmount(() => {
   pageActive.value = false
-  clearTimeout(searchTimer)
   disposeReceipts()
   billNoCopying.clear()
-})
-// 地址栏变了（命令面板、别的页面跳进来）才按它重查；列表自己把筛选写回地址栏时值相同，不重查、不回第一页
-watch(() => route.query, (params) => {
-  // 列表自己刚写进地址栏的（syncRoute）不当成新的跳转：人可能还在接着打字
-  if (isOwnRouteWrite(params)) return
-  const next = {
-    status: params.status || '',
-    period: params.period || '',
-    courtyard_id: queryId(params.courtyard_id),
-    room_id: queryId(params.room_id),
-    lease_id: queryId(params.lease_id),
-    keyword: params.keyword || '',
-  }
-  const page = Number(params.page) || 1
-  const same = Object.entries(next).every(([key, value]) => (query[key] ?? '') === (value ?? '')) && Number(query.page) === page
-  if (same) return
-  Object.assign(query, next)
-  if (page !== 1) {
-    query.page = page
-    load()
-  } else reload()
 })
 </script>
 

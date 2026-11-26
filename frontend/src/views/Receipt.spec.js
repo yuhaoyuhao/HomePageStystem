@@ -175,6 +175,14 @@ describe('Receipt 给租客看的细节', () => {
     expect(wrapper.text()).toContain('请联系房东重新发一次链接')
     expect(wrapper.text()).not.toContain('重新加载')
   })
+
+  it('没有权限时说明权限问题，不把它说成网络失败', async () => {
+    apiMocks.getPublicReceipt.mockRejectedValue({ response: { status: 403 } })
+    const wrapper = mount(Receipt, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('没有权限查看这张收据')
+    expect(wrapper.text()).not.toContain('检查网络')
+  })
 })
 
 describe('Receipt 收款人签字', () => {

@@ -13,3 +13,10 @@ export const queryId = (value) => {
 
 /** 文本参数；缺省返回空串。 */
 export const queryText = (value) => String(first(value) ?? '')
+
+/** 稳定序列化整组 query，用于识别页面自己刚写回地址栏的状态。 */
+export const querySnapshot = (query) => JSON.stringify(
+  Object.entries(query || {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => [key, Array.isArray(value) ? [...value] : value]),
+)

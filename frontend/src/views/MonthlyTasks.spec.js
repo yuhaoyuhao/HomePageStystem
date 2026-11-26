@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import { nuxtUIStubs, slotStub } from '../test/nuxtUIStubs'
+import { periodStr } from '../utils/format'
 
 const apiMocks = vi.hoisted(() => ({ getMonthlyTasks: vi.fn(), generateBills: vi.fn() }))
 const messages = vi.hoisted(() => ({ success: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() }))
@@ -25,9 +26,9 @@ const rows = () => [
   { lease_id: 2, room_id: 2, room_no: 'A102', courtyard_name: '东院', tenant_name: '王五', missing: [], locked: false, bill: null },
 ]
 const mountPage = async (data = rows()) => {
-  apiMocks.getMonthlyTasks.mockResolvedValue({ period: '2026-10', rows: data })
+  apiMocks.getMonthlyTasks.mockImplementation(async ({ period }) => ({ period, rows: data }))
   const wrapper = mount(MonthlyTasks, {
-    global: { stubs: { ...nuxtUIStubs(), PeriodInput: true, PageHeader: slotStub('PageHeader'), PaymentDrawer: PaymentDrawerStub } },
+    global: { stubs: { ...nuxtUIStubs(), PageHeader: slotStub('PageHeader'), PaymentDrawer: PaymentDrawerStub } },
   })
   await flushPromises()
   return wrapper
@@ -40,6 +41,13 @@ beforeEach(() => {
 })
 
 describe('MonthlyTasks 本月要做的事', () => {
+  it('账期框仍是非法草稿时不按已加载月份生成账单', async () => {
+    const wrapper = await mountPage()
+    wrapper.getComponent({ name: 'PeriodInput' }).getComponent({ name: 'Input' }).vm.$emit('update:modelValue', '下个月')
+    await wrapper.get('[data-test="generate-bills"]').trigger('click')
+    expect(apiMocks.generateBills).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
   it('从首页待办进入时沿用指定账期', async () => {
     routeMock.query = { period: '2026-08' }
     const wrapper = await mountPage()
@@ -95,8 +103,8 @@ describe('MonthlyTasks 本月要做的事', () => {
     await wrapper.find('[data-test="generate-bills"]').trigger('click')
     await flushPromises()
     expect(confirmMock).not.toHaveBeenCalled()
-    expect(apiMocks.generateBills).toHaveBeenCalledWith('2026-10')
-    expect(messages.info).toHaveBeenCalledWith('2026-10 的账单之前都出好了，这次没有新生成的')
+    expect(apiMocks.generateBills).toHaveBeenCalledWith(periodStr())
+    expect(messages.info).toHaveBeenCalledWith(`${periodStr()} 的账单之前都出好了，这次没有新生成的`)
     expect(apiMocks.getMonthlyTasks).toHaveBeenCalledTimes(2)
   })
 
@@ -120,7 +128,7 @@ describe('MonthlyTasks 本月要做的事', () => {
     const wrapper = await mountPage([{ ...rows()[0], courtyard_id: 3 }])
     const link = wrapper.get('[data-test="step-meter"] [data-test="meter-row-link"]')
     expect(link.exists()).toBe(true)
-    expect(wrapper.vm.meterLink({ ...rows()[0], courtyard_id: 3 })).toEqual({ path: '/meters', query: { period: '2026-10', courtyard_id: 3, room_id: 1, lease_id: 1 } })
+    expect(wrapper.vm.meterLink({ ...rows()[0], courtyard_id: 3 })).toEqual({ path: '/meters', query: { period: periodStr(), courtyard_id: 3, room_id: 1, lease_id: 1 } })
   })
 
   it('收款时把下一户的单交给收据弹窗，收完接着收', async () => {

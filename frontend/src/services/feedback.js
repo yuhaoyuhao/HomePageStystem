@@ -2,13 +2,20 @@ import { reactive } from 'vue'
 
 export const feedbackState = reactive({ requests: [] })
 let toastSink
+let sessionVersion
 const pendingToasts = []
 let sequence = 0
 
-export function connectToasts(sink) {
+export function connectToasts(sink, getSessionVersion) {
   toastSink = sink
+  sessionVersion = getSessionVersion
   pendingToasts.splice(0).forEach(sink)
-  return () => { if (toastSink === sink) toastSink = undefined }
+  return () => {
+    if (toastSink === sink) {
+      toastSink = undefined
+      sessionVersion = undefined
+    }
+  }
 }
 
 function publish(color, message, options = {}) {
@@ -21,11 +28,16 @@ function publish(color, message, options = {}) {
   // 能收回的操作不先问「确定吗」，做完在提示上给「撤销」：按下去有回应，再按能收回。
   // 多留几秒，给人看清楚再决定；点过一次就不再响应，连点不会撤两遍
   if (typeof options.undo === 'function') {
+    const version = sessionVersion?.()
     let used = false
     entry.duration = 8000
     entry.actions = [{
       label: options.undoLabel || '撤销', color: 'neutral', variant: 'outline',
-      onClick: () => { if (used) return; used = true; options.undo() },
+      onClick: () => {
+        if (used || sessionVersion?.() !== version) return
+        used = true
+        return options.undo()
+      },
     }]
   }
   if (toastSink) toastSink(entry)

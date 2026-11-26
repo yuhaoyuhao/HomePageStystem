@@ -32,5 +32,6 @@ describe('PeriodInput 账期输入', () => {
     expect(wrapper.emitted('change')).toBeUndefined()
     const input = wrapper.findComponent({ name: 'Input' })
     expect(input.props('modelValue') ?? input.attributes('model-value')).toBe('下个月')
+    expect(wrapper.vm.commit()).toBe(false)
   })
 })
