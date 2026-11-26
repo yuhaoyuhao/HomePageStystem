@@ -84,7 +84,8 @@
       </section>
 
       <footer class="receipt-sign">
-        <div class="receipt-signature"><span>收款人签字</span><i /></div>
+        <!-- 签字：签发人姓名随快照冻结（signer_name）；旧收据没有这个字段，留空线手签 -->
+        <div class="receipt-signature" :class="{ 'is-signed': data.signer_name }"><span>收款人签字</span><i><b v-if="data.signer_name" data-test="receipt-signer">{{ data.signer_name }}</b></i></div>
         <!-- 财务专用章：低透明度、旋转，像盖上去的；aria-hidden 因为它纯装饰，
              aria 不该读到一个空的假控件。颜色用 --rc-seal（主色墨绿），不用红色 ——
              红色在本系统是「异常/资金风险」语义，印章不该占用那个信号。 -->
@@ -257,7 +258,10 @@ const printReceipt = () => window.print()
 .receipt-sign { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--sp-4); margin-top: var(--sp-4); }
 .receipt-signature { display: flex; flex-direction: column; gap: var(--sp-6); }
 .receipt-signature span { font-size: var(--fs-2xs); color: var(--rc-sub); }
-.receipt-signature i { display: block; width: 130px; border-bottom: 1px solid var(--rc-border); }
+.receipt-signature i { display: block; width: 130px; min-height: 1.6em; border-bottom: 1px solid var(--rc-border); font-style: normal; }
+.receipt-signature b { display: block; padding-inline: var(--sp-05); font-size: var(--fs-md); font-weight: 500; color: var(--rc-ink); letter-spacing: .08em; }
+/* 有签发人姓名时不必给手签留那么高的空 */
+.receipt-signature.is-signed { gap: var(--sp-2); }
 .receipt-seal {
   width: 72px; height: 72px; flex-shrink: 0; display: grid; place-content: center; text-align: center;
   border: 2px solid currentColor; border-radius: 50%; color: var(--rc-seal);

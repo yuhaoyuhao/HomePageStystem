@@ -78,6 +78,23 @@ class TestReceipt:
         assert data["bill"]["remaining"] == 0.0
         assert len(data["payments"]) == 1 and data["payments"][0]["method"] == "微信"
 
+    def test_signer_is_the_issuing_user_and_frozen(self, client, admin, base_data):
+        """收款人签字默认是签发收据的登录人姓名；之后改了账号姓名，已签发的收据不变。"""
+        from app.core.database import SessionLocal
+        from app.models.models import SysUser
+
+        _, bill = _sign_and_bill(client, admin, base_data)
+        client.post(f"/api/v1/bills/{bill['id']}/pay", headers=admin, json={"amount": "1200", "pay_method": "wechat"})
+        name = client.get("/api/v1/auth/me", headers=admin).json()["data"]["real_name"]
+        assert name
+        code = client.post(f"/api/v1/bills/{bill['id']}/receipt", headers=admin, json={}).json()["data"]["code"]
+        assert client.get(f"/api/v1/public/receipts/{code}").json()["data"]["signer_name"] == name
+
+        with SessionLocal() as db:
+            db.query(SysUser).filter(SysUser.username == "admin").one().real_name = "改名后的管理员"
+            db.commit()
+        assert client.get(f"/api/v1/public/receipts/{code}").json()["data"]["signer_name"] == name
+
     def test_public_page_is_masked(self, client, admin, base_data):
         """收据是发给租客看的，不能带电话与证件号。"""
         _, bill = _sign_and_bill(client, admin, base_data)

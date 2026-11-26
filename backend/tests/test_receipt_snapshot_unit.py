@@ -17,6 +17,7 @@ def test_issue_stores_the_public_snapshot_and_issue_time(monkeypatch):
     bill = SimpleNamespace(id=1, bill_no="ZD1", status="paid")
     db = MagicMock()
     db.query.return_value.filter.return_value.first.return_value = None
+    db.get.return_value = SimpleNamespace(real_name="王会计")
     monkeypatch.setattr(receipt_service, "lock_bill", lambda _db, _bill_id: bill)
     monkeypatch.setattr(receipt_service, "_new_code", lambda _db: "receipt-code")
     monkeypatch.setattr(receipt_service, "snapshot_of", lambda _db, _bill, _payment_id: {"bill": {"bill_no": "ZD1"}})
@@ -29,7 +30,7 @@ def test_issue_stores_the_public_snapshot_and_issue_time(monkeypatch):
     assert receipt is saved
     assert receipt.code == "receipt-code"
     assert saved.snapshot == {
-        "bill": {"bill_no": "ZD1"}, "snapshot_status": "issued",
+        "bill": {"bill_no": "ZD1"}, "signer_name": "王会计", "snapshot_status": "issued",
         "generated_at": "2026-09-29 12:34:56", "today": "2026-09-29",
     }
     db.commit.assert_not_called()

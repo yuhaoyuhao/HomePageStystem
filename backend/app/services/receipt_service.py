@@ -23,7 +23,7 @@ from ..core.errors import (
 )
 from ..domain import bill_kind, enums
 from ..domain.charges import q2
-from ..models.models import Bill, PaymentRecord, Receipt, SysConfig
+from ..models.models import Bill, PaymentRecord, Receipt, SysConfig, SysUser
 from ..utils.timez import now
 from . import ledger
 from .audit import log_op
@@ -110,7 +110,11 @@ def _issue_locked(
         raise AppError(409, "收据已撤销，请由管理员重新签发", RECEIPT_REISSUE_REQUIRED)
     issued_at = now()
     snapshot = snapshot_of(db, bill, payment_id)
+    # 收款人签字：签发这张收据的人（当前登录人）的姓名，随快照冻结。
+    # 公开页免登录，看的人是租客，只能从快照里读；之后改了账号姓名，已签发的收据不跟着变
+    signer = db.get(SysUser, operator_id)
     snapshot.update({
+        "signer_name": signer.real_name if signer else None,
         "snapshot_status": "issued",
         "generated_at": issued_at.strftime("%Y-%m-%d %H:%M:%S"),
         "today": issued_at.strftime("%Y-%m-%d"),

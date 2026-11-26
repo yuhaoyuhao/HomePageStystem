@@ -176,3 +176,18 @@ describe('Receipt 给租客看的细节', () => {
     expect(wrapper.text()).not.toContain('重新加载')
   })
 })
+
+describe('Receipt 收款人签字', () => {
+  it('签字线上写签发人姓名；旧收据没有 signer_name 时留空线', async () => {
+    apiMocks.getPublicReceipt.mockResolvedValue({ ...refundReceipt('paid', 800, 0), signer_name: '王会计' })
+    const signed = mount(Receipt, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    expect(signed.find('[data-test="receipt-signer"]').text()).toBe('王会计')
+
+    apiMocks.getPublicReceipt.mockResolvedValue(refundReceipt('paid', 800, 0))
+    const legacy = mount(Receipt, { global: { stubs: nuxtUIStubs() } })
+    await flushPromises()
+    expect(legacy.find('[data-test="receipt-signer"]').exists()).toBe(false)
+    expect(legacy.find('.receipt-signature').exists()).toBe(true)
+  })
+})
