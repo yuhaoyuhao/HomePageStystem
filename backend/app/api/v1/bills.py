@@ -1,10 +1,7 @@
-import io
 from datetime import date
 from decimal import Decimal
-from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, aliased, joinedload, selectinload
@@ -33,7 +30,7 @@ from ...services.settings import overdue_limit
 from ...services.locks import lock_bill, new_round
 from ...services import payment_service
 from ...services.payment_service import refundable_receipts
-from ...core.response import ok, paginate
+from ...core.response import ok, paginate, xlsx_response
 from ...services.audit import client_ip, log_op
 from ...services.lease_lifecycle import sync_lease_status
 from ...services.lease_write_lock import run_lease_write
@@ -436,15 +433,11 @@ def export_bills(
                 safe_excel_text(b.remark or ""),
             ]
         )
-    buf = io.BytesIO()
-    wb.save(buf)
-    buf.seek(0)
     filename = f"bills_{period or today().isoformat()}.xlsx"
-    return StreamingResponse(
-        buf,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    return xlsx_response(
+        wb,
+        filename,
         headers={
-            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
             "X-Total-Count": str(total_count),
             "X-Exported-Count": str(len(bills)),
         },

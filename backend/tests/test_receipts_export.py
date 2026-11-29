@@ -328,6 +328,8 @@ class TestExport:
         ws = _sheet(r.content)
         header = [c.value for c in ws[1]]
         assert header[:6] == ["账单编号", "院落", "房间", "租客", "类型", "账期"]
+        assert r.headers["x-exported-count"] == str(ws.max_row - 1)
+        assert r.headers["x-total-count"] == r.headers["x-exported-count"]
 
         rows = {r[0]: r for r in ws.iter_rows(min_row=2, values_only=True)}
         row = rows[bill["bill_no"]]

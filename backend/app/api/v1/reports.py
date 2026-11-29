@@ -1,11 +1,8 @@
 import calendar
-import io
 from datetime import date, timedelta
 from decimal import Decimal
-from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query
-from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
@@ -21,7 +18,7 @@ from ...services import income as income_rules  # 路由函数也叫 income，�
 from ...services.deposit_settlement import ledger as deposit_ledger
 from ...services import room_status_history
 from ...services.deposit_settlement import overpaid as refund_overpaid
-from ...core.response import ok
+from ...core.response import ok, xlsx_response
 from ...utils.timez import today
 
 router = APIRouter(prefix="/reports", tags=["统计报表"])
@@ -152,6 +149,11 @@ def income(
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
+    return ok(_income_report_data(db, months, year, courtyard_id))
+
+
+def _income_report_data(db: Session, months: int, year: int | None, courtyard_id: int | None) -> dict:
+    """构造收入报表读模型，供页面接口与 XLSX 导出共同使用。"""
     months_list, _, _ = _window(months, year)
     rows, sums = _income_table(db, months_list, courtyard_id)
     # 上期 = 往前挪一个窗口的同样月数（按年看时是去年同几个月），同一张表再算一遍
@@ -159,7 +161,7 @@ def income(
     _, previous_sums = _income_table(db, previous_months, courtyard_id)
     zero = Decimal("0")
     previous = _income_total(previous_sums)
-    return ok({
+    return {
         "rows": [{k: (v if k == "month" else float(v)) for k, v in row.items()} for row in rows],
         "total": _income_total(sums),
         "previous": {
@@ -174,7 +176,7 @@ def income(
             k: float(sums.get(k, zero) - previous_sums.get(k, zero))
             for k in ("received", "net")
         },
-    })
+    }
 
 
 @router.get("/deposit")
@@ -453,7 +455,7 @@ def export_income(
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    data = income(months, year, courtyard_id, db, user)["data"]
+    data = _income_report_data(db, months, year, courtyard_id)
     wb = Workbook()
     ws = wb.active
     ws.title = "收入统计"
@@ -476,11 +478,4 @@ def export_income(
         )
     t = data["total"]
     ws.append(["合计", t["due"], t["period_received"], t["received"], t["rent"], t["utility"], t["other"], t["cost"], t["net"]])
-    buf = io.BytesIO()
-    wb.save(buf)
-    buf.seek(0)
-    return StreamingResponse(
-        buf,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote('income_report.xlsx')}"},
-    )
+    return xlsx_response(wb, "income_report.xlsx")

@@ -63,8 +63,11 @@ def _lease_rows(rows):
 def test_template_download(client, admin):
     r = client.get("/api/v1/imports/template", headers=admin)
     assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    assert r.headers["content-disposition"] == "attachment; filename*=UTF-8''%E5%AF%BC%E5%85%A5%E6%A8%A1%E6%9D%BF.xlsx"
     wb = load_workbook(io.BytesIO(r.content))
     assert wb.sheetnames == ["使用说明", "房源", "租客", "合同"]
+    assert wb["房源"]["A2"].font.color.rgb == "004062C4"
 
 
 def test_rooms_import_with_preview_and_partial(client, admin, base_data):

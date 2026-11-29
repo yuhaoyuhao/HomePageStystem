@@ -3,6 +3,8 @@
 两段式流程：dry_run=true 只做逐行校验返回报告（预览），确认后 dry_run=false
 入库有效行、跳过失败行。合同导入会像手动签约一样生成押金账单并同步房态。
 """
+from copy import copy
+
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from sqlalchemy.exc import IntegrityError
 from openpyxl import Workbook
@@ -11,7 +13,7 @@ from sqlalchemy.orm import Session
 from ...core.database import get_db
 from ...core.deps import require_admin
 from ...core.errors import ROOM_NOT_FOUND, AppError
-from ...core.response import ok
+from ...core.response import ok, xlsx_response
 from ...domain import limits
 from ...models.models import Room, Tenant
 from ...utils.timez import today
@@ -67,19 +69,11 @@ def download_template(user=Depends(require_admin)):
         example = EXAMPLES[kind]
         for pos, value in enumerate(example, start=1):
             cell = ws.cell(row=2, column=pos, value=value)
-            cell.font = cell.font.copy(color="4062C4")
+            font = copy(cell.font)
+            font.color = "4062C4"
+            cell.font = font
 
-    from io import BytesIO
-    buf = BytesIO()
-    wb.save(buf)
-    buf.seek(0)
-    from fastapi.responses import StreamingResponse
-    from urllib.parse import quote
-    return StreamingResponse(
-        buf,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote('导入模板.xlsx')}"},
-    )
+    return xlsx_response(wb, "导入模板.xlsx")
 
 
 def _commit_with_row_level_fallback(db, rows, validate_fn, insert_fn):
