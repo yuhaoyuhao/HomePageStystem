@@ -80,3 +80,9 @@ JSON 存储 + 一个把住入口的 module，已经保证了不变量。将来�
   应收随收款进度变，不公平；现在三种情形都结 500 + 200 = 700，已收超出的部分照常是多缴
 - 仍只带负数的 `discount`：历史正 `discount` 是旧 floor 抬额，不是房东意图
 - 行项目照旧经 `Charges.apply_to` 落盘，调增仍按账单类型分桶
+
+## 直接写入的回归检查
+
+`backend/tests/test_bill_amount_ownership.py` 扫描应用的 ORM 属性赋值和 Bill 构造参数。
+应收只由 `Charges.apply_to` 写，实收由模型初始化为零，后续变动归收付款服务。
+流水与实收是否相符仍由运行时自检独立核对。

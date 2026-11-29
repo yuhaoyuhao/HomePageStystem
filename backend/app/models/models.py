@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from sqlalchemy import (
     DECIMAL,
     CheckConstraint,
@@ -238,7 +240,7 @@ class Bill(Base):
     detail = Column(JSON, comment="费用明细 {rent,water,electric,fixed}，综合账单使用")
     refund_source_bill_id = Column(BigInteger, ForeignKey("bill.id", name="fk_bill_refund_source"), index=True)
     amount_due = Column(DECIMAL(10, 2), nullable=False, comment="应收金额")
-    amount_received = Column(DECIMAL(10, 2), nullable=False, default=0, server_default="0.00", comment="已收金额")
+    amount_received = Column(DECIMAL(10, 2), nullable=False, default=Decimal("0"), server_default="0.00", comment="已收金额")
     due_date = Column(Date, nullable=False, comment="应缴日期")
     paid_at = Column(DateTime, comment="结清时间")
     status = Column(

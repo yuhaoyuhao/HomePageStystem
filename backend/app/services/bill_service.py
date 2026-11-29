@@ -64,7 +64,6 @@ def create_bill(
         room_id=lease.room_id,
         type=btype,
         period=period,
-        amount_received=Decimal("0"),
         due_date=due_date,
         status="unpaid",
         remark=remark,

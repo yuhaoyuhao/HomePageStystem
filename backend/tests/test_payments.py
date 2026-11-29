@@ -56,6 +56,7 @@ def test_pay_partial_then_full(client, admin, base_data):
     lease = _signed_lease(client, admin, base_data)
     deposit = deposit_bill_of(client, admin, lease["id"])
     assert deposit["status"] == "unpaid" and deposit["amount_due"] == 1000.0
+    assert deposit["amount_received"] == 0
 
     r = client.post(
         f"/api/v1/bills/{deposit['id']}/pay", headers=admin, json={"amount": "600", "pay_method": "wechat"}
