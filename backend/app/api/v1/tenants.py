@@ -21,6 +21,7 @@ from ...domain.enums import OCCUPYING_LEASE_STATUSES
 from ...services.audit import client_ip, log_op
 from ...services import occupancy as occupancy_service
 from ...services import tenant_registry
+from ...services.lease_presentation import lease_summary, tenant_current_lease
 from ...utils.crypto import decrypt_text, mask_id_card
 from ...utils.text import LIKE_ESCAPE, like_contains
 
@@ -51,16 +52,7 @@ def _serialize(t: Tenant, lease: Lease | None = None, id_card_plain: str | None 
         "moved_out": moved_out,
     }
     if lease is not None:
-        room = lease.room
-        data["current_lease"] = {
-            "id": lease.id,
-            "lease_no": lease.lease_no,
-            "room_no": room.room_no if room else None,
-            "courtyard_name": room.courtyard.name if room and room.courtyard else None,
-            "start_date": str(lease.start_date),
-            "end_date": str(lease.end_date),
-            "status": lease.status,
-        }
+        data["current_lease"] = tenant_current_lease(lease)
     return data
 
 
@@ -142,11 +134,8 @@ def tenant_detail(
     data["deletable"] = not _has_leases(db, t.id)
     data["leases"] = [
         {
-            "id": lease.id,
-            "lease_no": lease.lease_no,
+            **lease_summary(lease),
             "room_no": lease.room.room_no if lease.room else None,
-            "start_date": str(lease.start_date),
-            "end_date": str(lease.end_date),
             "rent_price": float(lease.rent_price),
             "status": lease.status,
         }

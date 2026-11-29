@@ -59,6 +59,8 @@ def test_list_deposit_paid_matches_detail_endpoint(client, admin, base_data):
     listed = _in_list(client, admin, lease["id"])
     detail = client.get(f"/api/v1/leases/{lease['id']}", headers=admin).json()["data"]
     assert listed["deposit_paid"] == detail["deposit_paid"] == 1200.0
+    for key in ("unpaid_amount", "overdue_amount", "electric_deposit_paid", "deposit_total_paid", "successor"):
+        assert listed[key] == detail[key]
 
 
 def test_list_deposit_paid_follows_renewal_chain(client, admin, base_data):

@@ -160,40 +160,22 @@ def create_deposit_bill(
     )
 
 
-def _unpaid_clause() -> tuple:
-    """「租客还欠多少」的口径：未结清的单，押金退还单除外（那是房东欠租客的，永远不算租客欠款），
-    已退租合同退租账期之后的周期单也除外——它们不再追缴（`overdue.not_chased_clause`，A-13）。
-    **需先 join Lease。**"""
-    return (Bill.status.in_(overdue.UNSETTLED), Bill.type.notin_(bill_kind.REFUND_CODES), *overdue.not_chased_clause())
-
-
 def lease_unpaid_totals(db: Session, lease_ids: Iterable[int]) -> dict[int, Decimal]:
-    """{合同: 未收合计}：`lease_unpaid_total` 的批量版（合同列表一次查完），口径相同。没有欠款的合同不在结果里。"""
+    """合同展示用的未收合计，无欠款的合同不在结果里。退租抵欠含前驱，另见 deposit_settlement.arrears。"""
     ids = list(lease_ids)
     if not ids:
         return {}
     rows = (
         db.query(Bill.lease_id, func.coalesce(func.sum(Bill.amount_due - Bill.amount_received), 0))
         .join(Lease, Bill.lease_id == Lease.id)
-        .filter(Bill.lease_id.in_(ids), *_unpaid_clause())
+        .filter(
+            Bill.lease_id.in_(ids), Bill.status.in_(overdue.UNSETTLED),
+            Bill.type.notin_(bill_kind.REFUND_CODES), *overdue.not_chased_clause(),
+        )
         .group_by(Bill.lease_id)
         .all()
     )
     return {lease_id: Decimal(total) for lease_id, total in rows}
-
-
-def lease_unpaid_total(db: Session, lease_id: int) -> Decimal:
-    """合同未收合计（合同列表与详情展示用）：仍在追缴的未结清单之和。
-
-    退租结算从押金里扣的欠缴不用这个，用 `deposit_settlement.arrears`（口径不同：
-    要算上续约链前驱、手工单不论账期）。
-    """
-    return (
-        db.query(func.coalesce(func.sum(Bill.amount_due - Bill.amount_received), 0))
-        .join(Lease, Bill.lease_id == Lease.id)
-        .filter(Bill.lease_id == lease_id, *_unpaid_clause())
-        .scalar()
-    )
 
 
 # 出账的操作日志：`POST /bills/generate` 把 generate_bills 的整个结果（含 skipped）记在这里。

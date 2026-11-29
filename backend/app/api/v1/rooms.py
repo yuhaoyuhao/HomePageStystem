@@ -27,6 +27,7 @@ from ...services import room_status_history
 from ...services.utility_billing import unit_price
 from ...services import overdue as overdue_service
 from ...services.household_account import household_account
+from ...services.lease_presentation import lease_summary, room_current_lease
 from ...services.settings import grace_days, overdue_limit, reminder_days
 from ...services.succession import needs_renewal_follow_up
 from ...utils.text import LIKE_ESCAPE, like_contains
@@ -125,19 +126,7 @@ def _serialize_room(
         "current_lease": None,
     }
     if lease is not None:
-        data["current_lease"] = {
-            "id": lease.id,
-            "lease_no": lease.lease_no,
-            "tenant_id": lease.tenant_id,
-            "tenant_name": lease.tenant.name if lease.tenant else None,
-            "tenant_phone": lease.tenant.phone if lease.tenant else None,
-            "start_date": str(lease.start_date),
-            "end_date": str(lease.end_date),
-            "rent_price": float(lease.rent_price),
-            "deposit": float(lease.deposit),
-            "status": lease.status,
-            "expired": lease.status == "expired",
-        }
+        data["current_lease"] = room_current_lease(lease)
     return data
 
 
@@ -432,12 +421,9 @@ def room_detail(room_id: int, db: Session = Depends(get_db), user=Depends(get_cu
             "rentable": occupancy.is_rentable(room.status),
             "leases": [
                 {
-                    "id": l.id,
-                    "lease_no": l.lease_no,
+                    **lease_summary(l),
                     "tenant_name": l.tenant.name if l.tenant else None,
                     "tenant_phone": l.tenant.phone if l.tenant else None,
-                    "start_date": str(l.start_date),
-                    "end_date": str(l.end_date),
                     "rent_price": float(l.rent_price),
                     "deposit": float(l.deposit),
                     # 电费押金约定金额（ADR-0010）；null = 上线前的老合同、尚未约定

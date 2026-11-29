@@ -1,5 +1,3 @@
-from decimal import Decimal
-
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
@@ -14,27 +12,21 @@ from ...core.errors import (
     TENANT_REQUIRED,
 )
 from ...core.deps import get_clock, get_current_user
-from ...domain import enums, occupancy, periods
-from ...domain.charges import q2
+from ...domain import enums
 from ...domain.clock import Clock
 from ...models.models import Bill, Lease, Room, Tenant
 from ...schemas.schemas import CheckoutIn, LeaseCreateIn, LeasePatchIn, RenewIn
-from ...services.bill_service import lease_unpaid_total, lease_unpaid_totals
 from ...services import locks
 from ...services.lease_checkout import checkout_settlement
-from ...services.utility_billing import unit_price
 from ...services.bill_presentation import serialize_bill
-from ...services.settings import reminder_days
-from ...services import deposit_settlement, succession, tenant_registry
-from ...services.deposit_settlement import breakdown as deposit_breakdown
-from ...services.deposit_settlement import index as deposit_index
-from ...services.settings import overdue_limit
-from ...services.overdue import lease_overdue_totals
+from ...services.settings import overdue_limit, reminder_days
+from ...services import succession, tenant_registry
 from ...core.response import ok, paginate
 from ...services.audit import client_ip, log_op
 from ...services import lease_creation
 from ...services.lease_lifecycle import sync_lease_status
 from ...services.lease_write_lock import run_lease_write
+from ...services.lease_presentation import enrich_leases, lease_summary, serialize_lease
 from ...utils.crypto import decrypt_text, mask_id_card
 from ...utils.timez import today
 from ...utils.text import LIKE_ESCAPE, like_contains
@@ -42,84 +34,9 @@ from ...utils.text import LIKE_ESCAPE, like_contains
 router = APIRouter(prefix="/leases", tags=["合同"])
 
 
-def _brief(lease: Lease | None) -> dict | None:
-    return {"id": lease.id, "lease_no": lease.lease_no, "start_date": str(lease.start_date), "end_date": str(lease.end_date)} if lease else None
-
-
-def _serialize(
-    lease: Lease, unpaid: float | None = None, deposits: dict | None = None, *,
-    overdue: float | None = None, successor: Lease | None = None,
-) -> dict:
-    """`deposits` 是 deposit_settlement 的分栏实收 {房屋押金, 电费押金}（含接续继承）。
-
-    deposit_paid 语义不变 = 房屋押金实收；electric_deposit_paid = 电费押金实收；
-    deposit_total_paid = 两者之和，退租按它结算（ADR-0010）。
-    `overdue_amount` 是其中已逾期的部分（口径归 services/overdue），页面只把这一部分标红；
-    `successor` 是续约出的接续合同（口径归 services/succession）。
-    """
-    room = lease.room
-    house_paid = electric_paid = None
-    if deposits is not None:
-        house_paid = float(deposits[deposit_settlement.HOUSE_LINE])
-        electric_paid = float(deposits[deposit_settlement.ELECTRIC_LINE])
-    courtyard = room.courtyard if room else None
-    tenant = lease.tenant
-    return {
-        "id": lease.id,
-        "lease_no": lease.lease_no,
-        "room_id": lease.room_id,
-        "tenant_id": lease.tenant_id,
-        "room_no": room.room_no if room else None,
-        "courtyard_id": room.courtyard_id if room else None,
-        "courtyard_name": courtyard.name if courtyard else None,
-        "tenant_name": tenant.name if tenant else None,
-        "tenant_phone": tenant.phone if tenant else None,
-        "start_date": str(lease.start_date),
-        "end_date": str(lease.end_date),
-        "rent_price": float(lease.rent_price),
-        "water_price": float(unit_price(room, "water")) if room else None,
-        "electric_price": float(unit_price(room, "electric")) if room else None,
-        "deposit": float(lease.deposit),
-        "deposit_paid": house_paid,
-        # null = 功能上线前的老合同、尚未约定电费押金（补开候选）
-        "electric_deposit": float(lease.electric_deposit) if lease.electric_deposit is not None else None,
-        "electric_deposit_paid": electric_paid,
-        "deposit_total_paid": (
-            float(q2(Decimal(str(house_paid)) + Decimal(str(electric_paid)))) if deposits is not None else None
-        ),
-        "adults": lease.adults,
-        "children": lease.children,
-        # D1：合同一律月付，表里不存付款周期（迁移 0020），这里只按规则展示
-        "payment_cycle": periods.SIGNABLE_CYCLES[0],
-        "payment_cycle_label": enums.PAY_CYCLE[periods.SIGNABLE_CYCLES[0]],
-        "payment_day": lease.payment_day,
-        "status": lease.status,
-        "sign_date": str(lease.sign_date or ""),
-        "checkout_date": str(lease.checkout_date or ""),
-        "contract_files": lease.contract_files or [],
-        "remark": lease.remark,
-        "created_at": str(lease.created_at or ""),
-        "unpaid_amount": unpaid,
-        "overdue_amount": overdue,
-        "successor": _brief(successor),
-        "end_reason": (reason := succession.end_reason(lease, successor)),
-        "end_reason_label": enums.LEASE_END_REASON.get(reason) if reason else None,
-        # 页面放出哪些操作入口（can_renew / can_checkout / can_cancel），口径归 domain/occupancy
-        **occupancy.lease_actions(lease.status, has_successor=successor is not None),
-    }
-
-
-def _unpaid_map(db: Session, lease_ids: list[int]) -> dict[int, float]:
-    return {lease_id: float(total) for lease_id, total in lease_unpaid_totals(db, lease_ids).items()}
-
-
 def _full(db: Session, lease: Lease) -> dict:
     """单份合同的完整输出（详情、签约、续约、改人数的响应用同一份）。"""
-    return _serialize(
-        lease, float(lease_unpaid_total(db, lease.id)), deposit_breakdown(db, lease),
-        overdue=float(lease_overdue_totals(db, [lease.id], overdue_limit(db)).get(lease.id, 0)),
-        successor=succession.successors_of(db, [lease]).get(lease.id),
-    )
+    return enrich_leases(db, [lease], overdue_limit(db))[0]
 
 
 @router.get("")
@@ -163,19 +80,8 @@ def list_leases(
     query = query.order_by(Lease.id.desc())
     result = paginate(query, page, page_size)
     items = result["items"]
-    unpaid = _unpaid_map(db, [l.id for l in items])
-    overdue = {k: float(v) for k, v in lease_overdue_totals(db, [l.id for l in items], overdue_limit(db)).items()}
-    successors = succession.successors_of(db, items)
-    # 实收押金按接续链查（口径在 deposit_settlement），一次索引回答整页，
-    # 逐份调 held() 会把索引重复建 page_size 次
-    deposits = deposit_index(db, items)
-    result["items"] = [
-        _serialize(
-            l, unpaid.get(l.id, 0.0), deposits.breakdown(l),
-            overdue=overdue.get(l.id, 0.0), successor=successors.get(l.id),
-        )
-        for l in items
-    ]
+    # 欠缴、逾期、接续和押金沿用详情的同一读模型预取过程；空页不建立押金索引。
+    result["items"] = enrich_leases(db, items, overdue_limit(db))
     result["summary"] = {"status_counts": status_counts, "reminder_days": days, "renewal_follow_up": follow_up}
     return ok(result)
 
@@ -268,8 +174,10 @@ def lease_detail(lease_id: int, db: Session = Depends(get_db), user=Depends(get_
     )
     if lease is None:
         raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
-    data = _full(db, lease)
-    data["predecessor"] = _brief(succession.predecessor_of(db, lease))
+    bill_limit = overdue_limit(db)
+    data = enrich_leases(db, [lease], bill_limit)[0]
+    predecessor = succession.predecessor_of(db, lease)
+    data["predecessor"] = lease_summary(predecessor) if predecessor is not None else None
     tenant = lease.tenant
     if tenant:
         decrypted = decrypt_text(tenant.id_card_no)
@@ -284,7 +192,6 @@ def lease_detail(lease_id: int, db: Session = Depends(get_db), user=Depends(get_
             "occupation": tenant.occupation,
             "is_blacklist": bool(tenant.is_blacklist),
         }
-    bill_limit = overdue_limit(db)
     bills = (
         db.query(Bill)
         .options(
@@ -393,7 +300,7 @@ def _cancel(lease_id: int, request: Request, db: Session, user) -> dict:
     )
     db.commit()
     db.refresh(lease)
-    return _serialize(lease)
+    return serialize_lease(lease)
 
 
 @router.post("/{lease_id}/checkout")
