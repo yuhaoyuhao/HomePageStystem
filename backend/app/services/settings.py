@@ -11,40 +11,10 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy.orm import Session
 
 from ..domain import overdue
+from ..domain.business_parameters import PARAMETERS
 from ..domain.charges import q2
 from ..models.models import SysConfig
 from ..utils.timez import today as _today
-
-DEFAULT_REMINDER_DAYS = 30
-DEFAULT_GRACE_DAYS = 0
-DEFAULT_WATER_FEE_PER_ADULT = Decimal("15")
-DEFAULT_WATER_FEE_PER_CHILD = Decimal("5")
-DEFAULT_ELECTRIC_DEPOSIT = Decimal("300")
-
-# 整数参数的合法范围：读取时按它钳制，系统设置页保存时按它拒绝非法值——同一份范围
-INT_CONFIG_RANGES: dict[str, tuple[int, int]] = {
-    "reminder_days": (1, 365),
-    "overdue_grace_days": (0, 90),
-}
-# 金额参数的合法范围（元，最多两位小数）：读取时钳制，保存时拒绝——同一份范围（ADR-0010）
-MONEY_CONFIG_RANGES: dict[str, tuple[Decimal, Decimal]] = {
-    "water_fee_per_adult": (Decimal("0"), Decimal("1000")),
-    "water_fee_per_child": (Decimal("0"), Decimal("1000")),
-    "electric_deposit_default": (Decimal("0"), Decimal("100000")),
-}
-# 文本参数的长度上限（sys_config.value 是 Text，这里是业务上的合理长度）
-TEXT_CONFIG_MAX: dict[str, int] = {"company_name": 100}
-CONFIG_LABELS = {
-    "company_name": "系统名称",
-    "reminder_days": "到期提前提醒天数",
-    "overdue_grace_days": "逾期宽限天数",
-    "water_fee_per_adult": "水费大人单价（元/人/月）",
-    "water_fee_per_child": "水费小孩单价（元/人/月）",
-    "electric_deposit_default": "电费押金默认金额",
-}
-# 可在系统设置页修改的键；拼错的键名由它拒绝
-KNOWN_CONFIG_KEYS = frozenset(CONFIG_LABELS)
-
 
 def normalize_config_value(key: str, value: str) -> str:
     """校验并规范化一条待保存的参数值，非法时抛 ValueError（中文原因）。
@@ -52,10 +22,11 @@ def normalize_config_value(key: str, value: str) -> str:
     以前保存不校验，`reminder_days=abc` 能存进去，读取时悄悄退回默认值——
     设置页显示 abc，系统实际按 30 天跑，房东无从察觉。
     """
-    label = CONFIG_LABELS.get(key, key)
+    parameter = PARAMETERS[key]
+    label = parameter.label
     text = (value or "").strip()
-    if key in INT_CONFIG_RANGES:
-        low, high = INT_CONFIG_RANGES[key]
+    if parameter.kind == "int":
+        low, high = parameter.bounds
         try:
             number = int(text)
         except ValueError:
@@ -63,8 +34,8 @@ def normalize_config_value(key: str, value: str) -> str:
         if not low <= number <= high:
             raise ValueError(f"「{label}」应在 {low}-{high} 之间")
         return str(number)
-    if key in MONEY_CONFIG_RANGES:
-        low, high = MONEY_CONFIG_RANGES[key]
+    if parameter.kind == "money":
+        low, high = parameter.bounds
         try:
             number = Decimal(text)
         except InvalidOperation:
@@ -82,26 +53,25 @@ def normalize_config_value(key: str, value: str) -> str:
         if number != two_places:
             raise ValueError(f"「{label}」最多两位小数")
         return _money_text(number)
-    if key in TEXT_CONFIG_MAX:
+    if parameter.max_length is not None:
         if not text:
             raise ValueError(f"「{label}」不能为空")
-        if len(text) > TEXT_CONFIG_MAX[key]:
-            raise ValueError(f"「{label}」不能超过 {TEXT_CONFIG_MAX[key]} 个字")
+        if len(text) > parameter.max_length:
+            raise ValueError(f"「{label}」不能超过 {parameter.max_length} 个字")
         return text
     return text
 
 
-def get_config_int(db: Session, key: str, default: int, low: int | None = None, high: int | None = None) -> int:
+def _read_int(db: Session, key: str) -> int:
+    parameter = PARAMETERS[key]
+    default = int(parameter.default)
+    low, high = parameter.bounds
     row = db.get(SysConfig, key)
     try:
         value = int(str(row.value).strip()) if row and row.value is not None else default
     except (TypeError, ValueError):
         value = default
-    if low is not None:
-        value = max(value, low)
-    if high is not None:
-        value = min(value, high)
-    return value
+    return min(max(value, low), high)
 
 
 def _money_text(value: Decimal) -> str:
@@ -110,8 +80,10 @@ def _money_text(value: Decimal) -> str:
     return str(value.quantize(Decimal("1"))) if value == value.to_integral_value() else str(value)
 
 
-def get_config_money(db: Session, key: str, default: Decimal) -> Decimal:
-    """读金额参数：读不出或非法回退默认值，越界钳到合法范围（与 get_config_int 同一口径）。"""
+def _read_money(db: Session, key: str) -> Decimal:
+    """读金额参数：读不出或非法回退默认值，越界钳到合法范围。"""
+    parameter = PARAMETERS[key]
+    default = Decimal(parameter.default)
     row = db.get(SysConfig, key)
     try:
         value = Decimal(str(row.value).strip()) if row and row.value is not None else default
@@ -119,35 +91,33 @@ def get_config_money(db: Session, key: str, default: Decimal) -> Decimal:
             value = default
     except (InvalidOperation, ValueError):
         value = default
-    low, high = MONEY_CONFIG_RANGES[key]
+    low, high = parameter.bounds
     return q2(min(max(value, low), high))
 
 
 def water_fee_per_adult(db: Session) -> Decimal:
     """水费大人单价（元/人/月）。水费按人计的金额规则在 services/water_fee.py。"""
-    return get_config_money(db, "water_fee_per_adult", DEFAULT_WATER_FEE_PER_ADULT)
+    return _read_money(db, "water_fee_per_adult")
 
 
 def water_fee_per_child(db: Session) -> Decimal:
     """水费小孩单价（元/人/月）。"""
-    return get_config_money(db, "water_fee_per_child", DEFAULT_WATER_FEE_PER_CHILD)
+    return _read_money(db, "water_fee_per_child")
 
 
 def electric_deposit_default(db: Session) -> Decimal:
     """签约 / 补开电费押金的默认金额。开单规则在 services/lease_creation.py。"""
-    return get_config_money(db, "electric_deposit_default", DEFAULT_ELECTRIC_DEPOSIT)
+    return _read_money(db, "electric_deposit_default")
 
 
 def reminder_days(db: Session) -> int:
     """合同到期提前提醒天数。"""
-    low, high = INT_CONFIG_RANGES["reminder_days"]
-    return get_config_int(db, "reminder_days", DEFAULT_REMINDER_DAYS, low=low, high=high)
+    return _read_int(db, "reminder_days")
 
 
 def grace_days(db: Session) -> int:
     """账单逾期宽限天数：应缴日过后 N 天才算逾期。"""
-    low, high = INT_CONFIG_RANGES["overdue_grace_days"]
-    return get_config_int(db, "overdue_grace_days", DEFAULT_GRACE_DAYS, low=low, high=high)
+    return _read_int(db, "overdue_grace_days")
 
 
 def overdue_limit(db: Session, today_: date | None = None) -> date:

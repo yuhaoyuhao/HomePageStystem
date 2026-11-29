@@ -22,7 +22,7 @@
 ```
 backend/app/
 ├── domain/      # 纯业务判断，不碰 HTTP、不碰事务（账单类型/费用行项目/逾期/房态派生/时钟）
-├── models/      # ORM 模型，14 张表
+├── models/      # ORM 模型与表关系
 ├── services/    # 业务流程：账单生成、押金结算、收款流水、状态机推进、导入、不变量自检
 ├── api/v1/      # 路由：鉴权、参数、把请求翻译成 service 调用
 ├── core/        # 配置、错误码、依赖注入、响应包装
@@ -173,6 +173,7 @@ TEST_DATABASE_URL="mysql+pymysql://user:pass@host:3306/other_test" ../.venv/bin/
 | 合同接续（有无接续合同） | `domain/succession.py` |
 | **签约（可出租、黑名单、行锁、重叠含退租占用、初始状态、月付 / 无固定费 / 日期范围）** | `services/lease_creation.py` |
 | 日期与账期的合理范围（2000-01-01 ~ 2099-12-31） | `domain/limits.py` |
+| 可编辑业务参数的键、默认文本、范围、标签与首启备注 | `domain/business_parameters.py`；读取、脏值回退和写入校验在 `services/settings.py` |
 | **电费押金开单（签约默认值、续约差额、老合同补开）** | `services/lease_creation.py`（实收/结转/退租合并归 `deposit_settlement`） |
 | **水费按人计（单价、大人×价+小孩×价、水费记录怎么写、按合同账期汇总水电金额）** | `services/water_fee.py` |
 | **水电入账（读数链校验与联动、读数 / 水费锁定的唯一口径、承载账单的水电同步、退租终读、水电单价、某账期要录水电的合同 `entry_leases`、还没录的水电项 `missing_entries`）** | `services/utility_billing.py` |

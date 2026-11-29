@@ -10,17 +10,8 @@ from sqlalchemy.orm import Session
 from .database import Base, engine, SessionLocal
 from .config import settings
 from .security import hash_password
+from ..domain.business_parameters import PARAMETERS
 from ..models.models import SysConfig, SysUser
-
-DEFAULT_CONFIGS = {
-    "company_name": {"value": "平房租房管理系统", "remark": "系统显示名称"},
-    "reminder_days": {"value": "30", "remark": "合同到期提前提醒天数"},
-    "overdue_grace_days": {"value": "0", "remark": "账单逾期宽限天数"},
-    # ADR-0010：水费按人计的大人/小孩单价、签约电费押金默认金额。迁移 0011 插入同样三行（已存在不覆盖）
-    "water_fee_per_adult": {"value": "15", "remark": "水费大人单价（元/人/月）"},
-    "water_fee_per_child": {"value": "5", "remark": "水费小孩单价（元/人/月）"},
-    "electric_deposit_default": {"value": "300", "remark": "电费押金默认金额（元）"},
-}
 
 
 def _migration_heads() -> set[str]:
@@ -111,9 +102,9 @@ def _init_defaults() -> None:
                 "已创建默认管理员 admin（初始密码%s），首次登录会强制要求修改密码",
                 "取自 ADMIN_INIT_PASSWORD" if os.getenv("ADMIN_INIT_PASSWORD") else "为内置默认值，见部署文档",
             )
-        for key, item in DEFAULT_CONFIGS.items():
+        for key, parameter in PARAMETERS.items():
             if db.get(SysConfig, key) is None:
-                db.add(SysConfig(key=key, value=item["value"], remark=item["remark"]))
+                db.add(SysConfig(key=key, value=parameter.default, remark=parameter.remark))
         try:
             db.commit()
         except IntegrityError:

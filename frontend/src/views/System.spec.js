@@ -430,6 +430,18 @@ describe('System 导入文件前置校验', () => {
 })
 
 describe('System 业务参数数字框', () => {
+  it('数字框使用本次返回的提醒天数范围', async () => {
+    const cfg = fullConfig()
+    cfg._limits = { config_ranges: { ...CONFIG_RANGES, reminder_days: { kind: 'int', min: 3, max: 48 } } }
+    apiMocks.getConfig.mockResolvedValue(cfg)
+    const wrapper = mountView()
+    wrapper.vm.tab = 'config'
+    await flushPromises()
+    const input = wrapper.findAll('input[type="number"]').find((field) => field.element.value === '14')
+    expect(input.attributes('min')).toBe('3')
+    expect(input.attributes('max')).toBe('48')
+  })
+
   it('清空提醒天数时给中文提示，不会把 "undefined" 存进库', async () => {
     apiMocks.getConfig.mockResolvedValue(fullConfig())
     const wrapper = mountView()

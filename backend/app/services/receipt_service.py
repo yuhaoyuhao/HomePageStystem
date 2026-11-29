@@ -22,6 +22,7 @@ from ..core.errors import (
     RECEIPT_VOIDED_BILL,
 )
 from ..domain import bill_kind, enums
+from ..domain.business_parameters import PARAMETERS
 from ..domain.charges import q2
 from ..models.models import Bill, PaymentRecord, Receipt, SysConfig, SysUser
 from ..utils.timez import now
@@ -315,7 +316,7 @@ def snapshot_of(db: Session, bill: Bill, payment_id: int | None) -> dict:
         db.query(SysConfig).filter(SysConfig.key == "company_name").first()
     )
     return {
-        "company_name": company_name.value if company_name else "平房租房管理系统",
+        "company_name": company_name.value if company_name else PARAMETERS["company_name"].default,
         "bill": {
             "bill_no": bill.bill_no,
             "type_label": bill_kind.label_of(bill),

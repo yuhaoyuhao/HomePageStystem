@@ -41,13 +41,8 @@ from ...services import occupancy as occupancy_sync
 from ...services.invariants import CHECK_GUIDANCE, alert_once, forget_summary, run_checks
 from ...services.lease_lifecycle import sync_lease_status
 from ...services.lease_write_lock import run_lease_write
-from ...services.settings import (
-    CONFIG_LABELS,
-    INT_CONFIG_RANGES,
-    KNOWN_CONFIG_KEYS,
-    MONEY_CONFIG_RANGES,
-    normalize_config_value,
-)
+from ...domain.business_parameters import PARAMETERS, numeric_ranges
+from ...services.settings import normalize_config_value
 from ...utils.timez import now
 from ...domain import enums, limits
 
@@ -301,7 +296,7 @@ def log_modules(db: Session = Depends(get_db), user=Depends(require_admin)):
 
 
 # ---------------- 系统参数 ----------------
-# 可改的键名与各键的合法值由 services/settings.py 一处定义（KNOWN_CONFIG_KEYS / normalize_config_value）
+# 参数定义同时用于首启、取值与表单范围；保存时按同一份定义校验。
 
 
 @config_router.get("")
@@ -312,7 +307,7 @@ def get_config(db: Session = Depends(get_db), user=Depends(get_current_user)):
     金额/面积/读数上限来自 `domain/limits.py`（唯一所有者，见该文件里
     「字面量与列类型脱节过一次」那段历史）。这些值以前只存在于后端，
     前端要么不校验、要么自己抄一份字面量——两种都会随改配置而漂移。
-    下发后前端只读这里，PUT 侧仍由 KNOWN_CONFIG_KEYS 挡住（`_limits` 是只读的）。
+    前端使用下发的范围，PUT 仅允许业务参数目录中的键。
     """
     return ok({
         **{c.key: {"value": c.value, "remark": c.remark} for c in db.query(SysConfig).all()},
@@ -326,10 +321,7 @@ def get_config(db: Session = Depends(get_db), user=Depends(get_current_user)):
             "children_min": limits.CHILDREN_MIN,
             "children_max": limits.CHILDREN_MAX,
             # 系统设置页的参数范围：以前前端照抄一份 CONFIG_RANGES / MONEY_CONFIG（C-12）
-            "config_ranges": {
-                **{k: {"label": CONFIG_LABELS[k], "min": lo, "max": hi, "kind": "int"} for k, (lo, hi) in INT_CONFIG_RANGES.items()},
-                **{k: {"label": CONFIG_LABELS[k], "min": float(lo), "max": float(hi), "kind": "money"} for k, (lo, hi) in MONEY_CONFIG_RANGES.items()},
-            },
+            "config_ranges": numeric_ranges(),
         },
         # 业务时钟（Asia/Shanghai，含 TEST_TODAY 模拟）：前端默认账期、签约日、退租日、剩余天数
         # 都按它换算，不再取浏览器本地时钟（C-17）
@@ -339,7 +331,7 @@ def get_config(db: Session = Depends(get_db), user=Depends(get_current_user)):
 
 @config_router.put("")
 def update_config(body: ConfigUpdateIn, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    unknown = set(body.items) - KNOWN_CONFIG_KEYS
+    unknown = set(body.items) - PARAMETERS.keys()
     if unknown:
         raise AppError(400, f"不支持的参数：{', '.join(sorted(unknown))}", CONFIG_KEY_UNKNOWN)
     cleaned = {}

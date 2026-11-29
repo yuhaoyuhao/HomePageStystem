@@ -95,10 +95,10 @@
             <div class="form-stack">
               <UFormField label="系统名称"><UInput v-model="configForm.company_name" /></UFormField>
               <UFormField label="到期提前提醒（天）" help="合同剩余天数进入该窗口后标记为“即将到期”，并出现在工作台待办。">
-                <UInputNumber v-model="configForm.reminder_days" :min="1" :max="365" :step="1" />
+                <UInputNumber v-model="configForm.reminder_days" :min="CONFIG_RANGES.reminder_days?.min ?? 1" :max="CONFIG_RANGES.reminder_days?.max ?? 365" :step="1" />
               </UFormField>
               <UFormField label="逾期宽限（天）" help="应缴日过后多少天才算逾期；填 0 表示应缴日次日仍未收齐即算逾期。">
-                <UInputNumber v-model="configForm.overdue_grace_days" :min="0" :max="90" :step="1" />
+                <UInputNumber v-model="configForm.overdue_grace_days" :min="CONFIG_RANGES.overdue_grace_days?.min ?? 0" :max="CONFIG_RANGES.overdue_grace_days?.max ?? 90" :step="1" />
               </UFormField>
               <UFormField label="大人每月水费（元）" help="抄表页按人数计水费：金额 = 大人数 × 大人单价 + 小孩数 × 小孩单价。调价只影响之后新录的水费，已录记录保留当时单价。">
                 <UInputNumber v-model="configForm.water_fee_per_adult" aria-label="大人每月水费（元）" :min="MONEY_CONFIG.water_fee_per_adult?.min" :max="MONEY_CONFIG.water_fee_per_adult?.max" :step="1" :step-snapping="false" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" />
@@ -440,7 +440,8 @@ const loadConfig = async () => {
   } catch (error) { configError.value = error }
   finally { configLoading.value = false }
 }
-// 业务参数的合法范围由后端下发（GET /config 的 `_limits.config_ranges`，所有者 services/settings.py）：
+// 业务参数的合法范围由 domain/business_parameters.py 定义，通过 GET /config 下发。
+// 缺少范围的旧响应仍沿用两个天数输入框原有的边界。
 // 以前这里照抄一份数字，后端改范围前端不跟（C-12）。这里只留页面上的短标签。
 // 库里存的是字符串，历史上可能已经是 "undefined"
 const configRanges = ref({})
