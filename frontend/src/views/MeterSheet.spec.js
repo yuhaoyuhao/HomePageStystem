@@ -863,6 +863,29 @@ describe('MeterSheet 录没录完以后端 missing 为准', () => {
     wrapper.unmount()
   })
 
+  it('水费已预填但电表未抄时计入未录完，筛选后只显示这户', async () => {
+    apiMocks.getMeterSheet.mockResolvedValue([
+      { ...sheet()[0], missing: [] },
+      missingRow({ water: waterCell(), missing: ['water', 'electric'] }),
+    ])
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+
+    expect(wrapper.get('.ct.prefill .num').text()).toBe('1')
+    expect(wrapper.get('.ct.blank .num').text()).toBe('1')
+    expect(wrapper.get('.ct.done .num').text()).toBe('1')
+    const filter = wrapper.get('[data-test="only-missing"]')
+    expect(filter.element.disabled).toBe(false)
+    await filter.trigger('click')
+    expect(wrapper.vm.visibleRows.map(row => row.room_no)).toEqual(['102'])
+    const status = wrapper.get('.desktop-only .meter-status').text()
+    expect(status).toContain('水费已算好，待保存')
+    expect(status).toContain('电表未录')
+    await filter.trigger('click')
+    expect(wrapper.vm.visibleRows.map(row => row.room_no)).toEqual(['101', '102'])
+    wrapper.unmount()
+  })
+
   it('逐户模式进来停在第一户没录完的；全录完了给出账单入口', async () => {
     localStorage.setItem('meter-entry-mode', 'guided')
     apiMocks.getMeterSheet.mockResolvedValue([{ ...sheet()[0], missing: [] }, missingRow()])

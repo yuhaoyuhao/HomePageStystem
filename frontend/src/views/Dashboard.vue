@@ -1,7 +1,7 @@
 <template>
   <div class="dashboard" :class="{ 'is-refreshing': refreshing }" :aria-busy="refreshing || undefined">
     <PageHeader title="工作台" :description="headlineLine">
-      <template #actions><UButton color="neutral" variant="outline" icon="i-lucide-sparkles" data-test="enter-simple" @click="enterSimple">简洁首页</UButton><UButton color="neutral" variant="outline" to="/reports">报表</UButton><UButton to="/leases/create">新签合同</UButton></template>
+      <template #actions><UButton color="neutral" variant="outline" data-test="enter-simple" @click="enterSimple">简洁首页</UButton><UButton color="neutral" variant="outline" to="/reports">报表</UButton><UButton to="/leases/create">新签合同</UButton></template>
     </PageHeader>
     <div class="filter-bar dashboard-period">
       <PeriodInput v-model="selectedPeriod" aria-label="经营账期" />

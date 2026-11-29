@@ -1,6 +1,6 @@
 <template>
   <div class="page-card reports-page">
-    <PageHeader title="统计报表" description="按收入、入住与押金分别核对经营情况">
+    <PageHeader title="统计报表">
       <template #actions>
         <!-- 押金台账是全量历史，不按时间范围：在押金页隐藏，免得以为筛选生效了 -->
         <USelect v-if="tab !== 'deposit'" v-model="courtyardId" :items="courtyardItems" value-key="value" placeholder="全部院落" aria-label="院落" @update:model-value="loadAll" />
@@ -28,7 +28,7 @@
           <p v-if="incomeChange" class="report-hero-change" data-test="income-change">
             比上期（{{ incomeChange.range }}）<b class="num" :class="incomeChange.received.tone">{{ incomeChange.received.text }}</b>
           </p>
-          <p class="report-hero-note">按收款发生的月份计入，不是账期口径；窄带里的「账期实收」才是按账单所属账期算的。</p>
+          <p class="report-hero-note">按收款月份统计。例如，9 月房租在 10 月收到，计入 10 月。</p>
         </section>
         <div class="stat-strip report-stats income-stats" aria-label="收入摘要">
           <div v-for="card in incomeCards" :key="card.label" class="stat">
@@ -388,7 +388,7 @@ const incomeCards = computed(() => {
   const t = income.value.total || {}
   return [
     { label: '累计应收', value: t.due || 0, color: SEMANTIC.primary },
-    { label: '账期实收', value: t.period_received || 0, color: SEMANTIC.success },
+    { label: '账期实收', note: '按账单所属账期统计', value: t.period_received || 0, color: SEMANTIC.success },
     // 回收率 = 账期实收 ÷ 应收，后端算、向下取（收齐才显示 100%）；应收为 0 时是「—」。
     // 与工作台同一个词（CONTEXT.md「回收率」），不另叫「收缴率」
     { label: '回收率', text: rateText(t.recovery_rate), note: '账期实收 ÷ 累计应收' },

@@ -1,6 +1,6 @@
 <template>
   <section class="lease-create page-stack">
-    <PageHeader title="新签合同" description="填写合同条款，确认无误后完成签约">
+    <PageHeader title="新签合同">
       <template #actions>
         <UButton color="neutral" variant="ghost" icon="i-lucide-arrow-left" @click="router.push('/leases')">返回合同管理</UButton>
       </template>
@@ -168,7 +168,7 @@
             <div class="panel-heading">
               <div>
                 <h2 tabindex="-1">租期与租金</h2>
-                <p>按月收租，每月交租日出账；租金、押金按合同原样记录</p>
+                <p>租金按月收取。交租日用于确定当月租金的应缴日期。</p>
               </div>
             </div>
             <div class="form-grid">
@@ -267,15 +267,14 @@
             color="primary"
             @click="advanceStep"
           >下一步</UButton>
-          <UButton v-else color="primary" :loading="submitting" :disabled="uploading || uploadFailed" data-test="sign-button" @click="openConfirm">确认签约</UButton>
+          <UButton v-else color="primary" :loading="submitting" :disabled="uploading || uploadFailed" data-test="sign-button" @click="openConfirm">核对合同</UButton>
         </div>
       </section>
 
       <aside class="page-card context-panel confirmation-panel">
         <div class="context-heading">
           <div>
-            <h2>签约确认</h2>
-            <p>请核对以下信息，确认无误后完成签约</p>
+            <h2>合同摘要</h2>
           </div>
         </div>
         <div class="summary-section">
@@ -323,8 +322,8 @@
       </aside>
     </div>
 
-    <!-- 点「确认签约」先弹出填写内容明细，让用户再核对一次，确认后才真正提交 -->
-    <DialogPanel v-model="confirmVisible" title="核对签约信息" description="请再次核对以下内容，确认无误后点击「确认并签约」" :busy="submitting" width="34rem">
+    <!-- 点「核对合同」先弹出填写内容明细，让用户再核对一次，确认后才真正提交 -->
+    <DialogPanel v-model="confirmVisible" title="核对签约信息" :busy="submitting" width="34rem">
       <dl class="confirm-list" data-test="confirm-details">
         <template v-for="row in confirmRows" :key="row.label">
           <dt>{{ row.label }}</dt>
@@ -333,7 +332,7 @@
       </dl>
       <template #footer>
         <UButton color="neutral" variant="outline" :disabled="submitting" data-test="confirm-back" @click="confirmVisible = false">返回修改</UButton>
-        <UButton color="primary" :loading="submitting" data-test="confirm-submit" @click="submit">确认并签约</UButton>
+        <UButton color="primary" :loading="submitting" data-test="confirm-submit" @click="submit">确认签约</UButton>
       </template>
     </DialogPanel>
   </section>

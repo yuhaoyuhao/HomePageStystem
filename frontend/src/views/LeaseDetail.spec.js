@@ -281,8 +281,8 @@ describe('LeaseDetail 合同与账单操作', () => {
     await flushPromises()
 
     expect(wrapper.vm.currentDue).toBe(800)
-    expect(wrapper.text()).toContain('待收房租水电')
-    expect(wrapper.text()).toContain('押金不在这里，单独列在右边')
+    expect(wrapper.get('.due-card').text()).toContain('待收房租水电')
+    expect(wrapper.get('.deposit-card').text()).toContain('实收押金合计')
   })
 
   it('动态只描述真实已收经营账单，并使用 paid_at', async () => {

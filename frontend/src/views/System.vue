@@ -1,6 +1,6 @@
 <template>
   <div class="system-page">
-    <PageHeader title="系统设置" description="管理账号、业务参数、日志与导入">
+    <PageHeader title="系统设置">
       <template #actions>
         <div class="system-head-note"><UIcon name="i-lucide-info" />退款、账单作废与证件原文查看仅管理员可操作。</div>
         <UButton v-if="tab === 'users'" color="primary" icon="i-lucide-plus" @click="openUserDialog()">新增用户</UButton>

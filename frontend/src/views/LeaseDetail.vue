@@ -122,7 +122,6 @@
                   <div>
                     <span class="summary-label">待收房租水电</span>
                     <AmountValue class="money" :value="currentDue" :tone="overdueAmount > 0 ? 'bad' : 'default'" strong />
-                    <small class="text-muted">押金不在这里，单独列在右边</small>
                   </div>
                   <UButton color="neutral" variant="outline" @click="selectTab('bills')">查看账单</UButton>
                 </div>

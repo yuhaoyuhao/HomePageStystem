@@ -1,6 +1,6 @@
 <template>
   <div class="page-card meter-page">
-    <PageHeader title="抄表录入" :description="entryMode === 'guided' ? '核对房号和上次读数，录完这一户点「保存并下一户」。' : '水费按大人、小孩数每月计（单价见系统设置），电费按电表读数计；先录本月水电，再出账单、收房租。账单收齐后这户本月的记录就不能再改。'">
+    <PageHeader title="抄表录入" :description="entryMode === 'guided' ? '核对房号和上次读数。' : ''">
       <template #actions>
         <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="loading" :disabled="saving" @click="reloadSheet">重新加载</UButton>
         <!-- 逐户模式只有「保存并下一户」一个保存入口：顶部再叫「保存本页」，读起来像整页都存了 -->
@@ -19,16 +19,13 @@
         <button type="button" class="mode-button" :class="{ active: entryMode === 'guided' }" :aria-pressed="entryMode === 'guided'" :disabled="saving" @click="setEntryMode('guided')">逐户抄表</button>
         <button type="button" class="mode-button" :class="{ active: entryMode === 'table' }" :aria-pressed="entryMode === 'table'" :disabled="saving" @click="setEntryMode('table')">整页录入</button>
       </div>
-      <!-- 四色计数条：2px 间隙露出底色当分隔线，每格左侧一道语义色标。
-           「还没录」能点：点了只看没录完的户，不用在几十行里自己找 -->
       <div class="counters" aria-label="本页各户状态">
         <div class="ct done"><span>已录完</span><b class="num">{{ roomTally.done }}</b><i>户</i></div>
         <div class="ct prefill"><span>水费已算好，待保存</span><b class="num">{{ roomTally.prefill }}</b><i>户</i></div>
         <div class="ct locked" title="本月账单已收齐，读数和水费不能再改；录错了请联系管理员"><span>已收齐，不能改</span><b class="num">{{ roomTally.locked }}</b><i>户</i></div>
-        <button type="button" class="ct blank" :class="{ 'is-on': onlyMissing }" :aria-pressed="onlyMissing" :disabled="!roomTally.blank && !onlyMissing" data-test="only-missing" @click="onlyMissing = !onlyMissing">
-          <span>{{ onlyMissing ? '只看没录的（点这里看全部）' : '还没录（点这里只看这些）' }}</span><b class="num">{{ roomTally.blank }}</b><i>户</i>
-        </button>
+        <div class="ct blank"><span>未录完</span><b class="num">{{ roomTally.blank }}</b><i>户</i></div>
       </div>
+      <button type="button" class="mode-button" :class="{ active: onlyMissing }" :aria-pressed="onlyMissing" :disabled="!roomTally.blank && !onlyMissing" data-test="only-missing" @click="onlyMissing = !onlyMissing">只看未录完</button>
 
       <div class="context-status" role="status" aria-label="本页抄表状态">
         <span v-if="dirtyCount" class="status-item status-warn"><StateMarker color="var(--warning)" />{{ dirtyCount }} 项还没保存</span>
@@ -363,7 +360,7 @@ const nextGuided = () => (saveCount.value ? saveGuided() : moveGuided(1))
 const guidedArriveX = ref('0')
 watch(() => [guidedRow.value && rowKey(guidedRow.value), guidedIndex.value], ([key, index], [oldKey, oldIndex] = []) => {
   if (!oldKey || key === oldKey) return
-  guidedArriveX.value = index >= oldIndex ? 'var(--sp-3)' : 'calc(var(--sp-3) * -1)'
+  guidedArriveX.value = index >= oldIndex ? 'var(--guided-slide-distance)' : 'calc(var(--guided-slide-distance) * -1)'
   // 清单只有 16rem 高：当前这户滚到看得见的地方。只滚清单自己，不带着整页跳
   nextTick(() => {
     const list = orderListEl.value
@@ -525,18 +522,16 @@ const allDirtyCount = computed(() =>
   rows.value.reduce((acc, row) => acc + (waterState(row.water) === 'dirty' ? 1 : 0) + (isCellChanged(row.electric) ? 1 : 0), 0)
 )
 // 筛选房间后仅保存可见项目；离开页面仍检查整页的未保存输入。
-// 抄表页顶部：四格把「这一页有多少间处于哪种状态」一次说清。
-// 与下面的 status chip 语义不同 —— 那几个讲的是「我改了什么、还没保存什么」，
-// 这四个讲的是整页快照。判定优先级与表格里的 renderStatus 保持一致（锁定 > 预填 > 未填 > 已录入）。
-// 「录完没有」以后端的 row.missing 为准；以前这里从格子推断，水费预填一保存，没抄电表的户也算「已录入」
+// 水费预填是待保存提示，同一户仍可因后端返回缺项而计入「未录完」。
 const roomTally = computed(() => {
   const list = rows.value || []
   const tally = { total: list.length, done: 0, prefill: 0, locked: 0, blank: 0 }
   for (const row of list) {
     if ([row.water, row.electric].some((cell) => cell?.locked)) { tally.locked++; continue }
-    if (waterState(row.water) === 'prefill') { tally.prefill++; continue }
+    const prefilled = waterState(row.water) === 'prefill'
+    if (prefilled) tally.prefill++
     if (rowMissing(row)) { tally.blank++; continue }
-    tally.done++
+    if (!prefilled) tally.done++
   }
   return tally
 })
@@ -955,13 +950,7 @@ onBeforeUnmount(() => {
 .ct b { display: inline-block; margin-top: var(--sp-05); font-size: var(--fs-kpi); font-weight: 700; letter-spacing: -.03em; line-height: 1.15; color: var(--text-title); }
 .ct i { font-style: normal; font-size: var(--fs-xs); color: var(--text-muted); margin-left: var(--sp-05); line-height: 1.15; }
 .ct.done b { color: var(--success); }
-/* 「还没录」是开关：点了只看没录完的户 */
-.ct.blank { border: 0; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out); }
 .ct.blank::before { background: var(--warning); }
-.ct.blank:hover:not(:disabled) { background: var(--fill-hover); }
-.ct.blank.is-on { background: var(--warning-soft); }
-.ct.blank:disabled { cursor: default; }
-.ct.blank:disabled::before { background: var(--line); }
 .meter-all-done { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); margin-bottom: var(--sp-15); padding: var(--sp-15) var(--sp-2); border: 1px solid var(--success-border); border-radius: var(--radius-control); background: var(--success-soft); color: var(--success); font-size: var(--fs-sm); font-weight: 600; }
 .meter-all-done span { flex: 1 1 14rem; min-width: 0; }
 .ct.prefill b { color: var(--info); }
@@ -1085,7 +1074,7 @@ onBeforeUnmount(() => {
 .guided-progress strong { font-size: var(--fs-section); }
 .guided-progress > span { color: var(--text-secondary); }
 .guided-nav-actions { display: flex; flex-wrap: wrap; gap: var(--sp-05); }
-.guided-card { display: grid; gap: var(--sp-2); padding: var(--sp-25); border: 2px solid var(--primary); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); }
+.guided-card { --guided-slide-distance: var(--sp-3); display: grid; gap: var(--sp-2); padding: var(--sp-25); border: 2px solid var(--primary); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); }
 .guided-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-width: 0; }
 .guided-card-head .meter-room-cell { font-size: var(--fs-section); }
 .guided-last-reading { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); padding: var(--sp-15) var(--sp-2); border-radius: var(--radius-control); background: var(--fill); }
@@ -1153,7 +1142,7 @@ onBeforeUnmount(() => {
   .guided-nav, .guided-card-head, .guided-card-actions { align-items: stretch; flex-direction: column; }
   .guided-nav-actions { justify-content: stretch; }
   .guided-nav-actions :deep(button) { flex: 1 1 0; }
-  .guided-card { padding: var(--sp-2); }
+  .guided-card { --guided-slide-distance: var(--sp-1); padding: var(--sp-2); }
   .guided-electric-line { align-items: stretch; flex-wrap: wrap; }
   .guided-electric-line :deep(.meter-input-wrap) { flex-basis: 100%; max-width: none; }
   .guided-electric-line :deep(.amount-value) { margin-inline-start: 0; }

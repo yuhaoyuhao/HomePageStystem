@@ -1,6 +1,6 @@
 <template>
   <section class="lease-list page-stack">
-    <PageHeader title="合同管理" description="谁住哪间、住到哪天、还差多少钱">
+    <PageHeader title="合同管理">
       <template #actions>
         <UButton color="primary" icon="i-lucide-plus" @click="router.push('/leases/create')">新签合同</UButton>
       </template>
@@ -206,7 +206,7 @@
     </div>
 
     <!-- 点行出抽屉：这份合同的要点都在行数据里，看一眼不用跳页；要办续约、退租或看账单再进合同页 -->
-    <DialogPanel v-model="leaseDrawerVisible" :title="leaseDrawer ? `合同 ${leaseDrawer.lease_no}` : '合同'" description="租客、房间、租期与还差的钱" drawer width="424px">
+    <DialogPanel v-model="leaseDrawerVisible" :title="leaseDrawer ? `合同 ${leaseDrawer.lease_no}` : '合同'" drawer width="424px">
       <template v-if="leaseDrawer">
         <div class="drawer-head" data-test="lease-drawer">
           <StatusBadge :map="LEASE_STATUS" :status="leaseDrawer.status" :label="leaseDrawer.end_reason_label || undefined" />

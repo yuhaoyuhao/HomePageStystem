@@ -1,6 +1,6 @@
 <template>
   <div class="rooms-page">
-    <PageHeader title="院落与房间" description="按照院落维护房间档案、定价与水电单价">
+    <PageHeader title="院落与房间">
       <template #actions>
         <UButton color="primary" icon="i-lucide-plus" @click="openCourtyardDialog()">新增院落</UButton>
       </template>
@@ -130,7 +130,7 @@
     </template>
 
     <!-- 点行出抽屉：档案、定价、当前合同都在行数据里，不跳页、不再发请求；关掉仍站在原来那一行 -->
-    <DialogPanel v-model="roomDrawerVisible" :title="roomDrawer ? `${current?.name || '房间'} · ${roomDrawer.room_no}` : '房间档案'" description="房间档案、定价与当前合同" drawer width="424px">
+    <DialogPanel v-model="roomDrawerVisible" :title="roomDrawer ? `${current?.name || '房间'} · ${roomDrawer.room_no}` : '房间档案'" drawer width="424px">
       <template v-if="roomDrawer">
         <div class="drawer-head" data-test="room-drawer">
           <StatusBadge :map="ROOM_STATUS" :status="roomDrawer.status" />

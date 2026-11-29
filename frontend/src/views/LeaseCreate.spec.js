@@ -326,7 +326,7 @@ describe('LeaseCreate 老租客可签约性', () => {
     expect(wrapper.vm.submitting).toBe(false)
   })
 
-  it('没有「已核对」勾选框：必填填完「确认签约」即可点，点击先弹明细、不直接提交', async () => {
+  it('填完必填项后点「核对合同」打开明细，不直接提交', async () => {
     const wrapper = mountView()
     await flushPromises()
     wrapper.vm.pickRoom(room(1, '101'))
@@ -383,7 +383,7 @@ describe('LeaseCreate 老租客可签约性', () => {
     expect(document.activeElement).toBe(wrapper.find('[data-field="rent_price"] input').element)
   })
 
-  it('明细弹窗里「返回修改」关闭弹窗不提交；「确认并签约」才提交并跳转', async () => {
+  it('明细弹窗里「返回修改」关闭弹窗不提交，点「确认签约」才提交并跳转', async () => {
     const wrapper = mountView()
     await flushPromises()
     wrapper.vm.pickRoom(room(1, '101'))

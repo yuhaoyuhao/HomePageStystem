@@ -1,23 +1,15 @@
 <template>
   <main class="login-page">
-    <section class="login-brand" aria-labelledby="login-intro-title">
+    <section class="login-brand" aria-label="院落经营台">
       <BrandLogo />
-      <div class="login-intro">
-        <h1 id="login-intro-title">房、客、账，<br />清楚掌握。</h1>
-        <p>让日常收租、抄表和合同管理更有条理</p>
-      </div>
       <div class="courtyard-scene" aria-hidden="true">
         <img class="courtyard-illustration" src="/login-courtyard.webp" alt="" width="1200" height="800" fetchpriority="high" />
-      </div>
-      <div class="login-brand-footer">
-        <p class="login-caption">为小型院落房东量身打造的租赁管理工具。</p>
-        <div class="login-values"><span>房态清晰</span><span>收支可查</span><span>合同有序</span></div>
       </div>
     </section>
     <section class="login-form-panel" aria-labelledby="login-form-title">
       <div class="login-form-card">
         <div class="login-entry-icon" aria-hidden="true"><UIcon name="i-lucide-key-round" /></div>
-        <h2 id="login-form-title">登录管理系统</h2><p>请使用管理员分配的账号</p>
+        <h1 id="login-form-title">登录</h1>
         <!-- 被请求层送回登录页（登录过期、在别的设备上退出了）时说清楚为什么，别让人以为点错了什么 -->
         <p v-if="expired" class="login-expired" role="status" data-test="login-expired"><UIcon name="i-lucide-clock" />登录已过期，请重新登录。刚才没保存的内容需要重新填写。</p>
         <form @submit.prevent="submit">
@@ -29,7 +21,7 @@
           <p class="login-security"><UIcon name="i-lucide-shield-check" />连续登录失败会暂时锁定账号</p>
           <UButton type="submit" class="login-submit" :loading="loading" block>登录</UButton>
         </form>
-        <p class="login-deploy-hint">首次登录需修改初始密码。账号和初始密码由管理员提供。</p>
+        <p class="login-deploy-hint">账号和初始密码由管理员提供，首次登录需修改密码。</p>
       </div>
     </section>
   </main>
@@ -117,16 +109,8 @@ const passwordVisible = ref(false)
 }
 .login-brand { min-width: 0; position: relative; }
 .login-brand > .brand-lockup { font-size: var(--fs-section); }
-.login-intro { margin-top: var(--sp-4); position: relative; z-index: 1; }
-.login-intro h1 { font-size: calc(var(--fs-kpi) * 1.4); line-height: 1.3; letter-spacing: .02em; }
-.login-intro h1 br { display: none; }
-.login-intro > p { font-size: var(--fs-md); color: var(--text-secondary); margin-top: var(--sp-2); }
 .courtyard-scene { position: relative; max-width: 620px; margin: var(--sp-2) calc(var(--sp-3) * -1) var(--sp-0); }
 .courtyard-illustration { display: block; width: 100%; height: auto; }
-.login-brand-footer { margin-top: var(--sp-1); }
-.login-caption { color: var(--text-secondary); font-size: var(--fs-sm); }
-.login-values { display: flex; flex-wrap: wrap; gap: var(--sp-2); color: var(--text-muted); margin-top: var(--sp-15); font-size: var(--fs-xs); }
-.login-values span + span { border-left: 1px solid var(--border); padding-left: var(--sp-2); }
 .login-form-panel { display: flex; justify-content: center; min-width: 0; padding: var(--sp-4) var(--sp-0); }
 .login-form-card {
   position: relative;
@@ -158,7 +142,7 @@ const passwordVisible = ref(false)
   background: var(--card);
 }
 .login-entry-icon { display: grid; place-items: center; width: 52px; height: 52px; border-radius: var(--radius); background: var(--primary-light); color: var(--primary-ink); border: 1px solid var(--primary-soft); margin-bottom: var(--sp-3); font-size: var(--fs-title); box-shadow: inset 0 1px 0 var(--card), var(--shadow-card); }
-.login-form-card > h2 { font-size: var(--fs-title); }
+.login-form-card > h1 { font-size: var(--fs-title); }
 .login-form-card > p { color: var(--text-muted); margin-top: var(--sp-1); font-size: var(--fs-sm); }
 .login-form-card form { display: grid; gap: var(--sp-3); margin-top: var(--sp-4); }
 .login-security { display: flex; align-items: flex-start; gap: var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); }
@@ -170,24 +154,20 @@ const passwordVisible = ref(false)
 .login-form-card .login-deploy-hint { font-size: var(--fs-xs); margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--line); line-height: 1.7; }
 @media (max-width: 1100px) {
   .login-page { gap: var(--sp-4); padding: var(--sp-4); grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
-  .login-intro h1 { font-size: calc(var(--fs-kpi) * 1.15); }
+
   .login-form-card { padding: var(--sp-4) var(--sp-3); }
   .courtyard-scene { margin-inline: calc(var(--sp-2) * -1); }
 }
 @media (max-width: 767px) {
   .login-page { grid-template-columns: minmax(0, 1fr); align-content: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-3) var(--sp-5); }
   .login-brand { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); align-items: center; }
-  .login-brand > .brand-lockup { grid-column: 1 / -1; font-size: var(--fs-md); }
-  .login-intro { margin-top: var(--sp-3); }
-  .login-intro h1 { font-size: calc(var(--fs-title) * .85); }
-  .login-intro h1 br { display: block; }
-  .login-intro > p { font-size: var(--fs-xs); margin-top: var(--sp-1); }
+  .login-brand > .brand-lockup { font-size: var(--fs-md); }
   .courtyard-scene { margin: var(--sp-2) calc(var(--sp-2) * -1) var(--sp-0) var(--sp-0); }
-  .login-brand-footer { display: none; }
+
   .login-form-panel { padding: var(--sp-0); }
   .login-form-card { max-width: none; padding: var(--sp-3); border-radius: calc(var(--radius) * 1.5); }
   .login-entry-icon { display: none; }
-  .login-form-card > h2 { font-size: var(--fs-section); }
+  .login-form-card > h1 { font-size: var(--fs-section); }
   .login-form-card form { margin-top: var(--sp-3); gap: var(--sp-2); }
   .login-form-card :deep(.app-input) { font-size: max(var(--fs-input-mobile), var(--fs-sm)); }
   .login-form-card .login-deploy-hint { margin-top: var(--sp-2); padding-top: var(--sp-2); }
@@ -195,6 +175,6 @@ const passwordVisible = ref(false)
 @media (max-width: 374px) {
   .login-brand { grid-template-columns: minmax(0, 1fr); }
   .courtyard-scene { display: none; }
-  .login-intro h1 br { display: none; }
+
 }
 </style>

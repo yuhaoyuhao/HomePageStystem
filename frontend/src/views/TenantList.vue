@@ -1,6 +1,6 @@
 <template>
   <div class="tenant-page">
-    <PageHeader title="租客管理" description="维护租客档案，核对联系方式与入住情况">
+    <PageHeader title="租客管理">
       <template #actions><UButton color="primary" icon="i-lucide-plus" @click="openDialog()">新增租客</UButton></template>
     </PageHeader>
 
@@ -88,7 +88,7 @@
         </div>
       </section>
 
-      <DialogPanel v-model="drawerVisible" title="租客档案" description="查看租客资料与当前租约" drawer width="420px">
+      <DialogPanel v-model="drawerVisible" title="租客档案" drawer width="420px">
         <LoadState v-if="tenantDetailLoading && !selectedTenant" loading />
         <template v-if="selectedTenant">
           <div class="tenant-drawer-head">

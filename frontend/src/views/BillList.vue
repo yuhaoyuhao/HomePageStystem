@@ -1,9 +1,9 @@
 <template>
   <div class="page-card bills-page">
-    <PageHeader class="bills-header" title="账单管理" description="按账期核对应收，逐笔登记收款">
+    <PageHeader class="bills-header" title="账单管理">
       <template #actions>
         <UButton color="neutral" variant="outline" icon="i-lucide-download" :loading="exporting" :disabled="!canExport" @click="exportExcel">导出账单</UButton>
-        <UButton v-if="isAdmin" color="primary" variant="solid" icon="i-lucide-sparkles" @click="openGenerate">生成账单</UButton>
+        <UButton v-if="isAdmin" color="primary" variant="solid" icon="i-lucide-receipt" @click="openGenerate">生成账单</UButton>
       </template>
     </PageHeader>
 
@@ -192,7 +192,7 @@
     </template>
 
     <!-- 点行出抽屉：归属、费用构成、收款进度。内容全部来自行数据（费用行由后端给），不重算金额 -->
-    <DialogPanel v-model="billDrawerVisible" :title="billDrawer ? `账单 ${billDrawer.bill_no || ''}` : '账单'" description="归属、费用构成与收款进度" drawer width="424px">
+    <DialogPanel v-model="billDrawerVisible" :title="billDrawer ? `账单 ${billDrawer.bill_no || ''}` : '账单'" drawer width="424px">
       <template v-if="billDrawer">
         <div class="drawer-head" data-test="bill-drawer">
           <StatusBadge :map="BILL_STATUS" :status="billDrawer.effective_status" :label="billDrawer.effective_status_label" :strong="billDrawer.effective_status === 'overdue'" />

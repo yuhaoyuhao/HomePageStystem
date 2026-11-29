@@ -2,7 +2,7 @@
   <div class="application-shell">
     <a class="skip-link" href="#main-content">跳到页面内容</a>
 
-    <!-- 侧栏是这套设计的壳：品牌、搜索、分组导航、底部行动卡与用户行都在这里。
+    <!-- 侧栏是这套设计的壳：品牌、搜索、分组导航与用户行都在这里。
          主区只留面包屑与工具，标题回到内容区做真正的 h1。 -->
     <aside class="app-sidebar" aria-label="主导航">
       <div class="sidebar-brand">
@@ -34,12 +34,6 @@
       </nav>
 
       <div class="sidebar-foot">
-        <section v-if="activeMenu !== '/monthly'" class="sidebar-promo">
-          <p class="sidebar-promo-title">本月要做的事</p>
-          <p class="sidebar-promo-copy">按抄表 → 出账 → 收租的顺序，把这个月走完。</p>
-          <RouterLink to="/monthly" class="sidebar-promo-btn">看本月进度</RouterLink>
-        </section>
-
         <UDropdownMenu :items="userMenu">
           <button class="sidebar-account" type="button" :aria-label="'账号菜单，' + (userStore.user?.real_name || '用户')">
             <span class="user-avatar">{{ avatarText }}</span>
@@ -307,11 +301,6 @@ onBeforeUnmount(() => { disposed = true; ++badgeVersion; window.removeEventListe
 .sidebar-count { margin-inline-start: auto; padding: var(--sp-0) var(--sp-05); border-radius: var(--radius-xs); background: var(--warning-soft); color: var(--warning); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
 
 .sidebar-foot { margin-top: auto; padding-top: var(--sp-15); }
-.sidebar-promo { padding: var(--sp-2) var(--sp-2) var(--sp-15); border-radius: var(--radius); background: var(--primary); color: var(--on-primary); }
-.sidebar-promo-title { font-size: var(--fs-md); font-weight: 650; letter-spacing: -.01em; }
-.sidebar-promo-copy { margin-top: var(--sp-05); font-size: var(--fs-2xs); line-height: 1.65; opacity: .9; }
-.sidebar-promo-btn { display: block; margin-top: var(--sp-15); height: 34px; line-height: 34px; text-align: center; border-radius: var(--radius-sm); background: var(--card); color: var(--primary-ink); font-size: var(--fs-sm); font-weight: 650; }
-.sidebar-promo-btn:hover { text-decoration: none; background: var(--fill); }
 
 .sidebar-account { display: flex; align-items: center; gap: var(--sp-1); width: 100%; margin-top: var(--sp-1); padding: var(--sp-1) var(--sp-05); border: 0; border-radius: var(--radius-control); background: transparent; text-align: start; }
 .sidebar-account:hover { background: var(--fill); }
