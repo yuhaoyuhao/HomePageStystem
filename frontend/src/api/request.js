@@ -14,21 +14,14 @@ import { notify } from '../services/feedback'
  * 错误分支认后端给的 `error` 机器码而不是中文。
  */
 
-// ---- 可注入的登录态存取（默认落 localStorage，main.js 会换成 pinia 的 user store）----
+// ---- 可注入的登录态存取 ----
+// 请求层没有独立的登录态生命周期。应用启动时由 main.js 注入 Pinia user store，
+// 在注入前保持未登录，避免这里再维护一份 localStorage 副本。
 let tokens = {
-  get: () => localStorage.getItem('token'),
-  getRefresh: () => localStorage.getItem('refresh_token'),
-  save: (accessToken, user, refreshToken) => {
-    localStorage.setItem('token', accessToken)
-    if (user) localStorage.setItem('user', JSON.stringify(user))
-    // refresh 轮换：每次续期后端会发一个新 refresh token，旧的可能已被记录待失效
-    if (refreshToken) localStorage.setItem('refresh_token', refreshToken)
-  },
-  clear: () => {
-    localStorage.removeItem('token')
-    localStorage.removeItem('refresh_token')
-    localStorage.removeItem('user')
-  },
+  get: () => null,
+  getRefresh: () => null,
+  save: () => {},
+  clear: () => {},
 }
 
 /** 把登录态的所有权交给 store，request 自己不再碰 localStorage。 */
@@ -148,8 +141,9 @@ request.interceptors.request.use((config) => {
       : explicitAuthorization
     return config
   }
+  if (config.skipAuth) return config
   const token = tokens.get()
-  if (token && !config.skipAuth) {
+  if (token) {
     config.headers = headers
     config.headers.Authorization = `Bearer ${token}`
     // 记下这次请求用的是哪枚令牌：401 时据此判断令牌是否已被别处换新（改密/续期）

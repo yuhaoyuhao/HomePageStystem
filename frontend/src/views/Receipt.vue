@@ -102,6 +102,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { getPublicReceipt } from '../api'
+import { hasStoredAccessToken } from '../stores/user'
 import { amountToChinese, formatDate, money, overpaidNote } from '../utils/format'
 import BrandLogo from '../components/ui/BrandLogo.vue'
 import AmountValue from '../components/ui/AmountValue.vue'
@@ -112,7 +113,7 @@ const data = ref(null)
 const loading = ref(true)
 const error = ref(null)
 // 本机登录过的经办人（在系统里点「预览效果」打开）才显示回到系统的入口
-const staffPreview = (() => { try { return !!localStorage.getItem('token') } catch { return false } })()
+const staffPreview = hasStoredAccessToken()
 const isRefundBill = computed(() => data.value?.bill.is_refund || data.value?.bill.direction === 'out')
 const isPaymentRefund = computed(() => data.value?.is_payment_receipt && data.value?.payments?.[0]?.direction === 'out')
 const isRefund = computed(() => isRefundBill.value || isPaymentRefund.value)

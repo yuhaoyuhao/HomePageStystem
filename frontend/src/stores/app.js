@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { nextTick } from 'vue'
+import { readStorage } from './storage'
 
 // 字号四档：sm 紧凑 / lg 大字（默认，适老）/ xl 特大 / max 最大。
 // sm 比默认还小，叫「标准」会被读成默认档，所以叫「紧凑」
@@ -16,12 +17,12 @@ const applyClass = (tier) => {
 
 export const useAppStore = defineStore('app', {
   state: () => {
-    const saved = localStorage.getItem('font')
+    const saved = readStorage('font')
     const font = TIERS.includes(saved) ? saved : 'lg'
     applyClass(font)
-    const simpleHome = localStorage.getItem('simple-home') === 'true'
+    const simpleHome = readStorage('simple-home') === 'true'
     document.documentElement.classList.toggle('simple-mode', simpleHome)
-    return { font, sidebarCollapsed: localStorage.getItem('sidebar-collapsed') === 'true', simpleHome }
+    return { font, sidebarCollapsed: readStorage('sidebar-collapsed') === 'true', simpleHome }
   },
   getters: {
     label: (s) => LABELS[s.font],
@@ -53,7 +54,7 @@ export const useAppStore = defineStore('app', {
         localStorage.setItem('font-before-simple', this.font)
         this.set('max')
       } else {
-        const before = localStorage.getItem('font-before-simple')
+        const before = readStorage('font-before-simple')
         localStorage.removeItem('font-before-simple')
         // 用户在简洁首页里自己改过字号就不动
         if (TIERS.includes(before) && this.font === 'max') this.set(before)

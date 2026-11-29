@@ -1,7 +1,11 @@
 import { defineStore } from 'pinia'
 import { logout as logoutApi } from '../api'
+import { readStorage } from './storage'
 
 const KEYS = { access: 'token', refresh: 'refresh_token', user: 'user' }
+
+/** 读取持久化 access token，供无需 Pinia 实例的公开页面做轻量登录态判断。 */
+export const hasStoredAccessToken = () => Boolean(readStorage(KEYS.access))
 
 /**
  * 登录态的唯一所有者。
@@ -10,13 +14,18 @@ const KEYS = { access: 'token', refresh: 'refresh_token', user: 'user' }
  * 无协调地写同一份状态。现在 request 通过 useTokenStore 拿到下面的存取器，自己不碰。
  */
 export const useUserStore = defineStore('user', {
-  state: () => ({
-    token: localStorage.getItem(KEYS.access) || '',
-    user: JSON.parse(localStorage.getItem(KEYS.user) || 'null'),
-    // 只在当前页面进程内使用。登录、登出或改密都会推进版本，
-    // 让 request.js 能识别已经过期的刷新/401 响应，避免旧会话写回新会话。
-    sessionVersion: 0,
-  }),
+  state: () => {
+    const storedUser = readStorage(KEYS.user)
+    let user = null
+    try { user = JSON.parse(storedUser || 'null') } catch {}
+    return {
+      token: readStorage(KEYS.access) || '',
+      user,
+      // 只在当前页面进程内使用。登录、登出或改密都会推进版本，
+      // 让 request.js 能识别已经过期的刷新/401 响应，避免旧会话写回新会话。
+      sessionVersion: 0,
+    }
+  },
   getters: {
     isLoggedIn: (s) => !!s.token,
     isAdmin: (s) => s.user?.role === 'admin',
@@ -59,8 +68,10 @@ export const useUserStore = defineStore('user', {
     /** 交给 request.js 的存取器：让它续期时也走 store，不再自己写 localStorage。 */
     asTokenStore() {
       return {
-        get: () => this.token || localStorage.getItem(KEYS.access),
-        getRefresh: () => localStorage.getItem(KEYS.refresh),
+        // state 初始化时已从 localStorage 恢复 access token；内存有值时优先使用。
+        // 内存为空时保留存储兜底，让多标签页登录后的请求仍能观察到新令牌。
+        get: () => this.token || readStorage(KEYS.access),
+        getRefresh: () => readStorage(KEYS.refresh),
         getVersion: () => this.sessionVersion,
         save: (accessToken, user, refreshToken) => {
           this.token = accessToken
