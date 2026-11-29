@@ -185,13 +185,13 @@ import AmountValue from '../components/ui/AmountValue.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import RoomCode from '../components/ui/RoomCode.vue'
 import { baseTooltip, axisX, axisY, legend, withAlpha } from '../utils/echarts'
-import { querySnapshot } from '../utils/routeQuery'
+import { querySnapshot, queryText } from '../utils/routeQuery'
 
 // 报表类型、时间范围、院落都进地址栏（?tab=&range=&courtyard_id=）：
 // 从收入趋势点到账单再按返回，回到的还是刚才那张表，不是默认的「收入统计 · 近 12 个月 · 全部院落」
 const route = useRoute()
 const ownPath = route?.path
-const queryValue = (key) => (Array.isArray(route?.query?.[key]) ? route.query[key][0] : route?.query?.[key])
+const queryValue = (key) => queryText(route?.query?.[key])
 const REPORT_TABS = ['income', 'occupancy', 'vacancy', 'cost', 'deposit']
 const userStore = useUserStore()
 const isAdmin = computed(() => userStore.isAdmin)
@@ -214,13 +214,17 @@ const monthItems = [
   { label: `${thisYear - 1} 年`, value: `y${thisYear - 1}` },
 ]
 const isYear = (range) => typeof range === 'string' && range.startsWith('y')
-const rangeFromRoute = () => monthItems.find((item) => String(item.value) === String(queryValue('range')))?.value ?? 12
+const rangeFromRoute = () => monthItems.find((item) => String(item.value) === queryValue('range'))?.value ?? 12
 months.value = rangeFromRoute()
 const rangeLabel = computed(() => (isYear(months.value) ? `${months.value.slice(1)} 年` : `近 ${months.value} 个月`))
 
 // 院落筛选：对收入、入住率、空置、维修成本生效；押金台账是全量历史，不筛
 const metaStore = useMetaStore()
-const courtyardId = ref(Number(queryValue('courtyard_id')) > 0 ? Number(queryValue('courtyard_id')) : null)
+const courtyardFromRoute = () => {
+  const id = Number(queryValue('courtyard_id'))
+  return id > 0 ? id : null
+}
+const courtyardId = ref(courtyardFromRoute())
 const courtyardItems = computed(() => courtyardOptions(metaStore.courtyards || [], { all: true }))
 const courtyardName = computed(() => (metaStore.courtyards || []).find((item) => item.id === courtyardId.value)?.name || '')
 
@@ -255,8 +259,7 @@ watch(() => [route?.query?.tab, route?.query?.range, route?.query?.courtyard_id]
   const requested = requestedTab()
   const nextTab = requested === 'cost' && !isAdmin.value ? 'income' : requested
   const nextRange = rangeFromRoute()
-  const rawCourtyard = queryValue('courtyard_id')
-  const nextCourtyard = Number(rawCourtyard) > 0 ? Number(rawCourtyard) : null
+  const nextCourtyard = courtyardFromRoute()
   const tabChanged = tab.value !== nextTab
   const rangeChanged = months.value !== nextRange
   const courtyardChanged = courtyardId.value !== nextCourtyard

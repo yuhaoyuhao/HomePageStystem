@@ -2,7 +2,7 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { getBill, refundPayment } from '../api'
 import { handledByRequestLayer } from '../api/request'
 import { confirmAction, notify } from '../services/feedback'
-import { PAY_METHOD, manualPayMethodItems, money, toCents } from '../utils/format'
+import { PAY_METHOD, formatDate, manualPayMethodItems, money, toCents } from '../utils/format'
 import { rememberedPayMethod } from '../utils/collect'
 import { newIdempotencyKey } from '../utils/idempotency'
 import { useFormSnapshot } from '../utils/formSnapshot'
@@ -43,7 +43,7 @@ export function useOrdinaryRefund({ isAdmin, onDone }) {
   const refundablePayments = computed(() => (ordinaryRefundDetail.value?.payments || [])
     .filter((payment) => payment.direction === 'in' && Number(payment.refundable_amount || 0) > 0))
   const paymentLabel = (payment) => {
-    const when = String(payment.paid_at || '').replace('T', ' ').slice(0, 10) || '—'
+    const when = formatDate(payment.paid_at)
     const method = payment.pay_method_label || PAY_METHOD[payment.pay_method] || payment.pay_method || ''
     return `${when} ${method}收的 ${money(payment.amount)} · 最多可退 ${money(payment.refundable_amount)}`
   }

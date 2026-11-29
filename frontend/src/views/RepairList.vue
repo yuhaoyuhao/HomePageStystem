@@ -95,7 +95,7 @@
           <span v-else class="text-muted">—</span>
         </template>
         <template #status="{ row }"><StatusBadge :map="REPAIR_STATUS" :status="row.status" /></template>
-        <template #created_at="{ row }"><span class="num text-muted">{{ (row.created_at || '').slice(0, 10) }}</span></template>
+        <template #created_at="{ row }"><span class="num text-muted">{{ row.created_at ? formatDate(row.created_at) : '' }}</span></template>
         <template #actions="{ row }">
           <div class="row-actions" @click.stop>
             <UButton color="primary" variant="solid" size="sm" @click="openHandle(row)">处理</UButton>
@@ -115,7 +115,7 @@
             <strong>{{ row.title }}</strong>
           </button>
           <div class="mobile-card-foot">
-            <span class="text-muted">{{ row.category_label }} · {{ (row.created_at || '').slice(0, 10) }}</span>
+            <span class="text-muted">{{ row.category_label }} · {{ row.created_at ? formatDate(row.created_at) : '' }}</span>
             <span class="mobile-card-actions">
               <AmountValue v-if="Number(row.cost) > 0" :value="row.cost" strong />
               <UButton v-if="isAdmin && !row.bill_id" color="error" variant="ghost" size="sm" aria-label="删除报修工单" @click="remove(row)">删除</UButton>

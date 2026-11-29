@@ -102,7 +102,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { getPublicReceipt } from '../api'
-import { money, overpaidNote, amountToChinese } from '../utils/format'
+import { amountToChinese, formatDate, money, overpaidNote } from '../utils/format'
 import BrandLogo from '../components/ui/BrandLogo.vue'
 import AmountValue from '../components/ui/AmountValue.vue'
 import LoadState from '../components/ui/LoadState.vue'
@@ -128,8 +128,8 @@ const singlePayment = computed(() => (data.value?.is_payment_receipt ? data.valu
 const dateLabel = computed(() => (singlePayment.value ? (isRefund.value ? '退款日期' : '收款日期') : '开具日期'))
 const dateValue = computed(() => {
   const paidAt = singlePayment.value?.paid_at
-  if (paidAt) return String(paidAt).slice(0, 10)
-  return data.value?.today || data.value?.generated_at?.slice(0, 10) || '—'
+  if (paidAt) return formatDate(paidAt)
+  return data.value?.today || formatDate(data.value?.generated_at)
 })
 
 const paidAmount = () => {

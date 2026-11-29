@@ -74,7 +74,7 @@
           <li v-for="record in paymentRecords" :key="record.id" class="payment-record">
             <span class="record-main">
               <AmountValue :value="record.amount" :tone="record.direction === 'out' ? 'bad' : 'default'" strong />
-              <span class="text-muted">{{ record.direction === 'out' ? '退款' : '收款' }} · {{ record.pay_method_label || PAY_METHOD[record.pay_method] || record.pay_method || '—' }} · <span class="num">{{ formatPaidAt(record.paid_at) }}</span></span>
+              <span class="text-muted">{{ record.direction === 'out' ? '退款' : '收款' }} · {{ record.pay_method_label || PAY_METHOD[record.pay_method] || record.pay_method || '—' }} · <span class="num">{{ formatDateTime(record.paid_at) }}</span></span>
             </span>
             <span class="record-voucher num text-muted">{{ record.voucher_no }}</span>
             <span v-if="record.remark" class="record-remark">备注：{{ record.remark }}</span>
@@ -117,7 +117,7 @@ import DialogPanel from './ui/DialogPanel.vue'
 import AmountValue from './ui/AmountValue.vue'
 import LoadState from './ui/LoadState.vue'
 import ChargeBreakdown from './ui/ChargeBreakdown.vue'
-import { PAY_METHOD, billOverpaid, manualPayMethodItems, money, overpaidNote, toCents } from '../utils/format'
+import { PAY_METHOD, billOverpaid, formatDateTime, manualPayMethodItems, money, overpaidNote, toCents } from '../utils/format'
 import { newIdempotencyKey } from '../utils/idempotency'
 import { rememberPayMethod, rememberedPayMethod, settleWarning, settlesBill } from '../utils/collect'
 import { confirmAction, notify } from '../services/feedback'
@@ -181,8 +181,6 @@ const paymentRecords = computed(() => (Array.isArray(bill.value?.payments) ? bil
 // 只在「这次会收齐」时提醒：分次收款不锁读数，提醒了反而让人不敢收
 const meterWarning = computed(() => (bill.value && settlesBill(form.amount, remaining.value) ? settleWarning(bill.value.utility_missing, bill.value.period) : ''))
 const meterLink = computed(() => ({ path: '/meters', query: { period: bill.value?.period, room_id: bill.value?.room_id, return_bill_id: props.billId } }))
-const formatPaidAt = (value) => (value ? String(value).replace('T', ' ').slice(0, 16) : '—')
-
 let loadVersion = 0
 let disposed = false
 const loadBill = async () => {

@@ -357,7 +357,7 @@ const termProgress = computed(() => {
   }
 })
 
-import { daysBetween, money, billOverpaid, overpaidNote, MANUAL_BILL_TYPE, BILL_STATUS, LEASE_STATUS, todayStr, billTypeLabelOf } from '../utils/format'
+import { daysBetween, formatDateTime, money, billOverpaid, overpaidNote, MANUAL_BILL_TYPE, BILL_STATUS, LEASE_STATUS, todayStr, billTypeLabelOf } from '../utils/format'
 import { useMetaStore } from '../stores/meta'
 import { useUserStore } from '../stores/user'
 import CheckoutDialog from '../components/CheckoutDialog.vue'
@@ -503,8 +503,6 @@ const saveOccupants = async () => {
     occupantsSaving.value = false
   }
 }
-const formatDateTime = (value) => value ? String(value).replace('T', ' ').slice(0, 16) : '—'
-
 const payVisible = ref(false)
 const payTarget = ref(null)
 const checkoutVisible = ref(false)

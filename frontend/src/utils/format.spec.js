@@ -12,6 +12,7 @@ import {
   CHARGE_LABEL,
   configValueOf,
   daysBetween,
+  formatDateTime,
   money,
   billRemaining,
   billOverpaid,
@@ -68,6 +69,12 @@ describe('日期工具', () => {
   it('daysBetween', () => {
     expect(daysBetween('2026-03-01', '2026-03-11')).toBe(10)
     expect(daysBetween('2026-03-11', '2026-03-01')).toBe(-10)
+  })
+
+  it('formatDateTime 统一后端时间展示格式', () => {
+    expect(formatDateTime('2026-09-29T10:20:30.123')).toBe('2026-09-29 10:20')
+    expect(formatDateTime('2026-09-29T10:20:30.123', true)).toBe('2026-09-29 10:20:30')
+    expect(formatDateTime(null)).toBe('—')
   })
 })
 
