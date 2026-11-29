@@ -1,5 +1,6 @@
 import logging
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -63,6 +64,14 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def business_timezone() -> ZoneInfo:
+    """按当前 TIMEZONE 取时区。ZoneInfo 自带缓存，配置错误在启动时暴露。"""
+    try:
+        return ZoneInfo(settings.TIMEZONE)
+    except (KeyError, ValueError) as exc:
+        raise RuntimeError(f"无法加载业务时区 {settings.TIMEZONE!r}，请检查 TIMEZONE 配置或安装 tzdata") from exc
 
 
 def check_secrets() -> None:

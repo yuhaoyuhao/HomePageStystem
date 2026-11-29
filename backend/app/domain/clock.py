@@ -8,7 +8,7 @@
 from datetime import date, datetime, timedelta
 from typing import Protocol
 
-from ..utils import timez
+from ..core.config import business_timezone
 
 
 class Clock(Protocol):
@@ -18,25 +18,25 @@ class Clock(Protocol):
 
 
 class SystemClock:
-    """业务时区的真实时间（见 utils/timez）。"""
+    """取业务时区的墙上时间，返回可写入 MySQL DateTime 的本地时间。"""
 
     def today(self) -> date:
-        return timez.system_now().date()
+        return self.now().date()
 
     def now(self) -> datetime:
-        return timez.system_now()
+        return datetime.now(business_timezone()).replace(tzinfo=None)
 
 
 class FrozenClock:
     """测试用：停在某一刻，可以往前拨。"""
 
     def __init__(self, at: date | datetime | None = None):
-        base = at or timez.system_now()
+        base = at or SYSTEM.now()
         if isinstance(base, datetime):
             if base.tzinfo is not None:
                 # tz-aware 输入归一化到业务时区：直接 .date() 取的是原时区的日期，
                 # UTC 的「昨天 23:00」会被当成昨天，而业务时区（+8）已经是今天
-                base = base.astimezone(timez.tz())
+                base = base.astimezone(business_timezone())
             self._now = base
         else:
             self._now = datetime.combine(base, datetime.min.time())

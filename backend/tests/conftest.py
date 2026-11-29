@@ -65,7 +65,6 @@ from app.core.database import engine  # noqa: E402
 from app.domain import clock as clock_module  # noqa: E402
 from app.domain.clock import FrozenClock  # noqa: E402
 from app.main import app  # noqa: E402
-from app.utils.timez import system_now  # noqa: E402
 
 ADMIN_INIT_PASSWORD = "admin123"
 ADMIN_PASSWORD = "Admin#Test2026"
@@ -75,7 +74,7 @@ STAFF_PASSWORD = "Staff#Test2026"
 # 账期、逾期用的都是同一个「今天」，只有 JWT/直链签名走真实时间（core/security）。
 _TODAY_ENV = os.getenv("TEST_TODAY")
 FROZEN_TODAY = date.fromisoformat(_TODAY_ENV) if _TODAY_ENV else None
-TODAY = FROZEN_TODAY if FROZEN_TODAY is not None else system_now().date()
+TODAY = FROZEN_TODAY if FROZEN_TODAY is not None else clock_module.SYSTEM.today()
 PREV_MONTH = TODAY.replace(day=1) - timedelta(days=1)
 PREV_MONTH_STR = PREV_MONTH.strftime("%Y-%m")
 CUR_MONTH_STR = TODAY.strftime("%Y-%m")

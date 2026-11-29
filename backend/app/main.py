@@ -10,9 +10,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .api.router import api_router
 from .api.v1.receipts import public_receipt
-from .core.config import check_secrets, settings
+from .core.config import business_timezone, check_secrets, settings
 from .core.init_db import init_db
-from .utils.timez import tz
 from .core.logging import (
     configure as configure_logging,
     get_logger,
@@ -28,7 +27,7 @@ logger = get_logger("app.http")
 async def lifespan(app: FastAPI):
     configure_logging()
     check_secrets()
-    tz()  # 时区加载失败即拒绝启动：退回 UTC 会让账期、逾期整体差一天（B-19）
+    business_timezone()  # 时区加载失败即拒绝启动，否则可能跨账期（B-19）
     init_db()
     logger.info("服务启动", extra={"fields": {"env": settings.ENV, "tz": settings.TIMEZONE}})
     yield

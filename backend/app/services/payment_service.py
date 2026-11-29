@@ -37,6 +37,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from ..core.config import business_timezone
 from ..core.errors import (
     AppError,
     BILL_ALREADY_VOIDED,
@@ -55,7 +56,6 @@ from ..domain import bill_kind, ledger_keys, occupancy, overdue
 from ..domain.charges import Charges, q2
 from ..domain.enums import DEPOSIT_OFFSET_PAY_METHOD
 from ..models.models import Bill, Lease, PaymentRecord
-from ..utils import timez
 from ..utils.seq import next_no
 from ..utils.timez import now
 from .income import BUCKETS, bill_allocations, payment_allocation, settled_refund_buckets
@@ -91,7 +91,7 @@ def normalize_paid_at(paid_at: datetime | None) -> datetime:
     if paid_at is None:
         paid_at = now()
     elif paid_at.tzinfo is not None:
-        paid_at = paid_at.astimezone(timez.tz()).replace(tzinfo=None)
+        paid_at = paid_at.astimezone(business_timezone()).replace(tzinfo=None)
     return paid_at.replace(microsecond=0)
 
 

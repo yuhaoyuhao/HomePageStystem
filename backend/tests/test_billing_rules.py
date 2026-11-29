@@ -8,7 +8,7 @@
 
 这些函数只碰列属性、不碰 relationship，detached 的 ORM 实例就够——挡路的从来不是技术。
 """
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -335,6 +335,16 @@ class TestOverdue:
 
 # ---------------- 时钟 ----------------
 class TestClock:
+    def test_aware_instant_crosses_business_midnight(self, monkeypatch):
+        from app.core.config import settings
+
+        monkeypatch.setattr(settings, "TIMEZONE", "Asia/Shanghai")
+        instant = datetime(2026, 9, 30, 16, 30, tzinfo=timezone.utc)
+        frozen = FrozenClock(instant)
+        assert frozen.today() == date(2026, 10, 1)
+        assert frozen.now().hour == 0
+        assert frozen.now() == instant
+
     def test_frozen_clock_stays_put(self):
         c = FrozenClock(date(2026, 3, 15))
         assert c.today() == date(2026, 3, 15)
