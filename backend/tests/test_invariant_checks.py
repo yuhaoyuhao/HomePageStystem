@@ -2,8 +2,10 @@
 
 按所有者模块归组（原先按修复轮次分散在 test_fix_round_* / test_review_fix_* / test_p*_fixes）。
 """
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
+from threading import Barrier, local
 
 from sqlalchemy import text
 
@@ -70,9 +72,47 @@ def test_other_workers_refresh_a_cached_summary(client, monkeypatch):
         monkeypatch.setattr(invariants, "_summary_cache", other_worker)
         with SessionLocal() as writer:
             invariants.forget_summary(writer)
+            writer.rollback()
         monkeypatch.setattr(invariants, "_summary_cache", first_worker)
+        assert invariants.cached_summary(db) == {"result": 1}
+        with SessionLocal.begin() as writer:
+            invariants.forget_summary(writer)
         assert invariants.cached_summary(db) == {"result": 2}
     assert len(first_worker) == 1
+
+
+def test_concurrent_dashboard_cache_misses_share_one_snapshot(client, monkeypatch):
+    from app.services import invariants
+
+    monkeypatch.setattr(invariants.settings, "INTEGRITY_CACHE_SECONDS", 60)
+    monkeypatch.setattr(invariants, "_summary_cache", {})
+    readers = Barrier(2)
+    thread = local()
+    scans = []
+    read_version = invariants._cache_version
+
+    def simultaneous_version(db):
+        version = read_version(db)
+        if not getattr(thread, "ready", False):
+            thread.ready = True
+            readers.wait(timeout=5)
+        return version
+
+    def check(db, **kwargs):
+        scans.append(1)
+        db.execute(text("SELECT SLEEP(0.1)"))
+        return {"ok": True}
+
+    def load():
+        with SessionLocal() as db:
+            return invariants.cached_summary(db)
+
+    monkeypatch.setattr(invariants, "_cache_version", simultaneous_version)
+    monkeypatch.setattr(invariants, "run_checks", check)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(load) for _ in range(2)]
+        assert [future.result(timeout=10) for future in futures] == [{"ok": True}, {"ok": True}]
+    assert len(scans) == 1
 
 
 def _generate_g3(client, h, period) -> dict:

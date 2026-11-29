@@ -217,6 +217,28 @@ def test_invariants_detects_broken_status_and_alerts_once(client, admin, base_da
     assert client.post(fix_url, headers=admin, params={"room_id": 999999}).status_code == 404
 
 
+def test_room_fix_rolls_back_daily_sync_when_invalidation_fails(client, admin, base_data, monkeypatch):
+    from app.api.v1 import system
+    from app.core.errors import AppError
+    from app.services.lease_lifecycle import SYNC_KEY
+
+    room = {"id": base_data["room1"]}
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM sys_state WHERE `key` = :key"), {"key": SYNC_KEY})
+        conn.execute(text("UPDATE room SET status = 'rented' WHERE id = :id"), room)
+
+    def fail(db):
+        raise AppError(409, "测试：失效失败", "test_invalidation_failed")
+
+    monkeypatch.setattr(system, "forget_summary", fail)
+    response = client.post("/api/v1/system/invariants/room-status/fix", headers=admin, params={"room_id": room["id"]})
+    assert response.json()["error"] == "test_invalidation_failed"
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT status FROM room WHERE id = :id"), room).scalar_one() == "rented"
+        assert conn.execute(text("SELECT value FROM sys_state WHERE `key` = :key"), {"key": SYNC_KEY}).first() is None
+        assert conn.execute(text("SELECT COUNT(*) FROM operation_log WHERE action = '按合同重算房态'")).scalar() == 0
+
+
 def test_invariants_single_check_query_does_not_alert(client, admin, base_data):
     # 单项查询(check_key)只看被查那一项；告警写的是当天全量结论，
     # 单项查询不得占用「每天一条」的告警额度

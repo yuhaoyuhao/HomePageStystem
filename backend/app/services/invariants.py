@@ -35,9 +35,10 @@ import time as _time_module
 from contextlib import contextmanager
 from datetime import datetime, time
 from decimal import Decimal
+from threading import Lock
 
 from sqlalchemy import Numeric, and_, case, cast, create_engine, exists, func, or_, text
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, aliased
 
 from ..core.config import settings
@@ -542,8 +543,21 @@ CHECK_GUIDANCE = {
 }
 
 
-_summary_cache: dict[tuple[object, int], tuple[str, float, dict]] = {}
+class _SummarySlot:
+    def __init__(self):
+        self.lock = Lock()
+        self.cached: tuple[str, float, dict] | None = None
+
+    def fresh(self, version):
+        hit = self.cached
+        if hit is not None and hit[0] == version and hit[1] > _time_module.monotonic():
+            return hit[2]
+        return None
+
+
+_summary_cache: dict[tuple[object, int], _SummarySlot] = {}
 _snapshot_engines: dict[object, Engine] = {}
+_snapshot_engine_lock = Lock()
 
 
 @contextmanager
@@ -559,23 +573,14 @@ def _consistent_snapshot(db):
     # existing seam. Production sessions are Engine-bound, and must use a
     # separate one-connection pool so DB_POOL_SIZE=1 cannot self-deadlock while
     # the request's primary Session still holds its connection.
-    if isinstance(bind, Connection) or not isinstance(bind, Engine):
+    if not isinstance(bind, Engine):
         yield db
         return
-    if bind.url.get_backend_name() == "sqlite":
-        # SQLite test doubles do not provide the MySQL snapshot semantics this
-        # adapter is intended to verify; keep their injected Session intact.
-        yield db
-        return
-    snapshot_engine = _snapshot_engines.get(bind.url)
-    if snapshot_engine is None:
-        snapshot_engine = create_engine(
-            bind.url,
-            pool_size=1,
-            max_overflow=0,
-            pool_pre_ping=True,
-        )
-        _snapshot_engines[bind.url] = snapshot_engine
+    with _snapshot_engine_lock:
+        snapshot_engine = _snapshot_engines.get(bind.url)
+        if snapshot_engine is None:
+            snapshot_engine = create_engine(bind.url, pool_size=1, max_overflow=0, pool_pre_ping=True)
+            _snapshot_engines[bind.url] = snapshot_engine
     connection = snapshot_engine.connect().execution_options(isolation_level="REPEATABLE READ")
     snapshot = Session(bind=connection, autoflush=False, expire_on_commit=False)
     try:
@@ -601,36 +606,29 @@ def cached_summary(db, sample_limit: int = 3) -> dict:
     if ttl <= 0:
         return run_checks(db, sample_limit=sample_limit)
     key = (db.get_bind().url, sample_limit)
-    version = _cache_version(db)
-    hit = _summary_cache.get(key)
-    if hit is not None and hit[0] == version and hit[1] > _time_module.monotonic():
-        return hit[2]
-    result = run_checks(db, sample_limit=sample_limit)
-    _summary_cache[key] = (version, _time_module.monotonic() + ttl, result)
-    return result
+    slot = _summary_cache.get(key)
+    if slot is None:
+        slot = _summary_cache.setdefault(key, _SummarySlot())
+    hit = slot.fresh(_cache_version(db))
+    if hit is not None:
+        return hit
+    # 并发首访或过期时只让一个请求扫描数据库。排队期间其他 worker 也可能刷新版本。
+    with slot.lock:
+        version = _cache_version(db)
+        hit = slot.fresh(version)
+        if hit is not None:
+            return hit
+        result = run_checks(db, sample_limit=sample_limit)
+        slot.cached = (version, _time_module.monotonic() + ttl, result)
+        return result
 
 
 def forget_summary(db) -> None:
-    database = db.get_bind().url
-    for key in [k for k in _summary_cache if k[0] == database]:
-        _summary_cache.pop(key, None)
-
-    # SysState is shared by all workers. Changing this version invalidates each
-    # worker's local cache on its next dashboard request without another service.
-    version = str(_time_module.time_ns())
-    bind = db.get_bind()
-    if getattr(getattr(bind, "dialect", None), "name", None) == "mysql":
-        db.execute(text(
-            "INSERT INTO sys_state (`key`, `value`) VALUES (:key, :value) "
-            "ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)"
-        ), {"key": INTEGRITY_CACHE_VERSION_KEY, "value": version})
-    else:
-        row = db.get(SysState, INTEGRITY_CACHE_VERSION_KEY)
-        if row is None:
-            db.add(SysState(key=INTEGRITY_CACHE_VERSION_KEY, value=version))
-        else:
-            row.value = version
-    db.commit()
+    """推进所有 worker 读取的缓存版本；随调用者的事务提交或回滚。"""
+    db.execute(text(
+        "INSERT INTO sys_state (`key`, `value`) VALUES (:key, :value) "
+        "ON DUPLICATE KEY UPDATE `value` = :value"
+    ), {"key": INTEGRITY_CACHE_VERSION_KEY, "value": str(_time_module.time_ns())})
 
 
 def _run_checks(db, sample_limit: int = 5, sample_offset: int = 0, check_key: str | None = None) -> dict:
@@ -677,5 +675,4 @@ def alert_once(db, user_id: int, result: dict, ip: str | None = None) -> bool:
         return False
     broken = {c["label"]: c["violations"] for c in result["checks"] if not c["ok"]}
     log_op(db, user_id, ALERT_MODULE, "发现数据不一致", broken, ip=ip)
-    db.commit()
     return True

@@ -378,9 +378,9 @@ def check_invariants(
     result.update({"page": page, "page_size": page_size})
     if check_key is None:
         forget_summary(db)  # 「重新检查」之后工作台立刻反映新结论，不等缓存过期（B-20）
-    # 单项查询只看到被查那一项，告警只认全量结论，否则当天额度被不完整清单占掉
-    if check_key is None and not result["ok"]:
-        alert_once(db, user.id, result, ip=client_ip(request))
+        if not result["ok"]:
+            alert_once(db, user.id, result, ip=client_ip(request))
+        db.commit()
     return ok(result)
 
 
@@ -402,11 +402,11 @@ def fix_room_status(
 
 
 def _fix_room_status(request: Request, room_id: int, db: Session, user) -> dict:
-    # 系统路由不挂 sync_state：先把合同状态推进到今天，再按它派生房态
-    sync_lease_status(db)
+    # 状态推进可能锁到账单，先锁住房间，整次修复和摘要失效一起提交。
     room = locks.lock_room(db, room_id)
     if room is None:
         raise AppError(404, "房间不存在", ROOM_NOT_FOUND)
+    sync_lease_status(db, commit=False)
     before = room.status
     occupancy_sync.sync_rooms(db, [room_id])
     changed = room.status != before
@@ -415,8 +415,8 @@ def _fix_room_status(request: Request, room_id: int, db: Session, user) -> dict:
         log_op(db, user.id, "房间", "按合同重算房态",
                {"room_id": room.id, "room_no": room.room_no, "from": before, "to": room.status},
                ip=client_ip(request))
-    db.commit()
     forget_summary(db)  # 工作台的自检摘要跟着刷新
+    db.commit()
     return {"room_id": room.id, "room_no": room.room_no, "from": before, "to": room.status, "changed": changed}
 
 
