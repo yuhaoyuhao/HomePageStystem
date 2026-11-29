@@ -4,6 +4,7 @@
 
 > 界面规范见 [DESIGN.md](./DESIGN.md)（新增页面请先读它），
 > 领域词汇见 [CONTEXT.md](./CONTEXT.md)，做过权衡的决定记在 [docs/adr/](./docs/adr/)。
+> 按模块找调用方、状态所有者和验证入口，可查[依赖地图](./docs/audits/2026-11-29-module-map.md)和[架构治理记录](./docs/audits/2026-11-29-architecture.md)。
 
 ## 功能总览
 
@@ -39,7 +40,7 @@ HomePageStystem/
 ├── backend/              # FastAPI 后端
 │   ├── app/domain/       # 领域层：账单类型 / 费用行项目 / 逾期谓词 / 时钟 / 枚举标签
 │   ├── app/api/v1/       # 路由（auth/meta/courtyards/rooms/tenants/leases/meters/bills/repairs/dashboard/reports/system）
-│   ├── app/models/       # ORM 模型（14 张表）
+│   ├── app/models/       # ORM 模型与表关系
 │   ├── app/services/     # 账单生成 / 押金结算 / 合同状态机 / 业务参数 / 操作日志
 │   ├── app/utils/timez.py# 全局时间入口（业务时区，可被时钟替换）
 │   ├── alembic/          # 数据库迁移
