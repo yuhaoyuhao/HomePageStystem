@@ -149,6 +149,33 @@ def check_input(adults: int | None, children: int | None, amount) -> None:
         raise AppError(400, "水费金额不能为负数或超过上限", WATER_CHARGE_INPUT_INVALID)
 
 
+def _values(db: Session, adults, children, amount, snapshot) -> dict:
+    if adults is not None:
+        adult_price, child_price = snapshot if snapshot is not None else prices(db)
+        kids = int(children or 0)
+        return {
+            "adults": int(adults), "children": kids,
+            "adult_price": q2(adult_price), "child_price": q2(child_price),
+            "amount": amount_of(adults, kids, adult_price, child_price),
+        }
+    else:
+        return {"adults": None, "children": None, "adult_price": None, "child_price": None, "amount": q2(amount)}
+
+
+def insert_new(db: Session, leases: dict[int, Lease], period: str, items, operator_id: int) -> dict[int, WaterCharge]:
+    """调用方已锁定房间和合同、验证输入且确认都是当月首次录入。按合同返回含主键的记录。"""
+    snapshot = prices(db) if any(item.adults is not None for item in items) else None
+    rows = [
+        dict(room_id=leases[item.lease_id].room_id, lease_id=item.lease_id, billing_month=period,
+             operator_id=operator_id, **_values(db, item.adults, item.children, item.amount, snapshot))
+        for item in items
+    ]
+    db.execute(WaterCharge.__table__.insert(), rows)
+    ids = [item.lease_id for item in items]
+    saved = db.query(WaterCharge).filter(WaterCharge.billing_month == period, WaterCharge.lease_id.in_(ids))
+    return {record.lease_id: record for record in saved}
+
+
 def upsert(
     db: Session,
     lease: Lease,
@@ -174,19 +201,10 @@ def upsert(
         raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
     check_input(adults, children, amount)
     record = find(db, lease.id, period)
-    if adults is not None:
-        if record is not None and record.adult_price is not None and record.child_price is not None:
-            adult_price, child_price = record.adult_price, record.child_price
-        else:
-            adult_price, child_price = prices(db)
-        kids = int(children or 0)
-        values = {
-            "adults": int(adults), "children": kids,
-            "adult_price": q2(adult_price), "child_price": q2(child_price),
-            "amount": amount_of(adults, kids, adult_price, child_price),
-        }
-    else:
-        values = {"adults": None, "children": None, "adult_price": None, "child_price": None, "amount": q2(amount)}
+    snapshot = None
+    if record is not None and record.adult_price is not None and record.child_price is not None:
+        snapshot = record.adult_price, record.child_price
+    values = _values(db, adults, children, amount, snapshot)
     if record is None:
         record = WaterCharge(room_id=lease.room_id, lease_id=lease.id, billing_month=period)
         db.add(record)

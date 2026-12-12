@@ -40,7 +40,7 @@ from ..domain import bill_kind, limits
 from ..domain import periods
 from ..domain.charges import UTILITY_KEYS, Charges, q2
 from ..models.models import Bill, Lease, OperationLog
-from ..utils.seq import next_no
+from ..utils.seq import next_no, next_numbers
 from ..utils.text import append_remark
 from ..domain.enums import LIVE_LEASE_STATUSES
 from . import bill_state, locks, overdue, water_fee
@@ -49,8 +49,7 @@ from .occupancy import checked_out_clause
 
 
 # ---------------- 建单 ----------------
-def create_bill(
-    db: Session,
+def _new_bill(
     lease: Lease,
     btype: str,
     period: str | None,
@@ -58,9 +57,8 @@ def create_bill(
     due_date: date,
     remark: str | None = None,
 ) -> Bill:
-    """所有账单都从这里出生，金额由 charges 求和得出。"""
+    """单张建单与月度批量出账共用，单号在写入前分配。"""
     bill = Bill(
-        bill_no=next_no(db, "ZD"),
         lease_id=lease.id,
         room_id=lease.room_id,
         type=btype,
@@ -71,6 +69,20 @@ def create_bill(
         remark=remark,
     )
     charges.apply_to(bill)
+    return bill
+
+
+def create_bill(
+    db: Session,
+    lease: Lease,
+    btype: str,
+    period: str | None,
+    charges: Charges,
+    due_date: date,
+    remark: str | None = None,
+) -> Bill:
+    bill = _new_bill(lease, btype, period, charges, due_date, remark)
+    bill.bill_no = next_no(db, "ZD")
     db.add(bill)
     db.flush()
     return bill
@@ -280,7 +292,7 @@ def generate_bills(db: Session, period: str, *, commit: bool = True) -> dict:
     # 水费按人计（ADR-0010）：水 = 历史水表读数金额 + 水费记录，口径归 water_fee
     reading_totals = water_fee.utility_amounts(db, lease_ids, period)
 
-    created = []
+    pending: list[Bill] = []
     # 金额超过 DECIMAL(10,2) 的合同跳过并报告（U-11）：以前落库时 MySQL 报 1264 → 500，
     # 而且整批回滚，同账期其他合同的账单一起没出
     skipped: list[dict] = []
@@ -305,8 +317,6 @@ def generate_bills(db: Session, period: str, *, commit: bool = True) -> dict:
                 "reason": f"与合同 {other.lease_no} 存在超期占用冲突，请先核对退租和交接日期再出账",
             })
             continue
-        due = periods.due_date(lease, period)
-
         if (lease.id, "rent") in exist_map:
             continue
 
@@ -326,9 +336,17 @@ def generate_bills(db: Session, period: str, *, commit: bool = True) -> dict:
             overstay_note = f"（超期占用：合同已于 {lease.end_date} 到期，未办退租，按月租整月计）"
             head = "月度账单：" + charges.describe() + (overstay_note if overstay else "")
             if not _over_limit(lease, "rent", charges):
-                b = create_bill(db, lease, "rent", period, charges, due, remark=head)
-                created.append({"bill_no": b.bill_no, "room_id": lease.room_id, "type": "rent", "amount": float(b.amount_due)})
+                pending.append(_new_bill(lease, "rent", period, charges, periods.due_date(lease, period), head))
 
+    # 只给未跳过的单据取号。月度结果不用自增 id，可在同一事务内批量写入，避免逐张 flush。
+    if pending:
+        for bill, number in zip(pending, next_numbers(db, "ZD", len(pending)), strict=True):
+            bill.bill_no = number
+        db.bulk_save_objects(pending)
+    created = [
+        {"bill_no": b.bill_no, "room_id": b.room_id, "type": b.type, "amount": float(b.amount_due)}
+        for b in pending
+    ]
     if commit:
         db.commit()
     else:

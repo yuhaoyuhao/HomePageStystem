@@ -829,3 +829,71 @@ describe('MeterSheet 水费按大人、小孩计', () => {
     expect(prices).not.toContain('/吨')
   })
 })
+
+describe('整页录入长表', () => {
+  const manyRows = (n) => Array.from({ length: n }, (_, i) => ({
+    ...sheet()[0], room_id: i + 1, lease_id: i + 11, room_no: String(i + 101), water: waterCell(),
+  }))
+
+  it('滚动追加一批，切换手机视图保留输入，显示全部可查找最后一户', async () => {
+    let append, resize
+    const disconnect = vi.fn()
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback) { append = callback }
+      observe() {}
+      disconnect() { disconnect() }
+    })
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener(_, callback) { resize = callback },
+      removeEventListener() {},
+    }))
+    apiMocks.getMeterSheet.mockResolvedValue(manyRows(41))
+    const wrapper = mount(MeterSheet, { ...mountOptions, attachTo: document.body })
+    try {
+      await flushPromises()
+      expect(wrapper.vm.renderedRows).toHaveLength(20)
+      expect(wrapper.find('.meter-card').exists()).toBe(false)
+      append([{ isIntersecting: true }])
+      await flushPromises()
+      expect(wrapper.vm.renderedRows).toHaveLength(40)
+      const input = wrapper.get('input[aria-label="102本次度读数"]')
+      const blur = vi.fn()
+      input.element.addEventListener('blur', blur)
+      input.element.focus()
+      await input.setValue('123')
+      resize({ matches: true })
+      expect(blur).toHaveBeenCalledOnce()
+      await flushPromises()
+      expect(wrapper.find('.meter-table-wrap').exists()).toBe(false)
+      expect(wrapper.findAll('.meter-card')).toHaveLength(40)
+      expect(wrapper.vm.rows[1].electric.edit).toBe(123)
+      await wrapper.find('.list-footer button').trigger('click')
+      expect(wrapper.findAll('.meter-card')).toHaveLength(41)
+      expect(wrapper.find('.list-footer').exists()).toBe(false)
+      expect(disconnect).toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('保存包括未挂载的预填行，按错误定位并只重试失败户', async () => {
+    const rows = manyRows(23)
+    apiMocks.getMeterSheet.mockResolvedValue(rows)
+    apiMocks.batchWaterCharges.mockResolvedValueOnce({
+      saved: rows.slice(0, -1).map(row => savedCharge({ id: row.room_id, lease_id: row.lease_id })),
+      errors: [{ lease_id: 33, message: '该户未保存' }],
+    })
+    const wrapper = mount(MeterSheet, mountOptions)
+    await flushPromises()
+    expect(wrapper.vm.pendingWaterCount).toBe(23)
+    await wrapper.vm.save()
+    expect(apiMocks.batchWaterCharges.mock.calls[0][0].items).toHaveLength(23)
+    await wrapper.find('.meter-save-result button').trigger('click')
+    expect(wrapper.text()).toContain('该户未保存')
+    await wrapper.vm.save()
+    expect(apiMocks.batchWaterCharges.mock.calls[1][0].items.map(item => item.lease_id)).toEqual([33])
+    wrapper.unmount()
+  })
+})

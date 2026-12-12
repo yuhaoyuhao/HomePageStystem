@@ -877,6 +877,12 @@ def test_checkout_final_reading_rejected_when_next_segment_bill_paid(client, adm
         db.rollback()
         c_reading = db.query(MeterReading).filter(MeterReading.lease_id == c["id"]).one()
         assert c_reading.previous_reading == Decimal("100"), "被拒时下一条读数不能被改"
+        # 终读与新租客基数完全一致，无需改动已结清的下一段。
+        original_amount = c_reading.amount
+        assert record_final_reading(db, db.get(Lease, a["id"]), date(2026, 9, 10), "electric", Decimal("100"), 1) == 0
+        db.flush()
+        db.refresh(c_reading)
+        assert c_reading.previous_reading == Decimal("100") and c_reading.amount == original_amount
     finally:
         db.close()
 

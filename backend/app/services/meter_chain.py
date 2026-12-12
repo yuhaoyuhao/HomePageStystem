@@ -20,7 +20,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Iterable
 
-from sqlalchemy import and_, false, func, or_, true
+from sqlalchemy import and_, false, func, or_, select, true
 from sqlalchemy.orm import Session
 
 from ..core.errors import AppError, METER_BATCH_CONFLICT
@@ -108,6 +108,29 @@ def neighbors(
 _CHAIN_DESC = (MeterReading.billing_month.desc(), MeterReading.reading_date.desc(), MeterReading.id.desc())
 
 
+def previous_by_lease(db: Session, lease_ids: Iterable[int], mtype: str, period: str) -> dict[int, Decimal | None]:
+    """未录入的合同段，取同房同表在本段开始之前的最后一次读数，含空置基数和上一任终读。"""
+    ids = list(lease_ids)
+    if not ids:
+        return {}
+    start, _ = period_range(period)
+    previous = (
+        select(MeterReading.reading)
+        .where(
+            MeterReading.room_id == Lease.room_id,
+            MeterReading.meter_type == mtype,
+            or_(
+                MeterReading.billing_month < period,
+                and_(MeterReading.billing_month == period,
+                     MeterReading.reading_date < func.greatest(Lease.start_date, start)),
+            ),
+        )
+        .order_by(*_CHAIN_DESC).limit(1)
+        .correlate(Lease).scalar_subquery()
+    )
+    return dict(db.query(Lease.id, previous).filter(Lease.id.in_(ids)).all())
+
+
 def latest(db: Session, room_id: int, mtype: str, *, lock: bool = False, through: date | None = None) -> MeterReading | None:
     """链上最新的一条读数（无读数 = None）。`lock=True` 用共享锁读最新已提交数据（签约临界区内用）。"""
     query = _same_meter(db, room_id, mtype).order_by(*_CHAIN_DESC)
@@ -131,24 +154,26 @@ def bounds_by_room(db: Session, room_ids: Iterable[int], mtype: str) -> dict[int
     ids = list(room_ids)
     if not ids:
         return {}
-    rank = func.row_number().over(partition_by=MeterReading.room_id, order_by=_CHAIN_DESC).label("rk")
-
-    def first(column):
-        return func.first_value(column).over(
-            partition_by=MeterReading.room_id,
-            order_by=(MeterReading.billing_month, MeterReading.reading_date, MeterReading.id),
-        )
-
-    ranked = (
-        db.query(MeterReading.id.label("id"), rank,
-                 first(MeterReading.billing_month).label("first_month"),
-                 first(MeterReading.reading_date).label("first_day"))
+    # 先用 (房间, 表, 账期) 索引找首末月。只对这两个月的段排序，保留同月换租和补录顺序。
+    months = (
+        db.query(MeterReading.room_id, func.min(MeterReading.billing_month).label("first_month"),
+                 func.max(MeterReading.billing_month).label("last_month"))
         .filter(MeterReading.room_id.in_(ids), MeterReading.meter_type == mtype)
+        .group_by(MeterReading.room_id)
         .subquery()
     )
-    rows = (db.query(MeterReading, ranked.c.first_month, ranked.c.first_day)
-            .join(ranked, ranked.c.id == MeterReading.id).filter(ranked.c.rk == 1))
-    return {r.room_id: (r, attribution_date(month, day)) for r, month, day in rows}
+    rows = (
+        db.query(MeterReading)
+        .join(months, months.c.room_id == MeterReading.room_id)
+        .filter(MeterReading.meter_type == mtype,
+                MeterReading.billing_month.in_([months.c.first_month, months.c.last_month]))
+        .order_by(MeterReading.room_id, *_CHAIN_DESC)
+    )
+    bounds = {}
+    for row in rows:
+        last = bounds[row.room_id][0] if row.room_id in bounds else row
+        bounds[row.room_id] = (last, attribution_date(row.billing_month, row.reading_date))
+    return bounds
 
 
 def baseline_slot(start_date: date) -> tuple[date, str]:

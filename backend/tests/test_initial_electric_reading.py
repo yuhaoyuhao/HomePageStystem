@@ -394,6 +394,22 @@ def test_rooms_expose_last_electric_reading(client, admin, base_data):
     assert from_list()[base_data["room2"]] == {"reading": 42.0, "reading_date": "2026-10-04"}
 
 
+def test_chain_bounds_and_sheet_preserve_segment_order_and_gaps(client, admin, base_data):
+    from app.core.database import SessionLocal
+    from app.services import meter_chain
+
+    lease_id = _sign(client, admin, base_data, start=START_MID, initial="0").json()["data"]["id"]
+    room_id = base_data["room1"]
+    assert _sheet_row(client, admin, "2026-10", lease_id)["electric"]["previous_reading"] == 0
+    assert _record(client, admin, room_id, 10, date(2026, 10, 28), "2026-10", lease_id).status_code == 200
+    assert _record(client, admin, room_id, 30, date(2027, 1, 25), "2027-01", lease_id).status_code == 200
+    assert _sheet_row(client, admin, "2026-12", lease_id)["electric"]["previous_reading"] == 10
+    with SessionLocal() as db:
+        latest, first = meter_chain.bounds_by_room(db, [room_id], "electric")[room_id]
+        assert first == date(2026, 10, 4)
+        assert latest.reading == 30
+
+
 def test_rooms_list_reads_meter_chain_in_one_query(client, admin, base_data):
     """列表页一次分组查询取全部房间的最新读数，不随房间数 N+1。"""
     for no in ("103", "104", "105", "106"):

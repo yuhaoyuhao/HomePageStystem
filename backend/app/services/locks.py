@@ -23,7 +23,7 @@ import os
 from typing import Iterable
 
 from sqlalchemy import event, inspect
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..core.errors import AppError, BILL_NOT_FOUND
 from ..models.models import Bill, Lease, Room, SysUser, Tenant
@@ -134,7 +134,7 @@ def lock_admins_and_user(db: Session, user_id: int) -> tuple[SysUser | None, lis
 
 
 # ---------------------------------------------------------------- 房间
-def lock_rooms(db: Session, room_ids: Iterable[int]) -> list[Room]:
+def lock_rooms(db: Session, room_ids: Iterable[int], *, with_courtyard: bool = False) -> list[Room]:
     """按房间 id 排序一次性加行锁并刷新对象。
 
     电表链跨月份、合同段，改一条读数还会级联下一条；只锁当前记录不够。
@@ -145,9 +145,12 @@ def lock_rooms(db: Session, room_ids: Iterable[int]) -> list[Room]:
     if not ids:
         return []
     note(db, ROOM, ids)
+    query = db.query(Room)
+    if with_courtyard:
+        # 抄表用院落默认价。另发一条普通查询，避免 JOIN FOR UPDATE 也锁住院落。
+        query = query.options(selectinload(Room.courtyard))
     return (
-        db.query(Room)
-        .filter(Room.id.in_(ids))
+        query.filter(Room.id.in_(ids))
         .order_by(Room.id)
         .with_for_update()
         .populate_existing()

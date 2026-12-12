@@ -182,7 +182,7 @@ def stats(
     months = periods.last_months(12, period)
     trend_start = date.fromisoformat(months[0] + "-01")
     # 与收入报表同一口径（services/income）：租金桶已冲回当月退回的多缴
-    trend = income_rules.cash_income_by_month(db, months, trend_start)
+    trend = income_rules.cash_income_by_month(db, months, trend_start, periods.period_range(period)[1])
 
     # ---------- 近6个月应收 vs 实收（按账单账期） ----------
     recent_months = months[-6:]

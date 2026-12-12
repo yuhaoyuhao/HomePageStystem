@@ -1,7 +1,7 @@
 """单据编号生成：前缀 + 日期 + 当日序号，如 HT20260830001。
 
 并发安全（MySQL 序列惯用法）：
-    INSERT ... ON DUPLICATE KEY UPDATE last_no = LAST_INSERT_ID(last_no + 1)
+    INSERT ... ON DUPLICATE KEY UPDATE last_no = LAST_INSERT_ID(last_no + count)
     SELECT LAST_INSERT_ID()
 
 LAST_INSERT_ID(expr) 把表达式写入连接级变量，随后的 SELECT 只读这个变量，不再查表——
@@ -33,6 +33,15 @@ def issued_on(number: str, prefix: str) -> date | None:
 
 
 def next_no(db, prefix: str) -> str:
+    return next_numbers(db, prefix, 1)[0]
+
+
+def next_numbers(db, prefix: str, count: int) -> list[str]:
+    """在调用方事务内取连续的一段号。只为确定要写入的单据取号，回滚时一并退回。"""
+    if count < 0:
+        raise ValueError("取号数量不能为负")
+    if not count:
+        return []
     day = today().strftime("%Y%m%d")
     key = f"{prefix}{day}"
 
@@ -40,10 +49,10 @@ def next_no(db, prefix: str) -> str:
     # 读到的是这条连接上一次 INSERT（比如别的表）留下的陈旧自增值，单号会撞车
     db.execute(
         text(
-            "INSERT INTO sys_sequence (`key`, last_no) VALUES (:key, LAST_INSERT_ID(1)) "
-            "ON DUPLICATE KEY UPDATE last_no = LAST_INSERT_ID(last_no + 1)"
+            "INSERT INTO sys_sequence (`key`, last_no) VALUES (:key, LAST_INSERT_ID(:count)) "
+            "ON DUPLICATE KEY UPDATE last_no = LAST_INSERT_ID(last_no + :count)"
         ),
-        {"key": key},
+        {"key": key, "count": count},
     )
-    seq = db.execute(text("SELECT LAST_INSERT_ID()")).scalar()
-    return f"{prefix}{day}{int(seq):03d}"
+    last = int(db.execute(text("SELECT LAST_INSERT_ID()")).scalar_one())
+    return [f"{key}{seq:03d}" for seq in range(last - count + 1, last + 1)]

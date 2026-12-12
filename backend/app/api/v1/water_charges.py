@@ -53,14 +53,18 @@ def batch_save(body: WaterChargeBatchIn, request: Request, db: Session = Depends
 def _batch_save(body: WaterChargeBatchIn, request: Request, db: Session, user):
     """批量录水费：每条人数与金额二选一；同合同同账期已有则更新（幂等）。
 
-    每条一个 savepoint：某条在写完记录之后才被拒（承载单应收低于已收等），回滚的只是这一条。
+    涉及更新或账单联动时每条一个 savepoint：某条在写完记录之后才被拒（承载单应收低于已收等），回滚的只是这一条。
     """
+    inserted = utility_billing.insert_new_water(db, body.period, body.items, user.id)
     saved, errors, seen = [], [], set()
     for item in body.items:
         if item.lease_id in seen:
             errors.append({"lease_id": item.lease_id, "message": "同一合同在本批中重复，已忽略后一条", "code": WATER_CHARGE_BATCH_DUPLICATE})
             continue
         seen.add(item.lease_id)
+        if item.lease_id in inserted:
+            saved.append(inserted[item.lease_id])
+            continue
         lease = db.get(Lease, item.lease_id)
         if lease is None:
             errors.append({"lease_id": item.lease_id, "message": "合同不存在", "code": LEASE_NOT_FOUND})
@@ -77,9 +81,10 @@ def _batch_save(body: WaterChargeBatchIn, request: Request, db: Session, user):
         except HTTPException as e:
             errors.append({"lease_id": item.lease_id, "message": e.detail, "code": getattr(e, "error", None)})
     log_op(db, user.id, "水费", "批量录入", {"period": body.period, "saved": len(saved), "errors": len(errors)}, ip=client_ip(request))
+    # 提交后 ORM 对象会过期，提交前序列化，避免逐条重查。已锁定的记录不会保存成功。
+    result = [water_fee.serialize(r, False) for r in saved]
     db.commit()
-    # 刚保存的记录不可能已锁定（锁定的会被拒），统一按 False 返回
-    return ok({"saved": [water_fee.serialize(r, False) for r in saved], "errors": errors})
+    return ok({"saved": result, "errors": errors})
 
 
 def _get(db: Session, charge_id: int) -> WaterCharge:

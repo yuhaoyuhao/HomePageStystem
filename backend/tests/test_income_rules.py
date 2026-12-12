@@ -5,6 +5,8 @@
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
+from sqlalchemy import text
+
 from conftest import bills_of, deposit_bill_of, pay_off, TODAY
 from tests.lease_helpers import needs_frozen_today
 
@@ -281,6 +283,22 @@ def test_d04_received_before_counts_flows_outside_the_window(client, admin, base
     assert tuple(round(sum(col), 2) for col in zip(*buckets)) == (0.01, 0.02, 0.0)
     # 窗口从 9/10 开始：9/2 那笔不在结果里，后两笔的分桶与全窗口一致
     assert [tuple(row[1:]) for row in window] == buckets[1:]
+
+
+@needs_frozen_today
+def test_monthly_allocation_matches_details_with_missing_snapshot(client, admin, base_data):
+    lease_id = sign(client, admin, base_data["room1"], base_data["tenant_id"])
+    generate(client, admin, "2026-09")
+    bill = rent_bill(client, admin, lease_id, "2026-09")
+    for amount in ("10.01", "0.02"):
+        assert pay(client, admin, bill["id"], amount).status_code == 200
+    with SessionLocal() as db:
+        start = date(2026, 9, 1)
+        expected = income.cash_income_by_month(db, ["2026-09"], start)
+        assert expected["2026-09"]["rent"] == Decimal("10.03")
+        db.execute(text("UPDATE payment_record SET income_allocation = NULL "
+                        "WHERE bill_id = :bill AND amount = 0.02"), {"bill": bill["id"]})
+        assert income.cash_income_by_month(db, ["2026-09"], start) == expected
 
 
 @needs_frozen_today

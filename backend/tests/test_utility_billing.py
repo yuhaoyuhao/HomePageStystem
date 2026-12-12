@@ -500,3 +500,32 @@ def test_edit_previous_tenant_final_cascades_into_new_segment(client, admin, bas
     # A 的终读不能超过 C 那段
     r = client.put(f"{API}/meter-readings/{final['id']}", headers=admin, json={"reading": "131"})
     assert r.status_code == 400 and r.json()["error"] == "meter_reading_above_next", r.text
+
+
+@needs_frozen_today
+def test_electric_batch_append_warning_replay_and_partial_error(client, admin, base_data):
+    rooms = [base_data["room1"], base_data["room2"]]
+    leases = [_lease(client, admin, rooms[0], base_data["tenant_id"]),
+              _lease(client, admin, rooms[1], _tenant(client, admin, "李四"))]
+
+    def submit(month, readings):
+        items = [dict(room_id=r, lease_id=l, meter_type="electric", reading=v, reading_date=month+"-20")
+                 for r, l, v in zip(rooms, leases, readings)]
+        res = client.post(f"{API}/meter-readings/batch", headers=admin, json={"period": month, "items": items})
+        assert res.status_code == 200, res.text
+        return res.json()["data"]
+
+    assert submit("2026-07", [100, 200])["created"] == 2
+    assert submit("2026-08", [110, 210])["created"] == 2
+    saved = submit("2026-09", [151, 215])
+    assert saved["created"] == 2 and not saved["errors"]
+    assert [(w["lease_id"], w["usage"]) for w in saved["warnings"]] == [(leases[0], 41)]
+    assert _readings(client, admin, rooms[0])["2026-09"]["amount"] == 49.2
+    assert submit("2026-09", [152, 216])["updated"] == 2
+    partial = submit("2026-10", [160, 190])
+    assert partial["created"] == 1 and partial["errors"][0]["lease_id"] == leases[1]
+    assert _readings(client, admin, rooms[0])["2026-10"]["previous_reading"] == 152
+    assert "2026-10" not in _readings(client, admin, rooms[1])
+    # 在已有的 10 月读数之前改 9 月，保留下一段联动。
+    assert submit("2026-09", [154, 216])["updated"] == 2
+    assert _readings(client, admin, rooms[0])["2026-10"]["amount"] == 7.2

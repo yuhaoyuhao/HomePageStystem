@@ -233,3 +233,42 @@ def test_invariant_flags_unoffset_arrears_after_refund(client, admin, base_data)
         db.close()
     check = _invariants_a1(client, admin)["terminated_unpaid"]
     assert not check["ok"] and "未核销" in check["samples"][0]
+
+
+def test_concurrent_dashboard_cache_misses_share_one_check(client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, Event, get_ident
+
+    from app.services import invariants
+
+    monkeypatch.setattr(invariants.settings, "INTEGRITY_CACHE_SECONDS", 60)
+    monkeypatch.setattr(invariants, "_summary_cache", {})
+    started = Barrier(4)
+    looking = set()
+    all_started = Event()
+    calls = []
+    version = invariants._cache_version
+
+    def read_version(db):
+        result = version(db)
+        looking.add(get_ident())
+        if len(looking) == 4:
+            all_started.set()
+        return result
+
+    def check(db, **kwargs):
+        calls.append(1)
+        assert all_started.wait(timeout=5)
+        return {"result": len(calls)}
+
+    def open_dashboard():
+        with SessionLocal() as db:
+            started.wait(timeout=5)
+            return invariants.cached_summary(db)
+
+    monkeypatch.setattr(invariants, "_cache_version", read_version)
+    monkeypatch.setattr(invariants, "run_checks", check)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(open_dashboard) for _ in range(4)]
+        assert [f.result(timeout=10) for f in futures] == [{"result": 1}] * 4
+    assert len(calls) == 1

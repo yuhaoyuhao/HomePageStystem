@@ -76,7 +76,7 @@ def test_adjacent_meter_updates_are_serialized_by_room_lock(client, admin, base_
     first_thread = {"id": None}
     errors = []
 
-    def gated_sync(db, room_id, period, lease_id, subject="读数"):
+    def gated_sync(db, room_id, period, lease_id, subject="读数", **kwargs):
         thread_id = threading.get_ident()
         with state_lock:
             if first_thread["id"] is None:
@@ -86,7 +86,7 @@ def test_adjacent_meter_updates_are_serialized_by_room_lock(client, admin, base_
                 second_entered.set()
         if thread_id == first_thread["id"] and not release_first.is_set():
             assert release_first.wait(5), "首个抄表事务未被释放"
-        return original_sync(db, room_id, period, lease_id, subject)
+        return original_sync(db, room_id, period, lease_id, subject, **kwargs)
 
     monkeypatch.setattr(utility_billing, "_sync_carrier", gated_sync)
 
@@ -349,3 +349,55 @@ def test_inverse_room_order_batches_are_serialized(client, admin, base_data, kin
             assert by_lease[second["id"]].amount == Decimal("45.00")
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("kind", ["water", "electric"])
+def test_payment_committed_before_utility_sync_rejects_late_charge(client, admin, base_data, monkeypatch, kind):
+    """校验时尚未支付，水电写入后、同步前已收齐。该行必须回滚，不能让费用脱离账单。"""
+    from app.services import payment_service
+
+    lease = _lease(client, admin, base_data["room1"], base_data["tenant_id"])
+    response = client.post(f"{API}/bills/generate", headers=admin, json={"period": CUR_MONTH_STR})
+    assert response.status_code == 200
+    with SessionLocal() as db:
+        bill = db.query(Bill).filter_by(lease_id=lease["id"], period=CUR_MONTH_STR, type="rent").one()
+        bill_id, due = bill.id, bill.amount_due
+
+    sync = utility_billing._sync_carrier
+
+    def pay_then_sync(*args, **kwargs):
+        with SessionLocal() as payer:
+            payment_service.receive(payer, bill_id=bill_id, amount=due, pay_method="cash",
+                                    paid_at=None, operator_id=1, idempotency_key=None)
+        return sync(*args, **kwargs)
+
+    monkeypatch.setattr(utility_billing, "_sync_carrier", pay_then_sync)
+    if kind == "water":
+        endpoint, model = "water-charges", WaterCharge
+        item = dict(lease_id=lease["id"], adults=2)
+    else:
+        endpoint, model = "meter-readings", MeterReading
+        item = dict(lease_id=lease["id"], room_id=base_data["room1"], meter_type="electric",
+                    reading=160, reading_date=TODAY.isoformat())
+    res = client.post(f"{API}/{endpoint}/batch", headers=admin, json={"period": CUR_MONTH_STR, "items": [item]})
+    assert res.status_code == 200, res.text
+    assert "已结清" in str(res.json()["data"]["errors"])
+    with SessionLocal() as db:
+        assert db.get(Bill, bill_id).status == "paid"
+        assert not db.query(model).filter_by(lease_id=lease["id"], billing_month=CUR_MONTH_STR).count()
+
+
+def test_paid_period_still_allows_first_baseline_and_zero_water(client, admin, base_data):
+    from conftest import bills_of, pay_off
+
+    lease = _lease(client, admin, base_data["room1"], base_data["tenant_id"], initial=None)
+    assert client.post(f"{API}/bills/generate", headers=admin, json={"period": CUR_MONTH_STR}).status_code == 200
+    bill = next(b for b in bills_of(client, admin, lease["id"]) if b["type"] == "rent" and b["period"] == CUR_MONTH_STR)
+    pay_off(client, admin, bill["id"], bill["amount_due"])
+    reading = _reading(client, admin, base_data["room1"], CUR_MONTH_STR, 160, TODAY, lease["id"])
+    assert reading["amount"] is None
+    response = client.post(f"{API}/water-charges/batch", headers=admin, json={
+        "period": CUR_MONTH_STR, "items": [dict(lease_id=lease["id"], amount="0.00")],
+    })
+    assert response.status_code == 200 and not response.json()["data"]["errors"]
+    assert response.json()["data"]["saved"][0]["amount"] == 0

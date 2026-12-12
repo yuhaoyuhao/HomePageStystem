@@ -23,7 +23,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import Numeric, and_, cast, func, or_
 from sqlalchemy.orm import Session
 
 from ..domain import bill_kind
@@ -346,19 +346,12 @@ def record_checkout_adjustment(db: Session, bill: Bill, charges: Charges, on: da
         db.add(IncomeAdjustment(bill_id=bill.id, recognized_on=on, **deltas))
 
 
-def income_payments(db: Session, start: date, end: date | None = None):
-    """到账月收入口径的收款流水：[(paid_at, 租金, 水电, 其他), ...]，取每笔入账时写下的分桶。
-
-    - 哪些流水算收入只认 `income_record_clause`（现金方向、计收入的账单类型、非转账流水）；
-    - 分桶是入账那一刻定下的（`income_allocation`）：后来改单、退租折算不重分过去的流水，
-      分类变化另记 `IncomeAdjustment`。
-
-    这是逐笔明细，**还没冲回**退回的多缴。按月汇总请用 `cash_income_by_month`。
-    """
+def _income_query(db: Session, start: date, end: date | None):
+    """明细与月合计共用到账窗口、作废单和流水筛选条件。"""
     window = [PaymentRecord.paid_at >= start]
     if end is not None:
         window.append(PaymentRecord.paid_at < end + timedelta(days=1))
-    query = (
+    return (
         db.query(PaymentRecord.paid_at, PaymentRecord.amount, Bill.type, Bill.detail, Bill.amount_due,
                  PaymentRecord.income_allocation)
         .join(Bill, PaymentRecord.bill_id == Bill.id)
@@ -369,10 +362,34 @@ def income_payments(db: Session, start: date, end: date | None = None):
             income_record_clause(),
         )
     )
+
+
+def income_payments(db: Session, start: date, end: date | None = None):
+    """到账月逐笔明细，按入账时的分桶，未冲回多缴。按月汇总请用 cash_income_by_month。"""
     return [
         (paid_at, *_split(btype, bdetail, bdue, snapshot, amount, 0))
-        for paid_at, amount, btype, bdetail, bdue, snapshot in query
+        for paid_at, amount, btype, bdetail, bdue, snapshot in _income_query(db, start, end)
     ]
+
+
+def _monthly_allocations(db: Session, start: date, end: date | None):
+    """只传每月三项合计。快照存的是已舍入到分的十进制字符串，逐笔转定点数后求和。"""
+    month = func.date_format(PaymentRecord.paid_at, "%Y-%m")
+    snapshot = PaymentRecord.income_allocation
+    paths = [f"$.{key}" for key in BUCKETS]
+    parts = [cast(func.json_unquote(func.json_extract(snapshot, path)), Numeric(20, 2)) for path in paths]
+    complete = func.coalesce(func.json_contains_path(snapshot, "all", *paths), 0)
+    rows = (
+        _income_query(db, start, end)
+        .with_entities(month, func.min(complete), func.sum(PaymentRecord.amount),
+                       *(func.sum(part) for part in parts))
+        .group_by(month).all()
+    )
+    # 缺分桶的异常数据沿用逐笔处理（自检仍会告警），不能被 SQL SUM 当作零收入。
+    if any(not valid or sum(values) != amount for _, valid, amount, *values in rows):
+        return [(paid_at.strftime("%Y-%m"), q2(rent), q2(utility), q2(other))
+                for paid_at, rent, utility, other in income_payments(db, start, end)]
+    return [(month, *values) for month, _, _, *values in rows]
 
 
 def overpaid_returned_by_period(db: Session, periods: list[str]) -> dict[str, Decimal]:
@@ -407,13 +424,13 @@ def cash_income_by_month(
     """
     zero = Decimal("0")
     result = {m: {"rent": zero, "utility": zero, "other": zero, "overpaid_returned": zero} for m in months}
-    for paid_at, rent, utility, other in income_payments(db, start, end):
-        row = result.get(paid_at.strftime("%Y-%m"))
+    for month, rent, utility, other in _monthly_allocations(db, start, end):
+        row = result.get(month)
         if row is None:
             continue
-        row["rent"] += q2(rent)
-        row["utility"] += q2(utility)
-        row["other"] += q2(other)
+        row["rent"] += rent
+        row["utility"] += utility
+        row["other"] += other
     adjustments = db.query(IncomeAdjustment).filter(IncomeAdjustment.recognized_on >= start)
     if end is not None:
         adjustments = adjustments.filter(IncomeAdjustment.recognized_on <= end)

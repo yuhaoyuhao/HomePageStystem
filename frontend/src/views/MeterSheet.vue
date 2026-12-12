@@ -32,6 +32,7 @@
         <span v-if="!dirtyCount && !pendingWaterCount && !lockedCount" class="status-item status-ok"><StateMarker color="var(--success)" />无待保存项</span>
       </div>
       <span class="meter-prices">水费 大人 {{ priceSummary.water == null ? '—' : money(priceSummary.water) }} · 小孩 {{ priceSummary.waterChild == null ? '—' : money(priceSummary.waterChild) }}/人·月 · 电价 {{ priceSummary.electric == null ? '—' : money(priceSummary.electric) }}/度</span>
+      <UButton v-if="entryMode === 'table' && hasMoreRows" color="neutral" variant="ghost" size="sm" @click="showAllRows">显示全部 {{ visibleRows.length }} 户</UButton>
       <span class="text-muted meter-enter-help">Enter 跳到下一格</span>
     </div>
     </details>
@@ -41,6 +42,7 @@
     </div>
     <div v-if="saveResult" class="meter-save-result" :class="{ 'has-issues': saveResult.failed || saveResult.uncertain }" role="status">
       本次保存：{{ saveResult.saved }} 项成功<template v-if="saveResult.failed">，{{ saveResult.failed }} 项失败</template><template v-if="saveResult.uncertain">，{{ saveResult.uncertain }} 项结果未确认</template>。<template v-if="saveResult.failed">失败项已在行内标出，可修正后重试。</template><template v-if="saveResult.uncertain">结果未确认的项目请先核对再重试。</template>
+      <UButton v-if="entryMode === 'table' && (saveResult.failed || saveResult.uncertain)" color="neutral" variant="outline" size="sm" @click="locateIssue">定位异常项</UButton>
     </div>
 
     <LoadState v-if="loadError" :error="loadError" error-description="抄表数据加载失败，请检查网络后重试" @retry="load" />
@@ -93,8 +95,8 @@
       </section>
 
       <template v-else-if="entryMode === 'table'">
-      <div v-if="!simpleMode" class="desktop-only meter-table-wrap">
-        <DataTable :rows="visibleRows" :columns="meterColumns" :column-groups="meterColumnGroups" :loading="loading" empty-label="该账期没有在租房间">
+      <div v-if="!simpleMode && !narrow" class="desktop-only meter-table-wrap">
+        <DataTable :rows="renderedRows" :columns="meterColumns" :column-groups="meterColumnGroups" :loading="loading" empty-label="该账期没有在租房间">
           <template #room="{ row }">
             <div class="meter-room-cell"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.tenant_name || '空置' }}</span><span v-if="segmentLabel(row)" class="segment-tag num" :title="segmentHint(row)">{{ segmentLabel(row) }}</span></div>
           </template>
@@ -113,9 +115,9 @@
         </DataTable>
       </div>
 
-      <div class="mobile-only stack-cards">
+      <div v-else class="mobile-only stack-cards">
         <div v-if="loading" class="stack-card stack-card-loading">正在加载抄表数据…</div>
-        <div v-for="row in visibleRows" v-else :key="rowKey(row)" class="stack-card meter-card">
+        <div v-for="row in renderedRows" v-else :key="rowKey(row)" class="stack-card meter-card">
           <div class="flex-between"><div class="meter-room-cell"><RoomCode :code="row.room_no" /><span class="text-muted">{{ row.tenant_name || '空置' }}</span><span v-if="segmentLabel(row)" class="segment-tag num" :title="segmentHint(row)">{{ segmentLabel(row) }}</span></div><MeterStatus :row="row" /></div>
           <section class="utility-block water-block" :aria-label="`${row.room_no}水费录入`">
             <div class="utility-heading"><h3><UIcon name="i-lucide-droplets" aria-hidden="true" />水费</h3><span>按人数或金额</span></div>
@@ -131,6 +133,10 @@
           </section>
         </div>
         <div v-if="!loading && !visibleRows.length" class="empty-state">该账期没有在租房间</div>
+      </div>
+      <div v-if="hasMoreRows" ref="moreRows" class="list-footer">
+        <span class="text-muted">已显示 {{ renderedRows.length }} 户，整页共 {{ visibleRows.length }} 户</span>
+        <UButton color="neutral" variant="outline" @click="showAllRows">显示全部</UButton>
       </div>
       </template>
 
@@ -152,7 +158,7 @@
 </template>
 
 <script setup>
-import { computed, defineComponent, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import UInputNumber from '@nuxt/ui/components/InputNumber.vue'
 import { getMeterSheet, batchMeter, batchWaterCharges, deleteWaterCharge } from '../api'
@@ -194,6 +200,17 @@ const rows = ref([])
 const roomFilter = ref(queryId(route?.query?.room_id))
 const leaseFilter = ref(queryId(route?.query?.lease_id))
 const simpleMode = ref(document.documentElement.classList.contains('simple-mode'))
+const phoneMedia = window.matchMedia('(max-width: 767px)')
+const narrow = ref(phoneMedia.matches)
+// 数字输入框在失焦时才提交正在键入的内容，切换布局前先写回当前一格。
+const commitActiveInput = () => {
+  const active = document.activeElement
+  if (active?.matches('.meter-page input[data-meter-input], .meter-page .meter-input input')) active.blur()
+}
+const updateWidth = (event) => {
+  commitActiveInput()
+  narrow.value = event.matches
+}
 const readLocal = (key) => {
   try { return localStorage.getItem(key) } catch { return null }
 }
@@ -221,6 +238,30 @@ const visibleRows = computed(() => {
   const positions = new Map(roomOrder.value.map((key, index) => [key, index]))
   return [...list].sort((a, b) => (positions.get(rowOrderValue(a)) ?? Number.MAX_SAFE_INTEGER) - (positions.get(rowOrderValue(b)) ?? Number.MAX_SAFE_INTEGER))
 })
+
+// 只延后输入控件的挂载。计数、校验和整页保存始终用筛选后的完整列表。
+const batchSize = 20
+const renderLimit = ref(batchSize)
+const moreRows = ref(null)
+const hasMoreRows = computed(() => renderLimit.value < visibleRows.value.length)
+const renderedRows = computed(() => hasMoreRows.value ? visibleRows.value.slice(0, renderLimit.value) : visibleRows.value)
+const showAllRows = () => { renderLimit.value = visibleRows.value.length }
+const locateIssue = async () => {
+  const index = visibleRows.value.findIndex((row) => row.water.error || row.electric.error)
+  if (index < 0) return
+  renderLimit.value = Math.max(renderLimit.value, index + 1)
+  await nextTick()
+  document.querySelector('.meter-page .meter-error')?.scrollIntoView?.({ block: 'center' })
+}
+watch(visibleRows, () => { renderLimit.value = batchSize })
+watch([moreRows, renderLimit], ([footer], _, onCleanup) => {
+  if (!footer || typeof IntersectionObserver === 'undefined') return
+  const observer = new IntersectionObserver(([entry]) => {
+    if (entry.isIntersecting) renderLimit.value += batchSize
+  }, { rootMargin: '400px' })
+  observer.observe(footer)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
 const roomFilterLabel = computed(() => {
   const match = rows.value.find((row) => (!roomFilter.value || row.room_id === roomFilter.value) && (!leaseFilter.value || row.lease_id === leaseFilter.value))
   return match?.room_no || `编号 ${roomFilter.value || leaseFilter.value}`
@@ -231,9 +272,19 @@ const returnReady = ref(false)
 const returnLink = computed(() => ({ path: '/bills', query: { period: loadedPeriod.value, room_id: roomFilter.value || guidedRow.value?.room_id, pay_bill_id: returnBillId.value } }))
 
 // 每行是一份合同在本月的「段」：月中换租时同一房间同月有两行。区间规则在 utils/meterWater（D-24）
-const rowKey = (row) => `${row.room_id}:${row.lease_id ?? 'none'}`
-const segmentLabel = (row) => segmentLabelIn(rows.value, row)
-const segmentHint = (row) => segmentHintIn(rows.value, row)
+const rowKey = rowOrderValue
+const rowIndex = computed(() => {
+  const byRoom = new Map(), byLease = new Map(), byKey = new Map()
+  for (const row of rows.value) {
+    if (!byRoom.has(row.room_id)) byRoom.set(row.room_id, [])
+    byRoom.get(row.room_id).push(row)
+    byLease.set(row.lease_id, row)
+    byKey.set(rowKey(row), row)
+  }
+  return { byRoom, byLease, byKey }
+})
+const segmentLabel = (row) => segmentLabelIn(rowIndex.value.byRoom.get(row.room_id) || [], row)
+const segmentHint = (row) => segmentHintIn(rowIndex.value.byRoom.get(row.room_id) || [], row)
 const guidedIndex = ref(0)
 const orderedRows = computed(() => visibleRows.value)
 const guidedRow = computed(() => orderedRows.value[guidedIndex.value] || null)
@@ -253,7 +304,8 @@ const moveRowOrder = (delta) => {
   // 追加到空数组，否则第一户下移会跳到整张表最前面。
   const next = [...keys]
   ;[next[currentIndex], next[targetIndex]] = [next[targetIndex], next[currentIndex]]
-  const hidden = roomOrder.value.filter((key) => !keys.includes(key))
+  const visibleKeys = new Set(keys)
+  const hidden = roomOrder.value.filter((key) => !visibleKeys.has(key))
   roomOrder.value = [...next, ...hidden]
   persistRoomOrder()
   // 顺序变更后仍停在刚才那一户，不把当前内容悄悄换成邻户。
@@ -600,14 +652,18 @@ const MeterMobileRow = defineComponent({
 })
 
 // Enter 跳到下一个可编辑的抄表输入框（像 Excel 一样连续录入），最后一格则失焦。
-// 过滤 offsetParent 为 null 的节点：隐藏的移动端卡片输入框不能进入焦点链，否则跳格中断
-const onMeterEnter = (e) => {
-  const inputs = [...new Set([
-    ...document.querySelectorAll('input[data-meter-input]:not([disabled])'),
-    ...document.querySelectorAll('.meter-input input:not([disabled])'),
-  ])].filter((i) => i.offsetParent !== null)
+const editableInputs = () => [...document.querySelectorAll('input[data-meter-input]:enabled, .meter-input input:enabled')]
+  .filter((input) => input.offsetParent !== null)
+const onMeterEnter = async (e) => {
+  let inputs = editableInputs()
   const idx = inputs.indexOf(e.target)
   if (idx === -1) return
+  // 连续跳格可能快于滚动预加载，后续还可能有一整批已锁定的行。
+  while (entryMode.value === 'table' && idx === inputs.length - 1 && hasMoreRows.value) {
+    renderLimit.value += batchSize
+    await nextTick()
+    inputs = editableInputs()
+  }
   const next = inputs[idx + 1]
   if (next) next.focus()
   else e.target.blur()
@@ -663,7 +719,7 @@ const applyElectric = (items, result) => {
   let failed = 0
   let uncertain = 0
   for (const item of items) {
-    const row = rows.value.find((candidate) => candidate.room_id === item.room_id && (candidate.lease_id ?? undefined) === item.lease_id)
+    const row = rowIndex.value.byKey.get(rowKey(item))
     const cell = row?.[item.meter_type]
     if (!cell) continue
     // 错误带 lease_id 时精确到段；没带时按房间+表归属——同房同表两段都改了又分不清是哪段失败，
@@ -692,7 +748,7 @@ const applyWater = (items, result) => {
   const errors = new Map((result?.errors || []).map((error) => [error.lease_id, errorMessage(error)]))
   let failed = 0
   for (const item of items) {
-    const row = rows.value.find((candidate) => candidate.lease_id === item.lease_id)
+    const row = rowIndex.value.byLease.get(item.lease_id)
     if (!row) continue
     const cell = row.water
     const error = errors.get(item.lease_id)
@@ -775,7 +831,7 @@ const save = async () => {
         requestErrors.push(electric.reason)
         uncertainCount += electricItems.length
         for (const item of electricItems) {
-          const row = rows.value.find((candidate) => candidate.room_id === item.room_id && (candidate.lease_id ?? undefined) === item.lease_id)
+          const row = rowIndex.value.byKey.get(rowKey(item))
           if (row) row.electric.error = '保存请求失败，结果未确认；请核对后重试'
         }
       }
@@ -789,7 +845,7 @@ const save = async () => {
         requestErrors.push(water.reason)
         uncertainCount += waterItems.length
         for (const item of waterItems) {
-          const row = rows.value.find((candidate) => candidate.lease_id === item.lease_id)
+          const row = rowIndex.value.byLease.get(item.lease_id)
           if (row) row.water.error = '保存请求失败，结果未确认；请核对后重试'
         }
       }
@@ -869,9 +925,11 @@ watch(() => [route?.query?.room_id, route?.query?.lease_id, route?.query?.courty
 let simpleModeObserver
 onMounted(async () => {
   mounted = true
+  phoneMedia.addEventListener('change', updateWidth)
   if (typeof MutationObserver === 'function') {
     simpleModeObserver = new MutationObserver(() => {
       const next = document.documentElement.classList.contains('simple-mode')
+      if (simpleMode.value !== next) commitActiveInput()
       simpleMode.value = next
       if (next && entryMode.value !== 'guided') setEntryMode('guided')
     })
@@ -893,6 +951,7 @@ const unregisterUnsaved = registerUnsaved(hasUnsaved)
 
 onBeforeUnmount(() => {
   mounted = false
+  phoneMedia.removeEventListener('change', updateWidth)
   simpleModeObserver?.disconnect()
   loadVersion += 1
   window.removeEventListener('beforeunload', beforeUnload)

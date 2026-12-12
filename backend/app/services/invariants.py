@@ -36,8 +36,9 @@ import time as _time_module
 from contextlib import contextmanager
 from datetime import datetime, time
 from decimal import Decimal
+from threading import Lock
 
-from sqlalchemy import Numeric, and_, case, cast, create_engine, exists, func, or_, text
+from sqlalchemy import Numeric, and_, cast, create_engine, exists, func, or_, text
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session, aliased
 
@@ -88,7 +89,7 @@ def _check_received_sum(db, limit: int, offset: int = 0) -> tuple[int, list[str]
     grouped = (
         db.query(Bill.id, Bill.bill_no, Bill.amount_received, flow_sum)
         .outerjoin(PaymentRecord, PaymentRecord.bill_id == Bill.id)
-        .group_by(Bill.id, Bill.bill_no, Bill.amount_received)
+        .group_by(Bill.id)
         .having(Bill.amount_received != flow_sum)
     )
     total = db.query(func.count()).select_from(grouped.subquery()).scalar() or 0
@@ -143,8 +144,17 @@ def _check_amount_bounds(db, limit: int, offset: int = 0) -> tuple[int, list[str
 def _check_overlapping_rent(db, limit: int, offset: int = 0) -> tuple[int, list[str]]:
     """从实际租金单独立查重。已退租按退租日截止，同日交接允许双方计一天。"""
     b, other = aliased(Bill), aliased(Lease)
+    # 同房同月只有一张租金单时不可能有重叠。先用覆盖索引缩小范围，再核对金额、状态和日期。
+    multiple = (
+        db.query(Bill.room_id, Bill.period)
+        .filter(Bill.type == "rent")
+        .group_by(Bill.room_id, Bill.period)
+        .having(func.count() > 1)
+        .subquery()
+    )
     pairs = (
         db.query(Bill, Lease, b).select_from(Bill)
+        .join(multiple, and_(multiple.c.room_id == Bill.room_id, multiple.c.period == Bill.period))
         .join(Lease, Bill.lease_id == Lease.id)
         .join(b, and_(b.room_id == Bill.room_id, b.period == Bill.period, b.id != Bill.id))
         .join(other, b.lease_id == other.id)
@@ -218,14 +228,15 @@ def _check_deposit_refund(db, limit: int, offset: int = 0) -> tuple[int, list[st
 
     独立的部分是「退款实收 ≤ 上限」这个比较，以及退款侧的聚合；押金侧读所有者的定义。
     """
-    refund_sum = func.coalesce(func.sum(case((Bill.type.in_(bill_kind.REFUND_CODES), Bill.amount_received), else_=0)), 0)
     refund_rows = (
-        db.query(Lease.id, Lease.lease_no, refund_sum)
+        db.query(Lease, func.sum(Bill.amount_received))
         .join(Bill, Bill.lease_id == Lease.id)
-        .filter(Bill.status != "voided")
-        .group_by(Lease.id, Lease.lease_no)
+        .filter(Bill.type.in_(bill_kind.REFUND_CODES), Bill.status != "voided")
+        .group_by(Lease.id)
         .order_by(Lease.id).all()
     )
+    if not refund_rows:
+        return 0, []
     overpaid_by_lease: dict[int, Decimal] = {}
     for lease_id, detail in db.query(Bill.lease_id, Bill.detail).filter(
         Bill.type.in_(bill_kind.REFUND_CODES), Bill.status != "voided"
@@ -234,20 +245,16 @@ def _check_deposit_refund(db, limit: int, offset: int = 0) -> tuple[int, list[st
         if over:
             overpaid_by_lease[lease_id] = overpaid_by_lease.get(lease_id, Decimal("0")) + over
 
-    # 押金侧：一次建索引（3 条查询），之后逐份查表。不要在循环里调 held()——那是 N+1，
-    # 而工作台每次加载都跑这一项。
-    dep_index = deposit_settlement.index(db)
-    leases = {l.id: l for l in db.query(Lease).all()}
+    # 只有开过退还单的合同需要比较，仍由押金索引取完整接续链。
+    dep_index = deposit_settlement.index(db, [lease for lease, _ in refund_rows])
 
     bad = []
-    for lease_id, lease_no, refunded in refund_rows:
-        lease = leases.get(lease_id)
-        if lease is None:
-            continue
+    for lease, refunded in refund_rows:
         held = dep_index.held(lease)
-        ceiling = q2(held + overpaid_by_lease.get(lease_id, Decimal("0")))
+        over = overpaid_by_lease.get(lease.id, q2(0))
+        ceiling = q2(held + over)
         if q2(refunded) > ceiling:
-            bad.append((lease_no, q2(refunded), held, overpaid_by_lease.get(lease_id, q2(0))))
+            bad.append((lease.lease_no, q2(refunded), held, over))
     return len(bad), [
         f"合同 {lease_no} 退款实收 {refunded} 超过押金实收 {held} + 多缴 {over}"
         for lease_no, refunded, held, over in bad[offset:offset + limit]
@@ -553,6 +560,7 @@ CHECK_GUIDANCE = {
 
 
 _summary_cache: dict[tuple[object, int], tuple[str, float, dict]] = {}
+_summary_locks: dict[tuple[object, int], Lock] = {}
 _snapshot_engines: dict[object, Engine] = {}
 
 
@@ -611,13 +619,26 @@ def cached_summary(db, sample_limit: int = 3) -> dict:
     if ttl <= 0:
         return run_checks(db, sample_limit=sample_limit)
     key = (db.get_bind().url, sample_limit)
-    version = _cache_version(db)
-    hit = _summary_cache.get(key)
-    if hit is not None and hit[0] == version and hit[1] > _time_module.monotonic():
-        return hit[2]
-    result = run_checks(db, sample_limit=sample_limit)
-    _summary_cache[key] = (version, _time_module.monotonic() + ttl, result)
-    return result
+
+    def current():
+        version = _cache_version(db)
+        hit = _summary_cache.get(key)
+        if hit is not None and hit[0] == version and hit[1] > _time_module.monotonic():
+            return version, hit[2]
+        return version, None
+
+    _, result = current()
+    if result is not None:
+        return result
+
+    # 同一进程并发打开工作台时，只让首个请求做全量自检。等锁期间可能有管理员强制刷新，
+    # 进锁后再核对一次共享版本。禁用缓存、管理员主动检查均不走这把锁。
+    with _summary_locks.setdefault(key, Lock()):
+        version, result = current()
+        if result is None:
+            result = run_checks(db, sample_limit=sample_limit)
+            _summary_cache[key] = (version, _time_module.monotonic() + ttl, result)
+        return result
 
 
 def forget_summary(db) -> None:

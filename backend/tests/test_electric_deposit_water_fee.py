@@ -575,3 +575,20 @@ def test_headcount_limits_and_live_statuses_are_published(client, admin):
     assert (published["children_min"], published["children_max"]) == (limits.CHILDREN_MIN, limits.CHILDREN_MAX)
     statuses = client.get(f"{API}/meta/enums", headers=admin).json()["data"]["live_lease_statuses"]
     assert statuses == list(enums.LIVE_LEASE_STATUSES)
+
+
+def test_water_batch_order_mixed_modes_and_billed_update(client, admin, base_data):
+    a = _sign(client, admin, base_data)["id"]
+    b = _sign(client, admin, base_data, room="room2", tenant_id=_new_tenant(client, admin))["id"]
+    old = _batch(client, admin, CUR_MONTH_STR, [{"lease_id": a, "adults": 1}])["saved"][0]
+    entries = [{"lease_id": b, "amount": "7.20"}, {"lease_id": a, "adults": 1, "children": 1}]
+    first = _batch(client, admin, CUR_MONTH_STR, entries)["saved"]
+    assert [(row["lease_id"], row["amount"]) for row in first] == [(b, 7.2), (a, 20)]
+    assert first[1]["id"] == old["id"]
+    _generate(client, admin, CUR_MONTH_STR)
+    entries[1]["adults"] = 2
+    updated = _batch(client, admin, CUR_MONTH_STR, entries)["saved"]
+    assert [row["id"] for row in updated] == [row["id"] for row in first]
+    carrier = _carrier(client, admin, a, CUR_MONTH_STR)
+    assert next(line["amount"] for line in carrier["charge_lines"] if line["code"] == "water") == 35
+    _invariants_ok(client, admin)

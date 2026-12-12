@@ -1,4 +1,3 @@
-from datetime import date
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -52,13 +51,12 @@ def meter_sheet(
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    """抄表页数据：该账期在租房间 + 上次读数 + 当月已录读数（整页 3 次批量查询，避免 N+1）。"""
+    """抄表页数据：该账期在租房间 + 上次读数 + 当月已录读数，按页批量查询。"""
     start, end = period_range(period)
     leases = utility_billing.entry_leases(db, period, courtyard_id)
     if not leases:
         return ok([])
 
-    room_ids = list({lease.room_id for lease in leases})
     lease_ids = [lease.id for lease in leases]
 
     # 当月已有读数：按段（合同）取。月中换租时新租客这一行只显示自己那段，
@@ -70,18 +68,10 @@ def meter_sheet(
     )
     current_map = {(r.lease_id, r.meter_type): r for r in current_rows}
 
-    # 链上截至本账期的读数（含本月其他段，如上一任终读），按链顺序升序：
-    # 本段还没录时，上次读数 = 本段归属日之前链上最后一条
-    chain_rows = (
-        db.query(MeterReading)
-        .filter(MeterReading.room_id.in_(room_ids), MeterReading.billing_month <= period)
-        .order_by(MeterReading.room_id, MeterReading.meter_type, MeterReading.billing_month,
-                  MeterReading.reading_date, MeterReading.id)
-        .all()
+    # 已录的直接用冻结的上次读数，不把每间房历年的读数都加载到内存。
+    previous = meter_chain.previous_by_lease(
+        db, (lid for lid in lease_ids if (lid, "electric") not in current_map), "electric", period,
     )
-    chain_map: dict[tuple[int, str], list[MeterReading]] = {}
-    for r in chain_rows:
-        chain_map.setdefault((r.room_id, r.meter_type), []).append(r)
 
     # 当月承载单已结清的合同（该段读数与水费锁定，口径归 utility_billing）
     paid_set = {lease_id for (lease_id, _p) in utility_billing.locked_keys(db, lease_ids, [period])}
@@ -114,7 +104,7 @@ def meter_sheet(
             "segment_start": seg_start.isoformat(),
             "water": _water_cell(lease, water_map.get(lease.id), current_map.get((lease.id, "water")),
                                  water_prices, paid_set, partial_month),
-            "electric": _cell(room, lease, "electric", period, seg_start, current_map, chain_map, paid_set, warning_contexts.get(lease.id)),
+            "electric": _cell(room, lease, "electric", current_map, previous, paid_set, warning_contexts.get(lease.id)),
         }
         rows.append(row)
     rows.sort(key=lambda r: (r["courtyard_name"] or "", r["room_no"], r["segment_start"]))
@@ -148,17 +138,10 @@ def _water_cell(lease: Lease, charge: WaterCharge | None, legacy: MeterReading |
     }
 
 
-def _cell(room: Room, lease: Lease, mtype: str, period: str, seg_start: date,
-          current_map: dict, chain_map: dict, paid_set: set, warning_context: dict | None) -> dict:
+def _cell(room: Room, lease: Lease, mtype: str, current_map: dict, previous: dict,
+          paid_set: set, warning_context: dict | None) -> dict:
     current = current_map.get((lease.id, mtype))
-    if current is not None:
-        prev_value = current.previous_reading
-    else:
-        prev_value = None
-        for r in chain_map.get((room.id, mtype), []):
-            # 本月里只取本段开始之前的读数（上一任终读）；上月及更早的全取
-            if r.billing_month < period or r.reading_date < seg_start:
-                prev_value = r.reading
+    prev_value = current.previous_reading if current is not None else previous.get(lease.id)
     return {
         "reading": float(current.reading) if current else None,
         "previous_reading": float(prev_value) if prev_value is not None else None,
@@ -181,9 +164,19 @@ def batch_create(body: MeterBatchIn, request: Request, db: Session = Depends(get
     return run_lease_write(db, lambda: _batch_create(body, request, db, user))
 
 
-def _batch_create(body: MeterBatchIn, request: Request, db: Session, user):
+def _append_warning(warnings, record, room_no, contexts):
+    warning = utility_billing.reading_warning_for_context(record, contexts.get(record.lease_id))
+    if warning:
+        warnings.append({
+            "room_id": record.room_id, "room_no": room_no, "lease_id": record.lease_id,
+            "meter_type": record.meter_type, **warning,
+        })
+
+
+def _validate_batch(body: MeterBatchIn, db: Session):
     # 同一批次内同一房间同一表（同一段）只允许一条，重复行会在唯一约束上炸 500，先给出明确 400
     seen = set()
+    resolved_lease_ids = set()
     for item in body.items:
         # 先按读数日期解析合同段，再做批次重复检查。只用请求里的 lease_id
         # 会把同房同表、不同日期的两段自动归属读数都视成 (room, meter, None)
@@ -199,6 +192,8 @@ def _batch_create(body: MeterBatchIn, request: Request, db: Session, user):
                 # 归属错误由下面逐行处理；这里保留请求里的合同 id，避免把两条
                 # 本来各自非法的行误判成同一段后遮掉原始错误。
                 resolved_lease_id = item.lease_id
+            if resolved_lease_id is not None:
+                resolved_lease_ids.add(resolved_lease_id)
         key = (item.room_id, item.meter_type, resolved_lease_id)
         if key in seen:
             raise AppError(400, "批量提交中存在同一房间同一表的多条读数，请合并为一条", METER_BATCH_CONFLICT)
@@ -218,21 +213,23 @@ def _batch_create(body: MeterBatchIn, request: Request, db: Session, user):
             seg = meter_chain.segment(db, room.id, "water", body.period, seg_lease)
         utility_billing.reject_new_water_reading(seg)
     # 批量保存的核对参考一次性取出；不要在每条读数成功后各查一次合同与历史链。
-    resolved_lease_ids = set()
-    for item in body.items:
-        room = db.get(Room, item.room_id)
-        if room is None:
-            continue
-        try:
-            resolved = utility_billing.resolve_lease(db, room, body.period, item.reading_date or today(), item.lease_id)
-        except HTTPException:
-            resolved = item.lease_id
-        if resolved is not None:
-            resolved_lease_ids.add(resolved)
     warning_leases = db.query(Lease).filter(Lease.id.in_(resolved_lease_ids)).all() if resolved_lease_ids else []
-    warning_contexts = utility_billing.reading_warning_contexts(db, warning_leases, "electric", body.period)
+    return utility_billing.reading_warning_contexts(db, warning_leases, "electric", body.period)
+
+
+def _batch_create(body: MeterBatchIn, request: Request, db: Session, user):
+    batch = utility_billing.try_append_electric(db, body.period, body.items, user.id, today())
+    if batch is None:
+        inserted, warning_contexts = {}, _validate_batch(body, db)
+    else:
+        inserted, warning_contexts = batch
     created, updated, errors, warnings = 0, 0, [], []
     for item in body.items:
+        if item.room_id in inserted:
+            record, room_no = inserted[item.room_id]
+            created += 1
+            _append_warning(warnings, record, room_no, warning_contexts)
+            continue
         room = db.get(Room, item.room_id)
         if room is None:
             errors.append({"room_id": item.room_id, "lease_id": item.lease_id, "meter_type": item.meter_type, "error": "房间不存在"})
@@ -255,15 +252,7 @@ def _batch_create(body: MeterBatchIn, request: Request, db: Session, user):
                 created += 1
             else:
                 updated += 1
-            warning = utility_billing.reading_warning_for_context(record, warning_contexts.get(seg_lease))
-            if warning:
-                warnings.append({
-                    "room_id": item.room_id,
-                    "room_no": room.room_no,
-                    "lease_id": seg_lease,
-                    "meter_type": item.meter_type,
-                    **warning,
-                })
+            _append_warning(warnings, record, room.room_no, warning_contexts)
         except HTTPException as e:
             errors.append({
                 "room_id": item.room_id, "room_no": room.room_no, "lease_id": seg_lease,

@@ -10,7 +10,7 @@ from decimal import Decimal
 
 import pytest
 from openpyxl import load_workbook
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from conftest import bills_of, deposit_bill_of, month_str, pay_off, STAFF_PASSWORD, TODAY, travel_to
@@ -25,6 +25,7 @@ from tests.lease_helpers import (
 )
 
 from app.domain import clock as clock_module, overdue
+from app.core.database import engine
 from app.domain.charges import Charges
 from app.domain.clock import FrozenClock
 from app.models.models import Bill, Lease
@@ -445,6 +446,28 @@ def test_is_overdue_python_matches_not_chased_rule():
     assert overdue.is_overdue(same, limit, lease) is True
     live = Lease(status="active", checkout_date=None)
     assert overdue.is_overdue(rent, limit, live) is True
+
+
+@needs_frozen_today
+def test_generate_batches_numbers_and_inserts_only_for_new_bills(client, admin, base_data):
+    for i, rid in enumerate((base_data["room1"], base_data["room2"])):
+        tenant = base_data["tenant_id"] if not i else _tenant(client, admin, "李四")
+        _sign(client, admin, rid, tenant, "2026-09-01", "2027-08-31")
+    writes = []
+
+    def observe(conn, cursor, statement, params, context, many):
+        if statement.lower().startswith(("insert into sys_sequence ", "insert into bill ")):
+            writes.append((statement.split()[2], many))
+
+    event.listen(engine, "before_cursor_execute", observe)
+    try:
+        batch = _generate(client, admin, "2026-09")
+        assert [row["bill_no"] for row in batch["created"]] == ["ZD20260929001", "ZD20260929002"]
+        assert _generate(client, admin, "2026-09")["created_count"] == 0
+    finally:
+        event.remove(engine, "before_cursor_execute", observe)
+    assert writes == [("sys_sequence", False), ("bill", True)]
+    _invariants_ok(client, admin)
 
 
 @pytest.mark.usefixtures("frozen_day_0929")

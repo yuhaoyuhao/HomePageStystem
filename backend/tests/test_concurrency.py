@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.models.models import Tenant, SysSequence
 from app.utils.crypto import digest
-from app.utils.seq import next_no
+from app.utils.seq import next_no, next_numbers
 
 # 与 conftest 同源：DATABASE_URL 已被 conftest 指到专属测试库
 import os
@@ -51,6 +51,19 @@ def test_next_no_concurrent_first_of_day_no_deadlock(client, admin):
     assert len(set(results)) == 2, "单号必须唯一"
     # 当日首号从 001 起：INSERT 分支若没设 LAST_INSERT_ID 会读到连接上的陈旧值
     assert sorted(results) == [f"HT{TODAY.strftime('%Y%m%d')}001", f"HT{TODAY.strftime('%Y%m%d')}002"]
+
+
+def test_batch_numbers_share_sequence_with_single_and_rollback(client):
+    key = f"ZD{TODAY:%Y%m%d}"
+    with _new_session() as db:
+        assert next_numbers(db, "ZD", 0) == []
+        assert db.get(SysSequence, key) is None
+        assert next_numbers(db, "ZD", 3) == [key + s for s in ("001", "002", "003")]
+        db.commit()
+        assert next_numbers(db, "ZD", 2) == [key + "004", key + "005"]
+        db.rollback()
+        assert next_no(db, "ZD") == key + "004"
+        assert next_numbers(db, "ZD", 996)[-1] == key + "1000"
 
 
 def test_concurrent_tenant_create_dedupes(client, admin):
