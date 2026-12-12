@@ -48,8 +48,6 @@ from ...services.settings import (
 from ...utils.timez import now
 from ...domain import limits
 
-router = APIRouter(tags=["系统管理"])
-
 user_router = APIRouter(prefix="/users", tags=["用户管理"])
 log_router = APIRouter(prefix="/logs", tags=["操作日志"])
 config_router = APIRouter(prefix="/config", tags=["系统参数"])

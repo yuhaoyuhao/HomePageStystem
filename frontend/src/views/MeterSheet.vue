@@ -299,7 +299,6 @@ const moveRowOrder = (delta) => {
   const targetIndex = currentIndex + delta
   if (targetIndex < 0 || targetIndex >= orderedRows.value.length) return
   const keys = orderedRows.value.map(rowOrderValue)
-  const currentKey = keys[currentIndex], targetKey = keys[targetIndex]
   // 先用当前可见列表补齐所有房间，再交换相邻项；不能只把当前/目标两项
   // 追加到空数组，否则第一户下移会跳到整张表最前面。
   const next = [...keys]

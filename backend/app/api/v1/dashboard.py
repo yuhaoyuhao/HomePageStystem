@@ -28,8 +28,8 @@ OPEN_REPAIR_STATUSES = ["pending", "processing"]
 def _aging_sql(db: Session, limit_date: date, today_: date, grace: int) -> list[dict]:
     """Aggregate aging buckets in SQL instead of loading every overdue bill.
 
-    The bucket boundaries match ``domain.overdue.aging``. This keeps the dashboard
-    payload bounded while the detailed overdue list remains capped at ten rows.
+    Use ``domain.overdue.AGING_BUCKETS`` for the full set of overdue bills,
+    even though the detailed list is capped at ten rows.
     """
     days = func.datediff(today_, Bill.due_date) - max(grace, 0)
     cases = []

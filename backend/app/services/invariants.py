@@ -580,11 +580,6 @@ def _consistent_snapshot(db):
     if isinstance(bind, Connection) or not isinstance(bind, Engine):
         yield db
         return
-    if bind.url.get_backend_name() == "sqlite":
-        # SQLite test doubles do not provide the MySQL snapshot semantics this
-        # adapter is intended to verify; keep their injected Session intact.
-        yield db
-        return
     snapshot_engine = _snapshot_engines.get(bind.url)
     if snapshot_engine is None:
         snapshot_engine = create_engine(
@@ -649,18 +644,10 @@ def forget_summary(db) -> None:
     # SysState is shared by all workers. Changing this version invalidates each
     # worker's local cache on its next dashboard request without another service.
     version = str(_time_module.time_ns())
-    bind = db.get_bind()
-    if getattr(getattr(bind, "dialect", None), "name", None) == "mysql":
-        db.execute(text(
-            "INSERT INTO sys_state (`key`, `value`) VALUES (:key, :value) "
-            "ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)"
-        ), {"key": INTEGRITY_CACHE_VERSION_KEY, "value": version})
-    else:
-        row = db.get(SysState, INTEGRITY_CACHE_VERSION_KEY)
-        if row is None:
-            db.add(SysState(key=INTEGRITY_CACHE_VERSION_KEY, value=version))
-        else:
-            row.value = version
+    db.execute(text(
+        "INSERT INTO sys_state (`key`, `value`) VALUES (:key, :value) "
+        "ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)"
+    ), {"key": INTEGRITY_CACHE_VERSION_KEY, "value": version})
     db.commit()
 
 

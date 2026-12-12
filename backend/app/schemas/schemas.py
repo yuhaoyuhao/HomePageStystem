@@ -254,7 +254,7 @@ class CheckoutIn(BaseModel):
 
 # ---------- 抄表 ----------
 # 账期月份统一校验：既限格式也限真实月份范围（2026-13 之类直接 422）。
-# 年份只允许 20xx（limits.PERIOD_MIN ~ PERIOD_MAX）：0000-01 曾过校验后 date(0,1,1) 500（U-13）
+# 年份只允许 20xx，避免 0000-01 通过校验后在 date(0,1,1) 处报错（U-13）
 PERIOD_PATTERN = limits.PERIOD_PATTERN
 
 

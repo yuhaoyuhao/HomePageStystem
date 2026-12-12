@@ -18,7 +18,7 @@
 * **续约承接 / 到期月重算（超期占用单）** → `services/overstay.py`。
 * **退租结算** → `services/lease_checkout.py`。
 * **到账月收入（流水分桶、多缴冲回）** → `services/income.py`。
-* **应缴日** → `domain/periods.due_date`；**账龄分桶** → `domain/overdue.aging`。
+* **应缴日** → `domain/periods.due_date`，**账龄区间** → `domain/overdue.AGING_BUCKETS`。
 
 剩下的这些都在这里，因为它们共享同一件事：读合同 → 写账单。
 """

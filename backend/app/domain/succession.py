@@ -12,7 +12,3 @@ SUCCESSOR_GAP_DAYS = 1
 def successor_start(predecessor_end: date) -> date:
     """The only valid start date for a successor contract."""
     return predecessor_end + timedelta(days=SUCCESSOR_GAP_DAYS)
-
-
-def is_successor(candidate_start: date, predecessor_end: date) -> bool:
-    return candidate_start == successor_start(predecessor_end)

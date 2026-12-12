@@ -82,7 +82,6 @@ export const refundPayment = (billId, paymentId, data) => request.post(`/bills/$
 export const createReceipt = (id, paymentId) => request.post(`/bills/${id}/receipt`, paymentId ? { payment_id: paymentId } : {})
 export const revokeReceipt = (code, data = {}) => request.post(`/receipts/${code}/revoke`, data)
 export const reissueReceipt = (id, data = {}) => request.post(`/bills/${id}/receipt/reissue`, data)
-export const reissueReceiptByCode = (code, data = {}) => request.post(`/receipts/${code}/reissue`, data)
 export const listReceiptStatus = (id, paymentId) => request.get(`/bills/${id}/receipts`, { params: paymentId ? { payment_id: paymentId } : undefined })
 export const getPublicReceipt = (code) => request.get(`/public/receipts/${code}`, { silent: true, skipAuth: true })
 // 导出走 axios blob（带 Authorization 头）；window.open 裸 URL 会 401。

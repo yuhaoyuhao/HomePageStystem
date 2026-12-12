@@ -51,8 +51,6 @@ BATCH_MAX = 2000
 DATE_MIN = date(2000, 1, 1)
 DATE_MAX = date(2099, 12, 31)
 # 账期（"YYYY-MM"）与 DATE_MIN / DATE_MAX 同一范围：年份只允许 20xx
-PERIOD_MIN = DATE_MIN.strftime("%Y-%m")
-PERIOD_MAX = DATE_MAX.strftime("%Y-%m")
 PERIOD_PATTERN = r"^20\d{2}-(0[1-9]|1[0-2])$"
 DATE_RANGE_TEXT = f"{DATE_MIN.isoformat()} ~ {DATE_MAX.isoformat()}"
 

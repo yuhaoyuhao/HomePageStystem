@@ -45,19 +45,3 @@ AGING_BUCKETS: tuple[tuple[str, int, int], ...] = (
     ("61-90天", 61, 90),
     ("90天以上", 91, 10**9),
 )
-
-
-def aging(bills, today: date, grace_days: int = 0) -> list[dict]:
-    """账单按账龄分桶：[{label, min, max, count, amount}]。"""
-    buckets = [{"label": label, "min": lo, "max": hi, "count": 0, "amount": 0.0} for label, lo, hi in AGING_BUCKETS]
-    for bill in bills:
-        days = days_overdue(bill, today, grace_days)
-        if days <= 0:
-            continue
-        remaining = float(bill.amount_due - bill.amount_received)
-        for bucket in buckets:
-            if bucket["min"] <= days <= bucket["max"]:
-                bucket["count"] += 1
-                bucket["amount"] = round(bucket["amount"] + remaining, 2)
-                break
-    return buckets
