@@ -2,7 +2,7 @@
 from collections.abc import Iterable
 from datetime import date
 
-from sqlalchemy import and_, func
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from ..domain.enums import OCCUPYING_LEASE_STATUSES
@@ -13,6 +13,16 @@ from ..models.models import Lease, Room
 def checked_out_clause(lease_model):
     """数据库侧的 `domain.occupancy.checked_out`。"""
     return and_(lease_model.checkout_date.isnot(None), lease_model.checkout_date >= lease_model.start_date)
+
+
+def next_occupant(db: Session, lease: Lease, through: date) -> Lease | None:
+    """原租期之后已安排的第一份合同，排除从未入住的取消记录。"""
+    if through <= lease.end_date:
+        return None
+    return db.query(Lease).filter(
+        Lease.room_id == lease.room_id, Lease.start_date > lease.end_date, Lease.start_date <= through,
+        or_(Lease.status.in_(OCCUPYING_LEASE_STATUSES), checked_out_clause(Lease)),
+    ).order_by(Lease.start_date, Lease.id).first()
 
 
 def current_leases(db: Session, by: str, ids: Iterable[int], *options) -> dict[int, Lease]:

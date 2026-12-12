@@ -56,9 +56,9 @@ from ..domain.charges import Charges, q2
 from ..domain.enums import DEPOSIT_OFFSET_PAY_METHOD
 from ..models.models import Bill, Lease, PaymentRecord
 from ..utils import timez
-from ..utils.seq import next_no
+from ..utils.seq import issued_on, next_no
 from ..utils.timez import now
-from .locks import lock_bill
+from .locks import lock_bill, lock_lease_bills
 from .ordinary_refund import RefundEffect, allocate_refund_buckets, plan_refund
 from . import bill_state, ledger
 
@@ -100,7 +100,7 @@ def paid_at_floor(bill: Bill, direction: str) -> tuple[date, str] | None:
     - **收款**：min(合同签约日, 起租日)。签约当天就收待生效合同的押金（起租日在后）是正常业务，
       以前一律卡起租日，签约当天显式传 paid_at 被拒（T2u 待确认 5）。签约日为空的历史合同取起租日。
     - **退款**：该押金退还单的开单日。退租结算开的单 = 退租日（`lease.checkout_date`）；取消合同
-      （退租日记在起租日前一天、早于起租日，从未入住）开的单 = 取消当天，即单子的应缴日。
+      （退租日记在起租日前一天、早于起租日，从未入住）开的单 = 取消当天，取不可变的单号业务日期。
       退款不可能早于退还单存在（T2u 待确认 6：9/10 退租、退款填 9/5 以前也收）。
     """
     lease = bill.lease
@@ -111,7 +111,7 @@ def paid_at_floor(bill: Bill, direction: str) -> tuple[date, str] | None:
             return lease.sign_date, "合同签约日"
         return lease.start_date, "合同起租日"
     if not occupancy.checked_out(lease):
-        return bill.due_date, "押金退还单开单日"
+        return issued_on(bill.bill_no, "ZD") or bill.created_at.date(), "押金退还单开单日"
     return lease.checkout_date, "押金退还单开单日（退租日）"
 
 
@@ -375,6 +375,21 @@ def refundable_receipts(bill: Bill) -> dict[int, Decimal]:
         for record in bill.payments if _cash_receipt(record)
         and not (closed and record.settlement_reserved is None)
     }
+
+
+def mark_renewal_cash(db: Session, lease_id: int) -> None:
+    """续约收口时，未参与转抵的可追溯原收款仍可退款。保留已有占用额。"""
+    db.flush()
+    bills = lock_lease_bills(db, [lease_id])
+    ids = [b.id for b in bills if bill_kind.of(b.type).counts_as_income and b.status != "voided"]
+    if not ids:
+        return
+    for record in db.query(PaymentRecord).filter(
+        PaymentRecord.bill_id.in_(ids), PaymentRecord.settlement_reserved.is_(None)
+    ):
+        if _cash_receipt(record) and record.income_allocation is not None:
+            record.settlement_reserved = Decimal("0")
+    db.flush()
 
 
 def reserve_checkout_cash(db: Session, lease_id: int | None, used: dict[int, Decimal]) -> None:

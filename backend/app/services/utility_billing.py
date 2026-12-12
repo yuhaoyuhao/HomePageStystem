@@ -541,6 +541,9 @@ def _save_reading(
             billing_month=period,
         )
         db.add(record)
+    elif record.reading != value or (reading_date is not None and record.reading_date != reading_date):
+        # 人工更正后的空置读数已不再是误签时的原始输入，取消合同不得自动删除。
+        record.baseline_lease_id = None
     record.reading = value
     record.previous_reading = prev_value
     record.usage_amount = usage
@@ -560,6 +563,18 @@ def _save_reading(
     _sync_carrier(db, room.id, period, record.lease_id)
     if cascade:
         _sync_carrier(db, room.id, nxt.billing_month, nxt.lease_id)
+    return record
+
+
+def record_baseline(db: Session, room: Room, lease: Lease, value: Decimal, operator_id: int | None):
+    """签约已持有房间锁，补早期基数时也要校验并联动后面已有的读数。"""
+    when, period = meter_chain.baseline_slot(lease.start_date)
+    if meter_chain.segment(db, room.id, "electric", period, None) is not None:
+        raise AppError(400, f"{period} 已有空置期电表读数，请先核对读数日期", METER_READING_DUPLICATE)
+    record = _save_reading(db, room, "electric", period, value, record=None, lease_id=None,
+                           reading_date=when, operator_id=operator_id)
+    record.baseline_lease_id = lease.id
+    db.flush()
     return record
 
 

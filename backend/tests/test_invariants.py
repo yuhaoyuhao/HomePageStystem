@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.database import engine
 
 CHECK_KEYS = {
+    "overlapping_rent",
     "bill_due",
     "received_sum",
     "amount_bounds",

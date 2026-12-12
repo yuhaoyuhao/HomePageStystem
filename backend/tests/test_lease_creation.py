@@ -238,31 +238,33 @@ def test_concurrent_signing_same_room_still_one_wins_with_overlap_400(client, ad
     assert loser.json()["error"] == "lease_overlap"
 
 
+@pytest.mark.usefixtures("frozen_day_0929")
 def test_concurrent_renewals_with_generate_never_return_500(client, admin, base_data):
     """3 份不相干合同同时续约，同时还有 2 个出账请求：全部 200，每份合同恰好一份接续合同。"""
     for rnd in range(3):
-        y = 2045 + rnd
         leases = []
         for i in range(3):
             room = _room(client, admin, base_data, f"G2R{rnd}{i}")
             tenant = _tenant(client, admin, f"并发续约{rnd}{i}")
-            leases.append(_sign(client, admin, room, tenant, f"{y}-01-01", f"{y}-12-31"))
+            lease = _sign(client, admin, room, tenant, "2026-09-01", "2026-12-31")
+            assert lease["status"] == "active"
+            leases.append(lease)
 
         def renew(lease_id):
-            return client.post(f"/api/v1/leases/{lease_id}/renew", headers=admin, json={"end_date": f"{y + 1}-06-30"})
+            return client.post(f"/api/v1/leases/{lease_id}/renew", headers=admin, json={"end_date": "2027-06-30"})
 
         def generate(period):
             return client.post("/api/v1/bills/generate", headers=admin, json={"period": period})
 
         jobs = [("renew", renew, (l["id"],)) for l in leases]
-        jobs += [("generate", generate, (f"{y}-{m:02d}",)) for m in (1, 2)]
+        jobs += [("generate", generate, (period,)) for period in ("2026-09", "2026-10")]
         results = _concurrent(jobs)
         assert not _bad(results), _bad(results)
         db = SessionLocal()
         try:
             for lease in leases:
                 assert db.query(Lease).filter(
-                    Lease.room_id == lease["room_id"], Lease.start_date == date(y + 1, 1, 1)
+                    Lease.room_id == lease["room_id"], Lease.start_date == date(2027, 1, 1)
                 ).count() == 1
         finally:
             db.close()

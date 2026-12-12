@@ -404,3 +404,11 @@ export function applyEnums(meta) {
     }
   }
 }
+
+export function skippedBillsMessage(result) {
+  const rows = result?.skipped || []
+  const count = rows.length || result?.skipped_count
+  if (!count) return ''
+  const reasons = rows.map(row => `${row.lease_no || '合同'}（${row.reason || '已跳过'}）`)
+  return `有 ${count} 份合同未出账，${reasons.join('，') || '请到账单管理核对'}`
+}

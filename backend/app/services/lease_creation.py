@@ -24,8 +24,8 @@
 
 入住电表读数（新签才有）也在这里：签约时填的、这间房读数链上的**第一条**电表读数，
 只当基数，让入住后第一次正式抄表有「上次读数」、当月电费照常能算。读数怎么入链
-（落在起租日前一天的空置段、不计费）归 `meter_chain`；本函数只管「该不该记」——
-房间读数链上已有任何电表读数就拒绝（入住读数沿用链上最新一条，不需要再填）。
+由 `meter_chain` 定位、`utility_billing` 写入并联动后续读数。
+起租当日或之前已有读数就沿用。只有未来读数时可补更早的基数。
 
 事务约定：**本函数不 commit、不 rollback**。是否提交、失败要不要回滚，由调用方决定——
 页面签约要在同一个事务里建租客，导入要逐行收集错误后整批提交。
@@ -42,8 +42,10 @@ from ..core.errors import (
     LEASE_CYCLE_UNSUPPORTED,
     LEASE_DATE_INVALID,
     LEASE_FIXED_FEE_UNSUPPORTED,
+    LEASE_HAS_SUCCESSOR,
     LEASE_NOT_FOUND,
     LEASE_NOT_PENDING,
+    LEASE_PENDING_NO_RENEW,
     INITIAL_READING_NOT_NEEDED,
     LEASE_OVERLAP,
     LEASE_TERMINATED_NO_RENEW,
@@ -64,14 +66,14 @@ from ..utils.seq import next_no
 from ..utils.timez import today as _today
 from . import bill_state
 from . import deposit_settlement
-from . import meter_chain
+from . import meter_chain, payment_service, water_fee
 from . import locks
 from . import succession
 from .locks import lock_for_signing, lock_lease, lock_leases
 from .bill_service import create_deposit_bill
-from .overstay import hand_over_overstay
-from .utility_billing import unit_price
-from .occupancy import checked_out_clause, sync_rooms
+from .overstay import hand_over_overstay, reprice_expiry_month
+from . import utility_billing
+from .occupancy import checked_out_clause, next_occupant, sync_rooms
 from .settings import electric_deposit_default
 
 
@@ -193,8 +195,8 @@ def create_lease(
     上线前就已签好的老合同，电费押金按「补开」流程统一处理，不在导入时静默开 300。
 
     `initial_electric_reading`：入住电表读数（度），None = 不记。只页面新签用，导入不传。
-    在行锁内判：这间房读数链上已有任何电表读数 → 400 `initial_reading_not_needed`；
-    没有才记成链上第一条读数（`meter_chain.record_baseline`），与合同同事务，任一步失败整体回滚。
+    在行锁内判：起租日或之前已有电表读数 → 400 `initial_reading_not_needed`；
+    没有才记成链上第一条读数（`utility_billing.record_baseline`），与合同同事务，任一步失败整体回滚。
     """
     check_terms(
         payment_cycle=payment_cycle, fixed_fees=fixed_fees, dates=(start_date, end_date, sign_date),
@@ -246,9 +248,7 @@ def create_lease(
     db.add(lease)
     db.flush()
     if initial_reading is not None:
-        meter_chain.record_baseline(
-            db, room.id, "electric", initial_reading, start_date, unit_price(room, "electric"), operator_id
-        )
+        utility_billing.record_baseline(db, room, lease, initial_reading, operator_id)
     # 房态由合同派生（ADR-0003），房态与押金账单都不在路由里各写一遍
     sync_rooms(db, [room.id])
     # 押金账单：让押金和租金一样有应收 / 实收记录，退租时按实收金额退（ADR-0005）
@@ -269,7 +269,7 @@ def _fmt_reading(value: Decimal) -> str:
 
 
 def _check_initial_reading(db: Session, room: Room, value: Decimal | None, start_date: date) -> Decimal | None:
-    """入住电表读数：该记就返回量化后的值，不记返回 None；不该填（链上已有读数）抛 400。
+    """入住电表读数：该记就返回量化后的值，不记返回 None；不该填（起租日或之前已有读数）抛 400。
 
     调用方已持有该房行锁；这里用加锁读看最新已提交的读数链（理由同 find_overlaps：
     普通读停在拿锁之前的快照，看不到并发抄表刚提交的读数）。
@@ -285,7 +285,7 @@ def _check_initial_reading(db: Session, room: Room, value: Decimal | None, start
             422, f"起租日 {start_date} 太早，入住读数的日期（前一天）超出合理范围（{limits.DATE_RANGE_TEXT}）",
             DATE_OUT_OF_RANGE,
         )
-    last = meter_chain.latest(db, room.id, "electric", lock=True)
+    last = meter_chain.latest(db, room.id, "electric", lock=True, through=start_date)
     if last is not None:
         raise AppError(
             400,
@@ -314,11 +314,6 @@ def electric_deposit_amount(db: Session, requested: Decimal | None) -> Decimal:
 # 备注追加的所有者在 utils/text.py（bill_service 也要用，放这里会循环导入）；
 # 这里保留名字，供 leases.py 等现有调用方使用。
 from ..utils.text import append_remark  # noqa: E402,F401
-
-
-# 能续约的原合同状态 = 还占着（或将占着）房间的状态：到期未办退租的同样允许
-# （人没搬走，只是合同过期了）。与 domain/succession 判「接续合同」用的是同一组
-RENEWABLE_STATUSES = tuple(OCCUPYING_LEASE_STATUSES)
 
 
 def create_renewal(
@@ -363,7 +358,9 @@ def create_renewal(
         raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
     lock_for_signing(db, lease.room_id, lease.tenant_id)
     lease = lock_lease(db, lease_id)
-    if lease.status not in RENEWABLE_STATUSES:
+    if lease.status == "pending":
+        raise AppError(400, "待生效的合同不能续约", LEASE_PENDING_NO_RENEW)
+    if lease.status not in OCCUPYING_LEASE_STATUSES:
         raise AppError(400, "已退租的合同不能续约", LEASE_TERMINATED_NO_RENEW)
 
     if lease.end_date >= limits.DATE_MAX:
@@ -374,24 +371,7 @@ def create_renewal(
     if end_date <= start_date:
         raise AppError(400, "续约结束日期必须晚于原合同结束日期的次日", RENEW_DATE_INVALID)
 
-    # 续约幂等：同房同客已存在「起租日 = 原合同结束次日」的接续合同时拒绝，
-    # 否则连点两次续约会出两份并行新约，到期日双双转 active 后同账期双份租金
-    # 「接续」口径与 services/succession.has_successor_clause 相同（同房同客、起租日 = 结束日
-    # 次日、状态在 OCCUPYING 内），但这里要的是那份合同本身（报错要给出单号）且必须是
-    # 加锁读，EXISTS 子句给不了，所以就地查。
-    # 加锁读：理由见 find_overlaps——普通读看的是拿锁之前的快照，并发续约的后到者
-    # 会看不到前者刚提交的接续合同
-    successor = locks.for_update(
-        db,
-        db.query(Lease).filter(
-            Lease.room_id == lease.room_id,
-            Lease.tenant_id == lease.tenant_id,
-            Lease.start_date == start_date,
-            Lease.status.in_(RENEWABLE_STATUSES),
-        ),
-        locks.LEASE,
-        read=True,
-    ).first()
+    successor = succession.successor_of(db, lease, lock=True)
     if successor is not None:
         raise AppError(400, f"该合同已续约（{successor.lease_no}），不能重复操作", RENEW_DUPLICATE)
 
@@ -430,6 +410,11 @@ def create_renewal(
         remark=remark or f"由合同 {lease.lease_no} 续约",
         status=occupancy.initial_lease_status(start_date, end_date, today_),
     )
+    if periods.is_overstaying(new_lease):
+        later = next_occupant(db, new_lease, periods.period_range(today_.strftime("%Y-%m"))[1])
+        if later:
+            raise AppError(400, f"补续约将与同房合同 {later.lease_no} 的入住日期冲突，请先核对交接日期",
+                           LEASE_OVERLAP)
     db.add(new_lease)
     db.flush()
 
@@ -439,6 +424,7 @@ def create_renewal(
         lease.checkout_date = lease.end_date
         lease.remark = append_remark(lease.remark, f"已由 {new_lease.lease_no} 续约接续")
         hand_over_overstay(db, lease, new_lease, operator_id)
+        payment_service.mark_renewal_cash(db, lease.id)
 
     # 押金沿接续链继承、不重复收取；续约上调押金时只就差额开一张押金单
     # （下调不自动退：退租时按实收押金结算，多收的押金在那时一并退还）
@@ -538,6 +524,17 @@ def cancel_pending(db: Session, lease: Lease) -> dict:
     """
     if lease.status != "pending":
         raise AppError(400, "只有未生效的合同可以取消，已生效的请走退租结算", LEASE_NOT_PENDING)
+    successor = succession.successor_of(db, lease, lock=True)
+    if successor is not None:
+        raise AppError(
+            409,
+            f"该合同有接续合同 {successor.lease_no}（{successor.start_date} 起），请先取消接续合同",
+            LEASE_HAS_SUCCESSOR,
+        )
+    before_start = periods.month_add(lease.start_date.strftime("%Y-%m"), -1)
+    water_fee.purge_after(db, lease.id, before_start)
+    meter_chain.detach_after(db, lease.id, before_start)
+    meter_chain.discard_unused_baseline(db, lease)
     today_ = _today()
     deposit_received = Decimal("0")
     overpaid = Decimal("0")
@@ -577,4 +574,11 @@ def cancel_pending(db: Session, lease: Lease) -> dict:
     lease.checkout_date = occupancy.never_occupied_checkout(lease.start_date)
     lease.remark = append_remark(lease.remark, "合同取消（未生效）")
     sync_rooms(db, [lease.room_id])
+    # 若先前因这份预订而暂停了同月到期单的重算，撤订后重新核对其余交接。
+    first, _ = periods.period_range(lease.start_date.strftime("%Y-%m"))
+    for previous in db.query(Lease).filter(
+        Lease.room_id == lease.room_id, Lease.status == "expired",
+        Lease.end_date >= first, Lease.end_date < lease.start_date,
+    ):
+        reprice_expiry_month(db, previous)
     return {"refund": refund if refund > 0 else Decimal("0"), "overpaid": overpaid}

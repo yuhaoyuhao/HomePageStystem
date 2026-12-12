@@ -83,6 +83,7 @@ def _concurrent(jobs) -> list:
     ts = [threading.Thread(target=wrap, args=j) for j in jobs]
     [t.start() for t in ts]
     [t.join(timeout=180) for t in ts]
+    assert len(out) == len(jobs), "存在未返回的并发请求"
     return out
 
 
@@ -102,9 +103,13 @@ def test_concurrent_renewals_with_generate_never_return_500(env):
     """两份不相干合同同时续约，同时还有人在出账：期望全部 200。做 8 轮、每轮 3 个续约 + 2 个出账。"""
     bad = []
     for _ in range(8):
-        y = env.next_year()
-        base = [_mk(env, y) for _ in range(3)]
+        y = 2030  # 履行中的合同，避免跨入 2035 年无合同的空账期
+        base = [env.lease(date(2026, 9, 1), date(y, 12, 31), "1000") for _ in range(3)]
         jobs = [("renew", env.renew, (l["id"], date(y + 1, 6, 30))) for l in base]
         jobs += [("generate", env.generate, (per(y, m),)) for m in (1, 2)]
-        bad += [(n, r.status, r.text[:160]) for n, r in _concurrent(jobs) if r.status != 200]
+        results = _concurrent(jobs)
+        bad += [(n, r.status, r.text[:160]) for n, r in results if r.status != 200]
+        for lease in base:
+            keys = [(b["type"], b["period"]) for b in env.bills(lease["id"])]
+            assert sorted(keys) == [("rent", per(y, 1)), ("rent", per(y, 2))]
     assert not bad, f"{len(bad)} 个并发请求失败：{bad[:2]}"

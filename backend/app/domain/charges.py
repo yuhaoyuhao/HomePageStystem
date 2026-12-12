@@ -130,6 +130,15 @@ class Charges:
     def total(self) -> Decimal:
         return q2(sum(self._items.values(), Decimal("0")))
 
+    def limit_waivers(self) -> "Charges":
+        """重算后减免至多抵清应收。保留退款流水，只缩减超出本单的新减免额。"""
+        for key in ("discount", "refund_discount"):
+            if self.total() >= 0:
+                break
+            if self.get(key) < 0:
+                self.set(key, min(Decimal("0"), self.get(key) - self.total()))
+        return self
+
     def has_utility(self) -> bool:
         return any(self._items.get(k, Decimal("0")) > 0 for k in UTILITY_KEYS)
 

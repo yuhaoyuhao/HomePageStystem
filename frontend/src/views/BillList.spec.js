@@ -1040,3 +1040,43 @@ describe('BillList 账期月柱', () => {
     wrapper.unmount()
   })
 })
+
+it('管理员刷新后仍能重签已撤销的整单收据', async () => {
+  userMock.isAdmin = true
+  const paid = { ...rent, status: 'paid', amount_received: 1200 }
+  apiMocks.listBills.mockResolvedValue({ items: [paid], total: 1, summary: {} })
+  apiMocks.listReceiptStatus.mockResolvedValue([{ active: false, payment_id: null, code: 'old' }])
+  apiMocks.reissueReceipt.mockResolvedValue({ code: 'replacement' })
+  const wrapper = mount(BillList, { global: { stubs: uiStubs() } })
+  try {
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === '收据').trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === '重签收据').trigger('click')
+    await flushPromises()
+    expect(apiMocks.createReceipt).not.toHaveBeenCalled()
+    expect(apiMocks.reissueReceipt).toHaveBeenCalledWith(paid.id, expect.objectContaining({ code: 'old' }))
+    expect(wrapper.vm.receiptCodeFor(paid.id)).toBe('replacement')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+
+it('收款已撤销但旧单笔收据仍有效时，管理员可直接补作废，不再退款', async () => {
+  userMock.isAdmin = true
+  const bill = { ...rent, amount_received: 0, status: 'unpaid', reversed_receipts: [{ code: 'single', voucher_no: 'SJ123' }] }
+  apiMocks.listBills.mockResolvedValue({ items: [bill], total: 1, summary: {} })
+  confirmAction.mockResolvedValueOnce(true)
+  const wrapper = mount(BillList, { global: { stubs: uiStubs() } })
+  try {
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text().includes('SJ123')).trigger('click')
+    await flushPromises()
+    expect(apiMocks.revokeReceipt).toHaveBeenCalledWith('single', expect.any(Object))
+    expect(apiMocks.refundPayment).not.toHaveBeenCalled()
+    expect(apiMocks.listBills.mock.calls.length).toBeGreaterThan(1)
+  } finally {
+    wrapper.unmount()
+  }
+})

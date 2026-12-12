@@ -304,13 +304,13 @@ def test_renewal_and_import_do_not_take_initial_reading(client, admin, base_data
 def test_failure_after_baseline_rolls_back_lease_tenant_and_reading(client, admin, base_data, monkeypatch):
     """基数写入后任一步失败：合同、新租客、读数整体回滚。"""
     # 在基数写入之后失败：包一层先真写、再抛
-    real = lease_creation.meter_chain.record_baseline
+    real = lease_creation.utility_billing.record_baseline
 
     def write_then_fail(*args, **kwargs):
         real(*args, **kwargs)
         raise AppError(400, "模拟写入后失败", "boom")
 
-    monkeypatch.setattr(lease_creation.meter_chain, "record_baseline", write_then_fail)
+    monkeypatch.setattr(lease_creation.utility_billing, "record_baseline", write_then_fail)
     r = client.post("/api/v1/leases", headers=admin, json={
         "room_id": base_data["room1"],
         "new_tenant": {"name": "回滚客", "phone": "13900000008"},

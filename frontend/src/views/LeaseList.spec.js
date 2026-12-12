@@ -135,7 +135,7 @@ describe('LeaseList 深链筛选与服务端摘要', () => {
 
   it('待生效合同显示「取消合同」而不是「退租」，确认后调用取消接口并刷新', async () => {
     apiMocks.listLeases.mockResolvedValue({ items: [lease({ id: 3, lease_no: 'HT-3', status: 'pending' })], total: 1, summary: {} })
-    apiMocks.cancelLease.mockResolvedValue({})
+    apiMocks.cancelLease.mockResolvedValue({ room_status: 'booked', refund: 800, overpaid: 300 })
     const wrapper = mountView()
     await flushPromises()
     const texts = wrapper.findAll('button').map((button) => button.text())
@@ -150,8 +150,9 @@ describe('LeaseList 深链筛选与服务端摘要', () => {
     feedback.confirmAction.mockResolvedValueOnce(true)
     await wrapper.findAll('button').find((button) => button.text() === '取消合同').trigger('click')
     await flushPromises()
-    expect(feedback.confirmAction).toHaveBeenLastCalledWith(expect.stringContaining('释放房间'), expect.objectContaining({ title: '取消合同' }))
+    expect(feedback.confirmAction).toHaveBeenLastCalledWith(expect.stringContaining('预收租金'), expect.objectContaining({ title: '取消合同' }))
     expect(apiMocks.cancelLease).toHaveBeenCalledWith(3)
+    expect(feedback.notify.success).toHaveBeenCalledWith('合同已取消，房间仍有预订，应退 ¥800.00，其中预收款 ¥300.00，请在退还单登记退款')
     // 时间轴会额外请求一次（带 expiring_within），这里只数分页刷新
     const pageCalls = apiMocks.listLeases.mock.calls.filter(([params]) => !params?.expiring_within)
     expect(pageCalls).toHaveLength(2)

@@ -21,6 +21,7 @@ from ..models.models import Bill, Lease, MeterReading, WaterCharge
 from ..utils.text import append_remark
 from . import bill_state, deposit_settlement, locks
 from .bill_service import create_bill
+from .occupancy import next_occupant
 
 
 def _reprice_rent_line(db: Session, bill: Bill, rent: Decimal, *, basis: str, cut: str) -> str:
@@ -35,10 +36,10 @@ def _reprice_rent_line(db: Session, bill: Bill, rent: Decimal, *, basis: str, cu
     `basis` / `cut` 只进备注：「按{basis}应收…」「{cut}多缴…」（续约是「新合同」「续约降租后」）。
     """
     charges = Charges.of(bill)
-    charges.set("rent", rent)
+    charges.set("rent", rent).limit_waivers()
     received = q2(bill.amount_received or 0)
     total = charges.total()
-    if total == 0 and received == 0:
+    if total == 0 and received == 0 and rent == 0:
         charges.apply_to(bill)
         kept = bill_state.cancel_remaining(db, bill)
         return f"；{basis}该月无租期，" + ("保留收退款记录" if kept else "作废")
@@ -59,6 +60,9 @@ def reprice_expiry_month(db: Session, lease: Lease) -> None:
     状态推进把合同转为到期待退租时、续约承接时调用。已结清后口径变低的单金额不动（交人工退差）。
     """
     period = lease.end_date.strftime("%Y-%m")
+    if periods.is_overstaying(lease) and next_occupant(db, lease, periods.period_range(period)[1]):
+        # 同房已有下一任，等确认交接日再折算，不能自动把原单扩到月底。
+        return
     bill = locks.for_update(
         db,
         db.query(Bill)
@@ -101,9 +105,9 @@ def _split_expiry_month(db: Session, old: Lease, new: Lease, operator_id: int | 
     excess = Decimal("0")
     if old_bill is not None:
         charges = Charges.of(old_bill)
-        charges.set("rent", periods.rent_for_period(old, period))
+        charges.set("rent", periods.rent_for_period(old, period)).limit_waivers()
         total = charges.total()
-        if total != q2(old_bill.amount_due):
+        if charges.items() != Charges.of(old_bill).items() or total != q2(old_bill.amount_due):
             excess = bill_state.reprice_keeping_overpaid(old_bill, charges)
             old_bill.remark = append_remark(
                 old_bill.remark,

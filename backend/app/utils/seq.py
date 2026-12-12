@@ -14,9 +14,22 @@ LAST_INSERT_ID(expr) 把表达式写入连接级变量，随后的 SELECT 只读
 （InnoDB 语义，B-17 订正了以前「不需要任何行锁」的说法）。长事务（整批出账、合同导入、退租
 结算）取号后，同前缀的其他取号要排队到它提交；所以别在取号之后再做耗时的事，锁等太久是 1205。
 """
+from datetime import date
+
 from sqlalchemy import text
 
 from .timez import today
+
+
+def issued_on(number: str, prefix: str) -> date | None:
+    """从系统单号还原取号当天的业务日期。历史非标准单号由调用方处理。"""
+    digits = number.removeprefix(prefix)
+    if not number.startswith(prefix) or len(digits) < 11 or not digits.isdigit():
+        return None
+    try:
+        return date.fromisoformat(digits[:8])
+    except ValueError:
+        return None
 
 
 def next_no(db, prefix: str) -> str:

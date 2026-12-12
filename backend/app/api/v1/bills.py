@@ -25,7 +25,7 @@ from ...models.models import Bill, Lease, Room, Tenant
 from ...schemas.schemas import BillCreateIn, BillGenerateIn, BillUpdateIn, OrdinaryRefundIn, PayIn, RefundIn
 from ...services import income as income_rules  # 本文件有局部变量 income
 from ...services import overdue
-from ...services import refund_adjustment, utility_billing
+from ...services import receipt_service, refund_adjustment, utility_billing
 from ...services.bill_presentation import effective_status, serialize_bill, status_label
 from ...services import bill_service
 from ...services.bill_service import GENERATE_LOG_ACTION, GENERATE_LOG_MODULE, create_bill, generate_bills
@@ -247,8 +247,10 @@ def list_bills(
 
     result = paginate(query.order_by(Bill.due_date.desc(), Bill.id.desc()), page, page_size)
     reopenable = refund_adjustment.settled_refunds_with_deductions(db, result["items"])
+    reversed_links = receipt_service.reversed_receipts(db, result["items"]) if user.role == "admin" else {}
     result["items"] = [
-        {**_serialize(b, limit), "can_raise_settled_refund": b.id in reopenable} for b in result["items"]
+        {**_serialize(b, limit), "can_raise_settled_refund": b.id in reopenable,
+         "reversed_receipts": reversed_links.get(b.id, [])} for b in result["items"]
     ]
     result["summary"] = {
         **dict(zip(split_keys, (float(q2(value or 0)) for value in split))),
@@ -539,11 +541,18 @@ def refund(bill_id: int, body: RefundIn, request: Request, db: Session = Depends
 @router.post("/{bill_id}/payments/{payment_id}/refund")
 def ordinary_refund(bill_id: int, payment_id: int, body: OrdinaryRefundIn, request: Request,
                     db: Session = Depends(get_db), user=Depends(require_admin)):
+    ip = client_ip(request)
+    write_log = _payment_log(db, user.id, "登记普通退款", body.pay_method, ip)
+
+    def before_commit(bill, record):
+        receipt_service.revoke_reversed_payment(db, record, operator_id=user.id, ip=ip)
+        write_log(bill, record)
+
     bill, record, duplicated = run_lease_write(db, lambda: payment_service.refund_receipt(
         db, bill_id=bill_id, source_payment_id=payment_id, amount=body.amount, effect=body.effect,
         pay_method=body.pay_method, paid_at=body.paid_at, operator_id=user.id,
         idempotency_key=body.idempotency_key, remark=body.remark,
-        before_commit=_payment_log(db, user.id, "登记普通退款", body.pay_method, client_ip(request)),
+        before_commit=before_commit,
     ))
     return ok({
         "bill": _serialize(bill, overdue_limit(db)),

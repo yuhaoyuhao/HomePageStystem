@@ -11,7 +11,7 @@
     多份时取起租最晚的；空置期没有归属（lease_id 为空，不进任何账单）
   - 链顺序：(账期, 读数日期, id)
   - 某合同某月各表的读数金额（出账、抄表同步、退租回退都该读这里，不各写一份 SQL）
-  - 链上最新一条读数（`latest` / `latest_by_room`）与**入住读数**（`record_baseline`）：
+  - 读数链首尾（`latest` / `bounds_by_room`）与入住读数的位置（`baseline_slot`）：
     签约时填的第一条读数，落在起租日前一天的空置段，只当基数、不计费、不触发账单同步
 
 迁移 0010 的存量回填按同一口径写了一份 SQL 快照（迁移不 import 应用代码）。
@@ -23,10 +23,11 @@ from typing import Iterable
 from sqlalchemy import and_, false, func, or_, true
 from sqlalchemy.orm import Session
 
+from ..core.errors import AppError, METER_BATCH_CONFLICT
 from ..domain import occupancy
 from ..domain.periods import period_range
 from ..models.models import Lease, MeterReading
-from .locks import lock_lease_room, lock_room
+from .locks import lock_lease_room
 
 
 def attribution_date(period: str, reading_date: date | None) -> date:
@@ -107,27 +108,47 @@ def neighbors(
 _CHAIN_DESC = (MeterReading.billing_month.desc(), MeterReading.reading_date.desc(), MeterReading.id.desc())
 
 
-def latest(db: Session, room_id: int, mtype: str, *, lock: bool = False) -> MeterReading | None:
+def latest(db: Session, room_id: int, mtype: str, *, lock: bool = False, through: date | None = None) -> MeterReading | None:
     """链上最新的一条读数（无读数 = None）。`lock=True` 用共享锁读最新已提交数据（签约临界区内用）。"""
     query = _same_meter(db, room_id, mtype).order_by(*_CHAIN_DESC)
+    if through is not None:
+        month = through.strftime("%Y-%m")
+        # 补录上月的终读归上月末，包括当月最后一天入住的情况。
+        if through == period_range(month)[1]:
+            query = query.filter(MeterReading.billing_month <= month)
+        else:
+            query = query.filter(or_(
+                MeterReading.billing_month < month,
+                and_(MeterReading.billing_month == month, MeterReading.reading_date <= through),
+            ))
     if lock:
         query = query.with_for_update(read=True)
     return query.first()
 
 
-def latest_by_room(db: Session, room_ids: Iterable[int], mtype: str) -> dict[int, MeterReading]:
-    """一批房间各自链上最新的一条读数（一次分组查询，列表页避免 N+1）。没有读数的房间不在结果里。"""
+def bounds_by_room(db: Session, room_ids: Iterable[int], mtype: str) -> dict[int, tuple[MeterReading, date]]:
+    """一批房间各自链上最新的一条读数和首条读数归属日（一次分组查询，列表页避免 N+1）。没有读数的房间不在结果里。"""
     ids = list(room_ids)
     if not ids:
         return {}
     rank = func.row_number().over(partition_by=MeterReading.room_id, order_by=_CHAIN_DESC).label("rk")
+
+    def first(column):
+        return func.first_value(column).over(
+            partition_by=MeterReading.room_id,
+            order_by=(MeterReading.billing_month, MeterReading.reading_date, MeterReading.id),
+        )
+
     ranked = (
-        db.query(MeterReading.id.label("id"), rank)
+        db.query(MeterReading.id.label("id"), rank,
+                 first(MeterReading.billing_month).label("first_month"),
+                 first(MeterReading.reading_date).label("first_day"))
         .filter(MeterReading.room_id.in_(ids), MeterReading.meter_type == mtype)
         .subquery()
     )
-    rows = db.query(MeterReading).join(ranked, ranked.c.id == MeterReading.id).filter(ranked.c.rk == 1).all()
-    return {r.room_id: r for r in rows}
+    rows = (db.query(MeterReading, ranked.c.first_month, ranked.c.first_day)
+            .join(ranked, ranked.c.id == MeterReading.id).filter(ranked.c.rk == 1))
+    return {r.room_id: (r, attribution_date(month, day)) for r, month, day in rows}
 
 
 def baseline_slot(start_date: date) -> tuple[date, str]:
@@ -142,35 +163,16 @@ def baseline_slot(start_date: date) -> tuple[date, str]:
     return day, day.strftime("%Y-%m")
 
 
-def record_baseline(
-    db: Session, room_id: int, mtype: str, value: Decimal, start_date: date, unit_price: Decimal,
-    operator_id: int | None = None,
-) -> MeterReading:
-    """写入住读数：链上的第一条读数，只当基数。
-
-    用量、金额、上次读数都为空——不计费，也就不进任何账单、不触发账单同步（金额为空，
-    自检第 6 项只看金额 > 0 且有归属合同的读数，它既无金额也无归属）。
-    前提（链上没有任何读数）由调用方（签约）在行锁内判过，这里不再判。**不提交。**
-    """
-    if lock_room(db, room_id) is None:
-        raise ValueError(f"房间不存在：{room_id}")
-    when, period = baseline_slot(start_date)
-    record = MeterReading(
-        room_id=room_id,
-        lease_id=None,
-        meter_type=mtype,
-        reading=value,
-        previous_reading=None,
-        usage_amount=None,
-        unit_price=unit_price,
-        amount=None,
-        reading_date=when,
-        billing_month=period,
-        operator_id=operator_id,
-    )
-    db.add(record)
-    db.flush()
-    return record
+def discard_unused_baseline(db: Session, lease: Lease) -> None:
+    """仅撤销本次签约独占的基数，来源不明或已有其他读数时保留整条链。"""
+    chain = _same_meter(db, lease.room_id, "electric")
+    baseline = chain.filter(
+        MeterReading.baseline_lease_id == lease.id, MeterReading.lease_id.is_(None),
+        MeterReading.previous_reading.is_(None), MeterReading.amount.is_(None),
+    ).first()
+    if baseline is not None and chain.filter(MeterReading.id != baseline.id).first() is None:
+        db.delete(baseline)
+        db.flush()
 
 
 def segment(db: Session, room_id: int, mtype: str, period: str, lease_id: int | None) -> MeterReading | None:
@@ -213,6 +215,8 @@ def detach_after(db: Session, lease_id: int, period: str) -> list[str]:
         .all()
     )
     for reading in rows:
+        if segment(db, reading.room_id, reading.meter_type, reading.billing_month, None) is not None:
+            raise AppError(409, f"{reading.billing_month} 已有空置期读数，请先核对表计记录后再操作", METER_BATCH_CONFLICT)
         reading.lease_id = None
     db.flush()
     return sorted({r.billing_month for r in rows})

@@ -99,6 +99,16 @@ describe('MonthlyTasks 本月要做的事', () => {
     expect(apiMocks.getMonthlyTasks).toHaveBeenCalledTimes(2)
   })
 
+  it('出账遇到交接冲突时显示合同号和原因，不提示全部已生成', async () => {
+    const wrapper = await mountPage()
+    confirmMock.mockResolvedValue(true)
+    apiMocks.generateBills.mockResolvedValue({ created_count: 0, skipped_count: 1, skipped: [{ lease_no: 'HT1', reason: '交接冲突' }] })
+    await wrapper.find('[data-test="generate-bills"]').trigger('click')
+    await flushPromises()
+    expect(messages.warning).toHaveBeenCalledWith(expect.stringContaining('HT1（交接冲突）'))
+    expect(messages.info).not.toHaveBeenCalled()
+  })
+
   it('取消确认就不生成', async () => {
     const wrapper = await mountPage()
     confirmMock.mockResolvedValue(false)

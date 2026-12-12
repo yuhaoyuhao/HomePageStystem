@@ -147,9 +147,11 @@ def test_renewal_inherits_and_increase_opens_difference(client, admin, base_data
     assert b["electric_deposit_paid"] == 300.0
     assert b["adults"] == a["adults"] and b["children"] == a["children"]
 
-    r = client.post(f"{API}/leases/{b['id']}/renew", headers=admin,
-                    json={"end_date": (end_a + timedelta(days=400)).isoformat(), "electric_deposit": "500",
-                          "deposit": "1000", "adults": 3, "children": 1})
+    from conftest import travel_to
+    with travel_to(end_a + timedelta(days=1)):
+        r = client.post(f"{API}/leases/{b['id']}/renew", headers=admin,
+                        json={"end_date": (end_a + timedelta(days=400)).isoformat(), "electric_deposit": "500",
+                              "deposit": "1000", "adults": 3, "children": 1})
     assert r.status_code == 200, r.text
     c = r.json()["data"]
     assert c["adults"] == 3 and c["children"] == 1

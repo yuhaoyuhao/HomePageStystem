@@ -29,6 +29,7 @@ from typing import Iterable
 from ..core.errors import (
     AppError,
     BILL_ALREADY_VOIDED,
+    LEASE_OVERLAP,
     BILL_VOID_HAS_PAYMENTS,
     REFUND_BILL_VOID_FORBIDDEN,
 )
@@ -209,6 +210,8 @@ def over_limit_skips(db: Session, months: Iterable[str]) -> set[tuple[int, str]]
         if not isinstance(detail, dict):
             continue
         for item in detail.get("skipped") or []:
+            if isinstance(item, dict) and item.get("code") == LEASE_OVERLAP:
+                continue
             try:
                 found.add((int(item["lease_id"]), str(detail["period"])))
             except (KeyError, TypeError, ValueError):
@@ -293,7 +296,15 @@ def generate_bills(db: Session, period: str, *, commit: bool = True) -> dict:
         })
         return True
 
+    conflicts = periods.overstay_conflicts(leases, period)
     for lease in leases:
+        if other := conflicts.get(lease.id):
+            skipped.append({
+                "lease_id": lease.id, "lease_no": lease.lease_no, "room_id": lease.room_id,
+                "type": "rent", "code": LEASE_OVERLAP,
+                "reason": f"与合同 {other.lease_no} 存在超期占用冲突，请先核对退租和交接日期再出账",
+            })
+            continue
         due = periods.due_date(lease, period)
 
         if (lease.id, "rent") in exist_map:

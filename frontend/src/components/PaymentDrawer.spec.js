@@ -528,7 +528,7 @@ describe('PaymentDrawer 收错了，撤销', () => {
     expect(apiMocks.refundPayment).toHaveBeenCalledWith(5, 9, expect.objectContaining({
       amount: 500, pay_method: 'cash', effect: 'restore_due', idempotency_key: expect.stringContaining('undo-5-9'),
     }))
-    expect(apiMocks.revokeReceipt).toHaveBeenCalledWith('rcpt-abc', expect.objectContaining({ reason: expect.any(String) }))
+    expect(apiMocks.revokeReceipt).not.toHaveBeenCalled()
     expect(messages.success).toHaveBeenCalledWith(expect.stringContaining('已撤销'))
     // 列表要再刷新一次；撤过的这一笔不能再撤
     expect(w.emitted('success')).toHaveLength(2)
@@ -572,15 +572,15 @@ describe('PaymentDrawer 收错了，撤销', () => {
     w.unmount()
   })
 
-  it('钱退回了但收据没作废成：说清还剩哪一步，不报成功', async () => {
+  it('撤销事务失败时保留重试入口，不报成功', async () => {
     const w = await payOnce()
     refundable(500)
     confirmMock.mockResolvedValue(true)
-    apiMocks.refundPayment.mockResolvedValue({})
-    apiMocks.revokeReceipt.mockRejectedValue(new Error('network'))
+    apiMocks.refundPayment.mockRejectedValueOnce(new Error('network'))
     receiptDialog(w).vm.$emit('undo')
     await flushPromises()
-    expect(messages.warning).toHaveBeenCalledWith(expect.stringContaining('收据链接没有作废'))
+    expect(receiptDialog(w).props('undoable')).toBe(true)
+    expect(apiMocks.revokeReceipt).not.toHaveBeenCalled()
     expect(messages.success).not.toHaveBeenCalledWith(expect.stringContaining('已撤销'))
     w.unmount()
   })

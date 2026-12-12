@@ -66,7 +66,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { generateBills, getMonthlyTasks } from '../api'
-import { periodStr } from '../utils/format'
+import { periodStr, skippedBillsMessage } from '../utils/format'
 import { missingUtilityText } from '../utils/collect'
 import { currentStep, monthlySteps } from '../utils/monthlyTasks'
 import { pinLeaving } from '../utils/motion'
@@ -124,8 +124,9 @@ async function generate() {
   try {
     const result = await generateBills(target)
     if (result.created_count) notify.success(`已生成 ${result.created_count} 张账单`)
-    else notify.info(`${target} 的账单之前都生成过了`)
-    if (result.skipped_count) notify.warning(`有 ${result.skipped_count} 户金额超过上限没生成，请到账单管理核对`)
+    const warning = skippedBillsMessage(result)
+    if (warning) notify.warning(warning)
+    else if (!result.created_count) notify.info(`${target} 的账单之前都生成过了`)
     await load()
   } finally {
     generating.value = false

@@ -102,7 +102,7 @@
     <div v-else-if="result" class="settlement-result">
       <div class="result-mark" aria-hidden="true">✓</div>
       <h2>退租结算完成</h2>
-      <p>合同 {{ result.lease_no }} 已终止，房间已释放</p>
+      <p>合同 {{ result.lease_no }} 已终止</p>
       <div class="settle-card">
         <div class="settle-row"><span>实收押金合计</span><b class="num">{{ money(result.deposit) }}</b></div>
         <div class="settle-row sub"><span>其中房屋押金</span><span class="num">{{ money(resultHouseDeposit) }}</span></div>
@@ -193,8 +193,8 @@ const waterModes = [
   { value: 'amount', label: '按金额' },
   { value: 'none', label: '不另录' },
 ]
-const waterMode = ref('persons')
-// 用户自己点过录入方式之后，换退租日期不再按「当月已录没录」改默认
+const waterMode = ref('none')
+// 同一账期内，查询结果不能覆盖用户刚选的录入方式
 const waterTouched = ref(false)
 const WATER_SOURCE_LABELS = { input: '按本次填写', recorded: '抄表页已录', none: '本月未录水费' }
 const waterAdults = ref(null)
@@ -214,34 +214,27 @@ watch(visible, (open) => {
   form.compensation = 0
   form.electric_reading = null
   form.remark = ''
-  // 合同带大人数时默认按人数；老数据缺这个字段就默认不另录，避免凭空编一个人数
-  waterAdults.value = props.lease?.adults ?? null
-  waterChildren.value = props.lease?.children ?? 0
-  waterMode.value = waterAdults.value ? 'persons' : 'none'
-  waterAmount.value = null
-  waterTouched.value = false
-  applyRecordedWaterDefault()
 })
 
-// 退租当月抄表页已经录过水费（常见的是月中退租按金额录的半个月）：默认「不另录」沿用它。
-// 以前一律默认按合同人数 × 整月单价，用户不碰这一栏也会把已录的金额覆盖掉（C-03）
-let waterLookup = 0
-const applyRecordedWaterDefault = async () => {
-  const period = (form.checkout_date || '').slice(0, 7)
-  const leaseId = props.lease?.id
-  if (!period || !leaseId) return
-  const version = ++waterLookup
+// 只在本月确定没有水费记录时预填人数。跨月时清空上月输入，忽略迟到的响应。
+watch([visible, () => form.checkout_date?.slice(0, 7), () => props.lease?.id], async ([open, period, leaseId], _, onCleanup) => {
+  if (!open) return
+  waterMode.value = 'none'
+  waterAdults.value = props.lease?.adults ?? null
+  waterChildren.value = props.lease?.children ?? 0
+  waterAmount.value = null
+  waterTouched.value = false
+  if (!period || !leaseId || !waterAdults.value) return
+  let stale = false
+  onCleanup(() => { stale = true })
   try {
     const rows = await listWaterCharges({ lease_id: leaseId, period })
-    if (version !== waterLookup || waterTouched.value || !visible.value) return
-    const recorded = Array.isArray(rows) && rows.some((row) => row.billing_month === period)
-    waterMode.value = recorded ? 'none' : (waterAdults.value ? 'persons' : 'none')
+    if (!stale && !waterTouched.value && Array.isArray(rows) && rows.length === 0) {
+      waterMode.value = 'persons'
+    }
   } catch {
-    // 查不到就保持原默认；预览里会列出本月水费金额与来源
+    // 保持「不另录」，预览仍会显示已录金额。
   }
-}
-watch(() => (form.checkout_date || '').slice(0, 7), (month, previous) => {
-  if (visible.value && month !== previous && !waterTouched.value) applyRecordedWaterDefault()
 })
 
 const isBlank = (value) => value === null || value === undefined || value === '' || !Number.isFinite(Number(value))

@@ -479,6 +479,37 @@ describe('CheckoutDialog 退租月水费不覆盖已录金额（C-03）', () => 
     w.unmount()
   })
 
+  it('切月后不沿用手工水费，之前月份的空结果迟到也不覆盖当前月份', async () => {
+    let finish
+    apiMocks.listWaterCharges.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const w = await open(lease)
+    await w.findAll('button').find(b => b.text() === '按金额').trigger('click')
+    w.vm.waterAmount = 8
+    const month = todayStr().slice(0, 7) === '2026-08' ? '2026-07' : '2026-08'
+    apiMocks.listWaterCharges.mockResolvedValueOnce([{ billing_month: month, amount: 7.5 }])
+    w.vm.form.checkout_date = month + '-15'
+    await flushPromises()
+    finish([])
+    await flushPromises()
+    expect(w.vm.waterMode).toBe('none')
+    const payload = await submitPayload(w)
+    expect(payload).not.toHaveProperty('water_adults')
+    expect(payload).not.toHaveProperty('water_amount')
+    w.unmount()
+  })
+
+  it('本月已手选金额，查询返回空记录也保留输入', async () => {
+    let finish
+    apiMocks.listWaterCharges.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const w = await open(lease)
+    await w.findAll('button').find(b => b.text() === '按金额').trigger('click')
+    w.vm.waterAmount = 8
+    finish([])
+    await flushPromises()
+    expect(await submitPayload(w)).toMatchObject({ water_amount: 8 })
+    w.unmount()
+  })
+
   it('退租当月没录过水费：仍按合同人数预填', async () => {
     const w = await open(lease)
     const payload = await submitPayload(w)
@@ -529,5 +560,27 @@ describe('CheckoutDialog 欠缴口径（C-06）', () => {
     expect(text).toContain(money(150))
     expect(text).not.toContain(money(2150))
     w.unmount()
+  })
+})
+
+describe('退租时水费查询尚未成功', () => {
+  it.each(['pending', 'failed'])('查询状态为 %s 时，不能默认覆盖已录的水费', async (mode) => {
+    apiMocks.listWaterCharges.mockImplementation(() => mode === 'pending'
+      ? new Promise(() => {})
+      : Promise.reject(new Error('timeout')))
+    const wrapper = await open({ ...listRow, adults: 2, children: 0 })
+    try {
+      apiMocks.checkoutLease.mockResolvedValue({ deposit: 0, refund: 0, unpaid_total: 0, compensation: 0 })
+      await wrapper.get('[data-test="checkout-submit"]').trigger('click')
+      await flushPromises()
+      expect(apiMocks.checkoutLease).toHaveBeenCalledTimes(1)
+      for (const [, payload] of apiMocks.checkoutLease.mock.calls) {
+        expect(payload.water_adults).toBeUndefined()
+        expect(payload.water_children).toBeUndefined()
+        expect(payload.water_amount).toBeUndefined()
+      }
+    } finally {
+      wrapper.unmount()
+    }
   })
 })

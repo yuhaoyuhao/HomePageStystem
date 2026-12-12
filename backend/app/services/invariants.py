@@ -1,7 +1,7 @@
 """不变量自检：账务与房态的核心不变量，读时校验、只报告不修数。
 
 ADR-0004 把合同状态改成了读时推进，本模块回答另一个问题：数据本身还对不对。
-八条检查全部是聚合查询或只读遍历，不加锁、不改业务数据（除每日最多一条告警日志）。
+九条检查全部是聚合查询或只读遍历，不加锁、不改业务数据（除每日最多一条告警日志）。
 
 检查的都是「多处写入点必须互相咬合」的地方，任何一处绕过单点入口直接改库，
 这些等式就会先断：
@@ -17,6 +17,7 @@ ADR-0004 把合同状态改成了读时推进，本模块回答另一个问题�
 7. 已退租合同：退租账期之后没有完全没收到的周期单；押金够扣（开了退款单）时，
    结算时已存在的欠缴都已核销（含续约链前驱的欠缴，决定 A）
 8. 计收入的流水都带入账时的收入分桶（到账月收入只认它，迁移 0019 起不再回算）
+9. 同一房间同一账期的租金不能重复覆盖入住日期，同日交接除外
 
 关于「规则由谁拥有」：检查器必须**独立复算**才有意义（自己判自己的卷子等于没判），
 但复算的**输入**应当来自规则的所有者，而不是各处再抄一份。以前这里是 7 份独立推导，
@@ -41,8 +42,8 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session, aliased
 
 from ..core.config import settings
-from ..domain import bill_kind, enums, overdue as overdue_rules
-from ..domain.charges import AMOUNT_KEYS, q2
+from ..domain import bill_kind, enums, periods, overdue as overdue_rules
+from ..domain.charges import AMOUNT_KEYS, Charges, q2
 from ..domain.occupancy import MANUAL_STATUSES, derive
 from ..models.models import Bill, Courtyard, Lease, MeterReading, OperationLog, PaymentRecord, Room, SysState, WaterCharge
 from ..utils.timez import now, today
@@ -137,6 +138,48 @@ def _check_amount_bounds(db, limit: int, offset: int = 0) -> tuple[int, list[str
         for r in rows[offset:offset + limit]
     ]
     return len(rows), samples
+
+
+def _check_overlapping_rent(db, limit: int, offset: int = 0) -> tuple[int, list[str]]:
+    """从实际租金单独立查重。已退租按退租日截止，同日交接允许双方计一天。"""
+    b, other = aliased(Bill), aliased(Lease)
+    pairs = (
+        db.query(Bill, Lease, b).select_from(Bill)
+        .join(Lease, Bill.lease_id == Lease.id)
+        .join(b, and_(b.room_id == Bill.room_id, b.period == Bill.period, b.id != Bill.id))
+        .join(other, b.lease_id == other.id)
+        .filter(
+            Bill.type == "rent", b.type == "rent", Bill.status != "voided", b.status != "voided",
+            Bill.amount_due > 0, b.amount_due > 0,
+            Lease.start_date < other.start_date,
+            func.date_format(other.start_date, "%Y-%m") <= Bill.period,
+            or_(other.checkout_date.is_(None), and_(
+                other.checkout_date >= other.start_date,
+                func.date_format(other.checkout_date, "%Y-%m") >= Bill.period,
+            )),
+            or_(
+                and_(Lease.checkout_date.isnot(None), Lease.checkout_date > other.start_date,
+                     func.date_format(Lease.checkout_date, "%Y-%m") >= Bill.period),
+                and_(Lease.checkout_date.is_(None), or_(
+                    Lease.status == "expired", and_(Lease.end_date >= other.start_date,
+                                                   func.date_format(Lease.end_date, "%Y-%m") >= Bill.period),
+                )),
+            ),
+        ).order_by(Bill.id, b.id)
+    )
+    count, samples = 0, []
+    for left, lease, right in pairs.yield_per(100):
+        rent = Charges.of(left).get("rent")
+        if rent <= 0 or Charges.of(right).get("rent") <= 0:
+            continue
+        # 到期前已出过的折算单可能只收到原到期日，未把剩余日期计入。
+        if periods.is_overstaying(lease) and lease.end_date.strftime("%Y-%m") == left.period:
+            if rent <= periods.month_rent(lease, left.period)[0]:
+                continue
+        if count >= offset and len(samples) < limit:
+            samples.append(f"{left.period} 同房账单 {left.bill_no} 与 {right.bill_no} 的计租日期重叠")
+        count += 1
+    return count, samples
 
 
 def _check_room_status(db, limit: int, offset: int = 0) -> tuple[int, list[str]]:
@@ -492,10 +535,12 @@ CHECK_FUNCTIONS = (
     ("meter_without_bill", "抄表水电与水费都有承载账单", _check_meter_without_bill),
     ("terminated_unpaid", "已退租合同无残留未收账单", _check_terminated_with_unpaid),
     ("income_allocation", "计收入的流水都有收入分桶", _check_income_allocation),
+    ("overlapping_rent", "同房租金不重复计收", _check_overlapping_rent),
 )
 
 
 CHECK_GUIDANCE = {
+    "overlapping_rent": ("同房租金重复计收", "请核对两份合同的实际交接日和租金明细，处理前暂停收款。"),
     "bill_due": ("账单应收金额与费用明细不一致", "按账单编号核对费用明细及调整记录，确认原因前不要继续核销这张账单。"),
     "received_sum": ("账面收退款金额与流水不一致", "核对该账单的收款、退款流水与账面金额，不要直接修改实收金额。"),
     "amount_bounds": ("账单超收或作废后仍有收退款", "核对是否重复登记收退款、是否误作废已有流水的账单，由管理员确认处理。"),

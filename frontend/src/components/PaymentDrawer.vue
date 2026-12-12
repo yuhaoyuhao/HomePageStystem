@@ -96,7 +96,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { getBill, payBill, createReceipt, refundPayment, revokeReceipt } from '../api'
+import { getBill, payBill, createReceipt, refundPayment } from '../api'
 import { handledByRequestLayer } from '../api/request'
 import { useAppStore } from '../stores/app'
 import { useUserStore } from '../stores/user'
@@ -239,7 +239,7 @@ const submit = async () => {
     // 撤销的幂等键此刻就定下来，连点或重试都只会产生一笔退款
     const paid = {
       billId: id, paymentId: data.payment.id, amount: Number(data.payment.amount ?? payload.amount), payMethod: payload.pay_method,
-      who, code: '',
+      who,
       undoKey: newIdempotencyKey(`undo-${id}-${data.payment.id}`),
     }
     lastPayment.value = paid
@@ -247,7 +247,6 @@ const submit = async () => {
     try {
       const r = await createReceipt(id, data.payment.id)
       if (!disposed && !visible.value) {
-        paid.code = r.code
         receiptCode.value = r.code
         receiptVisible.value = true
       }
@@ -288,13 +287,7 @@ const undoPayment = async () => {
     lastPayment.value = null
     receiptVisible.value = false
     emit('success')
-    // 钱已经退回，收据再作废。作废失败不回滚退款：把剩下的一步明确告诉用户
-    try {
-      if (target.code) await revokeReceipt(target.code, { reason: '收款录错，已撤销' })
-      notify.success('已撤销这笔收款，账单恢复待收')
-    } catch {
-      notify.warning('收款已撤销，但收据链接没有作废，请到「账单管理」里撤销这张收据')
-    }
+    notify.success('已撤销这笔收款，账单恢复待收')
   } catch (error) {
     if (!handledByRequestLayer(error)) notify.error(error?.message || '撤销失败，请重试')
   } finally {

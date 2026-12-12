@@ -137,7 +137,10 @@
               <UButton v-if="canEdit(row)" color="neutral" variant="ghost" size="sm" @click="openEdit(row)">调整</UButton>
               <UButton v-if="canShare(row)" color="neutral" variant="ghost" size="sm" :loading="receiptBusy(row.id)" :disabled="receiptBusy(row.id)" @click="shareReceipt(row)">收据</UButton>
               <UButton v-if="isAdmin && receiptCodeFor(row.id)" color="neutral" variant="ghost" size="sm" :loading="receiptAdminBusy(row.id)" :disabled="receiptAdminBusy(row.id)" @click="revokeSharedReceipt(row)">撤销收据</UButton>
-              <UButton v-if="isAdmin && receiptCodeFor(row.id)" color="neutral" variant="ghost" size="sm" :loading="receiptAdminBusy(row.id)" :disabled="receiptAdminBusy(row.id)" @click="reissueSharedReceipt(row)">重签收据</UButton>
+              <UButton v-if="isAdmin && reissueCodeFor(row.id)" color="neutral" variant="ghost" size="sm" :loading="receiptAdminBusy(row.id)" :disabled="receiptAdminBusy(row.id)" @click="reissueSharedReceipt(row)">重签收据</UButton>
+              <template v-if="isAdmin">
+                <UButton v-for="link in row.reversed_receipts" :key="link.code" color="error" variant="ghost" size="sm" :disabled="receiptAdminBusy(row.id)" @click="revokeReversedReceipt(row, link)">作废已撤销收款的收据 {{ link.voucher_no }}</UButton>
+              </template>
               <UDropdownMenu v-if="canVoid(row)" :items="[[{ label: '作废', icon: 'i-lucide-ban', color: 'error', onSelect: () => remove(row) }]]" :content="{ align: 'end' }">
                 <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-ellipsis" aria-label="账单更多操作">更多</UButton>
               </UDropdownMenu>
@@ -176,7 +179,10 @@
               <UButton v-if="canEdit(row)" color="neutral" variant="ghost" size="sm" @click="openEdit(row)">调整</UButton>
               <UButton v-if="canShare(row)" color="neutral" variant="ghost" size="sm" :loading="receiptBusy(row.id)" :disabled="receiptBusy(row.id)" @click="shareReceipt(row)">收据</UButton>
               <UButton v-if="isAdmin && receiptCodeFor(row.id)" color="neutral" variant="ghost" size="sm" :loading="receiptAdminBusy(row.id)" :disabled="receiptAdminBusy(row.id)" @click="revokeSharedReceipt(row)">撤销收据</UButton>
-              <UButton v-if="isAdmin && receiptCodeFor(row.id)" color="neutral" variant="ghost" size="sm" :loading="receiptAdminBusy(row.id)" :disabled="receiptAdminBusy(row.id)" @click="reissueSharedReceipt(row)">重签收据</UButton>
+              <UButton v-if="isAdmin && reissueCodeFor(row.id)" color="neutral" variant="ghost" size="sm" :loading="receiptAdminBusy(row.id)" :disabled="receiptAdminBusy(row.id)" @click="reissueSharedReceipt(row)">重签收据</UButton>
+              <template v-if="isAdmin">
+                <UButton v-for="link in row.reversed_receipts" :key="link.code" color="error" variant="ghost" size="sm" :disabled="receiptAdminBusy(row.id)" @click="revokeReversedReceipt(row, link)">作废已撤销收款的收据 {{ link.voucher_no }}</UButton>
+              </template>
               <UDropdownMenu v-if="canVoid(row)" :items="[[{ label: '作废', icon: 'i-lucide-ban', color: 'error', onSelect: () => remove(row) }]]" :content="{ align: 'end' }">
                 <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-ellipsis" aria-label="账单更多操作">更多</UButton>
               </UDropdownMenu>
@@ -263,7 +269,7 @@
             <UInput v-model="ordinaryRefundForm.remark" :disabled="ordinaryRefunding" placeholder="例如：退还多收租金" />
           </UFormField>
         </div>
-        <p v-if="ordinaryRefundForm.effect === 'restore_due' && ordinaryRefundRemaining > 0" class="edit-hint">恢复待收：原账单会按退款金额重新产生待收。</p>
+        <p v-if="ordinaryRefundForm.effect === 'restore_due' && ordinaryRefundRemaining > 0" class="edit-hint">原账单会按退款金额恢复待收。一次退回整笔收款时，对应的单笔收据同时作废。</p>
         <p v-else-if="ordinaryRefundForm.effect === 'discount'" class="edit-hint">同步减免：原账单应收同步减少，费用明细保留原调增和减免，并追加退款减免行。</p>
       </template>
       <template #footer>
@@ -312,7 +318,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { listBills, getPeriodSummary, generateBills, updateBill, voidBill, exportBills, getBill, refundBill, refundPayment, createReceipt, listReceiptStatus, revokeReceipt, reissueReceipt } from '../api'
-import { money, normalizePeriod, periodStr, billOverpaid, billRemaining, overpaidNote, BILL_STATUS, BILL_TYPE, SEMANTIC, manualPayMethodItems } from '../utils/format'
+import { money, normalizePeriod, periodStr, billOverpaid, billRemaining, overpaidNote, BILL_STATUS, BILL_TYPE, SEMANTIC, manualPayMethodItems, skippedBillsMessage } from '../utils/format'
 import { sharedElementTransition } from '../utils/motion'
 import { saveBlob } from '../utils/download'
 import { newIdempotencyKey } from '../utils/idempotency'
@@ -559,6 +565,8 @@ const copyBillNo = async (row) => {
 const receiptVisible = ref(false)
 const receiptCode = ref('')
 const receiptCodes = reactive(new Map())
+const revokedCodes = reactive(new Map())
+const reissueCodeFor = (id) => receiptCodeFor(id) || revokedCodes.get(id)
 const receiptAdminLoading = reactive(new Set())
 const receiptCodeFor = (id) => receiptCodes.get(id) || ''
 const receiptAdminBusy = (id) => receiptAdminLoading.has(id)
@@ -569,18 +577,44 @@ const shareReceipt = async (row) => {
   receiptLoading.add(row.id)
   try {
     // 先查询已签发状态，刷新页面后可以继续管理旧码；只有用户明确点击分享且没有当前码时才签发。
-    let active = []
-    try { active = await listReceiptStatus(row.id) } catch { active = [] }
-    const current = Array.isArray(active) ? active.find((item) => item.active && item.payment_id == null) : null
+    const history = await listReceiptStatus(row.id)
+    if (!pageActive.value) return
+    const whole = history.filter((item) => item.payment_id == null)
+    const current = whole.find((item) => item.active)
+    if (!current && whole.length) {
+      receiptCodes.delete(row.id)
+      revokedCodes.set(row.id, whole[0].code)
+      notify.warning('这张收据已撤销，请由管理员重签收据')
+      return
+    }
     const r = current || await createReceipt(row.id)
     if (!pageActive.value) return
     receiptCode.value = r.code
+    revokedCodes.delete(row.id)
     receiptCodes.set(row.id, r.code)
     receiptVisible.value = true
   } catch (error) {
     if (pageActive.value && !handledByRequestLayer(error)) notify.error(error?.message || '收据生成失败，请重试')
   } finally {
     receiptLoading.delete(row.id)
+  }
+}
+
+const revokeReversedReceipt = async (row, link) => {
+  if (!isAdmin.value || receiptAdminBusy(row.id)) return
+  receiptAdminLoading.add(row.id)
+  try {
+    const confirmed = await confirmAction(`收款 ${link.voucher_no} 已撤销，确认作废仍有效的单笔收据？这不会再次退款。`, {
+      title: '作废单笔收据', confirmLabel: '确认作废', cancelLabel: '取消', tone: 'danger',
+    })
+    if (!confirmed || !pageActive.value) return
+    await revokeReceipt(link.code, { reason: '原收款已撤销，补作废单笔收据' })
+    notify.success('单笔收据已作废')
+    load()
+  } catch (error) {
+    if (!handledByRequestLayer(error)) notify.error(error?.message || '收据作废失败，请重试')
+  } finally {
+    receiptAdminLoading.delete(row.id)
   }
 }
 
@@ -596,6 +630,7 @@ const revokeSharedReceipt = async (row) => {
   try {
     await revokeReceipt(code, { reason: '管理员撤销分享链接' })
     receiptCodes.delete(row.id)
+    revokedCodes.set(row.id, code)
     if (receiptCode.value === code) {
       receiptCode.value = ''
       receiptVisible.value = false
@@ -610,10 +645,11 @@ const revokeSharedReceipt = async (row) => {
 
 const reissueSharedReceipt = async (row) => {
   if (!isAdmin.value || !row?.id || receiptAdminLoading.has(row.id)) return
-  if (!receiptCodeFor(row.id)) return notify.warning('请先生成收据链接')
+  if (!reissueCodeFor(row.id)) return notify.warning('请先生成收据链接')
   receiptAdminLoading.add(row.id)
   try {
-    const result = await reissueReceipt(row.id, { code: receiptCodeFor(row.id), reason: '管理员重新签发收据' })
+    const result = await reissueReceipt(row.id, { code: reissueCodeFor(row.id), reason: '管理员重新签发收据' })
+    revokedCodes.delete(row.id)
     receiptCodes.set(row.id, result.code)
     receiptCode.value = result.code
     receiptVisible.value = true
@@ -753,11 +789,8 @@ const doGenerate = async () => {
   try {
     const r = await generateBills(period)
     notify.success(`生成完成，共 ${r.created_count} 笔账单`)
-    // 单份合同应收超过金额上限时后端跳过它、不整批回滚（U-11），这里要让房东看到跳过了谁、为什么
-    const skipped = Array.isArray(r?.skipped) ? r.skipped : []
-    if (skipped.length) {
-      notify.warning(`有 ${skipped.length} 份合同未出账：${skipped.map((s) => `${s.lease_no || '合同'}（${s.reason || '已跳过'}）`).join('；')}`)
-    }
+    const warning = skippedBillsMessage(r)
+    if (warning) notify.warning(warning)
     genVisible.value = false
     query.period = period
     reload()
@@ -938,6 +971,7 @@ onBeforeUnmount(() => {
   receiptLoading.clear()
   receiptAdminLoading.clear()
   receiptCodes.clear()
+  revokedCodes.clear()
   billNoCopying.clear()
 })
 watch(() => route.query, (params) => {

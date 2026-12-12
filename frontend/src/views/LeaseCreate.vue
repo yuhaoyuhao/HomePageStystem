@@ -530,14 +530,22 @@ const depositTotal = computed(() => sumAmounts(
   isBlank(form.electric_deposit) ? 0 : form.electric_deposit,
 ))
 
-// 选中房间读数链上最新一条电表读数 {reading, reading_date}；有它就沿用，不再填入住读数（后端同口径，填了会被拒）
-const lastReading = computed(() => pickedRoom.value?.last_electric_reading || null)
+// 只有起租日或之前的读数可以沿用。若最新记录在起租之后，不能把它当作入住读数展示。
+const lastReading = computed(() => {
+  const room = pickedRoom.value
+  if (room?.first_electric_reading_date && form.start_date && room.first_electric_reading_date > form.start_date) return null
+  return room?.last_electric_reading || null
+})
+const laterReading = computed(() => lastReading.value && form.start_date && lastReading.value.reading_date > form.start_date)
 const INITIAL_READING_HELP = '填入住时电表上的数字，作为第一次抄表的基数，入住当月电费才算得准；留空则第一次抄表只作基数、不收电费'
 const readingNumber = (value) => String(Number(value))
-const existingReadingNote = computed(() => lastReading.value
+const existingReadingNote = computed(() => laterReading.value
+  ? '起租前已有电表记录，按读数日期衔接，无需另填'
+  : lastReading.value
   ? `该房间已有电表读数 ${readingNumber(lastReading.value.reading)} 度（${lastReading.value.reading_date}），入住读数沿用，无需填写`
   : '')
 const initialReadingText = computed(() => {
+  if (laterReading.value) return '沿用起租前已有读数'
   if (lastReading.value) return `沿用已有读数 ${readingNumber(lastReading.value.reading)} 度`
   if (isBlank(form.initial_electric_reading)) return '未填（首次抄表只作基数，不收电费）'
   return `${readingNumber(form.initial_electric_reading)} 度`

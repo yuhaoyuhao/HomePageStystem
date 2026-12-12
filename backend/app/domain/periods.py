@@ -92,6 +92,24 @@ def is_overstay_period(lease, period: str) -> bool:
     return is_overstaying(lease) and period > lease.end_date.strftime("%Y-%m")
 
 
+def overstay_conflicts(leases, period: str) -> dict:
+    """候选合同按房间检查，未交接的超期占用不能和下一份合同同时计租。"""
+    first, last = period_range(period)
+    conflicts = {}
+    expired = {}
+    for lease in sorted(leases, key=lambda row: (row.room_id, row.start_date, row.id)):
+        if lease.start_date > last or (lease.checkout_date is not None and
+                                      lease.checkout_date < max(first, lease.start_date)):
+            continue
+        prev = expired.get(lease.room_id)
+        if prev is not None:
+            conflicts[prev.id] = lease
+            conflicts[lease.id] = prev
+        if is_overstaying(lease):
+            expired[lease.room_id] = lease
+    return conflicts
+
+
 def rent_for_period(lease, period: str) -> Decimal:
     """某账期该合同的租金行金额：按该账期内**实际占用**的天数折算。
 

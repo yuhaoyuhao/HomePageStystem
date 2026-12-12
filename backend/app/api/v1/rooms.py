@@ -53,13 +53,13 @@ def _lease_counts(db: Session, room_ids: list[int]) -> dict[int, int]:
 
 
 def _last_electric(db: Session, room_ids: list[int]) -> dict[int, dict]:
-    """各房间读数链上最新一条电表读数 {房间: {reading, reading_date}}（一次分组查询，没有读数的不在里面）。
+    """各房间电表首条读数的归属日及最新读数（一次分组查询，没有读数的不在里面）。
 
-    给签约页用：房间已有读数时入住读数沿用它，不再填（`lease_creation` 同一口径，链规则归 meter_chain）。
+    给签约页用：入住当日或之前已有读数时沿用它，不再填（`lease_creation` 同一口径，链规则归 meter_chain）。
     """
     return {
-        room_id: {"reading": float(r.reading), "reading_date": str(r.reading_date)}
-        for room_id, r in meter_chain.latest_by_room(db, room_ids, "electric").items()
+        room_id: {"reading": float(r.reading), "reading_date": str(r.reading_date), "first_date": str(first)}
+        for room_id, (r, first) in meter_chain.bounds_by_room(db, room_ids, "electric").items()
     }
 
 
@@ -87,7 +87,9 @@ def _serialize_room(
         "remark": room.remark,
         "created_at": str(room.created_at or ""),
         # 读数链上最新一条电表读数；null = 还没有任何读数（签约时可填入住电表读数作基数）
-        "last_electric_reading": last_electric_reading,
+        "last_electric_reading": {key: last_electric_reading[key] for key in ("reading", "reading_date")}
+        if last_electric_reading else None,
+        "first_electric_reading_date": last_electric_reading["first_date"] if last_electric_reading else None,
         "current_lease": None,
     }
     if lease is not None:

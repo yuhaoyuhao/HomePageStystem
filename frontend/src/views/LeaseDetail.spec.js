@@ -372,7 +372,7 @@ describe('LeaseDetail 待生效合同与账单状态', () => {
 
   it('待生效合同只给「取消合同」，确认后调用取消接口并刷新详情', async () => {
     apiMocks.getLease.mockResolvedValue(leaseData('A', [], { status: 'pending' }))
-    apiMocks.cancelLease.mockResolvedValue({})
+    apiMocks.cancelLease.mockResolvedValue({ room_status: 'vacant' })
     confirmAction.mockResolvedValue(true)
     const wrapper = mountView()
     await flushPromises()

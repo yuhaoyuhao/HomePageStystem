@@ -611,6 +611,16 @@ describe('LeaseCreate 入住电表读数', () => {
     expect(apiMocks.createLease.mock.calls[3][0]).not.toHaveProperty('initial_electric_reading')
   })
 
+  it('仅有未来读数时改签更早日期，可提交实际入住基数', async () => {
+    const wrapper = await ready({ ...room(2, '102'), last_electric_reading: withReading, first_electric_reading_date: '2026-09-10' })
+    wrapper.vm.form.start_date = '2026-09-01'
+    wrapper.vm.form.end_date = '2027-08-31'
+    await flushPromises()
+    await wrapper.find('[data-field="initial_electric_reading"] input').setValue('100')
+    await wrapper.vm.submit()
+    expect(apiMocks.createLease.mock.calls[0][0].initial_electric_reading).toBe(100)
+  })
+
   it('房间已有读数：输入框换成只读说明，不提交（即使表单里残留了值）', async () => {
     const wrapper = await ready({ ...room(2, '102'), last_electric_reading: withReading })
     const field = wrapper.find('[data-field="initial_electric_reading"]')

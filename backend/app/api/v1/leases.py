@@ -342,11 +342,12 @@ def patch_lease(lease_id: int, body: LeasePatchIn, request: Request, db: Session
 def cancel_lease(lease_id: int, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     """取消未生效的合同（误签/选错房）：作废未收款账单、终止合同、释放房间。
 
+    有接续合同的，先取消接续合同。当前请求返回接续合同号和起租日。
+
     合同从未生效，它名下的**所有**未收款账单都作废——不只是押金单：出过账的租金单
     留着会在下个月进逾期追缴一份不存在的租约。
 
-    已收的钱一律退回，不拒绝取消：收款流水没有冲正入口，拒绝等于让这份合同卡在
-    「取消不了、起租前也退租不了」。已收押金按押金退还；已收的租金等其他款项按
+    可以取消的合同若有实收，已收的钱一律退回。已收押金按押金退还；已收的租金等其他款项按
     「多缴」并入同一张押金退还单（`detail.overpaid`，口径归 deposit_settlement），
     对应账单应收调到 0。钱出仍由管理员在押金退还单上登记（ADR-0007）。
     已生效/已到期的合同不能「取消」，请走退租结算。
@@ -358,7 +359,7 @@ def cancel_lease(lease_id: int, request: Request, db: Session = Depends(get_db),
 
 
 def _cancel(lease_id: int, request: Request, db: Session, user) -> dict:
-    lease = locks.lock_lease(db, lease_id)
+    lease = locks.lock_lease_room(db, lease_id)
     if lease is None:
         raise AppError(404, "合同不存在", LEASE_NOT_FOUND)
     result = lease_creation.cancel_pending(db, lease)
@@ -369,7 +370,10 @@ def _cancel(lease_id: int, request: Request, db: Session, user) -> dict:
     )
     db.commit()
     db.refresh(lease)
-    return _serialize(lease)
+    return {
+        **_serialize(lease), "room_status": lease.room.status,
+        "refund": float(result["refund"]), "overpaid": float(result["overpaid"]),
+    }
 
 
 @router.post("/{lease_id}/checkout")

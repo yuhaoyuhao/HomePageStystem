@@ -245,9 +245,9 @@ def test_cancelled_pending_lease_is_not_billed_again(env):
 
 # ------------------------------------------------------------------ 换租月（续约交界）：两段读数各收各的
 def test_meter_readings_split_between_two_leases_in_same_month(env):
-    y = env.next_year()
+    y = 2031
     room = env.room(rent="1000", electric_price="1.50")
-    a = env.lease(date(y, 1, 1), date(y, 6, 15), "1000", room=room)
+    a = env.lease(date(2026, 9, 1), date(y, 6, 15), "1000", room=room)
     b = _renew(env, a["id"], date(y, 12, 31))
     assert b["start_date"] == str(date(y, 6, 16))
     assert env.reading(room["id"], "1000", f"{y}-05-31", period=per(y, 5)).data["lease_id"] == a["id"]   # 首条，不计费

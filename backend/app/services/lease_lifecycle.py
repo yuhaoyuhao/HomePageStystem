@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from ..core.errors import AppError, BILL_GENERATE_BUSY, LEASE_WRITE_BUSY
 
 from ..domain import clock as clock_module
-from . import succession
+from . import succession, payment_service
 from ..domain.clock import Clock
 from ..models.models import Lease, SysState
 from ..utils.text import append_remark
@@ -264,6 +264,7 @@ def _advance(db: Session, today_: date, expiring_days: int) -> None:
             lease.status = "terminated"
             lease.checkout_date = lease.end_date
             lease.remark = append_remark(lease.remark, f"已由 {successor.lease_no} 续约接续")
+            payment_service.mark_renewal_cash(db, lease.id)
         else:
             lease.status = "expired"
             # 人还住着：到期月剩下的天数是超期占用，按住到月底重算月初就出好的到期月租金单（A-01）

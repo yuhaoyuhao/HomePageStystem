@@ -277,6 +277,7 @@ class MeterReading(Base):
     id = Column(PK, primary_key=True, autoincrement=True)
     room_id = Column(BigInteger, ForeignKey("room.id"), nullable=False, index=True)
     lease_id = Column(BigInteger, ForeignKey("lease.id", name="fk_meter_reading_lease"), nullable=True, index=True, comment="读数归属合同（段）")
+    baseline_lease_id = Column(BigInteger, nullable=True, comment="签约基数来源合同，不作计费归属")
     lease_key = Column(BigInteger, Computed("coalesce(`lease_id`,0)", persisted=True), comment="唯一键用：lease_id 空记 0")
     meter_type = Column(Enum("water", "electric", name="meter_type"), nullable=False, comment="水/电表")
     reading = Column(DECIMAL(12, 2), nullable=False, comment="本次读数")

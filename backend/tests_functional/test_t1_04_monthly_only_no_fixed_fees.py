@@ -135,9 +135,9 @@ def test_renew_with_nonempty_fixed_fees_is_422(env, fees):
                          ids=["都不传", "monthly", "空固定费", "两个都显式"])
 def test_renew_monthly_without_fixed_fees_is_accepted_and_splits_month(env, kw):
     """续约出的新合同一律月付、无固定费用；6/15 到期、6/16 起新约：6 月两份合同各按 15/30 折算，之和 = 整月。"""
-    y = env.next_year()
+    y = 2031
     room = env.room()
-    a = env.lease(date(y, 1, 1), date(y, 6, 15), "1000", room=room)
+    a = env.lease(date(2026, 9, 1), date(y, 6, 15), "1000", room=room)
     r = env.renew(a["id"], date(y, 12, 31), rent_price="1200", **kw)
     assert r.status == 200, repr(r)
     b = r.data

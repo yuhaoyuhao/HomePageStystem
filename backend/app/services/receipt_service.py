@@ -11,11 +11,12 @@
 """
 import secrets
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from ..core.errors import (
     AppError,
     PAYMENT_NOT_FOUND,
+    RECEIPT_PAYMENT_REVERSED,
     RECEIPT_CODE_FAILED,
     RECEIPT_NOT_FOUND,
     RECEIPT_REISSUE_REQUIRED,
@@ -74,9 +75,44 @@ def _lock_issuable_bill(db: Session, bill_id: int) -> Bill:
     return bill
 
 
+def _reversed_payments(db: Session):
+    """一次全额冲回且恢复待收即撤销原收款，部分退款和同步减免保留快照。"""
+    refund = aliased(PaymentRecord)
+    return db.query(PaymentRecord.id, PaymentRecord.voucher_no).join(
+        refund, refund.refund_of_payment_id == PaymentRecord.id,
+    ).filter(refund.refund_effect == "restore_due", refund.amount == -PaymentRecord.amount)
+
+
+def reversed_receipts(db: Session, bills: list[Bill]) -> dict[int, list[dict]]:
+    """供管理员补作废历史上已撤销收款但仍有效的单笔链接。"""
+    if not bills:
+        return {}
+    rows = (_reversed_payments(db).join(Receipt, Receipt.payment_id == PaymentRecord.id)
+            .filter(Receipt.bill_id.in_([b.id for b in bills]), Receipt.revoked_at.is_(None))
+            .add_columns(Receipt.bill_id, Receipt.code).order_by(Receipt.id))
+    result = {}
+    for _, voucher, bill_id, code in rows:
+        result.setdefault(bill_id, []).append({"code": code, "voucher_no": voucher})
+    return result
+
+
+def revoke_reversed_payment(db: Session, record: PaymentRecord, *, operator_id: int, ip: str | None):
+    """付款服务已锁定账单并写入退款，提交前按原流水找当前有效码（可能已重签）。"""
+    source_id = record.refund_of_payment_id
+    if not _reversed_payments(db).filter(PaymentRecord.id == source_id).first():
+        return
+    receipts = db.query(Receipt).filter(
+        Receipt.bill_id == record.bill_id, Receipt.payment_id == source_id, Receipt.revoked_at.is_(None),
+    ).all()
+    for receipt in receipts:
+        _revoke_locked(db, receipt, "原收款已撤销", operator_id=operator_id, ip=ip)
+
+
 def _check_payment_of_bill(db: Session, bill_id: int, payment_id: int | None) -> None:
     if payment_id is None:
         return
+    if _reversed_payments(db).filter(PaymentRecord.id == payment_id).first():
+        raise AppError(409, "已撤销的收款不能签发收据", RECEIPT_PAYMENT_REVERSED)
     if not db.query(PaymentRecord.id).filter(
         PaymentRecord.id == payment_id, PaymentRecord.bill_id == bill_id,
     ).first():
@@ -143,7 +179,10 @@ def revoke(
     db: Session, code: str, reason: str | None, *, operator_id: int, ip: str | None,
 ) -> Receipt:
     """撤销收据码；已撤销的重复请求幂等返回。"""
-    receipt = _lock_receipt(db, code)
+    return _revoke_locked(db, _lock_receipt(db, code), reason, operator_id=operator_id, ip=ip)
+
+
+def _revoke_locked(db, receipt, reason, *, operator_id, ip):
     if receipt.revoked_at is None:
         receipt.revoked_at = now()
         receipt.revoked_by = operator_id

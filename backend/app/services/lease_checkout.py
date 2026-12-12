@@ -13,7 +13,7 @@ from decimal import Decimal
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..core.errors import AMOUNT_INVALID, AppError, CHECKOUT_DATE_INVALID, LEASE_NOT_CHECKOUTABLE
+from ..core.errors import AppError, CHECKOUT_DATE_INVALID, LEASE_NOT_CHECKOUTABLE
 from ..domain import bill_kind, overdue, periods
 from ..domain import clock as clock_module
 from ..domain.charges import UTILITY_KEYS, Charges, q2
@@ -25,7 +25,7 @@ from . import (
     bill_state, deposit_settlement, income, locks, meter_chain, payment_service, succession, utility_billing, water_fee,
 )
 from .bill_service import create_bill
-from .occupancy import sync_rooms
+from .occupancy import next_occupant, sync_rooms
 
 
 def _carried_adjustments(original: Charges | None, new_rent: Decimal, received: Decimal) -> dict[str, Decimal]:
@@ -117,6 +117,10 @@ def checkout_settlement(
     # 否则押金退不了、超期租金收不到。
     if lease.status not in OCCUPYING_LEASE_STATUSES:
         raise AppError(400, "该合同已退租或状态异常，无法办理退租", LEASE_NOT_CHECKOUTABLE)
+    later = next_occupant(db, lease, checkout)
+    if later and checkout > later.start_date:
+        raise AppError(400, f"退租日期不能晚于同房合同 {later.lease_no} 的起租日 {later.start_date}",
+                       CHECKOUT_DATE_INVALID)
     # 已续约出待生效的接续合同：退租照办（租客可能先离开一段、到起租日再回来，房间转「已预订」），
     # 但接续合同到起租日会照常生效、每月出账。不提示的话，人不回来了还在收租（A-07）
     successor = succession.successor_of(db, lease)
@@ -188,14 +192,13 @@ def checkout_settlement(
     )
     if rent_bill is not None:
         # 当期租金单上的手工减免 / 调增按折算比例带到结算应收：9 月租金手工减到 800、15 号退租，
-        # 应收 400 而不是按原价折半的 500；调到 1200 则结 600（已收的调增不当多缴退回，见
+        # 应收 400 而不是按原价折半的 500；调到 1200 则结 700（调增全额保留，见
         # `_carried_adjustments`）。作废重开与原单调整两条路径都用这个 settle。
         for key, amount in _carried_adjustments(
             original_rent.get(rent_bill.id), prorated, original_received.get(rent_bill.id, Decimal("0"))
         ).items():
             settle.set(key, amount)
-        if settle.total() < 0:
-            raise AppError(400, "退款减免超过退租结算应收，请先核对账单", AMOUNT_INVALID)
+        settle.limit_waivers()
     if rent_bill is None:
         if settle.total() > 0:
             b = create_bill(db, lease, "rent", period, settle, checkout, remark=checkout_remark)

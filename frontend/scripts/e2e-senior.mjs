@@ -244,7 +244,7 @@ async function main() {
     await api(`/leases/${oldLease.id}/checkout`, 'POST', { checkout_date: dateText(oldEnd) })
     const lease = await api('/leases', 'POST', {
       room_id: room.id, tenant_id: tenant.id, start_date: dateText(currentStart), end_date: dateText(addDays(currentStart, 400)),
-      rent_price: 500, deposit: 5000, electric_deposit: 0, initial_electric_reading: 100,
+      rent_price: 500, deposit: 5000, electric_deposit: 0, initial_electric_reading: 100, adults: 2,
     })
     const secondRoom = await api('/rooms', 'POST', { courtyard_id: court.id, room_no: `E2E-102-${suffix}`, rent_price: 500 })
     const secondLease = await api('/leases', 'POST', {
@@ -319,7 +319,11 @@ async function main() {
     console.log('PASS 明白账只显示当前合同')
 
     await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false })
+    const water = await api('/water-charges/batch', 'POST', { period: currentPeriod, items: [{ lease_id: lease.id, amount: 7.5 }] })
+    if (water.saved.length !== 1) throw Error('未能录入手工水费')
     await navigate(`/leases/${lease.id}`)
+    await call('Network.enable')
+    await call('Network.setBlockedURLs', { urls: ['*/api/v1/water-charges?*'] })
     await clickText('办理退租')
     await waitFor(`!!document.querySelector('[data-test="settlement-formula"]')`, '退租结算公式')
     if (!(await evaluate(`document.body.innerText.includes('确认后会开押金退还单')`))) throw Error('退租预览缺少实际退款提示')
@@ -343,6 +347,62 @@ async function main() {
     assertMoney(refundBills[0].amount_received, 0, '退租押金退还单已收金额')
     await screenshot('senior-checkout.png')
     console.log('PASS 退租预览与结果保留实际退款待办')
+    await call('Network.setBlockedURLs', { urls: [] })
+    const recorded = await api(`/water-charges?lease_id=${lease.id}&period=${currentPeriod}`)
+    assertMoney(recorded[0]?.amount, 7.5, '水费查询失败后保留手工金额')
+    console.log('PASS 水费查询失败时退租仍保留已录的 7.50 元')
+
+    const secondBills = await api(`/bills?lease_id=${secondLease.id}&period=${currentPeriod}`)
+    const rent = secondBills.items.find(bill => bill.type === 'rent')
+    await api(`/bills/${rent.id}/pay`, 'POST', { amount: 300, pay_method: 'cash', idempotency_key: `receipt-${suffix}` })
+    const receipt = await api(`/bills/${rent.id}/receipt`, 'POST', {})
+    await api(`/receipts/${receipt.code}/revoke`, 'POST', {})
+    await navigate(`/bills?lease_id=${secondLease.id}&period=${currentPeriod}`)
+    await clickText('收据')
+    await waitFor(`document.body.innerText.includes('重签收据')`, '重签入口')
+    await clickText('重签收据')
+    await waitFor(`!!document.querySelector('input[aria-label="收据链接"]')`, '重签链接')
+    const links = await api(`/bills/${rent.id}/receipts`)
+    if (links.length !== 2 || !links[0].active || links[1].active || links[0].code === receipt.code) throw Error('重签状态错误')
+    console.log('PASS 整单收据已撤销，重新打开账单可重签')
+
+    await clickText('完成')
+    await clickText('收款')
+    await waitFor(`document.body.innerText.includes('确认收款')`, '登记收款')
+    await clickText('确认收款')
+    if (await evaluate(`!!document.querySelector('[data-test="review-confirm"]')`)) await clickText('核对无误，确认收款')
+    if (await evaluate(`document.body.innerText.includes('仍然收齐')`)) await clickText('仍然收齐')
+    await waitFor(`!!document.querySelector('[data-test="undo-payment"]')`, '刚签发的单笔收据')
+    const single = (await api(`/bills/${rent.id}/receipts`)).find(link => link.payment_id && link.active)
+    if (!single) throw Error('收款后没有签发单笔收据')
+    // 模拟旧版第二次请求无法送达，退款事务本身须作废对应的单笔链接。
+    await call('Network.setBlockedURLs', { urls: ['*/api/v1/receipts/*/revoke'] })
+    await clickText('收错了，撤销这笔收款')
+    await clickText('撤销这笔')
+    await waitFor(`document.body.innerText.includes('已撤销这笔收款')`, '撤销收款结果')
+    await call('Network.setBlockedURLs', { urls: [] })
+    const afterUndo = await api(`/bills/${rent.id}`)
+    assertMoney(afterUndo.amount_received, 300, '撤销后保留首笔收款')
+    const history = await api(`/bills/${rent.id}/receipts`)
+    if (history.find(link => link.code === single.code)?.active !== false || !history.find(link => link.code === links[0].code)?.active) {
+      throw Error('撤销收款未准确作废对应的单笔收据')
+    }
+    console.log('PASS 无需第二次请求即可撤销收款和单笔收据，保留整单收据')
+
+    const booked = await api('/rooms', 'POST', { courtyard_id: court.id, room_no: `E2E-103-${suffix}`, rent_price: 500 })
+    const signPending = (offset) => api('/leases', 'POST', {
+      room_id: booked.id, tenant_id: oldTenant.id, start_date: dateText(monthStart(offset)), end_date: dateText(monthEnd(monthStart(offset))),
+      rent_price: 500, deposit: 0, electric_deposit: 0,
+    })
+    await signPending(1)
+    const child = await signPending(2)
+    await navigate(`/leases/${child.id}`)
+    await clickText('取消合同')
+    await clickText('确认取消合同')
+    await waitFor(`document.body.innerText.includes('房间仍有预订')`, '取消后的真实房态')
+    const bookedDetail = await api(`/rooms/${booked.id}/detail`)
+    if (bookedDetail.room.status !== 'booked') throw Error('取消后原预订丢失')
+    console.log('PASS 取消后一份合同后仍显示预订')
   } finally {
     browser.socket.close()
     browser.chrome.kill()

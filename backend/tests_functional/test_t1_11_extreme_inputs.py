@@ -133,8 +133,7 @@ def test_sign_lease_at_range_upper_bound_is_accepted(env):
 
 
 def test_renew_end_date_beyond_range_is_422(env):
-    y = env.next_year()
-    lease = env.lease(date(y, 1, 1), date(y, 6, 30), "1000")
+    lease = env.lease(date(2026, 9, 1), date(2027, 6, 30), "1000")
     r = env.renew(lease["id"], date(2100, 1, 1))
     assert r.status == 422 and RANGE_MSG in (r.message or ""), repr(r)
     assert env.renew(lease["id"], date(2099, 12, 31)).status == 200  # 续到上界可以
